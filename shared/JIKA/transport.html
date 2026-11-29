@@ -1,0 +1,2084 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><title>JIKA</title>
+<script>
+"use strict";
+
+(() => {
+    const label = "peerlink.text.v1";
+    const terminalLabel = "peerlink.terminal.v1";
+    const terminalResumeProtocol = "jika-terminal-resume-v1";
+    const displayNameLabel = "jika-device-name-v1";
+    const maxDisplayNameBytes = 96;
+    const lanLabel = "jika-lan-info-v1";
+    const lanInterval = 5000, lanRequestTimeout = 10000;
+    const guestScreenLabel = "jika-guest-screen-v2";
+    const registeredScreenPrefix = "jika-screen/";
+    const screenGrantPrefix = "screen-grant:";
+    const registeredControlPrefix = "jika-screen-control/";
+    const guestControlLabel = "jika-guest-control-v1";
+    const maxTerminalFrameBytes = 24 * 1024;
+    // Match GuestVideoPacket.maximumPacketBytes.
+    const maxGuestVideoPacketBytes = 2 * 1024 * 1024;
+    const guestChunkBytes = 12 * 1024;
+    const guestHeaderBytes = 11;
+    const guestVideoBacklogBytes = 48 * 1024;
+    const guestVideoResumeBytes = 8 * 1024;
+    const guestVideoReset = "reset";
+    const guestManualHostConfirmation = "host-confirmed-v1";
+    const guestManualViewerReady = "viewer-ready-v1";
+    const guestScreenStarted = "screen-started-v1";
+    const guestScreenStopped = "screen-stopped-v1";
+    const guestDisplayAsleep = "display-asleep-v1";
+    const guestDisplayAwake = "display-awake-v1";
+    const guestVideoKeyframeRequest = "keyframe";
+    const viewerActivityPrefix = "jika-viewer-activity/";
+    const videoQualityPrefix = "jika-quality/";
+    const cursorModePrefix = "cursor-mode/";
+    const cursorPositionPrefix = "cursor-position/";
+    // Match GuestInputFrame.maximumBytes. The envelope can escape the input a second time.
+    const maxGuestInputBytes = 1024;
+    const maxGuestControlPacketBytes = 3 * 1024;
+    const maxGuestControlBufferedBytes = 32 * 1024;
+    const guestInputBurst = 48;
+    const guestInputsPerSecond = 72; // 60 Hz motion plus immediate press, release, and other discrete inputs.
+    const maxMessageBytes = 2048;
+    const textEncoder = new TextEncoder();
+    const directTypes = ["host", "srflx", "prflx"];
+    const routeRecoveryMilliseconds = 30000;
+    const finalRouteProbeMilliseconds = 2000;
+    const iceStates = ["new", "checking", "connected", "completed", "disconnected", "failed", "closed"];
+    const connectionStates = ["new", "connecting", "connected", "disconnected", "failed", "closed"];
+    const rtcErrorDetails = ["data-channel-failure", "dtls-failure", "fingerprint-failure", "sctp-failure",
+        "sdp-syntax-error", "hardware-encoder-not-available", "hardware-encoder-error"];
+    let active = null;
+    let latestToken = 0;
+
+    function emit(session, event, value = "", networkInterrupted = false) {
+        if (active === session) {
+            window.webkit.messageHandlers.peerEvents.postMessage({
+                token: session.token, event, value, screenID: session.registeredScreenID || "", networkInterrupted
+            });
+        }
+    }
+
+    function rtcErrorSnapshot(error) {
+        const code = (value, limit) => Number.isInteger(value) && value >= 0 && value <= limit ? value : undefined;
+        return {
+            detail: rtcErrorDetails.includes(error?.errorDetail) ? error.errorDetail : undefined,
+            sctp: code(error?.sctpCauseCode, 65535),
+            rx: code(error?.receivedAlert, 255),
+            tx: code(error?.sentAlert, 255)
+        };
+    }
+
+    function guestDiagnostic(session, category, snapshot = {}, token = session?.token) {
+        if (active !== session || session?.mode !== "guestScreen") return;
+        const { iceConnectionState, connectionState } = session.pc;
+        const role = session.role === "answer" ? "host" : "viewer";
+        const ice = iceStates.includes(iceConnectionState) ? iceConnectionState : "unknown";
+        const pc = connectionStates.includes(connectionState) ? connectionState : "unknown";
+        const fields = [category, "role=" + role, "ice=" + ice, "pc=" + pc];
+        for (const [key, value] of Object.entries(snapshot)) {
+            if (value !== undefined) fields.push(key + "=" + value);
+        }
+        try {
+            window.webkit.messageHandlers.peerEvents.postMessage({ token, event: "guestDiagnostic", value: fields.join(" ") });
+        } catch {
+            // A diagnostic cannot interrupt guest channel cleanup.
+        }
+    }
+
+    function guestRTCErrorMessage(message, snapshot) {
+        const fields = [];
+        if (snapshot?.detail) fields.push(snapshot.detail);
+        if (snapshot?.sctp !== undefined) fields.push("SCTP " + snapshot.sctp);
+        return fields.length ? message + " (" + fields.join(" / ") + ")" : message;
+    }
+
+    function observeGuestDTLSErrors(session) {
+        if (active !== session) return;
+        const dtls = session.pc.sctp?.transport;
+        if (!dtls || dtls === session.observedGuestDTLS) return;
+        session.observedGuestDTLS = dtls;
+        dtls.addEventListener?.("error", event => {
+            const snapshot = rtcErrorSnapshot(event?.error);
+            session.guestDTLSError = snapshot;
+            guestDiagnostic(session, "peer.dtls-error", snapshot);
+        });
+    }
+
+    function closeGuestChannel(session, channel, category, snapshot) {
+        guestDiagnostic(session, category, snapshot);
+        channel.close();
+    }
+
+    function dispose(session) {
+        if (!session || active !== session) return;
+        active = null;
+        finishRouteRecovery(session);
+        clearTimeout(session.expiry);
+        clearTimeout(session.screenOpenTimeout);
+        clearInterval(session.monitor);
+        session.cancelGather?.();
+        session.displayNames?.close();
+        session.lanChannel?.close();
+        session.terminal?.close();
+        session.guestScreen?.close();
+        session.viewerActivity?.close();
+        session.guestControl?.close();
+        session.channel?.close();
+        session.pc.close();
+    }
+
+    function fail(session, reason, networkInterrupted = false) {
+        emit(session, "failed", reason, networkInterrupted);
+        dispose(session);
+    }
+
+    function indicatesAuthenticationFailure(snapshot) {
+        return snapshot?.detail === "dtls-failure" || snapshot?.detail === "fingerprint-failure" ||
+            snapshot?.rx !== undefined || snapshot?.tx !== undefined;
+    }
+
+    function deadline(session, delay, reason) {
+        clearTimeout(session.expiry);
+        session.expiry = setTimeout(() => {
+            guestDiagnostic(session, "peer.timeout");
+            fail(session, reason);
+        }, delay);
+    }
+
+    function finishRouteRecovery(session) {
+        if (!session.recovery) return;
+        clearTimeout(session.recovery.timer);
+        session.recovery = null;
+    }
+
+    function finalRouteProbe(session) {
+        const recovery = session.recovery;
+        if (active !== session || !recovery || recovery.probing) return;
+        recovery.probing = true;
+        clearTimeout(recovery.timer);
+        // An overdue timer is normal after suspension. Supersede any pre-suspension stats
+        // lookup and give WebKit a bounded chance to report the currently selected pair.
+        recovery.timer = setTimeout(() => {
+            if (active === session && session.recovery === recovery) fail(session, "直結経路が復旧しませんでした。", true);
+        }, finalRouteProbeMilliseconds);
+        return updateRoute(session, true);
+    }
+
+    function pauseRoute(session) {
+        // A missing statistics snapshot alone doesn't retire the last verified pair.
+        // A real disconnect does, including during an existing stats-only pause.
+        if (session.pc.connectionState !== "connected" ||
+            ["disconnected", "failed", "closed"].includes(session.pc.iceConnectionState)) setLANPath(session, null);
+        if (!session.route) return;
+        guestDiagnostic(session, "peer.route-paused");
+        session.routeGeneration++;
+        session.route = "";
+        session.guestVideoNeedsKeyframe = true;
+        if (session.role === "offer" && session.terminalOutbound) {
+            discardHeldTerminal(session.terminalOutbound, frame => !terminalLifecycle.includes(frame.kind));
+        }
+        if (session.guestControlGrant) {
+            emit(session, "guestInputInterrupted", session.guestControlGrant);
+            if (session.role === "offer") session.cancelInputGrant = session.guestControlGrant;
+        }
+        const recovery = { expires: Date.now() + routeRecoveryMilliseconds };
+        recovery.timer = setTimeout(() => {
+            if (session.recovery === recovery) finalRouteProbe(session);
+        }, routeRecoveryMilliseconds);
+        session.recovery = recovery;
+    }
+
+    function openSession(token, stunURL, mode, role) {
+        if (token < latestToken) throw Error("接続が更新されました。");
+        latestToken = token;
+        dispose(active);
+        if (typeof RTCPeerConnection === "undefined") throw Error("この端末では WebRTC を利用できません。");
+        if (stunURL && !/^stun:(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]{1,5})?$/.test(stunURL)) {
+            throw Error("外部アドレスを調べるための接続先が無効です。");
+        }
+        const pc = new RTCPeerConnection({
+            iceServers: stunURL ? [{ urls: stunURL }] : [],
+            bundlePolicy: "max-bundle"
+        });
+        const session = {
+            pc, token, usesSTUN: Boolean(stunURL), mode, role,
+            payloadBytes: { bytesSent: 0, bytesReceived: 0 },
+            channel: null, route: "", pending: [], checking: false, routeGeneration: 0, recovery: null,
+            guestVideoSequence: 0, guestVideoNeedsKeyframe: true,
+            guestControlGrant: "", guestAdvertisedGrant: "", guestInputSequence: 0
+        };
+        active = session;
+        pc.onicecandidate = ({candidate}) => {
+            const username = candidate?.usernameFragment;
+            if (active !== session || !username || username.length > 256 || !candidate.candidate) return;
+            const records = readSignaledCandidates("a=ice-ufrag:" + username + "\r\na=" + candidate.candidate);
+            if (!records?.candidates.length) return;
+            if (!session.gatheredLocal || session.gatheredLocal.username !== username) session.gatheredLocal = {username, candidates:[]};
+            if (session.gatheredLocal.candidates.length < 64) session.gatheredLocal.candidates.push(records.candidates[0]);
+        };
+        pc.onconnectionstatechange = () => {
+            if (active !== session) return;
+            session.routeGeneration++;
+            if (pc.connectionState === "failed") {
+                guestDiagnostic(session, "peer.failed");
+                const reason = "UDP の直結に失敗しました。回線を確認し、新しい Offer で再試行してください。";
+                fail(session, guestRTCErrorMessage(reason, session.guestDTLSError),
+                     pc.iceConnectionState === "failed" && !indicatesAuthenticationFailure(session.guestDTLSError));
+            }
+            if (pc.connectionState === "disconnected" && (session.route || session.recovery)) {
+                pauseRoute(session);
+            } else if (pc.connectionState === "disconnected" || pc.connectionState === "closed") {
+                guestDiagnostic(session, "peer.disconnected");
+                emit(session, "disconnected");
+                dispose(session);
+            } else if (pc.connectionState === "connected" && session.recovery) {
+                updateRoute(session, session.recovery.probing === true);
+            }
+        };
+        pc.ondatachannel = ({ channel }) => {
+            if (!channel.ordered || channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) {
+                channel.close();
+                return;
+            }
+            if (mode === "keyExchange") {
+                if (role === "answer" && !session.channel && channel.label === "jika-exchange-v1") attachExchange(session, channel);
+                else channel.close();
+                return;
+            }
+            if (channel.label.startsWith(viewerActivityPrefix)) {
+                if (role === "offer" && session.guestScreen && !session.viewerActivity &&
+                    channel.label === viewerActivityPrefix + (session.registeredScreenID || "guest")) {
+                    attachViewerActivity(session, channel);
+                } else channel.close();
+                return;
+            }
+            if ((channel.label === guestScreenLabel || channel.label.startsWith(registeredScreenPrefix)) &&
+                channel.protocol && !videoQuality(channel.protocol)) {
+                channel.close();
+                return;
+            }
+            if (channel.label === displayNameLabel) {
+                if (role === "answer" && !session.displayNames) attachDisplayNames(session, channel);
+                else channel.close();
+                return;
+            }
+            if (channel.label === lanLabel) {
+                if (role === "answer" && !session.lanChannel) attachLANChannel(session, channel);
+                else channel.close();
+                return;
+            }
+            if (mode === "guestScreen") {
+                if (role !== "answer") {
+                    channel.close();
+                } else if (!session.guestScreen && channel.label === guestScreenLabel) {
+                    attachGuestScreen(session, channel);
+                } else if (!session.guestControl && channel.label === guestControlLabel) {
+                    attachGuestControl(session, channel);
+                } else if (!session.terminal && channel.label === terminalLabel) {
+                    attachTerminal(session, channel);
+                } else {
+                    channel.close();
+                }
+                return;
+            }
+            if (role === "answer" && channel.label.startsWith(registeredScreenPrefix)) {
+                const [grant, id, extra] = channel.label.slice(registeredScreenPrefix.length).split("/");
+                if (!session.recovery && extra === undefined && grant === session.localScreenGrant && validGuestGrant(id) && !session.registeredScreenID) {
+                    attachRegisteredScreen(session, channel, id, grant);
+                }
+                else channel.close();
+            } else if (role === "offer" && session.registeredScreenID &&
+                       channel.label === registeredControlPrefix + session.registeredScreenID && !session.guestControl) {
+                clearTimeout(session.screenOpenTimeout);
+                attachGuestControl(session, channel);
+            } else if (channel.label === label && !session.channel) attach(session, channel);
+            else if (role === "answer" && channel.label === terminalLabel &&
+                ((!channel.protocol && !session.terminal) ||
+                 (channel.protocol === terminalResumeProtocol && canRepairTerminal(session)))) {
+                session.terminal?.onclose?.();
+                attachTerminal(session, channel);
+            }
+            else channel.close();
+        };
+        return session;
+    }
+
+    // Exchange just one completed, data-only SDP. WebKit may also gather ICE-TCP.
+    function directSDP(sdp, isLocal) {
+        if (typeof sdp !== "string" || sdp.length > 65536 || sdp.includes("\0")) throw Error("SDP の形式を確認してください。");
+        const lines = sdp.trimEnd().split(/\r?\n/);
+        const media = lines.filter(line => line.startsWith("m="));
+        if (media.length !== 1 || !/^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel$/i.test(media[0]) ||
+            !lines.some(line => /^a=fingerprint:sha-256 /i.test(line))) {
+            throw Error("このアプリの DataChannel 用 SDP を読み込んでください。");
+        }
+        let candidates = 0;
+        const kept = [];
+        for (const line of lines) {
+            if (line.startsWith("a=candidate:")) {
+                const fields = line.trim().split(/\s+/);
+                const usable = fields[1] === "1" && fields[2]?.toLowerCase() === "udp" &&
+                    fields[6]?.toLowerCase() === "typ" && directTypes.includes(fields[7]?.toLowerCase());
+                if (!usable) {
+                    if (!isLocal) throw Error("UDP 直結以外の候補が含まれています。");
+                    continue;
+                }
+                if (++candidates > 64) throw Error("ICE 候補が多すぎます。");
+            }
+            kept.push(line);
+        }
+        if (!candidates) throw Error("UDP の接続候補がありません。ネットワーク接続とローカルネットワークの許可を確認してください。");
+        return kept.join("\r\n") + "\r\n";
+    }
+
+    function gather(session, waitForAllCandidates) {
+        const pc = session.pc;
+        return new Promise((resolve, reject) => {
+            let settle;
+            const finish = error => {
+                clearTimeout(timer);
+                clearTimeout(settle);
+                pc.removeEventListener("icegatheringstatechange", changed);
+                pc.removeEventListener("icecandidate", candidate);
+                session.cancelGather = null;
+                if (error) reject(error);
+                else resolve();
+            };
+            const changed = () => {
+                if (pc.iceGatheringState === "complete") finish();
+            };
+            // Waiting for an unusable interface here can exhaust the answerer's
+            // connectivity checks before the user even gets an Answer to copy.
+            const candidate = () => {
+                // A browser Offer is copied only once. Let slower interfaces
+                // contribute their UDP candidates until ICE completes or the cap below.
+                if (waitForAllCandidates) return;
+                const sdp = pc.localDescription?.sdp || "";
+                const types = session.usesSTUN ? "srflx" : "(?:host|srflx)";
+                if (new RegExp("^a=candidate:.*? 1 udp .*? typ " + types + "\\b", "im").test(sdp)) {
+                    clearTimeout(settle);
+                    settle = setTimeout(() => finish(), 750);
+                }
+            };
+            // A slow interface or STUN server can keep gathering after usable
+            // candidates have arrived. The one-off exchange can use that snapshot.
+            const timer = setTimeout(() => {
+                try {
+                    directSDP(pc.localDescription?.sdp, true);
+                    finish();
+                } catch {
+                    finish(Error("UDP の候補を取得できませんでした。ネットワーク接続とローカルネットワークの許可を確認してください。"));
+                }
+            }, 8000);
+            session.cancelGather = () => finish(Error("接続を終了しました。"));
+            pc.addEventListener("icegatheringstatechange", changed);
+            pc.addEventListener("icecandidate", candidate);
+            candidate();
+            changed();
+        });
+    }
+
+    function selectedPath(report) {
+        const stats = [...report.values()];
+        const transports = stats.filter(stat => stat.type === "transport");
+        for (const transport of transports) {
+            const pair = report.get(transport.selectedCandidatePairId);
+            if (pair?.type === "candidate-pair") return { transport, pair };
+        }
+        // Older WebKit reports the nominated candidate pair without a transport id.
+        const selected = stats.filter(stat =>
+            stat.type === "candidate-pair" && stat.state === "succeeded" && (stat.selected || stat.nominated));
+        const pair = selected.length === 1 ? selected[0] : undefined;
+        const transport = transports.find(stat => stat.id === pair?.transportId) ??
+            (transports.length === 1 ? transports[0] : undefined);
+        return { transport, pair };
+    }
+
+    function selectedRoute(report, pair, path) {
+        if (!pair) return "";
+        const local = report.get(pair.localCandidateId);
+        const remote = report.get(pair.remoteCandidateId);
+        if ([local, remote].some(candidate => (candidate?.protocol && candidate.protocol.toLowerCase() !== "udp") ||
+            (candidate?.candidateType && !directTypes.includes(candidate.candidateType)))) {
+            throw Error("UDP 直結以外の経路が選択されました。");
+        }
+        if (!path) return "";
+        return "UDP · " + local.candidateType + " ↔ " + remote.candidateType;
+    }
+
+    function exposedAddress(value) {
+        if (!value) return undefined;
+        const address = value.trim();
+        const host = address.toLowerCase().replace(/\.$/, "");
+        if (!host || host === "redacted-ip.invalid" || host === "0.0.0.0" ||
+            (host.includes(":") && /^\[?[0:]+\]?$/.test(host))) return undefined;
+        return address;
+    }
+
+    function numericAddress(address) {
+        if (!address) return false;
+        if (/^(?:\d{1,3}\.){3}\d{1,3}$/.test(address)) {
+            return address.split(".").every(octet => Number(octet) <= 255 && String(Number(octet)) === octet);
+        }
+        const literal = address.replace(/^\[([^\]]+)\]$/, "$1").replace(/%[\w.-]+$/, "");
+        if (!literal.includes(":") || !/^[\da-f:.]+$/i.test(literal)) return false;
+        try { return new URL("http://[" + literal + "]").hostname !== "[::]"; }
+        catch { return false; }
+    }
+
+    function preferredAddress(address, ip) {
+        if (!address || !ip || address === ip) return address || ip;
+        return numericAddress(ip) && !numericAddress(address) ? ip : address;
+    }
+
+    function reportedCandidateAddress(candidate) {
+        return preferredAddress(exposedAddress(candidate.address), exposedAddress(candidate.ip));
+    }
+
+    function candidateDetails(candidate) {
+        if (!candidate) return undefined;
+        return {
+            address: reportedCandidateAddress(candidate),
+            port: Number.isInteger(candidate.port) && candidate.port > 0 && candidate.port <= 65535 ? candidate.port : undefined,
+            protocolName: candidate.protocol,
+            candidateType: candidate.candidateType
+        };
+    }
+
+    function iceUsername(sdp) {
+        // JIKA exchanges one application m-line. A media-level credential overrides the session default.
+        return [...(sdp || "").matchAll(/^a=ice-ufrag:([^\s]+)\r?$/gm)].at(-1)?.[1];
+    }
+
+    function readSignaledCandidates(sdp) {
+        const username = iceUsername(sdp);
+        if (!username) return;
+        const candidates = [];
+        for (const line of sdp.split(/\r?\n/)) {
+            if (!line.startsWith("a=candidate:")) continue;
+            const fields = line.slice("a=candidate:".length).trim().split(/\s+/);
+            const [foundation, component, protocol, priority, address, port, typ, type] = fields;
+            if (component !== "1" || protocol?.toLowerCase() !== "udp" || typ !== "typ" || !directTypes.includes(type)) continue;
+            const extensionIndex = fields.findIndex((field, i) => i >= 8 && i % 2 === 0 && field === "ufrag");
+            if (extensionIndex >= 0 && fields[extensionIndex + 1] !== username) continue;
+            candidates.push({ foundation, priority: Number(priority), address: exposedAddress(address), port: Number(port), type });
+        }
+        return { username, candidates };
+    }
+
+    function unicastAddress(address) {
+        if (!numericAddress(address)) return false;
+        if (address.includes(":")) return !/^\[?ff/i.test(address);
+        const firstOctet = Number(address.split(".", 1)[0]);
+        return firstOctet > 0 && firstOctet < 224;
+    }
+
+    function uniqueReportedCandidate(stat, report) {
+        return ![...report.values()].some(other => other.type === stat.type && other.id !== stat.id &&
+            ["port", "candidateType", "foundation", "priority", "usernameFragment"].every(key =>
+                other[key] == null || stat[key] == null || other[key] === stat[key]));
+    }
+
+    function iceMDNSHost(value) {
+        // WebKit registers a version 4 UUID for each host address. Never resolve arbitrary peer names.
+        return typeof value === "string" && /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}\.local\.?$/i.test(value)
+            ? value.toLowerCase().replace(/\.$/, "") : undefined;
+    }
+
+    function sameICEGeneration(stat, exchanged, description) {
+        return exchanged && exchanged.username === iceUsername(description?.sdp) &&
+            (!stat.usernameFragment || stat.usernameFragment === exchanged.username);
+    }
+
+    function matchingSignaledCandidate(stat, details, exchanged, report) {
+        if (!details.port || details.protocolName?.toLowerCase() !== "udp" || (!stat.foundation && !Number.isInteger(stat.priority)) ||
+            !uniqueReportedCandidate(stat, report)) return;
+        const matches = exchanged.candidates.filter(c =>
+            c.port === details.port && c.type === details.candidateType &&
+            (stat.foundation == null || stat.foundation === c.foundation) &&
+            (stat.priority == null || stat.priority === c.priority));
+        return matches.length === 1 ? matches[0] : undefined;
+    }
+
+    function currentLocalEvidence(session, stat) {
+        const description = session.pc.currentLocalDescription;
+        const exchanged = session.localCandidates;
+        if (!stat || !sameICEGeneration(stat, exchanged, description)) return;
+        // Gathering may continue after JIKA sends its one-off SDP. Include only candidates
+        // from the same generation. Multiple plausible candidates must remain ambiguous.
+        const current = readSignaledCandidates(description.sdp);
+        const gathered = session.gatheredLocal;
+        const candidates = [...exchanged.candidates, ...(current?.candidates ?? []),
+            ...(gathered?.username === exchanged.username ? gathered.candidates : [])];
+        const distinct = new Map(candidates.map(c => [JSON.stringify(c), c]));
+        return {username:exchanged.username, candidates:[...distinct.values()]};
+    }
+
+    function addSignaledAddresses(details, stat, exchanged, description, report, observed = exchanged) {
+        if (!details || numericAddress(details.address) || !sameICEGeneration(stat, exchanged, description)) return;
+
+        // Never pair a NAT-mapped public address with the port of a host or peer-reflexive candidate.
+        if (!details.address || /\.local\.?$/i.test(details.address)) {
+            const match = matchingSignaledCandidate(stat, details, observed, report);
+            if (match && unicastAddress(match.address)) {
+                details.address = match.address;
+                return;
+            }
+            // Some WebKit builds omit the host in stats. Recover the exact owner-scoped name only
+            // when the current generation contains a single matching candidate on this UDP port.
+            if (details.candidateType === "host" && !details.address && match) {
+                details.address = iceMDNSHost(match.address);
+            }
+        }
+        const addresses = [...new Set(exchanged.candidates.map(c => c.address).filter(unicastAddress))];
+        if (addresses.length) details.signaledAddresses = addresses.slice(0, 8);
+    }
+
+    function matchesSelectedCandidate(stat, candidate, report) {
+        if (!stat || !candidate || !stat.port || stat.port !== candidate.port ||
+            !stat.protocol || stat.protocol.toLowerCase() !== candidate.protocol?.toLowerCase() ||
+            !stat.candidateType || stat.candidateType !== candidate.type) return false;
+        if (["foundation", "priority", "usernameFragment"].some(key =>
+            stat[key] != null && candidate[key] != null && stat[key] !== candidate[key])) return false;
+        const address = reportedCandidateAddress(stat);
+        const currentAddress = exposedAddress(candidate.address);
+        if (!address || !currentAddress) {
+            const sameIdentity = (stat.foundation && stat.foundation === candidate.foundation) ||
+                (Number.isInteger(stat.priority) && stat.priority === candidate.priority);
+            return sameIdentity && uniqueReportedCandidate(stat, report);
+        }
+        if (address.toLowerCase() === currentAddress.toLowerCase() ||
+            exposedAddress(stat.address)?.toLowerCase() === currentAddress.toLowerCase()) return true;
+        // The live ICE API can expose a numeric address for the same masked host candidate.
+        // Require matching identifiers on both records and exclude any ambiguous stats candidate.
+        if (stat.candidateType !== "host" || !/\.local\.?$/i.test(address) || !numericAddress(currentAddress) ||
+            !stat.foundation || stat.foundation !== candidate.foundation ||
+            !Number.isInteger(stat.priority) || stat.priority !== candidate.priority) return false;
+        return uniqueReportedCandidate(stat, report);
+    }
+
+    function selectedEndpoints(report, pair, ice) {
+        const local = report.get(pair?.localCandidateId), remote = report.get(pair?.remoteCandidateId);
+        const localCandidate = candidateDetails(local), remoteCandidate = candidateDetails(remote);
+        if (localCandidate && remoteCandidate && [localCandidate, remoteCandidate].some(
+            candidate => !candidate.address || /\.local\.?$/i.test(candidate.address))) {
+            // Compare both endpoints because the selected pair can change while getStats() runs.
+            try {
+                const current = ice?.getSelectedCandidatePair?.();
+                if (matchesSelectedCandidate(local, current?.local, report) && matchesSelectedCandidate(remote, current?.remote, report)) {
+                    localCandidate.address = preferredAddress(localCandidate.address, exposedAddress(current.local.address));
+                    remoteCandidate.address = preferredAddress(remoteCandidate.address, exposedAddress(current.remote.address));
+                }
+            } catch {
+                // The browser can withhold the live ICE pair independently of its statistics.
+            }
+        }
+        return { localCandidate, remoteCandidate };
+    }
+
+    function signaledEndpoints(session, report, pair) {
+        const pc = session.pc;
+        const endpoints = selectedEndpoints(report, pair, pc.sctp?.transport?.iceTransport);
+        if (pc.signalingState === "stable") {
+            const local = report.get(pair?.localCandidateId);
+            addSignaledAddresses(endpoints.localCandidate, local, session.localCandidates, pc.currentLocalDescription, report, currentLocalEvidence(session, local));
+            addSignaledAddresses(endpoints.remoteCandidate, report.get(pair?.remoteCandidateId), session.remoteCandidates, pc.currentRemoteDescription, report);
+        }
+        return endpoints;
+    }
+
+    function byteCounter(transport, session, key, now) {
+        if (Number.isSafeInteger(transport?.[key]) && transport[key] >= 0) {
+            return { id: transport.id, scope: "transport", bytes: transport[key], timestampMilliseconds: transport.timestamp };
+        }
+        // Older WebKit omits transport counters. Payload accounting spans every JIKA data channel
+        // from peer creation, including closed channels and earlier ICE paths.
+        return { id: "payload", scope: "data-channel", bytes: session.payloadBytes[key], timestampMilliseconds: now };
+    }
+
+    function payloadSize(data) {
+        return typeof data === "string" ? textEncoder.encode(data).byteLength : data.byteLength ?? data.size;
+    }
+
+    function sendData(session, channel, data, size) {
+        channel.send(data);
+        session.payloadBytes.bytesSent += size ?? payloadSize(data);
+    }
+
+    function countReceived(session, data) {
+        const size = payloadSize(data);
+        session.payloadBytes.bytesReceived += size;
+        return size;
+    }
+
+    function fingerprint(certificate) {
+        if (!certificate?.fingerprint) return undefined;
+        return [certificate.fingerprintAlgorithm, certificate.fingerprint].filter(Boolean).join(" ");
+    }
+
+    async function connectionStatistics(token) {
+        const session = current(token);
+        const pc = session.pc;
+        const previousPath = session.lanPath;
+        const report = await pc.getStats();
+        if (current(token) !== session) throw Error("接続が更新されました。");
+        const { transport, pair } = selectedPath(report);
+        const dtls = pc.sctp?.transport;
+        const tlsVersions = { FEFF: "DTLS 1.0", FEFD: "DTLS 1.2", FEFC: "DTLS 1.3" };
+        const now = performance.now();
+        const endpoints = signaledEndpoints(session, report, pair);
+        const path = selectedLANPath(session, report, pair, transport, previousPath);
+        const lan = path && canUseLANReport(session) && setLANPath(session, path, previousPath) ? session.lanResult : undefined;
+        const remoteHost = selectedLANHost(endpoints.remoteCandidate, pc.currentRemoteDescription);
+        const claim = lan?.selected;
+        const peerSelected = claim && selectedGenerationsMatch(pc, report, pair) &&
+            claim.username === iceUsername(pc.currentRemoteDescription?.sdp) && claim.peerUsername === iceUsername(pc.currentLocalDescription?.sdp)
+            ? claim : undefined;
+        if (remoteHost?.host && peerSelected?.host === remoteHost.host && peerSelected.port === remoteHost.port) {
+            endpoints.remoteCandidate.address = peerSelected.ip;
+        }
+        const observed = corroboratedPeerObservation(session, report, pair, endpoints, lan);
+        return JSON.stringify({
+            ...endpoints,
+            remoteLANAddresses: lan?.addresses,
+            peerSelectedLocalCandidate: peerSelected ? {address:peerSelected.ip, port:peerSelected.port,
+                candidateType:"host", protocolName:"udp"} : undefined,
+            peerObservedLocalCandidate: observed ? {address:observed.ip, port:observed.port,
+                candidateType:observed.type, protocolName:"udp"} : undefined,
+            connectionState: pc.connectionState,
+            iceState: transport?.iceState || pc.iceConnectionState,
+            iceRole: transport?.iceRole || dtls?.iceTransport?.role,
+            sctpState: pc.sctp?.state,
+            dtlsState: transport?.dtlsState || dtls?.state,
+            dtlsRole: transport?.dtlsRole,
+            tlsVersion: tlsVersions[transport?.tlsVersion?.toUpperCase()] || transport?.tlsVersion,
+            dtlsCipher: transport?.dtlsCipher,
+            localFingerprint: fingerprint(report.get(transport?.localCertificateId)),
+            remoteFingerprint: fingerprint(report.get(transport?.remoteCertificateId)),
+            roundTripTimeSeconds: pair?.currentRoundTripTime,
+            availableOutgoingBitsPerSecond: pair?.availableOutgoingBitrate,
+            sent: byteCounter(transport, session, "bytesSent", now),
+            received: byteCounter(transport, session, "bytesReceived", now)
+        });
+    }
+
+    async function updateRoute(session, supersede = false) {
+        if (active !== session) return;
+        if (session.recovery && !session.recovery.probing && Date.now() >= session.recovery.expires) return finalRouteProbe(session);
+        if (session.checking && !supersede) return;
+        const check = {};
+        session.checking = check;
+        const generation = session.routeGeneration;
+        const previousPath = session.lanPath;
+        try {
+            let report;
+            try { report = await session.pc.getStats(); }
+            catch (error) {
+                if (!session.route && !session.recovery) throw error;
+                // A WebKit stats snapshot can be unavailable during suspension or a path change.
+            }
+            if (active !== session || check !== session.checking || connectionChannel(session)?.readyState !== "open") return;
+            if (generation !== session.routeGeneration) return;
+            if (session.recovery && !session.recovery.probing && Date.now() >= session.recovery.expires) return finalRouteProbe(session);
+            const {pair, transport} = report ? selectedPath(report) : {};
+            const path = report && selectedLANPath(session, report, pair, transport, previousPath);
+            const route = report && selectedRoute(report, pair, path);
+            if (!route || session.pc.connectionState !== "connected") {
+                // Just after resuming, WebKit can return an empty snapshot before ICE
+                // publishes the selected pair. Keep polling until the final timer fires.
+                pauseRoute(session);
+                return;
+            }
+            setLANPath(session, path, previousPath);
+            if (session.route !== route) {
+                const recovered = Boolean(session.recovery);
+                session.route = route;
+                finishRouteRecovery(session);
+                clearTimeout(session.expiry);
+                if (session.cancelInputGrant) {
+                    const grant = session.cancelInputGrant;
+                    session.cancelInputGrant = "";
+                    if (grant === session.guestControlGrant && session.guestControl?.readyState === "open") {
+                        // The host can have uninterrupted connectivity while the viewer loses its route.
+                        // Cancel an interrupted drag before a fresh gesture reaches the ordered channel.
+                        try { sendGuestControlPacket(session, { type: "cancel", grant }); }
+                        catch {
+                            if (session.guestControl.readyState === "open") {
+                                closeGuestChannel(session, session.guestControl, "control.cancel-failed");
+                            }
+                        }
+                    }
+                }
+                guestDiagnostic(session, "peer.connected");
+                emit(session, "connected", route);
+                if (session.mode === "registered" && session.role === "offer" && session.remoteScreenGrant !== undefined) {
+                    emit(session, "registeredScreenGrant", session.remoteScreenGrant);
+                }
+                if (recovered && session.mode === "registered" && session.role === "answer" && session.localScreenGrant !== undefined) {
+                    sendData(session, session.channel, textEncoder.encode(screenGrantPrefix + session.localScreenGrant));
+                }
+                if (recovered && session.mode === "guestScreen" && session.role === "answer" && session.screenAvailable !== undefined) {
+                    sendData(session, session.guestScreen, session.screenAvailable ? guestScreenStarted : guestScreenStopped);
+                }
+                if (recovered && session.role === "answer" && session.displayAsleep !== undefined &&
+                    session.guestScreen?.readyState === "open") {
+                    sendData(session, session.guestScreen, session.displayAsleep ? guestDisplayAsleep : guestDisplayAwake);
+                }
+                for (const text of session.pending) emit(session, "message", text);
+                session.pending.length = 0;
+                announceTerminal(session);
+                if (session.resumeTerminalWhenConnected) {
+                    session.resumeTerminalWhenConnected = false;
+                    reopenTerminal(session);
+                }
+                announceRegisteredScreen(session);
+                publishVideoQuality(session);
+                publishViewerActivity(session);
+                announceGuestControl(session);
+                publishCursorMode(session, recovered && session.cursor?.mode === "local");
+                if (recovered && session.cursor) {
+                    session.cursor.sentPosition = undefined;
+                    publishCursorPosition(session);
+                }
+                if (session.pendingManualConfirmation) {
+                    session.pendingManualConfirmation = false;
+                    emit(session, "guestManualPeerConfirmed");
+                }
+                if (session.pendingScreenAvailable !== undefined) {
+                    emit(session, "guestScreenAvailable", session.pendingScreenAvailable);
+                    session.pendingScreenAvailable = undefined;
+                }
+                if (recovered && session.role === "offer" && session.guestControlAvailable) {
+                    emit(session, "guestControlGrant", session.guestControlGrant);
+                }
+                if (session.guestVideoResetPending && session.guestScreen?.readyState === "open") {
+                    session.guestVideoResetPending = false;
+                    resetGuestVideo(session);
+                }
+                if (session.role === "offer" && !session.viewerPaused && session.guestScreen?.readyState === "open" &&
+                    (session.guestVideoResyncAfterRoute || recovered)) {
+                    session.guestVideoResyncAfterRoute = false;
+                    requestGuestVideoKeyframe(session);
+                }
+            }
+        } catch (error) {
+            guestDiagnostic(session, "peer.route-error", rtcErrorSnapshot(error));
+            fail(session, error.message);
+        } finally {
+            if (check === session.checking) session.checking = null;
+        }
+    }
+
+    function announceTerminal(session) {
+        if (!session.route || session.terminal?.readyState !== "open") return;
+        if (!session.terminalReady) {
+            session.terminalWasOpen = true;
+            session.terminalReady = true;
+            emit(session, "terminalReady");
+        }
+        for (const value of session.terminalPending) emit(session, "terminal", value);
+        session.terminalPending.length = 0;
+        for (const frame of session.terminalInbound.frames) emit(session, "terminal", frame.text);
+        session.terminalInbound.frames.length = session.terminalInbound.bytes = 0;
+        flushHeldTerminal(session);
+    }
+
+    const terminalLifecycle = ["requestPermission", "requestTabs", "resize", "close"];
+
+    function discardHeldTerminal(queue, discard) {
+        queue.frames = queue.frames.filter(frame => {
+            if (!discard(frame)) return true;
+            queue.bytes -= frame.size;
+            return false;
+        });
+    }
+
+    // Only inspect frames that must be deferred. Swift still decodes and validates each frame
+    // before applying it. A withdrawn permission/attachment invalidates held screen contents.
+    function holdTerminal(session, queue, text, size, fromViewer, routeInterrupted) {
+        let envelope;
+        try { envelope = JSON.parse(text); } catch { rejectTerminal(session); return; }
+        const keys = Object.keys(envelope || {});
+        if (keys.length !== 1) { rejectTerminal(session); return; }
+        const kind = keys[0], payload = envelope[kind], id = payload?.id;
+        if (fromViewer && routeInterrupted && !terminalLifecycle.includes(kind)) {
+            return kind === "createTab" ? "creationInterrupted" : undefined;
+        }
+        if (!fromViewer && kind === "permission" && payload?._0 === false) {
+            discardHeldTerminal(queue, frame => frame.kind !== "ended" && frame.kind !== "permission");
+        } else if (!fromViewer && kind === "ended" && id) {
+            discardHeldTerminal(queue, frame => frame.id === id && frame.kind !== "ended");
+        }
+        if (queue.bytes + size > 1048576 || queue.frames.length >= 2048) {
+            session.terminal.close();
+            return;
+        }
+        queue.frames.push({ text, size, kind, id });
+        queue.bytes += size;
+    }
+
+    function flushHeldTerminal(session) {
+        const channel = session.terminal, queue = session.terminalOutbound;
+        if (active !== session || !session.route || channel?.readyState !== "open") return;
+        while (queue.frames.length && channel.bufferedAmount < 128 * 1024) {
+            const frame = queue.frames.shift();
+            queue.bytes -= frame.size;
+            try { sendData(session, channel, frame.text, frame.size); }
+            catch { channel.close(); return; }
+        }
+    }
+
+    function rejectTerminal(session) {
+        session.terminalRepairBlocked = true;
+        session.terminal.close();
+    }
+
+    function canRepairTerminal(session) {
+        return active === session && session.mode === "registered" && session.terminalWasOpen &&
+            !session.terminalRepairBlocked && session.terminal?.readyState === "closed" &&
+            session.channel?.readyState === "open" && session.pc.sctp?.transport?.state !== "failed" &&
+            !indicatesAuthenticationFailure(session.guestDTLSError);
+    }
+
+    function reopenTerminal(session) {
+        if (session.role !== "offer" || !canRepairTerminal(session)) return false;
+        if (session.recovery) {
+            session.resumeTerminalWhenConnected = true;
+            return true;
+        }
+        if (!session.route || session.pc.connectionState !== "connected") return false;
+        try {
+            const channel = session.pc.createDataChannel(terminalLabel, { ordered: true, protocol: terminalResumeProtocol });
+            attachTerminal(session, channel);
+            return true;
+        } catch { return false; }
+    }
+
+    function attachTerminal(session, channel) {
+        session.terminal = channel;
+        session.terminalWasOpen = false;
+        session.terminalPending = [];
+        session.terminalInbound = { frames: [], bytes: 0 };
+        session.terminalOutbound = { frames: [], bytes: 0 };
+        channel.bufferedAmountLowThreshold = 64 * 1024;
+        channel.onbufferedamountlow = () => { if (session.terminal === channel) flushHeldTerminal(session); };
+        channel.onopen = () => { if (active === session && session.terminal === channel) announceTerminal(session); };
+        channel.onclose = () => {
+            if (active !== session || session.terminal !== channel || !session.terminalReady) return;
+            session.terminalReady = false;
+            session.terminalPending.length = 0;
+            session.terminalInbound.frames.length = session.terminalInbound.bytes = 0;
+            session.terminalOutbound.frames.length = session.terminalOutbound.bytes = 0;
+            emit(session, "terminalClosed");
+        };
+        channel.onerror = event => {
+            if (active !== session || session.terminal !== channel) return;
+            if (indicatesAuthenticationFailure(rtcErrorSnapshot(event?.error))) session.terminalRepairBlocked = true;
+            channel.close();
+        };
+        channel.onmessage = ({ data }) => {
+            if (active !== session || session.terminal !== channel || channel.readyState !== "open") return;
+            const size = countReceived(session, data);
+            if (typeof data !== "string" || size > maxTerminalFrameBytes) {
+                rejectTerminal(session);
+            } else if (session.route && session.terminalReady) {
+                emit(session, "terminal", data);
+            } else if (session.recovery) {
+                holdTerminal(session, session.terminalInbound, data, size, session.role === "answer", true);
+            } else if (session.terminalPending.length < 8) {
+                session.terminalPending.push(data);
+            } else {
+                rejectTerminal(session);
+            }
+        };
+        announceTerminal(session);
+    }
+
+    function connectionChannel(session) {
+        return session.mode === "guestScreen" ? session.guestScreen : session.channel;
+    }
+
+    function publishDisplayName(session) {
+        const name = session.localDisplayName;
+        if (active !== session || session.displayNames?.readyState !== "open" || !name ||
+            name === session.sentDisplayName) return;
+        sendData(session, session.displayNames, name);
+        session.sentDisplayName = name;
+    }
+
+    function attachDisplayNames(session, channel) {
+        session.displayNames = channel;
+        channel.binaryType = "arraybuffer";
+        channel.onopen = () => publishDisplayName(session);
+        channel.onmessage = ({ data }) => {
+            if (active !== session) return;
+            const size = countReceived(session, data);
+            if (typeof data !== "string" || !size || size > maxDisplayNameBytes) {
+                channel.close();
+                return;
+            }
+            // Manual peers may finish their fingerprint confirmation at different times.
+            session.receivedPeerName = true;
+            if (session.localDisplayName) emit(session, "peerDisplayName", data);
+            else session.pendingPeerDisplayName = data;
+        };
+        publishDisplayName(session);
+    }
+
+    function selectedLANPath(session, report, pair, transport, expectedPath) {
+        if (!pair) return null;
+        // WebKit periodically reports an in-progress connectivity check on the pair
+        // the transport is still using. Only a previously successful path can continue.
+        const rechecking = pair.state === "in-progress";
+        if (pair.state && pair.state !== "succeeded" && !rechecking) {
+            if (pair.state === "failed" && transport?.selectedCandidatePairId === pair.id) {
+                setLANPath(session, null, expectedPath);
+            }
+            return null;
+        }
+        const candidates = [report.get(pair.localCandidateId), report.get(pair.remoteCandidateId)];
+        if (!candidates.every(c => c?.protocol?.toLowerCase() === "udp" && directTypes.includes(c.candidateType))) return null;
+        const usernames = [session.pc.currentLocalDescription, session.pc.currentRemoteDescription].map(d => iceUsername(d?.sdp));
+        const id = JSON.stringify([pair.id, ...usernames, ...candidates.map((c, i) =>
+            [c.id, c.candidateType, c.usernameFragment || usernames[i]])]);
+        // WebKit may omit optional fields from a later sample of the same candidate.
+        // Retain known attributes so an actual conflict is still detected after a gap.
+        const attributes = candidates.flatMap(c => {
+            const address = reportedCandidateAddress(c);
+            return [c.port || undefined, c.foundation, c.priority, iceMDNSHost(address),
+                unicastAddress(address) ? address.toLowerCase() : undefined];
+        });
+        const path = {id, attributes, succeeded: pair.state === "succeeded"};
+        if (rechecking) {
+            if (transport?.selectedCandidatePairId !== pair.id || session.pc.connectionState !== "connected" ||
+                !["connected", "completed"].includes(session.pc.iceConnectionState)) return null;
+            if (!selectedGenerationsMatch(session.pc, report, pair) || !sameLANPath(session.lanPath, path)) {
+                setLANPath(session, null, expectedPath);
+                return null;
+            }
+            if (!session.lanPath.succeeded) return null;
+        }
+        return path;
+    }
+
+    function sameLANPath(previous, path) {
+        return previous && path && previous.id === path.id && previous.attributes.every((value, i) =>
+            value == null || path.attributes[i] == null || value === path.attributes[i]);
+    }
+
+    function clearLANExchange(session) {
+        session.lanSent = session.lanRequested = session.lanResult = null;
+        session.lanAttempts = 0;
+    }
+
+    function setLANPath(session, path, expected = session.lanPath) {
+        const previous = session.lanPath;
+        if (sameLANPath(previous, path)) {
+            if (path.succeeded) previous.succeeded = true;
+            path.attributes.forEach((value, i) => { previous.attributes[i] ??= value; });
+            return true;
+        }
+        // A newer monitor or detail read can complete while this getStats() is pending.
+        if (previous !== expected || (!previous && !path)) return false;
+        session.lanPath = path;
+        clearLANExchange(session);
+        return Boolean(path);
+    }
+
+    function canUseLANReport(session) {
+        return active === session && session.localDisplayName && session.receivedPeerName &&
+            session.pc.connectionState === "connected" && session.lanPath && session.lanChannel?.readyState === "open";
+    }
+
+    function canExchangeLAN(session) {
+        return session.route && canUseLANReport(session);
+    }
+
+    function selectedLANHost(endpoint, description, address = endpoint?.address) {
+        if (endpoint?.candidateType !== "host" || endpoint.protocolName?.toLowerCase() !== "udp" || !endpoint.port) return;
+        const host = iceMDNSHost(address), username = iceUsername(description?.sdp);
+        if ((host || unicastAddress(endpoint.address)) && username && username.length <= 256) return {host, port: endpoint.port, username};
+    }
+
+    function selectedGenerationsMatch(pc, report, pair) {
+        if (!pair || pc.signalingState !== "stable") return false;
+        return [[pair.localCandidateId, pc.currentLocalDescription], [pair.remoteCandidateId, pc.currentRemoteDescription]]
+            .every(([id, description]) => {
+                const stat = report.get(id), username = iceUsername(description?.sdp);
+                return stat && username && (!stat.usernameFragment || stat.usernameFragment === username);
+            });
+    }
+
+    function validObservedSocket(socket) {
+        return socket && typeof socket.ip === "string" && socket.ip.length <= 45 &&
+            /^[0-9a-f:.]+$/i.test(socket.ip) && unicastAddress(socket.ip) && directTypes.includes(socket.type) &&
+            [socket.port, socket.observerPort].every(p => Number.isInteger(p) && p > 0 && p <= 65535) &&
+            directTypes.includes(socket.observerType) &&
+            [socket.username, socket.peerUsername].every(u => typeof u === "string" && u.length > 0 && u.length <= 256);
+    }
+
+    function sameSocketIP(left, right) {
+        if (!unicastAddress(left)) return false;
+        if (left === right) return true;
+        if (!left.includes(":") || !right.includes(":")) return false;
+        try { return new URL("http://[" + left + "]").hostname === new URL("http://[" + right + "]").hostname; }
+        catch { return false; }
+    }
+
+    function corroboratedPeerObservation(session, report, pair, {localCandidate, remoteCandidate}, lan) {
+        const observed = lan?.observed;
+        const pc = session.pc;
+        if (!observed || !selectedGenerationsMatch(pc, report, pair) ||
+            observed.username !== iceUsername(pc.currentRemoteDescription.sdp) ||
+            observed.peerUsername !== iceUsername(pc.currentLocalDescription.sdp)) return;
+        // Two views of a host/host endpoint must agree on its port. With a reflexive
+        // candidate NAT may change it. Keep the peer's observation as its own socket.
+        const hostPortMatches = (port, reported) => port === reported || (port == null && lan.observationVerified);
+        if (remoteCandidate.candidateType === "host" && observed.observerType === "host" &&
+            !hostPortMatches(remoteCandidate.port, observed.observerPort)) return;
+        if (localCandidate.candidateType === "host" && observed.type === "host" &&
+            (!hostPortMatches(localCandidate.port, observed.port) ||
+             (unicastAddress(localCandidate.address) && !sameSocketIP(localCandidate.address, observed.ip)))) return;
+        if (lan.observationVerified) return observed;
+        // Seeing our own current-generation socket advertisement at the other end
+        // corroborates its report, including a mapped srflx port different from our host port.
+        const matches = c => c.port === observed.port && sameSocketIP(c.address, observed.ip);
+        if (matches(localCandidate) || currentLocalEvidence(session, report.get(pair.localCandidateId))?.candidates.some(matches)) {
+            lan.observationVerified = true;
+            return observed;
+        }
+    }
+
+    async function requestedLocalEndpoint(session, requestID) {
+        const request = session.lanRequested;
+        if (!canExchangeLAN(session) || request?.id !== requestID || request.expires <= Date.now()) return;
+        const previousPath = session.lanPath;
+        let report;
+        try { report = await session.pc.getStats(); } catch { return; }
+        const {pair, transport} = selectedPath(report);
+        if (!canExchangeLAN(session) || session.lanRequested !== request || request.expires <= Date.now()) return;
+        const path = selectedLANPath(session, report, pair, transport, previousPath);
+        if (!path || !setLANPath(session, path, previousPath) || session.lanRequested !== request) return;
+        const {localCandidate:local, remoteCandidate:remote} = signaledEndpoints(session, report, pair);
+        const description = session.pc.currentLocalDescription;
+        const stat = report.get(pair.localCandidateId);
+        const ip = unicastAddress(local.address) ? local.address : undefined;
+        // Stats can reveal our IP while the peer sees the opaque name from our SDP.
+        // Join those records using the very same candidate identifiers as the stats fallback.
+        let address = local.address;
+        if (ip && local.candidateType === "host" && session.pc.signalingState === "stable" &&
+            sameICEGeneration(stat, session.localCandidates, description)) {
+            address = matchingSignaledCandidate(stat, local, currentLocalEvidence(session, stat), report)?.address;
+        }
+        const currentGeneration = selectedGenerationsMatch(session.pc, report, pair);
+        const claim = currentGeneration ? selectedLANHost(local, description, address) : undefined;
+        const peerUsername = iceUsername(session.pc.currentRemoteDescription?.sdp);
+        if (claim && peerUsername && peerUsername.length <= 256) claim.peerUsername = peerUsername;
+        const observed = request.observeRemote && currentGeneration ? {
+            ip:remote.address, port:remote.port, type:remote.candidateType,
+            observerPort:local.port, observerType:local.candidateType,
+            username:iceUsername(description.sdp), peerUsername
+        } : undefined;
+        return {claim, ip, observed:validObservedSocket(observed) ? observed : undefined};
+    }
+
+    function validLANList(addresses) {
+        return Array.isArray(addresses) && addresses.length <= 8 && addresses.every(address =>
+            typeof address === "string" && address.length <= 45 &&
+            (/^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(address) || (address.includes(":") && /^[a-f0-9:]+$/i.test(address))));
+    }
+
+    function sendLANFrame(session, frame) {
+        if (!canExchangeLAN(session) || session.lanChannel.bufferedAmount > 2048) return false;
+        try {
+            sendData(session, session.lanChannel, JSON.stringify(frame));
+            return true;
+        } catch { return false; }
+    }
+
+    function attachLANChannel(session, channel) {
+        clearLANExchange(session);
+        session.lanChannel = channel;
+        channel.onclose = () => { if (session.lanChannel === channel) clearLANExchange(session); };
+        channel.onmessage = ({data}) => {
+            if (session.lanChannel !== channel || !canExchangeLAN(session)) return;
+            if (typeof data !== "string" || countReceived(session, data) > 768) { channel.close(); return; }
+            let packet;
+            try { packet = JSON.parse(data); } catch { channel.close(); return; }
+            if (!validGuestGrant(packet?.id)) { channel.close(); return; }
+            const now = Date.now();
+            if (packet.type === "request") {
+                if (now < (session.lanNextResponse ?? 0)) return;
+                session.lanNextResponse = now + lanInterval;
+                session.lanRequested = {id: packet.id, expires: now + lanInterval, observeRemote:packet.observeRemote === true};
+                emit(session, "lanAddressesRequested", packet.id);
+            } else if (packet.type === "response" && validLANList(packet.addresses)) {
+                if (session.lanSent?.id !== packet.id || session.lanSent.expires <= now) return;
+                session.lanSent = null;
+                const claim = packet.selected;
+                const selected = claim && typeof claim.ip === "string" && unicastAddress(claim.ip) &&
+                    packet.addresses.includes(claim.ip) && (claim.host === undefined || iceMDNSHost(claim.host)) &&
+                    Number.isInteger(claim.port) && claim.port > 0 && claim.port <= 65535 &&
+                    [claim.username, claim.peerUsername].every(x => typeof x === "string" && x.length > 0 && x.length <= 256)
+                    ? {host:iceMDNSHost(claim.host), port:claim.port, username:claim.username, peerUsername:claim.peerUsername, ip:claim.ip} : undefined;
+                const observed = validObservedSocket(packet.observed) ? packet.observed : undefined;
+                session.lanResult = {addresses: packet.addresses, selected, observed};
+            } else { channel.close(); }
+        };
+    }
+
+    function connectChannel(session, channel) {
+        const opened = () => {
+            if (active !== session || session.monitor) return;
+            deadline(session, 12000, "接続経路が UDP 直結か確認できませんでした。");
+            session.monitor = setInterval(() => updateRoute(session), 1000);
+            updateRoute(session);
+        };
+        channel.onopen = opened;
+        channel.onclose = () => {
+            if (active !== session) return;
+            guestDiagnostic(session, "video.close");
+            // WebKit can close SCTP before delivering the ICE failure callback. Only
+            // classify a registered viewer's close as retryable with evidence of ICE loss.
+            const ice = session.pc.iceConnectionState;
+            if (session.mode === "registered" && session.role === "offer" && (session.route || session.recovery) &&
+                (ice === "failed" || ice === "disconnected") && session.pc.sctp?.transport?.state !== "failed" &&
+                !indicatesAuthenticationFailure(session.guestDTLSError)) {
+                fail(session, "DataChannel で通信エラーが発生しました。", true);
+                return;
+            }
+            emit(session, "disconnected");
+            dispose(session);
+        };
+        channel.onerror = event => {
+            const reason = "DataChannel で通信エラーが発生しました。";
+            const snapshot = rtcErrorSnapshot(event?.error);
+            guestDiagnostic(session, "video.error", snapshot);
+            const report = snapshot.detail || snapshot.sctp !== undefined ? snapshot : session.guestDTLSError;
+            const networkError = (!snapshot.detail || ["data-channel-failure", "sctp-failure"].includes(snapshot.detail)) &&
+                !indicatesAuthenticationFailure(snapshot) && !indicatesAuthenticationFailure(session.guestDTLSError) &&
+                session.pc.sctp?.transport?.state !== "failed";
+            fail(session, guestRTCErrorMessage(reason, report), networkError);
+        };
+        if (channel.readyState === "open") opened();
+    }
+
+    // Only invitation protocol messages are accepted on this temporary peer connection.
+    // Fragment at the SCTP layer so large guest descriptions fit even a 64 KiB peer.
+    const exchangeChunkSize = 8192;
+    const exchangeLimit = 270 * 1024;
+    function attachExchange(session, channel) {
+        session.channel = channel;
+        let frame = "";
+        let received = 0;
+        connectChannel(session, channel);
+        channel.onmessage = ({data}) => {
+            if (active !== session) return;
+            if (data === "!" && session.exchangeAck) {
+                session.exchangeAck.done = true;
+                return;
+            }
+            if (typeof data !== "string" || data.length > exchangeChunkSize + 1 ||
+                !/^[+.][A-Za-z0-9_-]+$/.test(data) || frame.length + data.length - 1 > exchangeLimit || received >= 24) {
+                fail(session, "受信したメッセージが制限を超えています。");
+                return;
+            }
+            frame += data.slice(1);
+            if (data[0] === ".") {
+                received++;
+                channel.send("!");
+                if (session.route) emit(session, "message", frame);
+                else session.pending.push(frame);
+                frame = "";
+            }
+        };
+    }
+
+    function attach(session, channel) {
+        session.channel = channel;
+        channel.binaryType = "arraybuffer";
+        connectChannel(session, channel);
+        channel.onmessage = event => {
+            if (active !== session) return;
+            const size = countReceived(session, event.data);
+            // Human chat uses text messages. Binary control frames on this authenticated,
+            // ordered channel cannot be manufactured by posting a matching chat string.
+            if (event.data instanceof ArrayBuffer && session.role === "offer" &&
+                event.data.byteLength <= screenGrantPrefix.length + 36) {
+                const frame = new TextDecoder().decode(event.data);
+                const grant = frame.slice(screenGrantPrefix.length);
+                if (frame.startsWith(screenGrantPrefix) && (!grant || validGuestGrant(grant))) {
+                    session.remoteScreenGrant = grant;
+                    if (session.route || !grant) emit(session, "registeredScreenGrant", grant);
+                    return;
+                }
+            }
+            if (typeof event.data !== "string" || size > maxMessageBytes) {
+                fail(session, "受信したメッセージが制限を超えています。");
+                return;
+            }
+            if (session.route) emit(session, "message", event.data);
+            else if (session.pending.length < 8) session.pending.push(event.data);
+            else fail(session, "接続確認前のメッセージ数が制限を超えました。");
+        };
+    }
+
+    function validVideoQuality(value) {
+        if (typeof value !== "string" || value.length > "medium:29.5".length) return false;
+        const fields = value.split(":");
+        if (!["high", "medium", "low"].includes(fields[0])) return false;
+        if (fields.length === 1) return true;
+        const fps = Number(fields[1]);
+        return fields.length === 2 && fps >= 0.5 && fps <= 30 &&
+            Number.isInteger(fps * 2) && String(fps) === fields[1];
+    }
+
+    function videoQuality(frame) {
+        if (typeof frame !== "string" || !frame.startsWith(videoQualityPrefix)) return undefined;
+        const quality = frame.slice(videoQualityPrefix.length);
+        return validVideoQuality(quality) ? quality : undefined;
+    }
+
+    function publishVideoQuality(session) {
+        const channel = session.guestScreen;
+        if (session.role === "offer" && session.route && channel?.readyState === "open" &&
+            session.requestedVideoQuality !== session.sentVideoQuality) {
+            sendData(session, channel, videoQualityPrefix + session.requestedVideoQuality);
+            session.sentVideoQuality = session.requestedVideoQuality;
+        }
+    }
+
+    function validCursorPosition(value) {
+        if (value === "hidden") return true;
+        if (typeof value !== "string" || value.length > 11 || !/^\d{1,5},\d{1,5}$/.test(value)) return false;
+        return value.split(",").every(part => Number(part) <= 65535);
+    }
+
+    // The viewer requests a representation; captured frames identify which mode was actually applied.
+    function publishCursorMode(session, force = false) {
+        const cursor = session.cursor, channel = session.guestScreen;
+        if (!cursor || !session.route || channel?.readyState !== "open" ||
+            (!force && cursor.mode === cursor.announcedMode)) return;
+        if (session.role === "offer") {
+            sendData(session, channel, cursorModePrefix + cursor.mode);
+        } else {
+            if (session.mode === "registered" && !session.guestControl) return;
+            emit(session, "guestCursorModeRequested", cursor.mode);
+        }
+        cursor.announcedMode = cursor.mode;
+    }
+
+    function cursorScreenVisible(session) {
+        return !session.displayAsleep && !session.viewerPaused && (session.mode === "guestScreen" ? session.screenAvailable === true :
+            Boolean(session.registeredScreenID && (session.role === "offer" || session.guestControl)));
+    }
+
+    function publishCursorPosition(session) {
+        const cursor = session.cursor, channel = session.guestScreen;
+        if (session.role !== "answer" || cursor?.mode !== "local" || !session.route ||
+            !cursorScreenVisible(session) || channel?.readyState !== "open" ||
+            channel.bufferedAmount > guestVideoResumeBytes || cursor.latestPosition === undefined ||
+            cursor.latestPosition === cursor.sentPosition) return;
+        sendData(session, channel, cursorPositionPrefix + cursor.latestPosition);
+        cursor.sentPosition = cursor.latestPosition;
+    }
+
+    function discardCursorPosition(session) {
+        if (!session.cursor) return;
+        session.cursor.latestPosition = session.cursor.sentPosition = undefined;
+        if (session.role === "offer" && session.cursor.mode === "local") emit(session, "guestCursorPosition", "hidden");
+    }
+
+    function publishViewerActivity(session) {
+        const channel = session.viewerActivity;
+        if (active !== session || session.viewerPaused === session.announcedViewerPause) return;
+        if (session.role === "offer") {
+            if (!session.route || channel?.readyState !== "open") return;
+            try { sendData(session, channel, session.viewerPaused ? "paused" : "viewing"); }
+            catch { channel.close(); return; }
+        } else {
+            if (session.mode === "registered" && !session.guestControl) return;
+            if (!session.route && !session.viewerPaused) return;
+            emit(session, "guestVideoViewerPaused", session.viewerPaused ? "1" : "0");
+        }
+        session.announcedViewerPause = session.viewerPaused;
+    }
+
+    // This optional, per-screen channel can close independently on peers that don't support it.
+    // Its only effect on the host is whether the existing screen subscription needs video.
+    function attachViewerActivity(session, channel) {
+        session.viewerActivity = channel;
+        channel.onopen = () => { if (session.viewerActivity === channel) publishViewerActivity(session); };
+        channel.onmessage = ({data}) => {
+            if (active !== session || session.viewerActivity !== channel) return;
+            if (session.role !== "answer" || (data !== "viewing" && data !== "paused")) { channel.close(); return; }
+            countReceived(session, data);
+            session.viewerPaused = data === "paused";
+            if (session.viewerPaused) session.guestVideoNeedsKeyframe = true;
+            publishViewerActivity(session);
+        };
+        channel.onerror = () => channel.close();
+        channel.onclose = () => {
+            if (active !== session || session.viewerActivity !== channel) return;
+            if (session.role === "answer" && session.viewerPaused) {
+                session.viewerPaused = false;
+                // Media resumes only if the existing screen subscription and route are still valid.
+                publishViewerActivity(session);
+            }
+            session.viewerActivity = null;
+        };
+        publishViewerActivity(session);
+    }
+
+    function attachGuestScreen(session, channel) {
+        session.guestScreen = channel;
+        session.cursor = {mode: "embedded", announcedMode: "embedded"};
+        session.viewerPaused = session.announcedViewerPause = false;
+        if (session.role === "answer") {
+            try {
+                attachViewerActivity(session, session.pc.createDataChannel(viewerActivityPrefix + (session.registeredScreenID || "guest")));
+            } catch {
+                // The stream also works with peers lacking this optional channel.
+            }
+        }
+        channel.bufferedAmountLowThreshold = guestVideoResumeBytes;
+        channel.onbufferedamountlow = () => {
+            if (active === session && session.guestScreen === channel) publishCursorPosition(session);
+        };
+        // DCEP delivers the initial preference together with this channel, before the host captures a frame.
+        session.requestedVideoQuality = videoQuality(channel.protocol) || "high";
+        session.sentVideoQuality = session.requestedVideoQuality;
+        if (session.role === "answer" && session.mode === "guestScreen") {
+            emit(session, "guestVideoQualityRequested", session.requestedVideoQuality);
+        }
+        channel.binaryType = "arraybuffer";
+        if (session.mode === "guestScreen") connectChannel(session, channel);
+        channel.onmessage = ({ data }) => {
+            if (active !== session || session.guestScreen !== channel) return;
+            countReceived(session, data);
+            const confirmation = session.role === "offer" ? guestManualHostConfirmation : guestManualViewerReady;
+            const quality = session.role === "answer" ? videoQuality(data) : undefined;
+            if (session.mode === "guestScreen" && session.role === "offer" &&
+                (data === guestScreenStarted || data === guestScreenStopped)) {
+                const available = data === guestScreenStarted ? "1" : "0";
+                session.screenAvailable = available === "1";
+                if (!session.screenAvailable) discardCursorPosition(session);
+                if (session.route || available === "0") {
+                    session.pendingScreenAvailable = undefined;
+                    emit(session, "guestScreenAvailable", available);
+                } else session.pendingScreenAvailable = available;
+            } else if (session.mode === "guestScreen" && data === confirmation) {
+                if (!session.receivedManualPeerConfirmation) {
+                    session.receivedManualPeerConfirmation = true;
+                    if (session.route) emit(session, "guestManualPeerConfirmed");
+                    else session.pendingManualConfirmation = true;
+                }
+            } else if (session.role === "offer" && (data === guestDisplayAsleep || data === guestDisplayAwake)) {
+                session.displayAsleep = data === guestDisplayAsleep;
+                if (session.displayAsleep) discardCursorPosition(session);
+                emit(session, "guestDisplayAsleep", data === guestDisplayAsleep ? "1" : "0");
+            } else if (session.role === "answer" && typeof data === "string" && data.startsWith(cursorModePrefix)) {
+                const mode = data.slice(cursorModePrefix.length);
+                if (mode !== "embedded" && mode !== "local") return;
+                if (session.cursor.mode !== mode) discardCursorPosition(session);
+                session.cursor.mode = mode;
+                publishCursorMode(session);
+                // A viewer can request the same mode again after its network path recovers.
+                session.cursor.sentPosition = undefined;
+                publishCursorPosition(session);
+            } else if (session.role === "offer" && typeof data === "string" && data.startsWith(cursorPositionPrefix)) {
+                const position = data.slice(cursorPositionPrefix.length);
+                if (session.route && session.cursor.mode === "local" && cursorScreenVisible(session) &&
+                    validCursorPosition(position)) emit(session, "guestCursorPosition", position);
+            } else if (quality) {
+                if (quality !== session.requestedVideoQuality) {
+                    session.requestedVideoQuality = quality;
+                    if (session.mode === "guestScreen" || session.screenAnnounced) {
+                        emit(session, "guestVideoQualityRequested", quality);
+                    }
+                }
+            } else if (session.role === "answer" && data === guestVideoKeyframeRequest) {
+                if (!session.route || session.viewerPaused) return;
+                const now = performance.now();
+                if (now - (session.guestVideoLastRemoteRequest ?? -Infinity) < 250) return;
+                session.guestVideoLastRemoteRequest = now;
+                session.guestVideoNeedsKeyframe = true;
+                emit(session, "guestVideoKeyframeRequested");
+            } else if (session.role === "offer" && data === guestVideoReset) {
+                if (session.guestVideoPacket) {
+                    closeGuestChannel(session, channel, "video.invalid-order");
+                } else {
+                    session.guestVideoNeedsKeyframe = true;
+                    if (session.route || session.recovery) emit(session, "guestVideoReset");
+                }
+            } else if (session.role === "offer" && data instanceof ArrayBuffer) {
+                receiveGuestVideoChunk(session, data);
+            } else {
+                closeGuestChannel(session, channel, "video.invalid-message");
+            }
+        };
+    }
+
+    function announceRegisteredScreen(session) {
+        if (session.mode !== "registered" || session.role !== "answer" || !session.route ||
+            !session.registeredScreenID || session.screenAnnounced || session.guestScreen?.readyState !== "open") return;
+        session.screenAnnounced = true;
+        emit(session, "registeredScreenRequested",
+            session.registeredScreenID + "/" + session.subscriptionGrant + "/" + session.requestedVideoQuality);
+    }
+
+    function attachRegisteredScreen(session, channel, id, grant) {
+        session.registeredScreenID = id;
+        session.subscriptionGrant = grant;
+        session.screenAnnounced = false;
+        session.displayAsleep = undefined;
+        session.guestVideoPacket = null;
+        session.guestVideoSequence = 0;
+        session.guestVideoNeedsKeyframe = true;
+        session.guestVideoResetPending = false;
+        session.guestVideoLastRemoteRequest = undefined;
+        session.guestControlGrant = "";
+        session.guestAdvertisedGrant = "";
+        session.guestControlAvailable = false;
+        session.guestUsedGrants = undefined;
+        session.guestInputSequence = 0;
+        attachGuestScreen(session, channel);
+        channel.onopen = () => {
+            if (active !== session || session.guestScreen !== channel) return;
+            announceRegisteredScreen(session);
+            publishVideoQuality(session);
+            publishCursorMode(session);
+        };
+        channel.onclose = () => closeRegisteredScreen(session, id);
+        channel.onerror = () => closeRegisteredScreen(session, id);
+        announceRegisteredScreen(session);
+    }
+
+    function closeRegisteredScreen(session, id) {
+        if (active !== session || session.registeredScreenID !== id) return;
+        clearTimeout(session.screenOpenTimeout);
+        const video = session.guestScreen, control = session.guestControl, activity = session.viewerActivity;
+        session.guestScreen = session.guestControl = session.viewerActivity = null;
+        session.cursor = undefined;
+        session.guestVideoPacket = null;
+        session.registeredScreenID = "";
+        session.subscriptionGrant = "";
+        session.guestControlGrant = "";
+        session.guestControlAvailable = false;
+        video?.close();
+        control?.close();
+        activity?.close();
+        emit(session, "registeredScreenClosed", id);
+    }
+
+    function validGuestGrant(grant) {
+        return typeof grant === "string" && grant.length === 36 &&
+            /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(grant);
+    }
+
+    function validGuestInput(input) {
+        return typeof input === "string" && input.length > 0 && input.length <= maxGuestInputBytes &&
+            textEncoder.encode(input).length <= maxGuestInputBytes;
+    }
+
+    function takeGuestInputCredit(session) {
+        const now = performance.now();
+        const elapsed = now - (session.guestInputTime ?? now);
+        session.guestInputTime = now;
+        const credits = Math.min(guestInputBurst, (session.guestInputCredits ?? guestInputBurst) +
+            elapsed * guestInputsPerSecond / 1000);
+        if (credits < 1) return false;
+        session.guestInputCredits = credits - 1;
+        return true;
+    }
+
+    function sendGuestControlPacket(session, payload) {
+        const channel = session.guestControl;
+        const sequence = session.guestInputSequence + 1;
+        const packet = JSON.stringify({ ...payload, sequence });
+        const size = payloadSize(packet);
+        if (!Number.isSafeInteger(sequence) || channel.bufferedAmount + size > maxGuestControlBufferedBytes) {
+            closeGuestChannel(session, channel, "control.local-backpressure");
+            throw Error("操作の送信が遅れています。");
+        }
+        try {
+            sendData(session, channel, packet, size);
+        } catch (error) {
+            guestDiagnostic(session, "control.local-send-error", rtcErrorSnapshot(error));
+            throw error;
+        }
+        session.guestInputSequence = sequence;
+    }
+
+    function announceGuestControl(session) {
+        const channel = session.guestControl;
+        if (active !== session || !session.route || channel?.readyState !== "open") return;
+        if (!session.guestControlAvailable) {
+            session.guestControlAvailable = true;
+            guestDiagnostic(session, "control.open");
+            emit(session, "guestControlAvailable", "1");
+            if (session.role === "offer" && session.guestControlGrant) {
+                emit(session, "guestControlGrant", session.guestControlGrant);
+            }
+        }
+        if (session.role !== "answer" || session.guestAdvertisedGrant === session.guestControlGrant) return;
+        if (channel.bufferedAmount > maxGuestControlBufferedBytes) {
+            closeGuestChannel(session, channel, "control.local-backpressure");
+            return;
+        }
+        try {
+            sendData(session, channel, JSON.stringify({ type: "grant", grant: session.guestControlGrant }));
+            session.guestAdvertisedGrant = session.guestControlGrant;
+        } catch (error) {
+            closeGuestChannel(session, channel, "control.local-send-error", rtcErrorSnapshot(error));
+        }
+    }
+
+    function attachGuestControl(session, channel) {
+        session.guestControl = channel;
+        channel.onopen = () => announceGuestControl(session);
+        channel.onerror = event => closeGuestChannel(session, channel, "control.error", rtcErrorSnapshot(event?.error));
+        channel.onclose = () => {
+            if (active !== session || session.guestControl !== channel) return;
+            guestDiagnostic(session, "control.close");
+            session.guestControlGrant = "";
+            session.guestInputSequence = 0;
+            if (session.guestControlAvailable) {
+                session.guestControlAvailable = false;
+                emit(session, "guestControlAvailable", "0");
+                if (session.role === "offer") emit(session, "guestControlGrant", "");
+            }
+        };
+        channel.onmessage = ({ data }) => {
+            if (active !== session || session.guestControl !== channel || channel.readyState !== "open") return;
+            if (!takeGuestInputCredit(session) ||
+                typeof data !== "string" || data.length > maxGuestControlPacketBytes ||
+                countReceived(session, data) > maxGuestControlPacketBytes) {
+                closeGuestChannel(session, channel, "control.invalid-or-rate-limited");
+                return;
+            }
+            let packet;
+            try { packet = JSON.parse(data); }
+            catch {
+                closeGuestChannel(session, channel, "control.invalid-message");
+                return;
+            }
+            if (session.role === "offer") {
+                if (packet?.type !== "grant" || (packet.grant !== "" && !validGuestGrant(packet.grant))) {
+                    closeGuestChannel(session, channel, "control.invalid-message");
+                    return;
+                }
+                if (packet.grant !== session.guestControlGrant) {
+                    session.guestControlGrant = packet.grant;
+                    session.guestInputSequence = 0;
+                    guestDiagnostic(session, packet.grant ? "control.granted" : "control.revoked");
+                    // A grant can arrive before this peer has verified its UDP route.
+                    if (session.guestControlAvailable && (session.route || !packet.grant)) emit(session, "guestControlGrant", packet.grant);
+                }
+                return;
+            }
+            if (!validGuestGrant(packet?.grant) || !Number.isSafeInteger(packet.sequence) || packet.sequence < 1 ||
+                (packet.type !== "cancel" && (packet.type !== "input" || !validGuestInput(packet.input)))) {
+                closeGuestChannel(session, channel, "control.invalid-message");
+                return;
+            }
+            if (packet.grant !== session.guestControlGrant || packet.sequence <= session.guestInputSequence) return;
+            session.guestInputSequence = packet.sequence;
+            if (!session.route) return;
+            if (packet.type === "cancel") emit(session, "guestInputInterrupted", packet.grant);
+            else emit(session, "guestInput", JSON.stringify({ grant: packet.grant, input: packet.input }));
+        };
+        announceGuestControl(session);
+    }
+
+    function receiveGuestVideoChunk(session, data) {
+        const channel = session.guestScreen;
+        if (data.byteLength <= guestHeaderBytes || data.byteLength > guestHeaderBytes + guestChunkBytes) {
+            closeGuestChannel(session, channel, "video.invalid-chunk");
+            return;
+        }
+        const header = new DataView(data);
+        const id = header.getUint32(0);
+        const length = header.getUint32(4);
+        const index = header.getUint16(8);
+        const keyFrame = header.getUint8(10);
+        const offset = index * guestChunkBytes;
+        const chunkLength = Math.min(guestChunkBytes, length - offset);
+        if (id !== ((session.guestVideoSequence + 1) >>> 0)) {
+            closeGuestChannel(session, channel, "video.invalid-order");
+            return;
+        }
+        if (length < 4 || length > maxGuestVideoPacketBytes ||
+            keyFrame > 1 || chunkLength !== data.byteLength - guestHeaderBytes) {
+            closeGuestChannel(session, channel, "video.invalid-header");
+            return;
+        }
+        if (index === 0 && !session.guestVideoPacket) {
+            session.guestVideoPacket = { length, keyFrame, bytes: session.viewerPaused ? null : new Uint8Array(length), nextIndex: 0 };
+        }
+        const packet = session.guestVideoPacket;
+        if (!packet || packet.length !== length || packet.keyFrame !== keyFrame || packet.nextIndex !== index) {
+            closeGuestChannel(session, channel, "video.invalid-order");
+            return;
+        }
+        packet.bytes?.set(new Uint8Array(data, guestHeaderBytes), offset);
+        packet.nextIndex++;
+        if (offset + chunkLength !== length) return;
+        session.guestVideoPacket = null;
+        session.guestVideoSequence = id;
+        if (session.viewerPaused || !packet.bytes) { session.guestVideoNeedsKeyframe = true; return; }
+        if (!session.route) {
+            session.guestVideoResyncAfterRoute = true;
+            return;
+        }
+        if (session.guestVideoNeedsKeyframe && !keyFrame) return;
+        session.guestVideoNeedsKeyframe = false;
+
+        const characters = [];
+        for (let index = 0; index < packet.bytes.length; index += 8192) {
+            characters.push(String.fromCharCode(...packet.bytes.subarray(index, index + 8192)));
+        }
+        emit(session, "guestVideoPacket", btoa(characters.join("")));
+    }
+
+    function guestVideoChannel(session, role) {
+        const channel = session.guestScreen;
+        if (session.role !== role || !session.route || channel?.readyState !== "open") {
+            throw Error("画面共有の接続がありません。");
+        }
+        return channel;
+    }
+
+    function resetGuestVideo(session) {
+        session.guestVideoNeedsKeyframe = true;
+        if (session.recovery && session.role === "answer" && session.guestScreen?.readyState === "open") {
+            session.guestVideoResetPending = true;
+            return;
+        }
+        sendData(session, guestVideoChannel(session, "answer"), guestVideoReset);
+    }
+
+    function requestGuestVideoKeyframe(session) {
+        if (session.viewerPaused) return;
+        if (session.recovery && session.role === "offer" && session.guestScreen?.readyState === "open") {
+            session.guestVideoResyncAfterRoute = true;
+            return;
+        }
+        const channel = guestVideoChannel(session, "offer");
+        session.guestVideoNeedsKeyframe = true;
+        if (channel.bufferedAmount < guestVideoResumeBytes) sendData(session, channel, guestVideoKeyframeRequest);
+    }
+
+    async function describe(token, { sdp, stunURL, mode = "registered", quality = "high", waitForAllCandidates = false,
+                                     deferRemoteCandidates = "0" }, role) {
+        if (!["registered", "guestScreen", "keyExchange"].includes(mode)) throw Error("接続方式を確認してください。");
+        if (mode === "guestScreen" && !validVideoQuality(quality)) throw Error("画面共有の画質を確認してください。");
+        const session = openSession(token, stunURL, mode, role);
+        const pc = session.pc;
+        try {
+            if (role === "offer") {
+                if (mode === "keyExchange") {
+                    attachExchange(session, pc.createDataChannel("jika-exchange-v1", { ordered: true }));
+                } else if (mode === "guestScreen") {
+                    attachGuestScreen(session, pc.createDataChannel(guestScreenLabel,
+                        { ordered: true, protocol: videoQualityPrefix + quality }));
+                    attachGuestControl(session, pc.createDataChannel(guestControlLabel, { ordered: true }));
+                    attachTerminal(session, pc.createDataChannel(terminalLabel, { ordered: true }));
+                } else {
+                    attach(session, pc.createDataChannel(label, { ordered: true }));
+                    attachTerminal(session, pc.createDataChannel(terminalLabel, { ordered: true }));
+                }
+            } else {
+                let remote = directSDP(sdp, false);
+                if (mode === "guestScreen" && deferRemoteCandidates === "1") {
+                    // Generate an Answer without starting outbound checks while the user copies it.
+                    // Keep the ICE credentials and fingerprint so authenticated inbound checks can still connect.
+                    const lines = remote.split("\r\n");
+                    const isCandidate = line => line.startsWith("a=candidate:") || line === "a=end-of-candidates";
+                    session.deferredRemoteCandidates = lines.filter(isCandidate);
+                    remote = lines.filter(line => !isCandidate(line)).join("\r\n");
+                }
+                await pc.setRemoteDescription({ type: "offer", sdp: remote });
+                session.remoteCandidates = readSignaledCandidates(sdp);
+            }
+            const local = role === "offer" ? await pc.createOffer() : await pc.createAnswer();
+            await pc.setLocalDescription(local);
+            observeGuestDTLSErrors(session);
+            await gather(session, waitForAllCandidates);
+            if (active !== session) throw Error("接続を終了しました。");
+            const result = directSDP(pc.localDescription.sdp, true);
+            session.localCandidates = readSignaledCandidates(result);
+            if (!session.route && connectionChannel(session)?.readyState !== "open") {
+                deadline(session, 300000, "手動交換がタイムアウトしました。新しい Offer で再試行してください。");
+            }
+            return result;
+        } catch (error) {
+            dispose(session);
+            throw error;
+        }
+    }
+
+    function current(token) {
+        if (!active || active.token !== token) throw Error("有効な接続がありません。");
+        return active;
+    }
+
+    window.jika = {
+        connectionStatistics,
+        requestLANAddresses(token) {
+            const session = current(token), now = Date.now();
+            if (!canExchangeLAN(session) || session.lanResult || session.lanAttempts >= 2 ||
+                (session.lanSent && now < session.lanSent.expires)) return;
+            const id = crypto.randomUUID();
+            if (sendLANFrame(session, {type: "request", id, observeRemote:true})) {
+                session.lanAttempts++;
+                session.lanSent = {id, expires: now + lanRequestTimeout};
+            }
+        },
+        async localLANSelection(token, {requestID}) {
+            const session = current(token);
+            const local = await requestedLocalEndpoint(session, requestID);
+            return local?.claim ? (local.ip || local.claim.host) : "";
+        },
+        async replyLANAddresses(token, {requestID, addresses, selectedHost, selectedIP}) {
+            const session = current(token);
+            const local = await requestedLocalEndpoint(session, requestID);
+            if (!local || session.lanRequested?.id !== requestID) return;
+            session.lanRequested = null;
+            const list = JSON.parse(addresses);
+            if (!validLANList(list)) return;
+            const claim = local.claim;
+            const ip = local.ip || (claim?.host && claim.host === selectedHost ? selectedIP : undefined);
+            const frame = {type: "response", id: requestID, addresses: list};
+            if (claim?.peerUsername && list.includes(ip) && unicastAddress(ip)) {
+                frame.selected = {...claim, ip};
+                // Older peers cap the whole diagnostic frame at 768 bytes.
+                if (payloadSize(JSON.stringify(frame)) > 768) delete frame.selected;
+            }
+            if (local.observed) {
+                frame.observed = local.observed;
+                if (payloadSize(JSON.stringify(frame)) > 768) delete frame.observed;
+            }
+            sendLANFrame(session, frame);
+        },
+        sendDisplayName(token, { name }) {
+            const session = current(token);
+            if (!session.route || !name || payloadSize(name) > maxDisplayNameBytes) throw Error("端末名を送信できません。");
+            session.localDisplayName = name;
+            if (session.role === "offer" && !session.displayNames) {
+                attachDisplayNames(session, session.pc.createDataChannel(displayNameLabel, { ordered: true }));
+                try { attachLANChannel(session, session.pc.createDataChannel(lanLabel, { ordered: true })); }
+                catch { /* Optional diagnostics do not affect the peer connection. */ }
+            } else {
+                publishDisplayName(session);
+            }
+            if (session.pendingPeerDisplayName) {
+                emit(session, "peerDisplayName", session.pendingPeerDisplayName);
+                session.pendingPeerDisplayName = undefined;
+            }
+        },
+        checkScreenScope(token, id) {
+            if ((current(token).registeredScreenID || "") !== id) throw Error("画面共有が終了しました。");
+        },
+        setRegisteredScreenGrant(token, { grant }) {
+            const session = current(token);
+            if (session.mode !== "registered" || session.role !== "answer" || (!session.route && !session.recovery) ||
+                session.channel?.readyState !== "open" || (grant && !validGuestGrant(grant))) {
+                throw Error("画面共有の許可を送信できません。");
+            }
+            session.localScreenGrant = grant;
+            if (session.registeredScreenID && session.subscriptionGrant !== grant) {
+                closeRegisteredScreen(session, session.registeredScreenID);
+            }
+            if (session.route) sendData(session, session.channel, textEncoder.encode(screenGrantPrefix + grant));
+        },
+        openRegisteredScreen(token, { id, grant, quality = "high" }) {
+            const session = current(token);
+            if (session.mode !== "registered" || session.role !== "offer" || !session.route || !validVideoQuality(quality) || !validGuestGrant(id) ||
+                !validGuestGrant(grant) || session.remoteScreenGrant !== grant) {
+                throw Error("接続先の画面共有を開けません。");
+            }
+            if (session.registeredScreenID) closeRegisteredScreen(session, session.registeredScreenID);
+            attachRegisteredScreen(session, session.pc.createDataChannel(registeredScreenPrefix + grant + "/" + id,
+                { ordered: true, protocol: videoQualityPrefix + quality }), id, grant);
+            session.screenOpenTimeout = setTimeout(() => closeRegisteredScreen(session, id), 15000);
+        },
+        acceptRegisteredScreen(token, { id, grant }) {
+            const session = current(token);
+            if (session.mode !== "registered" || session.role !== "answer" || !session.route ||
+                session.registeredScreenID !== id || session.guestControl || session.localScreenGrant !== grant ||
+                session.subscriptionGrant !== grant) throw Error("画面共有の許可が終了しました。");
+            attachGuestControl(session, session.pc.createDataChannel(registeredControlPrefix + id));
+            publishCursorMode(session);
+            publishViewerActivity(session);
+        },
+        closeRegisteredScreen(token, { id }) {
+            closeRegisteredScreen(current(token), id);
+        },
+        requestVideoQuality(token, { quality }) {
+            const session = current(token);
+            const channel = session.guestScreen;
+            if (!validVideoQuality(quality) || session.role !== "offer" ||
+                !channel || !["open", "connecting"].includes(channel.readyState)) {
+                throw Error("画面共有の画質を変更できません。");
+            }
+            session.requestedVideoQuality = quality;
+            publishVideoQuality(session);
+        },
+        requestGuestCursorMode(token, { mode }) {
+            const session = current(token);
+            if ((mode !== "embedded" && mode !== "local") || session.role !== "offer" ||
+                !session.cursor || !["open", "connecting"].includes(session.guestScreen?.readyState)) {
+                throw Error("画面共有のカーソル表示を変更できません。");
+            }
+            session.cursor.mode = mode;
+            publishCursorMode(session);
+        },
+        sendGuestCursorPosition(token, { position }) {
+            const session = current(token);
+            if (session.role !== "answer" || session.cursor?.mode !== "local" ||
+                !cursorScreenVisible(session) || !validCursorPosition(position)) return;
+            session.cursor.latestPosition = position;
+            publishCursorPosition(session);
+            return "accepted";
+        },
+        createOffer: (token, options) => describe(token, options, "offer"),
+        createAnswer: (token, options) => describe(token, options, "answer"),
+        async releaseManualGuestCandidates(token) {
+            const session = current(token);
+            const candidates = session.deferredRemoteCandidates;
+            if (!candidates) return;
+            session.deferredRemoteCandidates = null;
+            for (const line of candidates) {
+                const candidate = line === "a=end-of-candidates" ? "" : line.slice(2);
+                // directSDP validates that the Offer contains exactly one media section.
+                await session.pc.addIceCandidate({ candidate, sdpMLineIndex: 0 });
+                if (active !== session) throw Error("接続を終了しました。");
+            }
+        },
+        async acceptAnswer(token, { sdp }) {
+            const session = current(token);
+            if (session.pc.signalingState !== "have-local-offer") throw Error("この接続では Answer を受け付けられません。");
+            const answer = directSDP(sdp, false);
+            await session.pc.setRemoteDescription({ type: "answer", sdp: answer });
+            session.remoteCandidates = readSignaledCandidates(answer);
+            if (active !== session) throw Error("接続を終了しました。");
+            observeGuestDTLSErrors(session);
+            if (!session.route && connectionChannel(session)?.readyState !== "open") {
+                deadline(session, 30000, "UDP の直結がタイムアウトしました。");
+                emit(session, "connecting");
+            }
+        },
+        async sendExchange(token, {text}) {
+            const session = current(token);
+            const channel = session.channel;
+            if (session.mode !== "keyExchange" || !session.route || channel?.readyState !== "open" ||
+                session.exchangeAck || !text || text.length > exchangeLimit) throw Error("有効な接続がありません。");
+            const ack = {done: false};
+            session.exchangeAck = ack;
+            const expires = Date.now() + 15000;
+            const wait = async () => {
+                if (active !== session || channel.readyState !== "open" || Date.now() >= expires) throw Error("接続を終了しました。");
+                await new Promise(resolve => setTimeout(resolve, 10));
+            };
+            try {
+                for (let offset = 0; offset < text.length; offset += exchangeChunkSize) {
+                    while (channel.bufferedAmount > 65536) await wait();
+                    const end = offset + exchangeChunkSize;
+                    channel.send((end >= text.length ? "." : "+") + text.slice(offset, end));
+                }
+                while (!ack.done) await wait();
+            } finally { session.exchangeAck = null; }
+        },
+        send(token, { text }) {
+            const session = current(token);
+            if (!session.route || session.channel?.readyState !== "open") throw Error("接続が確立していません。");
+            const size = payloadSize(text);
+            if (!text || size > maxMessageBytes) throw Error("メッセージは 1〜2048 バイトで入力してください。");
+            if (session.channel.bufferedAmount > 65536) throw Error("送信待ちです。少し待ってから再送してください。");
+            sendData(session, session.channel, text, size);
+        },
+        async sendTerminal(token, { text }) {
+            const session = current(token);
+            const channel = session.terminal;
+            const size = payloadSize(text);
+            if (!text || size > maxTerminalFrameBytes) throw Error("端末データが大きすぎます。");
+            const generation = session.routeGeneration;
+            const limit = Date.now() + 5000;
+            while (session.terminal === channel && session.terminalReady && channel.readyState === "open") {
+                if (current(token) !== session) throw Error("接続が更新されました。");
+                const interrupted = Boolean(session.recovery) || generation !== session.routeGeneration;
+                if (interrupted || session.terminalOutbound.frames.length) {
+                    const result = holdTerminal(session, session.terminalOutbound, text, size, session.role === "offer", interrupted);
+                    flushHeldTerminal(session);
+                    return result;
+                }
+                if (session.terminal.bufferedAmount < 128 * 1024) break;
+                if (Date.now() >= limit) return "congested";
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+            if (session.terminal !== channel || (session.terminalWasOpen &&
+                (channel?.readyState === "closing" || channel?.readyState === "closed"))) return "discarded";
+            if (!session.route || !session.terminalReady || channel?.readyState !== "open") throw Error("ターミナル用の接続が閉じました。");
+            sendData(session, session.terminal, text, size);
+        },
+        setGuestControlGrant(token, { grant }) {
+            const session = current(token);
+            if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "answer" ||
+                (grant !== "" && (!validGuestGrant(grant) || (!session.route && !(session.recovery && session.guestControlGrant)) ||
+                    ["closing", "closed"].includes(session.guestControl?.readyState)))) {
+                throw Error("操作を許可できる接続がありません。");
+            }
+            if (grant === session.guestControlGrant) return;
+            if (grant) {
+                session.guestUsedGrants ??= new Set();
+                const identifier = grant.toUpperCase();
+                if (session.guestUsedGrants.has(identifier)) throw Error("操作の許可を更新してください。");
+                session.guestUsedGrants.add(identifier);
+            }
+            session.guestControlGrant = grant;
+            session.guestInputSequence = 0;
+            guestDiagnostic(session, grant ? "control.granted" : "control.revoked");
+            announceGuestControl(session);
+        },
+        sendGuestInput(token, { grant, input }) {
+            const session = current(token);
+            const channel = session.guestControl;
+            if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "offer" || (!session.route && !session.recovery) ||
+                channel?.readyState !== "open" || !validGuestGrant(grant) ||
+                !session.guestControlGrant || !validGuestInput(input)) {
+                throw Error("操作は許可されていません。");
+            }
+            // A refreshed grant can reach WebKit before its callback reaches the native input queue.
+            if (grant !== session.guestControlGrant || session.recovery) return;
+            sendGuestControlPacket(session, { type: "input", grant, input });
+        },
+        closeGuestControlChannel(token) {
+            const session = current(token);
+            if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "offer") {
+                throw Error("ゲストの操作用接続を確認してください。");
+            }
+            if (session.guestControl) closeGuestChannel(session, session.guestControl, "control.local-close");
+        },
+        sendGuestVideoPacket(token, { packet, keyFrame }) {
+            const session = current(token);
+            if (typeof packet !== "string" || packet.length > 4 * Math.ceil(maxGuestVideoPacketBytes / 3) ||
+                (keyFrame !== "0" && keyFrame !== "1")) {
+                throw Error("画面のデータ形式を確認してください。");
+            }
+            const data = atob(packet);
+            if (data.length < 4 || data.length > maxGuestVideoPacketBytes) {
+                throw Error("画面のデータサイズを確認してください。");
+            }
+            if (session.recovery && session.role === "answer" && session.guestScreen?.readyState === "open") return "congested";
+            const channel = guestVideoChannel(session, "answer");
+            if (session.displayAsleep || session.viewerPaused) return "waitingForKeyframe";
+            const isKeyFrame = keyFrame === "1";
+            if (session.guestVideoNeedsKeyframe && !isKeyFrame) return "waitingForKeyframe";
+
+            // A detailed screen update can exceed the usual backlog budget even
+            // between keyframes. Admit one whole frame when the queue is nearly empty.
+            const wireBytes = data.length + Math.ceil(data.length / guestChunkBytes) * guestHeaderBytes;
+            const budget = Math.max(guestVideoBacklogBytes, wireBytes + guestVideoResumeBytes);
+            if (channel.bufferedAmount + wireBytes > budget) {
+                // All previously admitted units are complete and ordered. Hold
+                // the viewer's last image until we can deliver a fresh keyframe.
+                // Only an explicit capture reset should clear the remote image.
+                session.guestVideoNeedsKeyframe = true;
+                return "congested";
+            }
+
+            const id = (session.guestVideoSequence + 1) >>> 0;
+            try {
+                for (let index = 0, start = 0; start < data.length; index++, start += guestChunkBytes) {
+                    const size = Math.min(guestChunkBytes, data.length - start);
+                    const chunk = new Uint8Array(guestHeaderBytes + size);
+                    const header = new DataView(chunk.buffer);
+                    header.setUint32(0, id);
+                    header.setUint32(4, data.length);
+                    header.setUint16(8, index);
+                    header.setUint8(10, Number(keyFrame));
+                    for (let byte = 0; byte < size; byte++) chunk[guestHeaderBytes + byte] = data.charCodeAt(start + byte);
+                    sendData(session, channel, chunk.buffer);
+                }
+            } catch (error) {
+                // An interrupted unit cannot be retried on the ordered stream.
+                const snapshot = rtcErrorSnapshot(error);
+                closeGuestChannel(session, channel, "video.local-send-error", snapshot);
+                throw Error(guestRTCErrorMessage("画面共有の送信に失敗しました。", snapshot));
+            }
+            session.guestVideoSequence = id;
+            session.guestVideoNeedsKeyframe = false;
+            return "delivered";
+        },
+        resetGuestVideo(token) {
+            resetGuestVideo(current(token));
+        },
+        confirmManualGuestPeer(token) {
+            const session = current(token);
+            if (session.mode !== "guestScreen") throw Error("ゲスト接続を確認してください。");
+            const confirmation = session.role === "offer" ? guestManualViewerReady : guestManualHostConfirmation;
+            sendData(session, guestVideoChannel(session, session.role), confirmation);
+        },
+        setGuestScreenAvailable(token, { available }) {
+            const session = current(token);
+            if (session.mode !== "guestScreen" || !["0", "1"].includes(available)) {
+                throw Error("ゲストの画面共有状態を確認してください。");
+            }
+            if (session.role !== "answer") throw Error("ゲストの画面共有状態を確認してください。");
+            session.screenAvailable = available === "1";
+            if (!session.screenAvailable) {
+                session.displayAsleep = undefined;
+                discardCursorPosition(session);
+            }
+            if (!session.recovery) {
+                sendData(session, guestVideoChannel(session, "answer"), session.screenAvailable ? guestScreenStarted : guestScreenStopped);
+            }
+        },
+        setGuestDisplayAsleep(token, { asleep }) {
+            const session = current(token);
+            if (session.role !== "answer" || session.guestScreen?.readyState !== "open" ||
+                (!session.route && !session.recovery) || !["0", "1"].includes(asleep)) {
+                throw Error("画面共有の接続がありません。");
+            }
+            session.displayAsleep = asleep === "1";
+            if (session.displayAsleep) discardCursorPosition(session);
+            session.guestVideoNeedsKeyframe = true;
+            if (!session.recovery) {
+                sendData(session, session.guestScreen, session.displayAsleep ? guestDisplayAsleep : guestDisplayAwake);
+            }
+        },
+        requestGuestVideoKeyframe(token) {
+            requestGuestVideoKeyframe(current(token));
+        },
+        setGuestVideoViewerPaused(token, { paused }) {
+            const session = current(token);
+            if (session.role !== "offer" || !session.guestScreen || !["0", "1"].includes(paused)) {
+                throw Error("画面共有の接続がありません。");
+            }
+            session.viewerPaused = paused === "1";
+            session.guestVideoNeedsKeyframe = true;
+            publishViewerActivity(session);
+            if (session.viewerPaused && session.guestVideoPacket) session.guestVideoPacket.bytes = null;
+        },
+        reopenTerminalChannel(token) {
+            return reopenTerminal(current(token)) ? "requested" : "";
+        },
+        closeTerminalChannel(token, { allowRecovery } = {}) {
+            const session = current(token);
+            if (allowRecovery !== "1") session.terminalRepairBlocked = true;
+            session.terminal?.close();
+        },
+        close(token) {
+            if (token < latestToken) return;
+            latestToken = token;
+            // Native advances its generation before requesting close.
+            guestDiagnostic(active, "peer.local-close", {}, token);
+            dispose(active);
+        }
+    };
+})();
+</script></html>

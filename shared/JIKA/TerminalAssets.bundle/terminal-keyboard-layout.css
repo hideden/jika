@@ -1,0 +1,208 @@
+:root {
+    --kb-label-font: 450 20px/1 -apple-system, system-ui, sans-serif;
+    --kb-deck: #0b0e0d;
+    --kb-key: #1c2120;
+    --kb-function: #333a37;
+    --kb-ink: #eef2f0;
+    --kb-muted: #a2aba7;
+    --kb-border: rgb(255 255 255 / 7%);
+    --kb-separator: rgb(255 255 255 / 12%);
+    --kb-switch: #284536;
+    --kb-switch-ink: #bde8ca;
+    --kb-accent: #72ec7a;
+    --kb-on-accent: #062a10;
+    --kb-accent-text: #72ec7a;
+    --kb-preview: #334d3b;
+    --kb-preview-edge: #78a984;
+    --kb-preview-ink: #effff1;
+}
+@media (prefers-color-scheme: light) {
+    :root {
+        --kb-deck: #f3f4f1;
+        --kb-key: #fff;
+        --kb-function: #d9ded9;
+        --kb-ink: #0e1411;
+        --kb-muted: #515b56;
+        --kb-border: rgb(12 20 16 / 9%);
+        --kb-separator: rgb(12 20 16 / 15%);
+        --kb-switch: #d5e9db;
+        --kb-switch-ink: #29583b;
+        --kb-accent: #dbeadf;
+        --kb-on-accent: #0d7137;
+        --kb-accent-text: #0d7137;
+        --kb-preview: #dcf0e1;
+        --kb-preview-edge: #75a186;
+        --kb-preview-ink: #173825;
+    }
+}
+#terminal-keyboard {
+    flex: none;
+    min-width: 0;
+    color-scheme: light dark;
+    color: var(--kb-ink);
+    background: var(--kb-deck);
+    border-top: 1px solid var(--kb-separator);
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+}
+#terminal-keyboard[hidden], #terminal-keyboard [hidden] { display: none; }
+#terminal-custom-keys, #terminal-closed-keys {
+    padding: var(--key-top, 6px) var(--key-right, 4px) var(--key-bottom, 0px) var(--key-left, 4px);
+}
+#terminal-custom-keys {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--key-row-gap);
+}
+.terminal-keyboard-row, #terminal-closed-keys { display: flex; gap: var(--key-gap); }
+#terminal-keyboard button {
+    --key-fill: var(--kb-key);
+    --label-width: calc(var(--key-pitch) * var(--key-units, 1) - var(--key-gap) - 4px);
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    appearance: none;
+    border: 1px solid var(--kb-border);
+    border-radius: 10px;
+    background: var(--key-fill);
+    color: inherit;
+    font: var(--kb-label-font);
+    font-size: min(22px, calc(var(--key-height) * .57), calc(var(--label-width) * 1.55 / var(--label-length, 1)));
+    touch-action: none;
+}
+#terminal-custom-keys button {
+    flex: none;
+    width: calc(var(--key-units, 1) * var(--key-pitch) - var(--key-gap));
+    height: calc(var(--row-height, 1) * var(--key-height));
+}
+#terminal-custom-keys .keyboard-block-start { margin-inline-start: var(--key-block-gap); }
+#terminal-custom-keys[data-family="c19"] .terminal-keyboard-row { align-self: stretch; }
+#terminal-custom-keys[data-family="c19"] [data-key="Backspace"] { margin-inline-start: auto; }
+#terminal-closed-keys button {
+    flex: 1 1 0;
+    height: var(--key-height, 44px);
+}
+#terminal-keyboard button.function-key { --key-fill: var(--kb-function); }
+#terminal-keyboard button.keyboard-switch { --key-fill: var(--kb-switch); color: var(--kb-switch-ink); }
+#terminal-keyboard button:active { background: color-mix(in srgb, var(--kb-ink) 20%, var(--key-fill)); }
+#terminal-keyboard button[aria-pressed="true"] { background: var(--kb-accent); color: var(--kb-on-accent); }
+#terminal-keyboard button[data-key="NumberRow"][aria-pressed="true"] { background: var(--key-fill); color: var(--kb-accent-text); }
+#terminal-keyboard button[data-hold="Shortcuts"] > svg {
+    position: absolute;
+    left: 3px;
+    bottom: 2px;
+    width: 11px;
+    height: 10px;
+    pointer-events: none;
+}
+#terminal-keyboard button[data-hold="Shortcuts"] .key-label { transform: translateY(-1px); }
+#terminal-keyboard button[aria-expanded="true"] { color: var(--kb-accent-text); }
+#terminal-keyboard button[data-locked="true"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 22%;
+    bottom: 3px;
+    border-radius: 2px;
+    height: 2px;
+    background: currentColor;
+}
+#terminal-keyboard button:disabled { opacity: .5; }
+#terminal-keyboard .key-down, #terminal-keyboard .key-up {
+    position: absolute;
+    right: 2px;
+    font: 600 8px/1 ui-monospace, monospace;
+    opacity: .72;
+}
+#terminal-keyboard .key-down { top: 2px; }
+#terminal-keyboard .key-up { bottom: 2px; }
+#terminal-keyboard button:not([data-down]) .key-up { top: 2px; bottom: auto; }
+#terminal-keyboard button > span { pointer-events: none; }
+#terminal-keyboard .key-label svg {
+    display: block;
+    width: min(30px, calc(var(--key-height) * .72), var(--label-width));
+    height: auto;
+}
+#terminal-keyboard button:is([data-key="System"], [data-key="OpenSystem"]) .key-label svg {
+    width: min(21px, var(--label-width));
+}
+/* The open-box space glyph sits at the font's baseline. Center its visible stroke. */
+#terminal-keyboard button[data-key="Space"] .key-label { position: relative; bottom: .18em; }
+#terminal-keyboard button[data-key="ShiftTab"] {
+    font-size: min(18px, calc(var(--label-width) * .32));
+}
+/* Keep printable legends on one optical baseline. Tall keys clear corner
+   hints vertically; wide keys have room for the hints beside the legend. */
+#terminal-keyboard .character-key .key-label {
+    position: relative;
+    top: 1px;
+    font-size: min(1em, max(calc((var(--key-height) * var(--row-height, 1) - 22px) / 1.2),
+                            calc(var(--label-width) - 14px)));
+}
+/* A navigation or modifier key can have a whole word in its hint, like PgUp. */
+#terminal-keyboard .function-key:has(.key-down, .key-up) .key-label {
+    position: relative;
+    top: clamp(1px, calc(18px - var(--key-height) * .38), 5px);
+    font-size: min(1em, calc(var(--key-height) * .48));
+}
+#terminal-keyboard button[data-down-pressed="true"] .key-down {
+    color: var(--kb-accent-text);
+    opacity: 1;
+}
+#terminal-keyboard button[data-down-pressed="true"][aria-pressed="true"] .key-down {
+    color: var(--kb-on-accent);
+}
+#terminal-keyboard button[data-down-locked="true"] .key-down {
+    text-decoration: underline;
+}
+
+#terminal-custom-keys button[data-preview] {
+    --flick-fill: var(--kb-preview);
+    --flick-border: var(--kb-preview-edge);
+    z-index: 2;
+    overflow: visible;
+    background: var(--flick-fill);
+    border-color: var(--flick-border);
+    color: var(--kb-preview-ink);
+}
+#terminal-custom-keys button[data-flick-preview] .key-label {
+    translate: var(--uncovered-label-offset) 0;
+}
+#terminal-custom-keys .key-flick-preview {
+    position: fixed;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--flick-border);
+    border-radius: inherit;
+    background: var(--flick-fill);
+    color: var(--kb-preview-ink);
+    white-space: nowrap;
+    font: 600 25px/1 system-ui;
+    pointer-events: none;
+}
+#terminal-custom-keys .key-flick-preview::before {
+    position: absolute;
+    content: "";
+    background: var(--flick-fill);
+}
+#terminal-custom-keys .key-flick-preview:is([data-side="Up"], [data-side="Down"])::before {
+    left: 20%;
+    width: 60%;
+    height: var(--bridge);
+    border-inline: 1px solid var(--flick-border);
+}
+#terminal-custom-keys .key-flick-preview[data-side="Up"]::before { top: calc(100% - 1px); }
+#terminal-custom-keys .key-flick-preview[data-side="Down"]::before { bottom: calc(100% - 1px); }
+#terminal-custom-keys .key-flick-preview:is([data-side="Left"], [data-side="Right"])::before {
+    top: 20%;
+    height: 60%;
+    width: var(--bridge);
+    border-block: 1px solid var(--flick-border);
+}
+#terminal-custom-keys .key-flick-preview[data-side="Left"]::before { left: calc(100% - 1px); }
+#terminal-custom-keys .key-flick-preview[data-side="Right"]::before { right: calc(100% - 1px); }

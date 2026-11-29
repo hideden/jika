@@ -1,0 +1,370 @@
+import SwiftUI
+
+@MainActor
+struct ContentView: View {
+    @EnvironmentObject private var sceneDelegate: JIKAWindowSceneDelegate
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject var connections: OutgoingConnections
+    let lifecycle: PhoneConnectionLifecycle
+    @StateObject private var guests = OutgoingGuests()
+    @State private var path: [Destination] = []
+
+    private enum Destination: Hashable {
+        case settings
+        case peer(String, PhonePeerTool?)
+        case guest(UUID, PhonePeerTool?)
+    }
+
+    var body: some View {
+        PhoneExchangeContent(connections: connections, guests: guests) { openGuestExchange, registerMac in
+            NavigationStack(path: $path) {
+                PhoneDeviceHome(connections: connections, guests: guests, addMac: registerMac,
+                                openGuestExchange: openGuestExchange,
+                                showPeer: { path.append(.peer($0, $1)) },
+                                showGuest: { path.append(.guest($0, $1)) })
+                .phoneHomeHeader { path.append(.settings) }
+                .navigationDestination(for: Destination.self) { destination in
+                    switch destination {
+                    case .settings:
+                        PhoneSettings(connections: connections)
+                    case .guest(let id, let tool):
+                        if let guest = guests.sessions.first(where: { $0.id == id }) {
+                            PhoneGuestPeerDetail(session: guest, initialTool: tool)
+                        } else {
+                            ContentUnavailableView("接続が終了しました", systemImage: "network.slash")
+                        }
+                    case .peer(let id, let tool):
+                        if let link = connections.link(for: id) {
+                            PhonePeerDetail(name: link.name, model: link.model, initialTool: tool, retry: {
+                                connections.connect(to: id)
+                            }) {
+                                await connections.disconnect(id)
+                            }
+                        } else {
+                            ContentUnavailableView("接続が終了しました", systemImage: "network.slash")
+                        }
+                    }
+                }
+            }
+        }
+        .tint(JIKAStyle.accentText)
+        .background(alignment: .bottomTrailing) {
+            // Keep every peer's transport attached, including when a different peer's terminal is visible.
+            ZStack {
+                TransportView(transport: connections.setup.transport)
+                ForEach(connections.links) { link in
+                    TransportView(transport: link.model.transport)
+                        .id(ObjectIdentifier(link.model.transport))
+                }
+            }
+            .frame(width: 1, height: 1)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .modifier(CloudInvitationReceiver(model: connections.setup, cloudInvitationInbox: sceneDelegate.cloudInvitationInbox))
+        .onAppear { lifecycle.observeGuests(guests) }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active {
+                GuestDiagnostics.record("viewer.app.active")
+                connections.setup.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
+            } else if phase == .background {
+                GuestDiagnostics.record("viewer.app.background")
+                connections.setup.stopPersonalDiscovery()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: DeviceDisplayName.didChange)) { _ in
+            if scenePhase == .active {
+                connections.setup.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
+            }
+        }
+    }
+
+}
+
+@MainActor
+private struct PhonePeerDetail: View {
+    let name: String
+    @ObservedObject var model: SessionModel
+    let disconnect: () async -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var tool: PhonePeerTool?
+    @State private var displayedTerminalConnection: Date?
+    @State private var displayedScreenConnection: Date?
+    let retry: () -> Void
+
+    init(name: String, model: SessionModel, initialTool: PhonePeerTool?, retry: @escaping () -> Void,
+         disconnect: @escaping () async -> Void) {
+        self.name = name
+        self.model = model
+        self.retry = retry
+        self.disconnect = disconnect
+        _tool = State(initialValue: initialTool)
+        _displayedTerminalConnection = State(initialValue: initialTool == .terminal ? model.connectedAt : nil)
+        _displayedScreenConnection = State(initialValue: initialTool == .screen ? model.connectedAt : nil)
+    }
+
+    private var displayName: String { model.peerDisplayName ?? name }
+
+    private func show(_ next: PhonePeerTool?) {
+        displayedTerminalConnection = next == .terminal ? model.connectedAt : nil
+        displayedScreenConnection = next == .screen ? model.connectedAt : nil
+        tool = next
+    }
+
+    private var presentedTool: Binding<PhonePeerTool?> {
+        Binding(get: { tool }, set: { next in
+            // UIKit also acknowledges a cover we already dismissed as the transport ended.
+            if next != tool { show(next) }
+        })
+    }
+
+    var body: some View {
+        PhonePeerOverview {
+            if model.phase == .connected {
+                PhoneConnectedHeader(name: displayName, transport: model.transport)
+                PhonePeerActions(model: model, screenThumbnail: model.screenThumbnail, screenAvailable: model.remoteScreenAvailable,
+                                 screenID: "peer.screen.open", canControlScreen: model.registeredScreen?.canSendRemoteControl == true,
+                                 showTerminal: { show(.terminal) },
+                                 showScreen: { show(.screen) })
+                ConnectionStatusSections(model: model, peerName: displayName, isVisible: tool == nil)
+            } else if let error = model.error {
+                VStack(spacing: 16) {
+                    DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: displayName, state: .failed)
+                    Text("接続できませんでした").font(.title3.bold())
+                    if model.phase == .idle || model.phase == .ended {
+                        Button("もう一度試す") { show(nil); retry() }.buttonStyle(JIKAPrimaryButtonStyle())
+                    }
+                    DisclosureGroup("技術的な詳細") {
+                        Text(error).font(.footnote.monospaced()).textSelection(.enabled)
+                    }
+                }
+                .padding(.vertical, 10)
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity)
+                .phoneCard()
+            } else if let progress = model.connectionProgress {
+                ConnectionProgressDiagram(progress: progress, peerName: displayName)
+                    .accessibilityIdentifier("peer.connection.progress")
+            } else {
+                HStack(spacing: 12) {
+                    if model.phase != .ended && model.phase != .idle { ProgressView() }
+                    Text((model.usesPushSignaling ? model.pushStatus : model.cloudStatus) ?? model.statusText)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(JIKAStyle.ink)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("peer.connection.progress")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .phoneCard()
+            }
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            PhoneDisconnectButton(title: model.phase == .connected ? "切断" : "接続を閉じる") {
+                show(nil)
+                Task { await disconnect(); dismiss() }
+            }
+            .accessibilityIdentifier("peer.disconnect")
+        }
+        .navigationTitle(model.phase == .connected ? "" : displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(item: presentedTool) { selected in
+            switch selected {
+            case .terminal:
+                TerminalPage(model: model, display: model.terminalDisplay, peerName: displayName,
+                             onReturn: { show(nil) })
+            case .screen:
+                RegisteredPeerScreenContent(model: model)
+            }
+        }
+        .onChange(of: model.phase) { _, phase in
+            if phase != .connected { tool = nil }
+        }
+        .onChange(of: model.remoteTerminalAllowed) { _, allowed in
+            if !allowed && tool == .terminal {
+                if model.phase == .connected && model.terminalChannelReady { displayedTerminalConnection = nil }
+                tool = nil
+            }
+        }
+        .onChange(of: model.authorizedTerminalReturn) { _, permission in
+            if let permission, tool != .screen, model.phase == .connected,
+               permission.mayReturn(to: displayedTerminalConnection), TerminalLaunchButton.open(model) {
+                show(.terminal)
+            }
+        }
+        .onChange(of: model.remoteScreenAvailable) { _, available in
+            if !available && tool == .screen {
+                if model.phase == .connected { displayedScreenConnection = nil }
+                tool = nil
+            }
+        }
+        .onChange(of: model.authorizedScreenReturn) { _, permission in
+            if let permission, tool != .terminal, model.remoteScreenAvailable,
+               permission.mayReturn(to: displayedScreenConnection) {
+                show(.screen)
+            }
+        }
+    }
+}
+
+@MainActor
+private struct PhoneSettings: View {
+    @ObservedObject var connections: OutgoingConnections
+    @AppStorage(DeviceDisplayName.preferenceKey) private var savedName = ""
+
+    var body: some View {
+        let setup = connections.setup
+        return Form {
+            Section(DeviceConnectionDiagram.localDeviceLabel) {
+                NavigationLink {
+                    DeviceNameSettings()
+                } label: {
+                    LabeledContent("表示名") { Text(verbatim: DeviceDisplayName.normalized(savedName) ?? DeviceDisplayName.systemName) }
+                }
+                .accessibilityIdentifier("phone.settings.editName")
+            }
+            .listRowBackground(JIKAStyle.surface)
+            Section("外観") {
+                JIKAAppearancePicker()
+            }
+            .listRowBackground(JIKAStyle.surface)
+            ScreenQualitySettings()
+                .listRowBackground(JIKAStyle.surface)
+            RegisteredConnectionSettings(model: setup)
+                .listRowBackground(JIKAStyle.surface)
+            if !setup.registeredPeerFingerprints.isEmpty {
+                Section("登録済みのデバイス") {
+                    ForEach(setup.registeredPeerFingerprints, id: \.self) { fingerprint in
+                        let name = connections.targets.first { $0.id == fingerprint }?.name
+                            ?? setup.rememberedDisplayName(for: fingerprint) ?? L("登録端末")
+                        NavigationLink {
+                            PhoneRegisteredDeviceSettings(connections: connections, name: name, fingerprint: fingerprint)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text(verbatim: name).font(.body.weight(.semibold))
+                                Text(verbatim: groupedFingerprint(fingerprint))
+                                    .font(.caption.monospaced())
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .foregroundStyle(JIKAStyle.muted)
+                            }
+                        }
+                    }
+                }
+                .listRowBackground(JIKAStyle.surface)
+            }
+            CloudSharingSection(model: setup)
+                .disabled(setup.identityError != nil || setup.personalPairing != nil || setup.personalDiscoveryBusy)
+                .listRowBackground(JIKAStyle.surface)
+            PairingResetSection(connections: connections)
+                .listRowBackground(JIKAStyle.surface)
+            Section {
+                NavigationLink {
+                    DebugLogView()
+                } label: {
+                    Label("デバッグログ", systemImage: "list.bullet.rectangle")
+                }
+                .accessibilityIdentifier("phone.settings.debugLog")
+            }
+            .listRowBackground(JIKAStyle.surface)
+        }
+        .phoneGroupedSurface()
+        .textCase(nil)
+        .navigationTitle("設定")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private func groupedFingerprint(_ value: String) -> String {
+    let compact = value.filter { $0.isHexDigit }
+    guard compact.count == value.count else { return value }
+    let digits = Array(compact)
+    return stride(from: 0, to: digits.count, by: 4).map {
+        String(digits[$0..<min($0 + 4, digits.count)])
+    }.joined(separator: " ")
+}
+
+@MainActor
+private struct PhoneRegisteredDeviceSettings: View {
+    @ObservedObject var connections: OutgoingConnections
+    let name: String
+    let fingerprint: String
+    @State private var removing = false
+    @Environment(\.dismiss) private var dismiss
+
+    private var linkActive: Bool {
+        guard let model = connections.link(for: fingerprint)?.model else { return false }
+        return model.cloudBusy || (model.phase != .idle && model.phase != .ended)
+    }
+
+    var body: some View {
+        Form {
+            Section("登録した鍵の指紋") {
+                Text(verbatim: groupedFingerprint(fingerprint))
+                    .font(.body.monospaced())
+                    .textSelection(.enabled)
+            }
+            .listRowBackground(JIKAStyle.surface)
+            Section {
+                Button("登録を解除", role: .destructive) { removing = true }
+                    .disabled(linkActive)
+            } footer: {
+                if linkActive { Text("接続を終了すると、登録を解除できます。") }
+            }
+            .listRowBackground(JIKAStyle.surface)
+        }
+        .phoneGroupedSurface()
+        .navigationTitle(name)
+        .confirmationDialog("端末の登録を解除しますか？", isPresented: $removing, titleVisibility: .visible) {
+            Button("登録を解除", role: .destructive) {
+                guard !linkActive, connections.setup.selectRegisteredPeer(fingerprint) else { return }
+                connections.setup.forgetPeer()
+                dismiss()
+            }
+        }
+    }
+}
+
+private struct DeviceNameSettings: View {
+    @AppStorage(DeviceDisplayName.preferenceKey) private var savedName = ""
+    @State private var draft = ""
+    @FocusState private var isEditing: Bool
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("表示名", text: $draft, prompt: Text(verbatim: DeviceDisplayName.systemName))
+                    .autocorrectionDisabled()
+                    .focused($isEditing)
+                    .submitLabel(.done)
+                    .onSubmit(save)
+                    .accessibilityLabel("この端末の表示名")
+                    .accessibilityIdentifier("phone.settings.deviceName")
+            } footer: {
+                Text("接続相手の JIKA に表示されます。空欄で「\(DeviceDisplayName.systemName)」を使います。")
+            }
+            .listRowBackground(JIKAStyle.surface)
+        }
+        .phoneGroupedSurface()
+        .navigationTitle("表示名")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .confirmationAction) {
+                Button("保存", action: save)
+                    .disabled((DeviceDisplayName.normalized(draft) ?? "") == savedName)
+                    .accessibilityIdentifier("phone.settings.saveDeviceName")
+            }
+        }
+        .onChange(of: savedName, initial: true) { _, name in draft = name }
+    }
+
+    private func save() {
+        DeviceDisplayName.save(draft)
+        draft = DeviceDisplayName.customName(in: .standard) ?? ""
+        isEditing = false
+        dismiss()
+    }
+}

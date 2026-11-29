@@ -1,0 +1,247 @@
+#if os(macOS)
+import Darwin
+import Foundation
+
+private struct ShellHostError: LocalizedError {
+    let description: String
+    init(_ description: String) { self.description = description }
+    var errorDescription: String? { description }
+}
+
+@MainActor
+final class ShellHost {
+    enum ExitCause {
+        case shellExit, failure
+    }
+
+    private(set) var isReady = false
+
+    var onOutput: ((Data) -> Void)?
+    var onTitle: ((String) -> Void)?
+    var onExit: ((String, ExitCause) -> Void)?
+
+    private var process: Process?
+    private var input: DispatchIO?
+    private var output: DispatchIO?
+    private var pendingInput = Data()
+    private var writingBytes = 0
+    private var received = Data()
+    private var terminalOpen = false
+
+    // The parent and its child use private pipes for these length-prefixed frames.
+    private enum Frame: UInt8 {
+        case open = 79, input = 73, resize = 82, output = 68, title = 84, exit = 69
+    }
+
+    private static let maximumPayload = 16_384
+    private static let maximumTitlePayload = 255
+    private static let invalidTitleCharacters = CharacterSet.controlCharacters.union(.newlines)
+
+    deinit {
+        input?.close(flags: .stop)
+        output?.close(flags: .stop)
+        if let process, process.isRunning { process.terminate() }
+    }
+
+    func launch(in directory: URL = FileManager.default.homeDirectoryForCurrentUser,
+                environment: [String: String]? = nil) throws {
+        guard process == nil else { throw ShellHostError(L("ターミナルはすでに起動しています。")) }
+        guard let executable = Bundle.main.executableURL?.deletingLastPathComponent()
+            .appendingPathComponent("jika-shell"),
+              FileManager.default.isExecutableFile(atPath: executable.path) else {
+            throw ShellHostError(L("ターミナルヘルパーがアプリ内に見つかりません。"))
+        }
+        let toHelper = Pipe()
+        let fromHelper = Pipe()
+        let writer = toHelper.fileHandleForWriting
+        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+
+        let child = Process()
+        child.executableURL = executable
+        child.currentDirectoryURL = directory
+        child.environment = environment
+        child.standardInput = toHelper
+        child.standardOutput = fromHelper
+        // The child's stderr is diagnostic text, distinct from its framed stdout.
+        child.standardError = FileHandle.standardError
+        try child.run()
+
+        process = child
+        input = Self.channel(for: writer)
+        let reader = Self.channel(for: fromHelper.fileHandleForReading)
+        output = reader
+        isReady = true
+        read(from: reader)
+    }
+
+    static func defaultTitle(environment: [String: String]? = nil) -> String {
+        // Match how the helper selects the login shell.
+        let variables = environment ?? ProcessInfo.processInfo.environment
+        let path: String
+        if let configured = variables["SHELL"], configured.hasPrefix("/") {
+            path = configured
+        } else if let shell = getpwuid(getuid())?.pointee.pw_shell,
+                  let account = String(validatingCString: shell), account.hasPrefix("/") {
+            path = account
+        } else {
+            return "zsh"
+        }
+        return sanitizedBasename(String(path.split(separator: "/").last ?? "")) ?? "zsh"
+    }
+
+    private static func sanitizedBasename(_ name: String) -> String? {
+        guard name.rangeOfCharacter(from: invalidTitleCharacters) == nil else { return nil }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, trimmed != ".", trimmed != "..", !trimmed.contains("/") else { return nil }
+        return trimmed
+    }
+
+    private static func channel(for handle: FileHandle) -> DispatchIO {
+        let channel = DispatchIO(type: .stream, fileDescriptor: handle.fileDescriptor, queue: .main) { _ in
+            try? handle.close()
+        }
+        channel.setLimit(lowWater: 1)
+        return channel
+    }
+
+    func open(columns: Int, rows: Int) throws {
+        guard isReady, !terminalOpen else { throw ShellHostError(L("シェルを起動できません。")) }
+        try send(.open, payload: sizePayload(columns: columns, rows: rows))
+        terminalOpen = true
+    }
+
+    func write(_ bytes: Data) throws {
+        guard terminalOpen, (1...Self.maximumPayload).contains(bytes.count) else {
+            throw ShellHostError(L("ターミナル入力を受け付けられません。"))
+        }
+        try send(.input, payload: bytes)
+    }
+
+    func resize(columns: Int, rows: Int) throws {
+        guard terminalOpen else { throw ShellHostError(L("ターミナルが開いていません。")) }
+        try send(.resize, payload: sizePayload(columns: columns, rows: rows))
+    }
+
+    func stop() {
+        // Callbacks from a previous shell are ignored even if a new one has opened.
+        let child = process
+        process = nil
+        input?.close(flags: .stop)
+        output?.close(flags: .stop)
+        input = nil
+        output = nil
+        pendingInput = Data()
+        received = Data()
+        writingBytes = 0
+        terminalOpen = false
+        isReady = false
+        if let child, child.isRunning { child.terminate() }
+    }
+
+    private func finish(_ reason: String, cause: ExitCause = .failure) {
+        stop()
+        onExit?(reason, cause)
+    }
+
+    private func read(from channel: DispatchIO) {
+        let requested = Self.maximumPayload
+        var bytesRead = 0
+        channel.read(offset: 0, length: requested, queue: .main) { [weak self, weak channel] done, chunk, error in
+            MainActor.assumeIsolated {
+                guard let self, let channel, self.output === channel else { return }
+                if let chunk, !chunk.isEmpty {
+                    bytesRead += chunk.count
+                    self.received.append(Data(chunk))
+                    self.deliverFrames(from: channel)
+                }
+                guard self.output === channel else { return }
+                if error != 0 {
+                    self.finish(L("ターミナルの出力を読み取れませんでした。"))
+                } else if done {
+                    if bytesRead == requested {
+                        self.read(from: channel)
+                    } else {
+                        self.finish(L("ターミナルヘルパーとの接続が終了しました。"))
+                    }
+                }
+            }
+        }
+    }
+
+    private func deliverFrames(from channel: DispatchIO) {
+        while output === channel && received.count >= 5 {
+            let start = received.startIndex
+            let body = start + 5
+            let length = received[(start + 1)..<body].reduce(0) { ($0 << 8) | Int($1) }
+            let type = Frame(rawValue: received[start])
+            guard (type == .output && terminalOpen && (1...Self.maximumPayload).contains(length)) ||
+                  (type == .title && length <= Self.maximumPayload) ||
+                  (type == .exit && length <= 512) else {
+                finish(L("ターミナルの応答形式が不正です。"))
+                return
+            }
+            guard received.count >= 5 + length else { return }
+            let end = body + length
+            let payload = received.subdata(in: body..<end)
+            received.removeSubrange(start..<end)
+            if type == .title {
+                // Optional metadata can be dropped without interrupting the shell.
+                guard terminalOpen, (1...Self.maximumTitlePayload).contains(length),
+                      let name = String(data: payload, encoding: .utf8),
+                      let title = Self.sanitizedBasename(name) else { continue }
+                onTitle?(title)
+            } else if type == .exit {
+                let reason = String(data: payload, encoding: .utf8)
+                let cause: ExitCause = terminalOpen && reason != nil ? .shellExit : .failure
+                finish(reason.flatMap { $0.isEmpty ? nil : $0 } ?? L("ターミナルが終了しました。"), cause: cause)
+                return
+            } else {
+                onOutput?(payload)
+            }
+        }
+    }
+
+    private func sizePayload(columns: Int, rows: Int) throws -> Data {
+        guard (1...500).contains(columns), (1...300).contains(rows) else {
+            throw ShellHostError(L("ターミナルの行数または列数が範囲外です。"))
+        }
+        return Data([UInt8(columns >> 8), UInt8(truncatingIfNeeded: columns),
+                     UInt8(rows >> 8), UInt8(truncatingIfNeeded: rows)])
+    }
+
+    private func send(_ type: Frame, payload: Data) throws {
+        guard let input else { throw ShellHostError(L("ターミナルの入力が閉じています。")) }
+        let count = payload.count
+        guard writingBytes + pendingInput.count + 5 + count <= 256 * 1024 else {
+            throw ShellHostError(L("ターミナルへの入力が送信待ちの上限を超えました。"))
+        }
+        pendingInput.append(contentsOf: [type.rawValue, 0, 0, UInt8(count >> 8), UInt8(truncatingIfNeeded: count)])
+        pendingInput.append(payload)
+        flush(to: input)
+    }
+
+    private func flush(to channel: DispatchIO) {
+        guard writingBytes == 0, !pendingInput.isEmpty else { return }
+        let bytes = pendingInput.withUnsafeBytes { DispatchData(bytes: $0) }
+        writingBytes = pendingInput.count
+        pendingInput = Data()
+        channel.write(offset: 0, data: bytes, queue: .main) { [weak self, weak channel] done, _, error in
+            MainActor.assumeIsolated {
+                guard let self, let channel, self.input === channel, done else { return }
+                self.writingBytes = 0
+                if error != 0 {
+                    // The helper may already have closed stdin during natural
+                    // exit. Let the read side drain its final output and exit frame.
+                    channel.close(flags: .stop)
+                    self.input = nil
+                    self.pendingInput = Data()
+                } else {
+                    self.flush(to: channel)
+                }
+            }
+        }
+    }
+}
+#endif

@@ -1,0 +1,92 @@
+import Foundation
+
+struct GuestGestureUpdates {
+    private struct Drag {
+        var lastSent: CGPoint
+        var latest: CGPoint
+    }
+
+    private struct Scroll {
+        var position: CGPoint
+        var remaining: CGPoint
+    }
+
+    private static let interval = 1.0 / 60.0
+    // A nominal 60 Hz tick may arrive fractionally early. Skipping it adds a whole refresh of latency.
+    private static let tickTolerance: TimeInterval = 0.0005
+    private static let maximumPendingScroll = GuestInputFrame.maximumScrollDelta * 4
+    private var drag: Drag?
+    private var scroll: Scroll?
+    private var nextSendTime: TimeInterval?
+
+    var isDragging: Bool { drag != nil }
+
+    var hasPendingUpdate: Bool {
+        if let drag { return drag.latest != drag.lastSent }
+        guard let scroll else { return false }
+        return abs(scroll.remaining.x) >= 1 || abs(scroll.remaining.y) >= 1
+    }
+
+    mutating func beginDrag(at point: CGPoint) -> GuestInputFrame? {
+        guard drag == nil else { return nil }
+        drag = Drag(lastSent: point, latest: point)
+        return .beginDrag(x: Double(point.x), y: Double(point.y))
+    }
+
+    mutating func moveDrag(to point: CGPoint) {
+        drag?.latest = point
+    }
+
+    mutating func takeDragUpdate() -> GuestInputFrame? {
+        guard let drag, drag.latest != drag.lastSent else { return nil }
+        self.drag?.lastSent = drag.latest
+        return .moveDrag(x: Double(drag.latest.x), y: Double(drag.latest.y))
+    }
+
+    mutating func finishDrag() -> [GuestInputFrame] {
+        guard let drag else { return [] }
+        self.drag = nil
+        let x = Double(drag.latest.x)
+        let y = Double(drag.latest.y)
+        let release = GuestInputFrame.endDrag(x: x, y: y)
+        return drag.latest == drag.lastSent ? [release] : [.moveDrag(x: x, y: y), release]
+    }
+
+    mutating func accumulateScroll(at point: CGPoint, delta: CGPoint) {
+        guard drag == nil, delta.x.isFinite, delta.y.isFinite else { return }
+        let old = scroll?.remaining ?? .zero
+        let limit = Self.maximumPendingScroll
+        scroll = Scroll(position: point, remaining: CGPoint(
+            x: min(limit, max(-limit, old.x + delta.x)),
+            y: min(limit, max(-limit, old.y + delta.y))
+        ))
+    }
+
+    mutating func discardScroll() {
+        scroll = nil
+    }
+
+    mutating func finishScroll() -> GuestInputFrame? {
+        defer { discardScroll() }
+        return takeScroll()
+    }
+
+    mutating func takeUpdate(at timestamp: TimeInterval) -> GuestInputFrame? {
+        guard hasPendingUpdate else { return nil }
+        if let due = nextSendTime, timestamp + Self.tickTolerance < due { return nil }
+        nextSendTime = timestamp + Self.interval
+        return takeDragUpdate() ?? takeScroll()
+    }
+
+    private mutating func takeScroll() -> GuestInputFrame? {
+        guard let scroll else { return nil }
+        let limit = GuestInputFrame.maximumScrollDelta
+        let dx = min(limit, max(-limit, Double(scroll.remaining.x).rounded(.towardZero)))
+        let dy = min(limit, max(-limit, Double(scroll.remaining.y).rounded(.towardZero)))
+        guard dx != 0 || dy != 0 else { return nil }
+        self.scroll?.remaining.x -= dx
+        self.scroll?.remaining.y -= dy
+        return .scroll(x: Double(scroll.position.x), y: Double(scroll.position.y), deltaX: dx, deltaY: dy)
+    }
+}
+

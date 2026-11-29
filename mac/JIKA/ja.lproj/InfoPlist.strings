@@ -1,0 +1,3 @@
+"NSLocalNetworkUsageDescription" = "選んだ端末に直接接続するために、ローカルネットワークを使用します。";
+"NSCameraUsageDescription" = "相手の端末に表示された接続用 QR コードを読み取るためにカメラを使用します。";
+"NSScreenCaptureUsageDescription" = "ゲストに画面を共有するとき、選んだディスプレイの画面全体を直接送信します。";

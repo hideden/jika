@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src 'none'; img-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<title>JIKA Keyboard</title>
+<link rel="stylesheet" href="terminal-keyboard-layout.css">
+<style>
+    * { box-sizing: border-box; }
+    html, body { margin: 0; overflow: hidden; color-scheme: light dark; background: var(--kb-deck); -webkit-text-size-adjust: 100%; }
+</style>
+</head>
+<body>
+<div id="terminal-keyboard">
+    <div id="terminal-custom-keys" role="group"></div>
+</div>
+<script src="keyboard-spec.js"></script>
+<script src="terminal-keyboard-layout.js"></script>
+<script src="terminal-keyboard-touch.js"></script>
+<script src="screen-keyboard.js"></script>
+</body>
+</html>

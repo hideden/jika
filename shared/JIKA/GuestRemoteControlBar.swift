@@ -1,0 +1,516 @@
+import SwiftUI
+
+#if os(iOS)
+@MainActor
+struct GuestRemoteControlBar: View {
+    let controlEnabled: Bool
+    let hasControlGrant: Bool
+    @ObservedObject var input: ScreenAccessoryInput
+    let menuPresented: Bool
+    var draftPresented = false
+    let openDictation: (_ openWithSystemKeyboard: Bool) -> Bool
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var keyboardRequest: UUID?
+    @State private var systemKeyboardIsPresented = false
+    @State private var inlineBridge = ScreenInlineKeyboardBridge()
+    @State private var inlineHeight = ScreenRepeatKeyboard.initialHeight
+    @State private var renderedKeys = false
+    @AppStorage("screen.keyboard.prefersLetterRepeat") private var prefersLetterRepeat = true
+
+    private var showsSoftwareKeyboard: Bool { keyboardRequest != nil }
+    private var inputEnabled: Bool { controlEnabled && !menuPresented && !draftPresented && scenePhase == .active }
+    private var showCustomPanel: Bool { showsSoftwareKeyboard && prefersLetterRepeat && inputEnabled }
+    private var keyboardVisible: Bool { showCustomPanel || (showsSoftwareKeyboard && !prefersLetterRepeat && systemKeyboardIsPresented) }
+
+    private func openKeyboard(custom: Bool) {
+        input.dismissCommands()
+        prefersLetterRepeat = custom
+        keyboardRequest = UUID()
+    }
+
+    private func beginDictation(withSystemKeyboard: Bool) {
+        // Once the viewer accepts the draft, end remote input in this tap's transaction.
+        guard openDictation(withSystemKeyboard) else { return }
+        inlineBridge.responder?.configure(enabled: false, softwareKeyboardVisible: false)
+        input.releaseAll()
+    }
+
+    var body: some View {
+        ZStack(alignment: .bottomLeading) {
+            // The responder handles system text and hardware keys in every presentation.
+            ScreenKeyboardInput(softwareKeyboardVisible: showsSoftwareKeyboard,
+                                presentationRequest: keyboardRequest,
+                                prefersLetterRepeat: prefersLetterRepeat,
+                                isEnabled: inputEnabled, send: input.send,
+                                onKeyboardVisibilityChange: { systemKeyboardIsPresented = $0 },
+                                onSoftwareKeyboardDismissed: { keyboardRequest = nil },
+                                inlineKeyboard: inlineBridge)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            if showCustomPanel {
+                ScreenInlineKeyboard(input: input, bridge: inlineBridge,
+                                     showSystemKeyboard: { input.dismissCommands(); prefersLetterRepeat = false },
+                                     hideKeyboard: { input.dismissCommands(); keyboardRequest = nil },
+                                     updateHeight: { inlineHeight = $0 },
+                                     showRenderedKeys: { renderedKeys = $0 })
+                    .frame(maxWidth: .infinity)
+                    .frame(height: inlineHeight)
+                    .overlay {
+                        if !renderedKeys {
+                            VStack(spacing: 0) {
+                                ProgressView()
+                                    .tint(JIKAStyle.accent)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                accessoryRow
+                            }
+                            .background(JIKAStyle.canvas)
+                        }
+                    }
+                    .onDisappear { renderedKeys = false }
+            } else if !draftPresented {
+                accessoryRow
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .onChange(of: controlEnabled) { _, enabled in
+            if !enabled { keyboardRequest = nil }
+        }
+    }
+
+    private var accessoryRow: some View {
+        HStack(spacing: 3) {
+            if controlEnabled && !showsSoftwareKeyboard {
+                ScreenClosedRow(input: input, openCustom: { openKeyboard(custom: true) },
+                                openSystem: { openKeyboard(custom: false) }, openDictation: { beginDictation(withSystemKeyboard: false) })
+            } else if controlEnabled {
+                Button {
+                    input.dismissCommands()
+                    keyboardRequest = keyboardVisible ? nil : UUID()
+                } label: {
+                    keyboardControlIcon(keyboardVisible ? ScreenKeyboardIcon.hide : ScreenKeyboardIcon.system)
+                }
+                .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
+                .accessibilityLabel(keyboardVisible ? L("画面キーボードを隠す") : L("画面キーボードを表示"))
+                .accessibilityIdentifier("screen.controls.keyboard")
+
+                Button {
+                    input.dismissCommands()
+                    prefersLetterRepeat.toggle()
+                } label: {
+                    keyboardControlIcon(prefersLetterRepeat ? ScreenKeyboardIcon.system : ScreenKeyboardIcon.custom)
+                }
+                .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
+                .accessibilityLabel(prefersLetterRepeat ? L("標準キーボードに戻す") : L("英字連射キーボードに切り替える"))
+                .accessibilityIdentifier("screen.controls.letterRepeat")
+
+                if !prefersLetterRepeat {
+                    ScreenDictationKey(width: 44, id: "screen.controls.openDictation",
+                                      action: { beginDictation(withSystemKeyboard: true) })
+                }
+
+                ScrollView(.horizontal) {
+                    HStack(spacing: 6) {
+                        modifier(.command, "⌘", "Command")
+                        modifier(.shift, "⇧", "Shift")
+                        modifier(.option, "⌥", "Option")
+                        modifier(.control, "⌃", "Control")
+                        key("Esc", L("エスケープ"), .escape)
+                        key("Tab", L("タブキー"), .tab)
+                        key("←", L("左矢印"), .leftArrow)
+                        key("↓", L("下矢印"), .downArrow)
+                        key("↑", L("上矢印"), .upArrow)
+                        key("→", L("右矢印"), .rightArrow)
+                    }
+                }
+                .scrollIndicators(.hidden)
+                .frame(maxWidth: .infinity)
+                if !keyboardVisible {
+                    key("⏎", L("リターン"), .returnKey)
+                }
+            } else {
+                Text(hasControlGrant ? L("操作許可中") : L("閲覧のみ"))
+                    .font(.caption)
+                    .foregroundStyle(JIKAStyle.muted)
+                    .padding(.leading, 8)
+                Spacer()
+            }
+        }
+        .disabled(!inputEnabled)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(JIKAStyle.canvas)
+        .overlay(alignment: .top) {
+            Rectangle().fill(JIKAStyle.separator).frame(height: 1)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func modifier(_ modifier: GuestInputFrame.Modifier, _ symbol: String, _ label: String) -> some View {
+        let state = input.state(of: modifier)
+        return ScreenModifierKey(symbol: symbol, label: label, id: "screen.controls.modifier." + modifier.rawValue,
+                                 state: state, tap: { input.tap(modifier, count: $0) })
+    }
+
+    private func keyboardControlIcon(_ image: UIImage) -> some View {
+        Image(uiImage: image).renderingMode(.template)
+            .resizable().scaledToFit()
+            .frame(width: 22, height: 21)
+            .frame(width: 44)
+    }
+
+    private func key(_ title: String, _ label: String, _ key: GuestInputFrame.Key) -> some View {
+        Button { input.send(.key(key, modifiers: [])) } label: {
+            Text(verbatim: title)
+                .font(ScreenKeyStyle.legendFont(title))
+                .padding(.horizontal, 5)
+                .frame(minWidth: 44)
+        }
+        .buttonStyle(ScreenKeyStyle())
+        .buttonRepeatBehavior(key == .returnKey ? .disabled : .enabled)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("screen.controls.key." + key.rawValue)
+    }
+}
+
+@MainActor
+struct ScreenClosedRow: View {
+    @ObservedObject var input: ScreenAccessoryInput
+    @ObservedObject var preferences: TerminalAccessoryPreferences = .screenClosed
+    var keysOverride: [TerminalAccessoryLayout.Key]? = nil
+    var showCommands: (() -> Void)? = nil
+    var identifierPrefix = "screen.controls"
+    var hideSystemKeyboard: (() -> Void)? = nil
+    let openCustom: () -> Void
+    let openSystem: () -> Void
+    let openDictation: () -> Void
+
+    var body: some View {
+        GeometryReader { geometry in
+            let keys = keysOverride ?? preferences.layout.visibleKeys
+            let count = keys.count + 2
+            let gap: CGFloat = 3
+            // Always fit the default twelve keys. When more are enabled, keep the two
+            // keyboard switches anchored and scroll the overflow on narrow screens.
+            let capacity = max(12, Int((geometry.size.width + gap) / (44 + gap)))
+            let slots = min(capacity, count)
+            let width = max(0, (geometry.size.width - CGFloat(slots - 1) * gap) / CGFloat(slots))
+            HStack(spacing: gap) {
+                if let hideSystemKeyboard {
+                    keyboardSwitch(ScreenKeyboardIcon.hide, label: L("キーボードを隠す"),
+                                   id: identifierPrefix + ".hideKeyboard", width: width, open: hideSystemKeyboard)
+                }
+                keyboardSwitch(ScreenKeyboardIcon.custom, label: L("独自キーボードを開く"),
+                               id: identifierPrefix + ".keyboard", width: width, open: openCustom)
+                if hideSystemKeyboard == nil {
+                    keyboardSwitch(ScreenKeyboardIcon.system, label: L("標準キーボードを開く"),
+                                   id: identifierPrefix + ".systemKeyboard", width: width, open: openSystem)
+                }
+                if count > capacity {
+                    ScrollView(.horizontal) {
+                        HStack(spacing: gap) { editableKeys(keys, width: width) }
+                    }
+                    .scrollIndicators(.hidden)
+                } else {
+                    editableKeys(keys, width: width)
+                }
+            }
+        }
+        .frame(height: 44)
+    }
+
+    private func keyboardSwitch(_ image: UIImage, label: String, id: String, width: CGFloat,
+                                open: @escaping () -> Void) -> some View {
+        Button(action: open) {
+            Image(uiImage: image).renderingMode(.template)
+                .resizable().scaledToFit().frame(width: min(22, width), height: 21)
+                .frame(width: width)
+        }
+        .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+    }
+
+    private func editableKeys(_ keys: [TerminalAccessoryLayout.Key], width: CGFloat) -> some View {
+        ForEach(keys) { key in
+            if let action = ScreenClosedRowAction(id: key.id) {
+                let label = key.accessibilityLabel ?? key.label
+                let id = (identifierPrefix == "screen.controls" ? "screen.closed" : identifierPrefix) + "." + key.id
+                let tap = { (count: Int) in
+                    if case .shortcuts = action, let showCommands { showCommands() }
+                    else { action.perform(with: input, tapCount: count, openDictation: openDictation) }
+                }
+                if case .dictation = action {
+                    ScreenDictationKey(width: width, id: id, action: { tap(1) })
+                } else if case let .modifier(modifier) = action {
+                    ScreenModifierKey(symbol: key.label, label: label, id: id, width: width,
+                                      state: input.state(of: modifier), tap: tap)
+                } else {
+                    Button { tap(1) } label: {
+                        Text(verbatim: key.label)
+                            .font(ScreenKeyStyle.legendFont(key.label, width: width))
+                            .lineLimit(1).minimumScaleFactor(0.5)
+                            .padding(.horizontal, 2).frame(width: width)
+                    }
+                    .buttonStyle(ScreenKeyStyle())
+                    .buttonRepeatBehavior(action.repeats ? .enabled : .disabled)
+                    .accessibilityLabel(label)
+                    .accessibilityIdentifier(id)
+                }
+            }
+        }
+    }
+}
+
+private struct ScreenDictationKey: View {
+    let width: CGFloat
+    let id: String
+    let action: () -> Void
+    @State private var pressed = false
+
+    var body: some View {
+        ScreenKeyStyle(isKeyboardControl: true).surface(
+            Image("DictationDraftIcon").renderingMode(.template).resizable().scaledToFit()
+                .frame(width: min(width, 21), height: 20).frame(width: width),
+            pressed: pressed
+        )
+        .accessibilityHidden(true)
+        .overlay {
+            ScreenKeyHitTarget(label: L("音声入力下書き"), id: id, tap: { _ in action() }, highlight: { pressed = $0 })
+        }
+    }
+}
+
+/// UIKit supplies the tap count even when a ScrollView delays control events.
+/// A single tap takes effect immediately, before a second key or a click can arrive.
+private struct ScreenModifierKey: View {
+    let symbol: String
+    let label: String
+    let id: String
+    var width: CGFloat = 44
+    let state: ScreenAccessoryInput.Mode
+    let tap: (Int) -> Void
+    @State private var pressed = false
+
+    var body: some View {
+        ScreenKeyStyle(selected: state != .off, locked: state == .locked).surface(
+            Text(verbatim: symbol).font(ScreenKeyStyle.legendFont(symbol, width: width))
+                .lineLimit(1).minimumScaleFactor(0.5).frame(width: width),
+            pressed: pressed
+        )
+        .accessibilityHidden(true)
+        .overlay {
+            ScreenKeyHitTarget(label: label, id: id, value: state == .locked ? L("ロック中") : state == .once ? L("次の1入力") : L("オフ"),
+                               tap: tap, highlight: { pressed = $0 })
+        }
+    }
+}
+
+private struct ScreenKeyHitTarget: UIViewRepresentable {
+    let label: String
+    let id: String
+    var value: String? = nil
+    let tap: (Int) -> Void
+    let highlight: (Bool) -> Void
+
+    final class Control: UIButton {
+        var tap: (Int) -> Void = { _ in }
+        var highlight: (Bool) -> Void = { _ in }
+        override var isHighlighted: Bool {
+            didSet { if oldValue != isHighlighted { highlight(isHighlighted) } }
+        }
+        @objc func activate(_ sender: UIButton, event: UIEvent?) {
+            tap(event?.touches(for: self)?.first?.tapCount ?? 1)
+        }
+        override func accessibilityActivate() -> Bool {
+            guard isEnabled else { return false }
+            tap(1)
+            return true
+        }
+        @objc func lock() -> Bool {
+            tap(2)
+            return true
+        }
+    }
+
+    func makeUIView(context: Context) -> Control {
+        let view = Control(frame: .zero)
+        view.addTarget(view, action: #selector(Control.activate(_:event:)), for: .touchUpInside)
+        if value != nil {
+            view.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: L("ロック"), target: view, selector: #selector(Control.lock))
+            ]
+        }
+        return view
+    }
+
+    func updateUIView(_ view: Control, context: Context) {
+        view.isEnabled = context.environment.isEnabled
+        view.tap = tap
+        view.highlight = highlight
+        view.accessibilityLabel = label
+        view.accessibilityIdentifier = id
+        view.accessibilityValue = value
+    }
+}
+
+struct ScreenViewerSettings: View {
+    let receivedSize: CGSize?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScreenQualityPicker(direction: .receive)
+            if let receivedSize {
+                Text(verbatim: L("受信中 \(Int(receivedSize.width)) × \(Int(receivedSize.height)) px"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Divider()
+            ScreenCursorPicker()
+        }
+        .padding(16)
+    }
+}
+
+struct ScreenKeyStyle: ButtonStyle {
+    var selected = false
+    var locked = false
+    var isKeyboardControl = false
+
+    // Match the system face, CSS weight 450 and label-width scaling of terminal-keyboard-layout.css.
+    static func legendFont(_ label: String, width: CGFloat = 44) -> Font {
+        let size = min(22, max(1, width - 4) * 1.55 / CGFloat(max(label.count, 1)))
+        let weight = UIFont.Weight(rawValue: (UIFont.Weight.regular.rawValue + UIFont.Weight.medium.rawValue) / 2)
+        return Font(UIFont.systemFont(ofSize: size, weight: weight))
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        surface(configuration.label, pressed: configuration.isPressed)
+    }
+
+    fileprivate func surface<Label: View>(_ label: Label, pressed: Bool) -> some View {
+        let ink = isKeyboardControl ? JIKAStyle.keyboardControlInk : JIKAStyle.ink
+        let fill = isKeyboardControl ? JIKAStyle.keyboardControlFill : JIKAStyle.specialKeyFill
+        return label
+            .foregroundStyle(selected ? JIKAStyle.primaryButtonInk : ink)
+            .frame(height: 44)
+            .background(selected ? JIKAStyle.primaryButtonFill : pressed ? JIKAStyle.accentSoft : fill,
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10)
+                    .strokeBorder(selected ? JIKAStyle.accent : JIKAStyle.separator, lineWidth: 0.75)
+            }
+            .overlay(alignment: .bottom) {
+                if locked {
+                    Capsule().fill(JIKAStyle.primaryButtonInk)
+                        .frame(width: 14, height: 2).padding(.bottom, 6)
+                }
+            }
+            .contentShape(Rectangle())
+    }
+}
+#else
+@MainActor
+struct GuestRemoteControlBar: View {
+    @ObservedObject var screen: GuestConnectionModel
+    var onReturn: (() -> Void)? = nil
+    private var allowsInput: Bool {
+        screen.canSendRemoteControl && !screen.isRemoteDisplayAsleep && screen.receivedImage != nil
+    }
+    @State private var isEnteringText = false
+    @State private var draft = ""
+    @FocusState private var textFocused: Bool
+
+    private var isValidText: Bool { GuestInputFrame.text(draft).isValid }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                if let onReturn {
+                    Button(action: onReturn) { Image(systemName: "chevron.backward") }
+                        .accessibilityLabel("接続画面に戻る").keyboardShortcut(.cancelAction)
+                }
+                Text(verbatim: screen.peerDisplayName ?? L("画面共有"))
+                    .font(.headline).lineLimit(1)
+                HStack(spacing: 5) {
+                    Circle().fill(screen.canSendRemoteControl ? JIKAStyle.accent : JIKAStyle.muted)
+                        .frame(width: 6, height: 6)
+                    Text(screen.canSendRemoteControl ? L("操作を許可") : L("閲覧のみ"))
+                }
+                .font(.caption.weight(.medium)).foregroundStyle(JIKAStyle.muted)
+                Spacer(minLength: 0)
+                ScreenQualityPicker(compact: true, screen: screen)
+                if allowsInput {
+                    Button(isEnteringText ? L("文字入力を閉じる") : L("文字入力"), systemImage: "keyboard") {
+                        isEnteringText.toggle()
+                        if !isEnteringText { textFocused = false }
+                    }
+                    .accessibilityIdentifier("guest.control.text")
+                    Menu {
+                        keys
+                    } label: {
+                        Label("キー", systemImage: "command")
+                    }
+                    .accessibilityLabel("Mac にキーを送る")
+                    .accessibilityIdentifier("guest.control.keys")
+                }
+            }
+            .font(.callout)
+            .buttonStyle(.bordered)
+            if isEnteringText && allowsInput {
+                HStack {
+                    TextField("Mac に入力する文字", text: $draft)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($textFocused)
+                        .onAppear { textFocused = true }
+                        .onSubmit(sendText)
+                    Button("送信", action: sendText)
+                        .buttonStyle(JIKAPrimaryButtonStyle())
+                        .disabled(!isValidText)
+                }
+                if !draft.isEmpty && !isValidText {
+                    Text("改行を含まない\(GuestInputFrame.maximumTextBytes)バイト以内の文字を送信できます。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(10)
+        .background(JIKAStyle.surface)
+        .environment(\.colorScheme, .dark)
+        .onChange(of: allowsInput) { _, enabled in
+            if !enabled { isEnteringText = false; draft = ""; textFocused = false }
+        }
+        .onDisappear { textFocused = false }
+    }
+
+    @ViewBuilder
+    private var keys: some View {
+        key("Return", .returnKey)
+        key("Tab", .tab)
+        key("Esc", .escape)
+        key("Backspace", .backspace)
+        key("Delete", .delete)
+        key(L("スペース"), .space)
+        Divider()
+        key(L("左矢印"), .leftArrow)
+        key(L("右矢印"), .rightArrow)
+        key(L("上矢印"), .upArrow)
+        key(L("下矢印"), .downArrow)
+        key("Page Up", .pageUp)
+        key("Page Down", .pageDown)
+    }
+
+    private func key(_ title: String, _ key: GuestInputFrame.Key) -> some View {
+        Button(title) { screen.enqueueRemoteControl(.key(key, modifiers: [])) }
+    }
+
+    private func sendText() {
+        guard allowsInput && isValidText else { return }
+        screen.enqueueRemoteControl(.text(draft))
+        draft = ""
+        textFocused = true
+    }
+}
+#endif

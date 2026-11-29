@@ -1,0 +1,1749 @@
+import CloudKit
+import Combine
+import CryptoKit
+import XCTest
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
+@testable import JIKA
+
+@MainActor
+final class TestCloudMailbox: CloudSignalStore {
+    let sharesAppleAccount: Bool
+    var slots: [String: CloudSignal] = [:]
+    var offers: [CloudSignal] = []
+    var answers: [String] = []
+    var offerPairs: [String] = []
+    var answerPairs: [String] = []
+    var fetchedPairs: [String] = []
+    var check: () async throws -> Void = {}
+
+    init(sharesAppleAccount: Bool = false) {
+        self.sharesAppleAccount = sharesAppleAccount
+    }
+
+    func checkAccount() async throws { try await check() }
+    func confirmsSameAppleAccount() async throws -> Bool { sharesAppleAccount }
+    func fetch(pair: String) async throws -> CloudSignal? {
+        fetchedPairs.append(pair)
+        return slots[pair]
+    }
+    func putOffer(_ offer: CloudSignal, pair: String) async throws {
+        offers.append(offer)
+        offerPairs.append(pair)
+        slots[pair] = offer
+    }
+    func putAnswer(_ token: String, for attempt: UUID, pair: String) async throws {
+        guard slots[pair]?.id == attempt else { throw CocoaError(.fileNoSuchFile) }
+        slots[pair]?.answer = token
+        answers.append(token)
+        answerPairs.append(pair)
+    }
+    func clear(attempt: UUID, pair: String) async throws {
+        if slots[pair]?.id == attempt { slots.removeValue(forKey: pair) }
+    }
+}
+
+@MainActor
+final class CloudExchangeTests: XCTestCase {
+    private func device(protocolVersions: [Int] = JIKAProtocolVersion.supported) throws -> (PairingIdentity, UserDefaults) {
+        let name = "JIKA.cloud.test." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: name) }
+        let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+        return (try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init,
+                                    supportedProtocolVersions: protocolVersions), defaults)
+    }
+
+    private func devices(using store: TestCloudMailbox, initiatorRole: SessionModel.Role = .phone,
+                         initiallyPaired: Bool = true, receiveQuality: GuestVideoQuality = .high,
+                         minimumFPS: Double = ScreenQualityPreferences.defaultMinimumFPS) throws -> (SessionModel, SessionModel) {
+        let (sender, senderPreferences) = try device()
+        let (recipient, recipientPreferences) = try device()
+        ScreenQualityPreferences.save(receiveQuality, in: senderPreferences)
+        ScreenQualityPreferences.saveMinimumFPS(minimumFPS, in: senderPreferences)
+        if initiallyPaired {
+            try sender.pair(with: recipient.pairingCode)
+            try recipient.pair(with: sender.pairingCode)
+        }
+        let initiator = SessionModel(role: initiatorRole, identityProvider: { sender }, cloudStore: store,
+                                     cloudPollInterval: .milliseconds(25), cloudPreferences: senderPreferences,
+                                     pushRouteStore: TestPushRoutes(),
+                                     sendPush: { _, _, _, _ in XCTFail("iCloud signaling sent an offer through the Worker") })
+        let listener = SessionModel(role: .mac, identityProvider: { recipient }, cloudStore: store,
+                                    cloudPollInterval: .milliseconds(25), cloudPreferences: recipientPreferences,
+                                    pushRouteStore: TestPushRoutes(),
+                                    sendAnswer: { _, _, _, _, _ in XCTFail("iCloud signaling sent an answer through the Worker") })
+        return (initiator, listener)
+    }
+
+    private func assertPushTimeline(_ model: SessionModel, _ expected: [PushProgressStage],
+                                    file: StaticString = #filePath, line: UInt = #line) throws {
+        let attemptID = try XCTUnwrap(model.pushProgress.attempts.first?.id, file: file, line: line)
+        let idField = "attempt=\(attemptID)"
+        let names = DebugLogStore.shared.entries.compactMap { entry -> String? in
+            let fields = entry.line.split(separator: " ")
+            guard fields.count >= 3, fields[1].hasPrefix("push.") else { return nil }
+            let beginsAttempt = fields.count >= 4 && fields[2].hasPrefix("direction=") && fields[3] == idField
+            let advancesAttempt = fields.count == 3 && fields[2] == idField
+            guard beginsAttempt || advancesAttempt else { return nil }
+            return String(fields[1].dropFirst("push.".count))
+        }
+        XCTAssertEqual(names, expected.map(\.diagnosticName), file: file, line: line)
+    }
+
+    private func waitUntil(_ condition: () -> Bool, timeout: Duration = .seconds(8),
+                           file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                return try XCTUnwrap(condition() ? () : nil, "Timed out after \(timeout) waiting for this condition", file: file, line: line)
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+    }
+
+    private func setSharedLocation(_ defaults: UserDefaults, owner: String, asOwner: Bool,
+                                   account: String = "fixture-account") throws {
+        let location: [String: Any] = [
+            "ownerFingerprint": owner,
+            "isOwner": asOwner,
+            "zoneOwnerName": asOwner ? CKCurrentUserDefaultName : "fixture-owner",
+            "accountName": account
+        ]
+        let data = try JSONSerialization.data(withJSONObject: location)
+        defaults.set(data, forKey: "cloudConnection.v1.mac")
+    }
+
+    func testSharedParticipantListensToOwnerRegardlessOfSelectedPeer() async throws {
+        let store = TestCloudMailbox()
+        let (participant, preferences) = try device()
+        let (owner, _) = try device()
+        let (other, _) = try device()
+        try participant.pair(with: owner.pairingCode)
+        try participant.pair(with: other.pairingCode)
+        try setSharedLocation(preferences, owner: owner.fingerprint, asOwner: false)
+        let model = SessionModel(role: .mac, identityProvider: { participant }, cloudStore: store,
+                                 cloudPollInterval: .milliseconds(25), cloudPreferences: preferences)
+
+        XCTAssertEqual(model.peerFingerprint, other.fingerprint)
+        XCTAssertTrue(model.canConnectUsingShare(to: owner.fingerprint))
+        XCTAssertFalse(model.canConnectUsingShare(to: other.fingerprint))
+        XCTAssertTrue(model.selectRegisteredPeer(other.fingerprint))
+        model.connectUsingCloud()
+        XCTAssertFalse(model.cloudBusy)
+        XCTAssertTrue(model.hasSharedCloudConnection)
+
+        model.enableAutomaticCloudListening()
+        defer { model.stopCloudListening() }
+        try await waitUntil { !store.fetchedPairs.isEmpty }
+        XCTAssertEqual(Set(store.fetchedPairs), ["\(owner.fingerprint)-\(participant.fingerprint)"])
+    }
+
+    func testSharedOwnerLearnsAuthenticatedPeerOnThisRouteOnly() async throws {
+        let store = TestCloudMailbox()
+        let (owner, preferences) = try device()
+        let (sharedPeer, _) = try device()
+        let (other, _) = try device()
+        try owner.pair(with: sharedPeer.pairingCode)
+        try owner.pair(with: other.pairingCode)
+        try sharedPeer.pair(with: owner.pairingCode)
+        try setSharedLocation(preferences, owner: owner.fingerprint, asOwner: true)
+        func makeModel() -> SessionModel {
+            SessionModel(role: .mac, identityProvider: { owner }, cloudStore: store,
+                         cloudPollInterval: .milliseconds(25), cloudPreferences: preferences)
+        }
+        let host = makeModel()
+        host.useSTUN = false
+        XCTAssertFalse(host.canConnectUsingShare(to: sharedPeer.fingerprint))
+        XCTAssertFalse(host.canConnectUsingShare(to: other.fingerprint))
+
+        let offer = try sharedPeer.makeOffer(sdp: "v=0\r\n")
+        let signal = CloudSignal(id: offer.id, offer: offer.token, expiresAt: Date().addingTimeInterval(30), answer: nil)
+        store.slots["\(other.fingerprint)-\(owner.fingerprint)"] = signal
+        host.enableAutomaticCloudListening()
+        defer { host.stopCloudListening() }
+        try await waitUntil { host.phase == .ended }
+        XCTAssertEqual(host.peerFingerprint, other.fingerprint)
+        XCTAssertFalse(makeModel().canConnectUsingShare(to: other.fingerprint))
+
+        store.slots["\(sharedPeer.fingerprint)-\(owner.fingerprint)"] = signal
+        try await waitUntil { host.peerFingerprint == sharedPeer.fingerprint }
+        host.stopCloudListening()
+        await host.reset()
+        XCTAssertTrue(makeModel().canConnectUsingShare(to: sharedPeer.fingerprint))
+        XCTAssertFalse(makeModel().canConnectUsingShare(to: other.fingerprint))
+
+        try setSharedLocation(preferences, owner: owner.fingerprint, asOwner: true, account: "other-account")
+        XCTAssertFalse(makeModel().canConnectUsingShare(to: sharedPeer.fingerprint))
+    }
+
+    private func withLoopbackDevices(_ devices: [SessionModel], hideMacWindow: Bool = false,
+                                     unmountedDevice: SessionModel? = nil,
+                                     run test: () async throws -> Void) async throws {
+        let stun = try LoopbackSTUN()
+        defer { stun.stop() }
+        #if os(macOS)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 160),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let container = try XCTUnwrap(window.contentView)
+        window.orderFront(nil)
+        defer { window.close() }
+        #else
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.isHidden = false
+        let container = try XCTUnwrap(window.rootViewController?.view)
+        defer { window.isHidden = true }
+        #endif
+        for device in devices {
+            device.stunAddress = stun.url
+            if device === unmountedDevice {
+                XCTAssertNil(device.transport.webView.window)
+                continue
+            }
+            device.transport.webView.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
+            container.addSubview(device.transport.webView)
+        }
+        #if os(macOS)
+        if hideMacWindow {
+            window.orderOut(nil)
+            XCTAssertFalse(window.isVisible)
+            for device in devices { XCTAssertTrue(device.transport.webView.window === window) }
+        }
+        #endif
+        do {
+            try await test()
+        } catch {
+            for device in devices {
+                device.stopCloudListening()
+                await device.reset()
+            }
+            throw error
+        }
+    }
+
+    func testOutgoingHomeConnectsToTwoMacsAndDisconnectsOnlyTheSelectedMac() async throws {
+        let store = TestCloudMailbox()
+        let (setup, firstMac) = try devices(using: store, initiatorRole: .current)
+        let (secondKey, preferences) = try device()
+        let secondMac = SessionModel(role: .mac, identityProvider: { secondKey }, cloudStore: store,
+                                     cloudPollInterval: .milliseconds(25), cloudPreferences: preferences)
+        try setup.savePairingCode(secondMac.ownCode)
+        try secondMac.savePairingCode(setup.ownCode)
+        setup.personalDevices = [
+            PersonalDevice(id: firstMac.ownFingerprint, name: "Mac A", kind: .mac),
+            PersonalDevice(id: secondMac.ownFingerprint, name: "Mac B", kind: .mac)
+        ]
+        let home = OutgoingConnections(setup: setup)
+        #if os(macOS)
+        XCTAssertTrue(setup.deviceListPeople.isEmpty)
+        #endif
+        try await withLoopbackDevices([setup, firstMac, secondMac]) {
+            let container = try XCTUnwrap(setup.transport.webView.superview)
+            firstMac.enableAutomaticCloudListening()
+            secondMac.enableAutomaticCloudListening()
+            defer {
+                firstMac.stopCloudListening()
+                secondMac.stopCloudListening()
+            }
+            let first = try XCTUnwrap(home.connect(to: firstMac.ownFingerprint))
+            let second = try XCTUnwrap(home.connect(to: secondMac.ownFingerprint))
+            for link in [first, second] {
+                link.model.transport.webView.frame = CGRect(x: 0, y: 0, width: 80, height: 60)
+                container.addSubview(link.model.transport.webView)
+            }
+            do {
+                try await waitUntil({
+                    first.model.phase == .connected && second.model.phase == .connected &&
+                        firstMac.phase == .connected && secondMac.phase == .connected
+                }, timeout: .seconds(25))
+            } catch {
+                let endpoints = [first.model, second.model, firstMac, secondMac]
+                let states = endpoints.map { "\($0.phase) \($0.error ?? $0.cloudStatus ?? "")" }
+                XCTFail("Two-Mac exchange timed out. Endpoints \(states), offers \(store.offers.count), answers \(store.answers.count).")
+                throw error
+            }
+            XCTAssertEqual(home.links.count, 2)
+            #if os(macOS)
+            XCTAssertEqual(Set(setup.deviceListPeople.flatMap(\.devices).map(\.id)), [first.id, second.id])
+            #endif
+            XCTAssertEqual(OutgoingDeviceState(model: first.model, registered: true), .connected)
+            XCTAssertEqual(OutgoingDeviceState(model: second.model, registered: true), .connected)
+            try await waitUntil { first.model.peerDisplayName != nil && second.model.peerDisplayName != nil }
+            try await firstMac.transport.sendDisplayName("制作のMac")
+            try await secondMac.transport.sendDisplayName("自宅のMac")
+            try await waitUntil {
+                home.link(for: first.id)?.name == "制作のMac" &&
+                    home.link(for: second.id)?.name == "自宅のMac"
+            }
+            XCTAssertEqual(home.targets.first { $0.id == first.id }?.name, "制作のMac")
+            XCTAssertEqual(home.targets.first { $0.id == second.id }?.name, "自宅のMac")
+            try await waitUntil {
+                firstMac.terminalChannelReady && secondMac.terminalChannelReady &&
+                    first.model.terminalChannelReady && second.model.terminalChannelReady
+            }
+            // Simulated Mac endpoints advertise through independent, authenticated WebRTC connections.
+            #if os(macOS)
+            firstMac.setReceiverTerminalEnabled(true, for: setup.ownFingerprint)
+            #else
+            try await firstMac.transport.sendTerminal(.permission(true))
+            #endif
+            try await secondMac.transport.setRegisteredScreenGrant(UUID())
+            try await waitUntil { first.model.remoteTerminalAllowed && second.model.remoteScreenAvailable }
+            XCTAssertFalse(first.model.remoteScreenAvailable)
+            XCTAssertFalse(second.model.remoteTerminalAllowed)
+            #if os(macOS)
+            let workspace = TerminalWorkspace(model: setup)
+            XCTAssertFalse(workspace.openRemote(second.model, name: second.name))
+            XCTAssertTrue(workspace.openRemote(first.model, name: first.name))
+            let firstTab = try XCTUnwrap(workspace.selectedTabID)
+            secondMac.setReceiverTerminalEnabled(true, for: setup.ownFingerprint)
+            try await waitUntil { second.model.remoteTerminalAllowed }
+            XCTAssertTrue(workspace.openRemote(second.model, name: second.name))
+            let secondTab = try XCTUnwrap(workspace.selectedTabID)
+            XCTAssertNotEqual(firstTab, secondTab)
+            XCTAssertTrue(workspace.openRemote(first.model, name: first.name))
+            XCTAssertEqual(workspace.selectedTabID, firstTab)
+            XCTAssertEqual(workspace.tabs.map(\.id), [firstTab, secondTab])
+            firstMac.setReceiverTerminalEnabled(false, for: setup.ownFingerprint)
+            try await waitUntil { workspace.tabs.map(\.id) == [secondTab] }
+            XCTAssertEqual(workspace.selectedTabID, secondTab)
+            XCTAssertTrue(second.model.remoteTerminalAllowed)
+            #else
+            try await firstMac.transport.sendTerminal(.permission(false))
+            #endif
+            try await waitUntil { !first.model.remoteTerminalAllowed }
+            XCTAssertTrue(second.model.remoteScreenAvailable)
+            first.model.draft = "A"
+            await first.model.send()
+            try await waitUntil { firstMac.messages.last?.text == "A" }
+            XCTAssertTrue(secondMac.messages.isEmpty)
+            await home.disconnect(first.id)
+            try await waitUntil { firstMac.phase == .ended }
+            XCTAssertNil(home.link(for: first.id))
+            XCTAssertNil(first.model.peerDisplayName)
+            XCTAssertEqual(setup.rememberedDisplayName(for: first.id), "制作のMac")
+            XCTAssertEqual(second.model.phase, .connected)
+            XCTAssertTrue(second.model.remoteScreenAvailable)
+            try await secondMac.transport.setRegisteredScreenGrant(nil)
+            try await waitUntil { !second.model.remoteScreenAvailable }
+            second.model.draft = "B"
+            await second.model.send()
+            try await waitUntil { secondMac.messages.last?.text == "B" }
+            await home.disconnect(second.id)
+            #if os(macOS)
+            try await waitUntil { workspace.tabs.isEmpty }
+            #endif
+        }
+    }
+
+    func testBackgroundedRegisteredLinkReauthenticatesOnlyAfterTransportLoss() async throws {
+        let store = TestCloudMailbox(sharesAppleAccount: true)
+        let (setup, mac) = try devices(using: store)
+        let fingerprint = mac.ownFingerprint
+        setup.updatePushDeviceToken(Data(repeating: 1, count: 32))
+        mac.updatePushDeviceToken(Data(repeating: 2, count: 32))
+        setup.makePhonePushPairingQR()
+        mac.acceptPushPairingQR(try XCTUnwrap(setup.pushPairingQR))
+        setup.acceptPushPairingQR(try XCTUnwrap(mac.pushPairingQR))
+        XCTAssertTrue(setup.canConnectUsingPush(to: fingerprint))
+        setup.personalDevices = [PersonalDevice(id: fingerprint, name: "Mac", kind: .mac)]
+        let home = OutgoingConnections(setup: setup)
+        try await withLoopbackDevices([setup, mac], hideMacWindow: true) {
+            mac.enableAutomaticCloudListening()
+            defer { mac.stopCloudListening() }
+            let link = try XCTUnwrap(home.connect(to: fingerprint))
+            let container = try XCTUnwrap(setup.transport.webView.superview)
+            link.model.transport.webView.frame = CGRect(x: 0, y: 0, width: 80, height: 60)
+            container.addSubview(link.model.transport.webView)
+            try await waitUntil({ link.model.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            XCTAssertFalse(link.model.usesPushSignaling)
+            try await waitUntil { store.slots.isEmpty }
+            let original = try XCTUnwrap(store.offers.first?.id)
+            #if os(macOS)
+            mac.setReceiverTerminalEnabled(true, for: setup.ownFingerprint)
+            let workspace = TerminalWorkspace(model: mac)
+            defer { workspace.closeAll() }
+            for _ in 0..<2 {
+                _ = try XCTUnwrap(workspace.createLocalTerminalForPeer(environment: ["SHELL": "/bin/sh", "PATH": "/bin:/usr/bin"]))
+            }
+            let secondTab = workspace.localTerminals[1].id
+            try await waitUntil { link.model.terminalChannelReady && link.model.remoteTerminalAllowed }
+            link.model.openTerminal(columns: 80, rows: 24)
+            try await waitUntil { link.model.terminalState == .active && link.model.remoteTerminalTabs.count == 2 }
+            link.model.selectRemoteTerminalTab(secondTab)
+            try await waitUntil { link.model.terminalState == .active && link.model.selectedRemoteTerminalTabID == secondTab }
+            let originalConnection = try XCTUnwrap(link.model.connectedAt)
+            #endif
+
+            home.clientWillResignActive()
+            home.clientDidBecomeActive()
+            link.model.draft = "same session"
+            await link.model.send()
+            try await waitUntil { mac.messages.last?.text == "same session" }
+            XCTAssertEqual(store.offers.map(\.id), [original])
+
+            home.clientWillResignActive()
+            link.model.transport.webViewWebContentProcessDidTerminate(link.model.transport.webView)
+            XCTAssertEqual(link.model.phase, .ended)
+            XCTAssertTrue(link.model.transport.connectionWasInterrupted)
+            home.clientDidEnterBackground()
+            XCTAssertEqual(store.offers.count, 1)
+            home.clientDidBecomeActive()
+            home.clientDidBecomeActive()
+            try await waitUntil({
+                store.answers.count == 2 && link.model.phase == .connected && mac.phase == .connected
+            }, timeout: .seconds(30))
+            XCTAssertTrue(home.link(for: fingerprint)?.model === link.model)
+            XCTAssertFalse(link.model.transport.connectionWasInterrupted)
+            XCTAssertFalse(link.model.usesPushSignaling)
+            XCTAssertNotEqual(store.offers.last?.id, original)
+            XCTAssertEqual(store.offerPairs, Array(repeating: "\(setup.ownFingerprint)-\(fingerprint)", count: 2))
+            XCTAssertEqual(store.answerPairs, store.offerPairs)
+            XCTAssertTrue(store.offers.allSatisfy { $0.offer.hasPrefix("PLS1.") })
+            XCTAssertTrue(store.answers.allSatisfy { $0.hasPrefix("PLS1.") })
+            #if os(macOS)
+            try await waitUntil { link.model.authorizedTerminalReturn?.mayReturn(to: originalConnection) == true }
+            link.model.openTerminal(columns: 80, rows: 24)
+            try await waitUntil { link.model.terminalState == .active && link.model.selectedRemoteTerminalTabID == secondTab }
+            XCTAssertEqual(workspace.localTerminals.map(\.id), link.model.remoteTerminalTabs.map(\.id))
+
+            // Only the terminal stream times out when a backgrounded viewer stops draining output.
+            let reauthenticatedConnection = try XCTUnwrap(link.model.connectedAt)
+            home.clientWillResignActive()
+            await mac.transport.closeTerminalChannel(allowRecovery: true)
+            try await waitUntil { !link.model.terminalChannelReady && !mac.terminalChannelReady }
+            home.clientDidEnterBackground()
+            XCTAssertEqual(link.model.phase, .connected)
+            XCTAssertFalse(link.model.remoteTerminalAllowed)
+            home.clientDidBecomeActive()
+            home.clientWillResignActive()
+            home.clientDidBecomeActive()
+            try await waitUntil {
+                link.model.remoteTerminalAllowed &&
+                    link.model.authorizedTerminalReturn?.mayReturn(to: reauthenticatedConnection) == true
+            }
+            link.model.openTerminal(columns: 80, rows: 24)
+            try await waitUntil { link.model.terminalState == .active && link.model.selectedRemoteTerminalTabID == secondTab }
+            XCTAssertEqual(link.model.connectedAt, reauthenticatedConnection)
+            XCTAssertEqual(store.offers.count, 2, "Repair the terminal on the existing authenticated peer connection")
+            #endif
+            link.model.draft = "reauthenticated"
+            await link.model.send()
+            try await waitUntil { mac.messages.last?.text == "reauthenticated" }
+
+            home.clientDidEnterBackground()
+            await home.disconnect(fingerprint)
+            home.clientDidBecomeActive()
+            try await waitUntil { mac.phase == .ended }
+            XCTAssertNil(home.link(for: fingerprint))
+            XCTAssertEqual(store.offers.count, 2)
+        }
+    }
+
+    func testPairedDevicesExchangeSealedTokensAndConnectDirectly() async throws {
+        let store = TestCloudMailbox(sharesAppleAccount: true)
+        let (phone, mac) = try devices(using: store)
+        try await withLoopbackDevices([phone, mac]) {
+            #if os(macOS)
+            let (ownMac, _) = try device()
+            try mac.savePairingCode(ownMac.pairingCode)
+            mac.markTerminalDeviceAsSameAccount(ownMac.fingerprint)
+            let ownPersonID = try XCTUnwrap(mac.terminalPeople.first { $0.isDefaultSelf }?.id)
+            let (otherDevice, _) = try device()
+            try mac.savePairingCode(otherDevice.pairingCode)
+            XCTAssertEqual(mac.peerFingerprint, otherDevice.fingerprint)
+            #endif
+            phone.enableAutomaticCloudListening()
+            XCTAssertFalse(phone.cloudListening)
+            mac.enableAutomaticCloudListening()
+            defer { mac.stopCloudListening() }
+            #if os(macOS)
+            XCTAssertFalse(mac.remoteTerminalPreference)
+            XCTAssertFalse(mac.allowRemoteTerminal)
+            #endif
+            var stages: [ConnectionProgress.Stage] = []
+            let observation = phone.$connectionProgress.compactMap { $0 }.sink { progress in
+                XCTAssertEqual(progress.method, .cloud)
+                XCTAssertTrue(progress.usesSTUN)
+                if progress.stage == .waitingForAnswer { XCTAssertFalse(store.offers.isEmpty) }
+                stages.append(progress.stage)
+            }
+            defer { observation.cancel() }
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            // The transport can already be open when acceptAnswer returns.
+            XCTAssertEqual(stages.filter { $0 != .connecting },
+                           [.preparing, .gathering, .sendingOffer, .waitingForAnswer, .receivedAnswer, .connected])
+            XCTAssertEqual(stages, stages.sorted { $0.rawValue < $1.rawValue })
+            XCTAssertNil(mac.connectionProgress)
+            #if os(macOS)
+            XCTAssertEqual(mac.peerFingerprint, phone.ownFingerprint)
+            let person = try XCTUnwrap(mac.terminalPeople.first { $0.id == ownPersonID })
+            XCTAssertEqual(person.name, L("自分"))
+            XCTAssertEqual(Set(person.devices.map(\.id)), Set([ownMac.fingerprint, phone.ownFingerprint]))
+            XCTAssertEqual(mac.terminalPeople.first { $0.devices.contains { $0.id == otherDevice.fingerprint } }?.terminalAllowed,
+                           false)
+            XCTAssertTrue(mac.remoteTerminalPreference)
+            XCTAssertTrue(mac.allowRemoteTerminal)
+            try await waitUntil { phone.remoteTerminalAllowed }
+            XCTAssertFalse(phone.remoteScreenAvailable)
+            mac.setTerminalAllowed(false, for: person.id)
+            try await waitUntil { !phone.remoteTerminalAllowed }
+            XCTAssertFalse(mac.allowRemoteTerminal)
+            XCTAssertFalse(mac.remoteTerminalPreference)
+            #endif
+            XCTAssertTrue(phone.route.contains("UDP"))
+            XCTAssertEqual(store.offers.count, 1)
+            XCTAssertEqual(store.answers.count, 1)
+            XCTAssertEqual(store.offerPairs, ["\(phone.ownFingerprint)-\(mac.ownFingerprint)"])
+            XCTAssertEqual(store.answerPairs, store.offerPairs)
+            XCTAssertTrue(try XCTUnwrap(store.offers.first).offer.hasPrefix("PLS1."))
+            XCTAssertTrue(try XCTUnwrap(store.answers.first).hasPrefix("PLS1."))
+            phone.draft = "iCloud 交換後の直結テスト"
+            await phone.send()
+            try await waitUntil { mac.messages.last?.text == "iCloud 交換後の直結テスト" }
+            try await waitUntil { store.slots.isEmpty }
+            await phone.reset()
+            XCTAssertNil(phone.connectionProgress)
+            try await waitUntil { mac.phase == .ended }
+            XCTAssertTrue(mac.cloudListening)
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            XCTAssertEqual(store.offers.count, 2)
+            XCTAssertNotEqual(store.offers.first?.id, store.offers.last?.id)
+            #if os(macOS)
+            XCTAssertFalse(mac.remoteTerminalPreference)
+            XCTAssertFalse(mac.allowRemoteTerminal)
+            try await waitUntil { phone.terminalChannelReady && mac.terminalChannelReady }
+            XCTAssertFalse(phone.remoteTerminalAllowed)
+            phone.openTerminal(columns: 80, rows: 24)
+            try await waitUntil { phone.remoteTerminalTabsAvailable }
+            XCTAssertTrue(phone.remoteTerminalTabs.isEmpty)
+            XCTAssertFalse(phone.canCreateRemoteTerminalTab)
+            XCTAssertFalse(mac.remoteTerminalAttached)
+            mac.setTerminalAllowed(true, for: person.id)
+            try await waitUntil { phone.canCreateRemoteTerminalTab }
+            NotificationCenter.default.post(name: .CKAccountChanged, object: nil)
+            try await waitUntil { !mac.allowRemoteTerminal && !phone.canCreateRemoteTerminalTab }
+            XCTAssertTrue(mac.remoteTerminalPreference)
+            #endif
+            await phone.reset()
+            await mac.reset()
+        }
+    }
+
+    #if os(macOS)
+    func testDeviceListRestoresLegacySharedConnectionsOnlyForCurrentRegistrations() async throws {
+        let (local, preferences) = try device()
+        let (connected, _) = try device(), (retired, _) = try device(), (pairedOnly, _) = try device()
+        for peer in [connected, retired, pairedOnly] { try local.pair(with: peer.pairingCode) }
+        local.forgetPeer(retired.fingerprint, announceToAccount: false)
+        try local.pair(with: retired.pairingCode)
+        try setSharedLocation(preferences, owner: local.fingerprint, asOwner: true)
+        let zoneData = try XCTUnwrap(preferences.data(forKey: "cloudConnection.v1.mac"))
+        let zone = try JSONDecoder().decode(CloudSignalLocation.self, from: zoneData)
+        let history = [connected.fingerprint: zone, retired.fingerprint: zone]
+        preferences.set(try JSONEncoder().encode(history), forKey: "cloudConnection.v1.mac.outgoingMacShares")
+        func makeHost() -> SessionModel {
+            SessionModel(role: .mac, identityProvider: { local }, cloudStore: TestCloudMailbox(),
+                         cloudPreferences: preferences, pushRouteStore: TestPushRoutes())
+        }
+        let host = makeHost()
+        XCTAssertEqual(host.deviceListPeople.flatMap(\.devices).map(\.id), [connected.fingerprint])
+        await host.unregisterDevice(connected.fingerprint)
+        try host.savePairingCode(connected.pairingCode)
+        XCTAssertTrue(makeHost().deviceListPeople.isEmpty)
+    }
+
+    func testSlowSelectedShareDoesNotBlockPrivateOrRememberedShare() async throws {
+        let personalStore = TestCloudMailbox(sharesAppleAccount: true)
+        let selectedStore = TestCloudMailbox(), otherShareStore = TestCloudMailbox()
+        let (hostKey, prefs) = try device()
+        let (phoneKey, phonePrefs) = try device(), (inviterKey, inviterPrefs) = try device()
+        let (busyInviter, _) = try device()
+        for peer in [phoneKey, inviterKey, busyInviter] {
+            try hostKey.pair(with: peer.pairingCode)
+            try peer.pair(with: hostKey.pairingCode)
+        }
+        try setSharedLocation(prefs, owner: busyInviter.fingerprint, asOwner: false)
+        let remembered = ["ownerFingerprint": inviterKey.fingerprint, "isOwner": false,
+                          "zoneOwnerName": "second-owner", "accountName": "fixture-account"] as [String: Any]
+        prefs.set(try JSONSerialization.data(withJSONObject: [remembered]), forKey: "cloudConnection.v1.mac.knownShares")
+        var checkingSelected = false
+        selectedStore.check = {
+            checkingSelected = true
+            while true { try await Task.sleep(for: .seconds(60)) }
+        }
+        let host = SessionModel(role: .mac, identityProvider: { hostKey }, cloudStore: personalStore,
+                                cloudPollInterval: .milliseconds(25), cloudPreferences: prefs,
+                                incomingStoreFactory: { location in
+            guard let location else { return personalStore }
+            return location.ownerFingerprint == busyInviter.fingerprint ? selectedStore : otherShareStore
+        })
+        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: personalStore,
+                                 cloudPollInterval: .milliseconds(25), cloudPreferences: phonePrefs)
+        let remote = SessionModel(role: .mac, identityProvider: { inviterKey }, cloudStore: otherShareStore,
+                                  cloudPollInterval: .milliseconds(25), cloudPreferences: inviterPrefs)
+        try await withLoopbackDevices([phone, remote, host], hideMacWindow: true) {
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            try await waitUntil { checkingSelected && !otherShareStore.fetchedPairs.isEmpty }
+            XCTAssertTrue(personalStore.fetchedPairs.isEmpty)
+            host.personalDevices = [PersonalDevice(id: phone.ownFingerprint, name: "iPhone", kind: .phone)]
+            try await waitUntil { !personalStore.fetchedPairs.isEmpty }
+            XCTAssertEqual(Set(personalStore.fetchedPairs), ["\(phone.ownFingerprint)-\(host.ownFingerprint)"])
+            XCTAssertEqual(Set(otherShareStore.fetchedPairs), ["\(remote.ownFingerprint)-\(host.ownFingerprint)"])
+            XCTAssertTrue(host.deviceListPeople.isEmpty)
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
+            XCTAssertEqual(host.peerFingerprint, phone.ownFingerprint)
+            XCTAssertEqual(host.deviceListPeople.flatMap(\.devices).map(\.id), [phone.ownFingerprint])
+            XCTAssertTrue(host.allowRemoteTerminal)
+            await host.disconnectRegisteredDevice(phone.ownFingerprint)
+            try await waitUntil { phone.phase == .ended }
+            remote.connectUsingCloud()
+            try await waitUntil({ remote.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
+            XCTAssertEqual(host.peerFingerprint, remote.ownFingerprint)
+            XCTAssertEqual(Set(host.deviceListPeople.flatMap(\.devices).map(\.id)), [phone.ownFingerprint, remote.ownFingerprint])
+            let restoredHost = SessionModel(role: .mac, identityProvider: { hostKey }, cloudStore: personalStore, cloudPreferences: prefs)
+            XCTAssertEqual(restoredHost.deviceListPeople.flatMap(\.devices).map(\.id), host.deviceListPeople.flatMap(\.devices).map(\.id))
+            XCTAssertFalse(host.allowRemoteTerminal)
+            await host.disconnectRegisteredDevice(remote.ownFingerprint)
+            XCTAssertEqual(personalStore.answers.count, 1)
+            XCTAssertEqual(otherShareStore.answers.count, 1)
+            XCTAssertTrue(selectedStore.answers.isEmpty)
+        }
+    }
+
+    func testReceiverCanDisconnectAndForgetExactlyOneDevice() async throws {
+        let (phone, host) = try devices(using: TestCloudMailbox())
+        let (unrelated, _) = try device()
+        try host.savePairingCode(unrelated.pairingCode)
+        try await withLoopbackDevices([phone, host]) {
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
+            await host.disconnectRegisteredDevice(unrelated.fingerprint)
+            XCTAssertEqual(host.phase, .connected)
+            await host.unregisterDevice(unrelated.fingerprint)
+            XCTAssertEqual(host.registeredPeerFingerprints, [phone.ownFingerprint])
+            XCTAssertEqual(host.phase, .connected)
+            phone.draft = "もう一台の登録解除後も接続中"
+            await phone.send()
+            try await waitUntil { host.messages.last?.text == phone.messages.last?.text && !host.messages.isEmpty }
+
+            await host.disconnectRegisteredDevice(phone.ownFingerprint)
+            try await waitUntil { phone.phase == .ended }
+            XCTAssertEqual(host.registeredPeerFingerprints, [phone.ownFingerprint])
+            await phone.reset()
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
+            await host.unregisterDevice(phone.ownFingerprint)
+            try await waitUntil { phone.phase == .ended }
+            XCTAssertTrue(host.registeredPeerFingerprints.isEmpty)
+            XCTAssertTrue(host.deviceListPeople.isEmpty)
+            try host.savePairingCode(phone.ownCode)
+            XCTAssertTrue(host.deviceListPeople.isEmpty)
+            host.forgetPeer()
+            XCTAssertNil(host.rememberedDisplayName(for: phone.ownFingerprint))
+            XCTAssertFalse(host.cloudListening)
+        }
+    }
+
+    func testConfiguredReceiverServicesAreAdvertisedAfterAuthenticationAndAcrossReconnects() async throws {
+        let (phone, mac) = try devices(using: TestCloudMailbox())
+        try await withLoopbackDevices([phone, mac], hideMacWindow: true) {
+            let peer = phone.ownFingerprint
+            mac.setReceiverTerminalEnabled(true, for: peer)
+            mac.setReceiverTerminalInputAllowed(false, for: peer)
+            mac.setReceiverScreenDisplay(CGMainDisplayID(), for: peer)
+            mac.enableAutomaticCloudListening()
+            defer { mac.stopCloudListening() }
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.remoteTerminalAllowed && phone.remoteScreenAvailable }, timeout: .seconds(25))
+            XCTAssertFalse(phone.remoteTerminalInputAllowed)
+            XCTAssertNil(mac.registeredScreen)
+            mac.setReceiverTerminalInputAllowed(true, for: peer)
+            try await waitUntil { phone.remoteTerminalInputAllowed }
+            XCTAssertTrue(phone.remoteScreenAvailable)
+            mac.setReceiverScreenDisplay(nil, for: peer)
+            try await waitUntil { !phone.remoteScreenAvailable }
+            XCTAssertEqual(phone.phase, .connected)
+            await phone.reset()
+            try await waitUntil { mac.phase == .ended }
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.remoteTerminalInputAllowed }, timeout: .seconds(25))
+            XCTAssertFalse(phone.remoteScreenAvailable)
+            await phone.reset()
+            await mac.reset()
+        }
+    }
+
+    func testConfiguredDisplayRecoversOnWakeUnlessSharingWasDisabled() async throws {
+        let (phone, mac) = try devices(using: TestCloudMailbox())
+        try await withLoopbackDevices([phone, mac], hideMacWindow: true) {
+            let peer = phone.ownFingerprint
+            let display = CGMainDisplayID()
+            mac.setReceiverScreenDisplay(display, for: peer)
+            let displayUUID = try XCTUnwrap(mac.terminalPeople.flatMap(\.devices).first { $0.id == peer }?.screenDisplayUUID)
+            var availableDisplay: CGDirectDisplayID?
+            mac.resolveReceiverScreenDisplay = { uuid in
+                XCTAssertEqual(uuid, displayUUID)
+                return availableDisplay
+            }
+            mac.enableAutomaticCloudListening()
+            defer { mac.stopCloudListening() }
+
+            for disableWhileWaiting in [false, true] {
+                availableDisplay = nil
+                phone.connectUsingCloud()
+                try await waitUntil({ mac.registeredScreenPeer == peer && phone.terminalChannelReady }, timeout: .seconds(25))
+                let connectedAt = try XCTUnwrap(mac.connectedAt)
+                XCTAssertTrue(mac.receiverServices(for: peer).screenEnabled)
+                XCTAssertNil(mac.registeredScreenDisplayID)
+                XCTAssertFalse(phone.remoteScreenAvailable)
+
+                if disableWhileWaiting { mac.setReceiverScreenDisplay(nil, for: peer) }
+                availableDisplay = display
+                NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+                if disableWhileWaiting {
+                    phone.draft = "after wake"
+                    await phone.send()
+                    try await waitUntil { mac.messages.last?.text == "after wake" }
+                    XCTAssertFalse(mac.receiverServices(for: peer).screenEnabled)
+                    XCTAssertNil(mac.registeredScreenDisplayID)
+                    XCTAssertFalse(phone.remoteScreenAvailable)
+                } else {
+                    try await waitUntil { phone.remoteScreenAvailable }
+                    XCTAssertEqual(mac.registeredScreenDisplayID, display)
+                    XCTAssertNil(mac.registeredScreenError)
+                }
+                XCTAssertEqual(mac.connectedAt, connectedAt)
+                await phone.reset()
+                try await waitUntil { mac.phase == .ended }
+            }
+            await mac.reset()
+        }
+    }
+
+    func testRegisteredPeerReceivesIndependentToolGrantsAndLiveRevocations() async throws {
+        let (phone, mac) = try devices(using: TestCloudMailbox(), receiveQuality: .low, minimumFPS: 2.5)
+        try await withLoopbackDevices([phone, mac], hideMacWindow: true) {
+            var requests = 0
+            mac.enableAutomaticCloudListening()
+            defer { mac.stopCloudListening() }
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            try await waitUntil { phone.terminalChannelReady && mac.terminalChannelReady }
+
+            XCTAssertFalse(phone.remoteTerminalAllowed)
+            XCTAssertFalse(phone.remoteScreenAvailable)
+            do {
+                _ = try await phone.openRegisteredScreen()
+                XCTFail("A registered peer opened a screen without the Mac's grant")
+            } catch {}
+            XCTAssertNil(mac.registeredScreen)
+            mac.setRemoteTerminalAllowed(true)
+            try await waitUntil { phone.remoteTerminalAllowed }
+            XCTAssertFalse(phone.remoteScreenAvailable)
+            let displayID = CGMainDisplayID()
+            mac.setRegisteredScreenDisplay(displayID, startCapture: { screen, selectedDisplay in
+                XCTAssertEqual(selectedDisplay, displayID)
+                XCTAssertEqual(screen.videoPreference, ScreenVideoPreference(quality: .low, minimumFPS: 2.5),
+                               "The saved preference arrives before capture starts")
+                requests += 1
+            })
+            try await waitUntil { phone.remoteScreenAvailable }
+            XCTAssertNil(mac.registeredScreen)
+            XCTAssertEqual(requests, 0)
+            // A selected ICE route may change after connection. It is still the same peer and active grant.
+            let connectedAt = try XCTUnwrap(mac.connectedAt)
+            mac.transport.onEvent?(.connected(route: "UDP · host ↔ srflx"))
+            XCTAssertEqual(mac.connectedAt, connectedAt)
+            XCTAssertEqual(mac.peerPublicKeys?.fingerprint, phone.ownFingerprint)
+            XCTAssertEqual(phone.peerPublicKeys?.fingerprint, mac.ownFingerprint)
+            XCTAssertEqual(mac.registeredScreenDisplayID, displayID)
+            let first = try await phone.openRegisteredScreen()
+            try await waitUntil { requests == 1 }
+            let firstHost = try XCTUnwrap(mac.registeredScreen)
+            let oldID = try XCTUnwrap(firstHost.registeredScreenID)
+            XCTAssertFalse(firstHost.isSharing)
+            XCTAssertFalse(firstHost.permitsRemoteControl)
+            XCTAssertNil(first.receivedImage)
+            phone.closeRegisteredScreen(first)
+            try await waitUntil { firstHost.phase == .ended && mac.registeredScreen == nil }
+            XCTAssertTrue(phone.remoteScreenAvailable)
+            XCTAssertTrue(phone.remoteTerminalAllowed)
+            XCTAssertEqual(phone.phase, .connected)
+            XCTAssertTrue(phone.terminalChannelReady)
+
+            let viewer = try await phone.openRegisteredScreen()
+            try await waitUntil { requests == 2 }
+            let host = try XCTUnwrap(mac.registeredScreen)
+            let id = try XCTUnwrap(host.registeredScreenID)
+            XCTAssertNotEqual(id, oldID)
+            XCTAssertEqual(viewer.registeredScreenID, id)
+            do {
+                try await phone.transport.requestVideoQuality(.init(quality: .high, minimumFPS: 0.5), screenID: oldID)
+                XCTFail("A closed screen's quality request affected its replacement")
+            } catch {}
+            XCTAssertEqual(host.videoPreference, ScreenVideoPreference(quality: .low, minimumFPS: 2.5))
+            for fps: Double in [0.5, 11] {
+                let updated = ScreenVideoPreference(quality: .medium, minimumFPS: fps)
+                try await phone.transport.requestVideoQuality(updated, screenID: id)
+                try await waitUntil { host.videoPreference == updated }
+            }
+            let packets = try await GuestVideoTestSource.packets(width: 320, height: 180)
+            let packet = try XCTUnwrap(packets.first)
+            do {
+                _ = try await mac.transport.sendGuestVideoPacket(packet, screenID: oldID)
+                XCTFail("Video from a closed request was sent to its replacement")
+            } catch {}
+            // Drive the same media sender with a synthetic frame instead of capturing the test machine.
+            let delivery = try await mac.transport.sendGuestVideoPacket(packet, screenID: id)
+            XCTAssertEqual(delivery, .delivered)
+            try await waitUntil { viewer.receivedImage?.width == 320 }
+            XCTAssertFalse(viewer.canSendRemoteControl)
+            do {
+                try await mac.transport.setGuestDisplayAsleep(true, screenID: oldID)
+                XCTFail("A closed screen changed its replacement's power state")
+            } catch {}
+            try await mac.transport.resetGuestVideo(screenID: id)
+            try await mac.transport.setGuestDisplayAsleep(true, screenID: id)
+            try await waitUntil { viewer.isRemoteDisplayAsleep && viewer.receivedImage == nil }
+            XCTAssertTrue(phone.registeredScreen === viewer)
+            XCTAssertTrue(phone.remoteTerminalAllowed)
+            XCTAssertTrue(phone.remoteScreenAvailable)
+            let originalInput = mac.transport.onGuestInput
+            var receivedInputs = [GuestInputFrame]()
+            mac.transport.onGuestInput = { _, frame in receivedInputs.append(frame) }
+            viewer.requestRemoteDisplayWake()
+            // The view-only screen can resume when the host wakes its own display.
+            try await mac.transport.setGuestDisplayAsleep(false, screenID: id)
+            try await waitUntil { !viewer.isRemoteDisplayAsleep }
+            XCTAssertFalse(viewer.canSendRemoteControl)
+            _ = try await mac.transport.sendGuestVideoPacket(packet, screenID: id)
+            try await waitUntil { viewer.receivedImage?.width == 320 }
+            XCTAssertTrue(receivedInputs.isEmpty)
+            mac.transport.onGuestInput = originalInput
+            mac.setRemoteTerminalAllowed(false)
+            try await waitUntil { !phone.remoteTerminalAllowed }
+            XCTAssertTrue(phone.remoteScreenAvailable)
+            XCTAssertEqual(viewer.receivedImage?.width, 320)
+            phone.closeRegisteredScreen(first)
+            XCTAssertTrue(phone.registeredScreen === viewer)
+            mac.setRemoteTerminalAllowed(true)
+            try await waitUntil { phone.remoteTerminalAllowed }
+            mac.setRegisteredScreenDisplay(nil)
+            try await waitUntil {
+                !phone.remoteScreenAvailable && phone.registeredScreen == nil && viewer.phase == .ended
+            }
+            XCTAssertNil(viewer.receivedImage)
+            XCTAssertNil(mac.registeredScreen)
+            XCTAssertEqual(host.phase, .ended)
+            XCTAssertTrue(phone.remoteTerminalAllowed)
+            do {
+                _ = try await phone.openRegisteredScreen()
+                XCTFail("The peer reopened a screen after revocation")
+            } catch {}
+            XCTAssertEqual(requests, 2)
+            XCTAssertEqual(mac.phase, .connected)
+            XCTAssertTrue(mac.terminalChannelReady)
+            // A capture source can disappear after consent, before the native stream starts.
+            mac.setRegisteredScreenDisplay(displayID, startCapture: { screen, _ in
+                await screen.startSharing(displayID: kCGNullDirectDisplay)
+            })
+            try await waitUntil { phone.remoteScreenAvailable }
+            let missingDisplay = try? await phone.openRegisteredScreen()
+            try await waitUntil {
+                mac.registeredScreenError != nil && !phone.remoteScreenAvailable && phone.registeredScreen == nil
+            }
+            if let missingDisplay { XCTAssertEqual(missingDisplay.phase, .ended) }
+            XCTAssertTrue(phone.remoteTerminalAllowed)
+            phone.draft = "画面共有を閉じた後のメッセージ"
+            await phone.send()
+            try await waitUntil { mac.messages.last?.text == phone.messages.last?.text && !mac.messages.isEmpty }
+            await phone.reset()
+            await mac.reset()
+            XCTAssertNil(mac.connectedAt)
+            XCTAssertNil(mac.peerPublicKeys)
+        }
+    }
+
+    func testMacCanConnectToAnotherMacWhileWindowIsHidden() async throws {
+        let store = TestCloudMailbox()
+        let (sender, recipient) = try devices(using: store, initiatorRole: .mac)
+        try await withLoopbackDevices([sender, recipient], hideMacWindow: true) {
+            let recipientPerson = try XCTUnwrap(sender.terminalPeople.first { person in
+                person.devices.contains { $0.id == recipient.ownFingerprint }
+            }?.id)
+            let senderPerson = try XCTUnwrap(recipient.terminalPeople.first { person in
+                person.devices.contains { $0.id == sender.ownFingerprint }
+            }?.id)
+            sender.setTerminalAllowed(true, for: recipientPerson)
+            recipient.enableAutomaticCloudListening()
+            sender.enableAutomaticCloudListening()
+            defer { recipient.stopCloudListening() }
+            defer { sender.stopCloudListening() }
+            XCTAssertTrue(sender.cloudListening)
+            sender.connectUsingCloud()
+            XCTAssertFalse(sender.cloudListening)
+            try await waitUntil({ sender.phase == .connected && recipient.phase == .connected }, timeout: .seconds(25))
+            try await waitUntil { sender.terminalChannelReady && recipient.terminalChannelReady }
+            let pair = "\(sender.ownFingerprint)-\(recipient.ownFingerprint)"
+            XCTAssertEqual(store.offerPairs, [pair])
+            XCTAssertEqual(store.answerPairs, [pair])
+            XCTAssertTrue(sender.route.contains("UDP"))
+            XCTAssertTrue(sender.isConnectingToPeer)
+            XCTAssertFalse(recipient.isConnectingToPeer)
+            XCTAssertTrue(sender.canOpenRemoteTerminal)
+            XCTAssertFalse(recipient.canOpenRemoteTerminal)
+            XCTAssertFalse(sender.canShareLocalTerminal)
+            XCTAssertTrue(sender.remoteTerminalPreference)
+            XCTAssertFalse(sender.allowRemoteTerminal)
+            XCTAssertTrue(recipient.canShareLocalTerminal)
+            XCTAssertFalse(recipient.remoteTerminalPreference)
+            XCTAssertFalse(recipient.allowRemoteTerminal)
+            recipient.setTerminalAllowed(true, for: senderPerson)
+            XCTAssertTrue(recipient.allowRemoteTerminal)
+            sender.draft = "Mac 間の直結テスト"
+            await sender.send()
+            try await waitUntil { recipient.messages.last?.text == "Mac 間の直結テスト" }
+            try await waitUntil { store.slots.isEmpty }
+            recipient.setTerminalAllowed(false, for: senderPerson)
+            await sender.reset()
+            try await waitUntil { recipient.phase == .ended }
+            sender.connectUsingCloud()
+            try await waitUntil({ sender.phase == .connected && recipient.phase == .connected }, timeout: .seconds(25))
+            XCTAssertEqual(recipient.peerFingerprint, sender.ownFingerprint)
+            XCTAssertFalse(recipient.remoteTerminalPreference)
+            XCTAssertFalse(recipient.allowRemoteTerminal)
+            XCTAssertFalse(sender.allowRemoteTerminal)
+            recipient.stopCloudListening()
+            await sender.reset()
+            XCTAssertTrue(sender.cloudListening)
+            await recipient.reset()
+        }
+    }
+
+    func testMacAcceptsCloudOfferBeforeItsWindowOpens() async throws {
+        let (phone, mac) = try devices(using: TestCloudMailbox(sharesAppleAccount: true))
+        try await withLoopbackDevices([phone, mac], unmountedDevice: mac) {
+            mac.enableAutomaticCloudListening()
+            defer { mac.stopCloudListening() }
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            try await waitUntil { phone.terminalChannelReady && mac.terminalChannelReady }
+            XCTAssertNil(mac.transport.webView.window)
+            phone.openTerminal(columns: 80, rows: 24)
+            try await waitUntil { phone.remoteTerminalTabsAvailable && phone.canCreateRemoteTerminalTab }
+            NotificationCenter.default.post(name: .CKAccountChanged, object: nil)
+            try await waitUntil { !mac.allowRemoteTerminal && !phone.canCreateRemoteTerminalTab }
+            XCTAssertFalse(mac.remoteTerminalPreference)
+            await phone.reset()
+            await mac.reset()
+        }
+    }
+    #endif
+
+    func testAutomaticCloudListeningTracksPairingAndTemporaryPauses() async throws {
+        let store = TestCloudMailbox()
+        let (phone, mac) = try devices(using: store, initiallyPaired: false)
+        XCTAssertFalse(mac.cloudListening)
+        XCTAssertTrue(store.fetchedPairs.isEmpty)
+        mac.enableAutomaticCloudListening()
+        defer { mac.stopCloudListening() }
+        XCTAssertFalse(mac.cloudListening)
+
+        mac.pairingInput = phone.ownCode
+        mac.pair()
+        XCTAssertTrue(mac.cloudListening)
+        let pair = "\(phone.ownFingerprint)-\(mac.ownFingerprint)"
+        try await waitUntil { store.fetchedPairs.contains(pair) }
+
+        mac.personalDiscoveryBusy = true
+        XCTAssertFalse(mac.cloudListening)
+        mac.personalDiscoveryBusy = false
+        XCTAssertTrue(mac.cloudListening)
+        mac.forgetPeer()
+        XCTAssertFalse(mac.cloudListening)
+
+        mac.pairingInput = phone.ownCode
+        mac.pair()
+        XCTAssertTrue(mac.cloudListening)
+        mac.stopCloudListening()
+        await mac.reset()
+        XCTAssertFalse(mac.cloudListening)
+    }
+
+    func testResetIgnoresLateCloudAccountResult() async throws {
+        let store = TestCloudMailbox()
+        let (phone, _) = try devices(using: store)
+        var gate: CheckedContinuation<Void, Never>?
+        store.check = { await withCheckedContinuation { gate = $0 } }
+        phone.connectUsingCloud()
+        try await waitUntil { gate != nil }
+        XCTAssertEqual(phone.connectionProgress?.stage, .preparing)
+        await phone.reset()
+        gate?.resume()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(phone.cloudBusy)
+        XCTAssertEqual(phone.phase, .idle)
+        XCTAssertNil(phone.connectionProgress)
+        XCTAssertTrue(store.offers.isEmpty)
+        XCTAssertTrue(phone.outbound.isEmpty)
+    }
+}
+
+@MainActor
+final class TestPushRoutes: PushRouteStorage {
+    private var routes: [String: [APNSRoute.Direction: APNSRoute]] = [:]
+    var readError: APNSGatewayError?
+    func route(for fingerprint: String, direction: APNSRoute.Direction) throws -> APNSRoute? {
+        if let readError { throw readError }
+        return routes[fingerprint]?[direction]
+    }
+    func save(_ route: APNSRoute) throws { routes[route.peerFingerprint, default: [:]][try route.direction] = route }
+    func remove(for fingerprint: String, direction: APNSRoute.Direction) throws { routes[fingerprint]?[direction] = nil }
+    func remove(for fingerprint: String) throws { routes.removeValue(forKey: fingerprint) }
+}
+
+extension CloudExchangeTests {
+    func testCloudPeersWithIncompatibleVersionsShowWhichDeviceToUpdate() async throws {
+        let store = TestCloudMailbox(sharesAppleAccount: true)
+        let (phoneKey, phonePrefs) = try device(protocolVersions: [2])
+        let (macKey, macPrefs) = try device(protocolVersions: [1])
+        try phoneKey.pair(with: macKey.pairingCode)
+        try macKey.pair(with: phoneKey.pairingCode)
+        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: store,
+                                 cloudPollInterval: .milliseconds(25), cloudPreferences: phonePrefs)
+        let mac = SessionModel(role: .mac, identityProvider: { macKey }, cloudStore: store,
+                               cloudPollInterval: .milliseconds(25), cloudPreferences: macPrefs)
+        try await withLoopbackDevices([phone, mac]) {
+            mac.enableAutomaticCloudListening()
+            defer { mac.stopCloudListening() }
+            phone.connectUsingCloud()
+            try await waitUntil { phone.phase == .ended && mac.phase == .ended }
+            XCTAssertEqual(phone.error, JIKAProtocolVersion.Failure.updatePeer.localizedDescription)
+            XCTAssertEqual(mac.incomingProtocolIssue?.message, JIKAProtocolVersion.Failure.updateLocal.localizedDescription)
+            XCTAssertEqual(store.answers.count, 1)
+            await phone.reset()
+            await mac.reset()
+        }
+    }
+
+    func testIncompatiblePushGetsSignedReplyAndStopsWaiting() async throws {
+        let (phoneKey, phonePrefs) = try device(protocolVersions: [1])
+        let (macKey, macPrefs) = try device(protocolVersions: [2])
+        let phoneRoutes = TestPushRoutes(), macRoutes = TestPushRoutes()
+        try registerBilateral(phoneKey, with: macKey, clientRoutes: phoneRoutes, hostRoutes: macRoutes)
+        weak var initiator: SessionModel?
+        var replies = 0
+        let mac = SessionModel(role: .mac, identityProvider: { macKey }, cloudPreferences: macPrefs,
+                               pushRouteStore: macRoutes, sendAnswer: { signal, session, _, _, _ in
+            replies += 1
+            _ = await initiator?.receivePushAnswer(signal, session: session)
+        })
+        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudPreferences: phonePrefs,
+                                 pushRouteStore: phoneRoutes, sendPush: { signal, _, _, _ in
+            _ = await mac.receivePushSignal(signal)
+        })
+        initiator = phone
+        mac.updatePushDeviceToken(Data(repeating: 2, count: 32))
+        phone.updatePushDeviceToken(Data(repeating: 1, count: 32))
+        try await withLoopbackDevices([phone, mac]) {
+            await phone.connectUsingPush(to: macKey.fingerprint)
+            XCTAssertEqual(replies, 1)
+            XCTAssertEqual(phone.phase, .ended)
+            XCTAssertFalse(phone.pushBusy)
+            XCTAssertEqual(phone.error, JIKAProtocolVersion.Failure.updateLocal.localizedDescription)
+            XCTAssertEqual(mac.incomingProtocolIssue?.message, JIKAProtocolVersion.Failure.updatePeer.localizedDescription)
+            await phone.reset()
+            await mac.reset()
+        }
+    }
+
+    private func registerBilateral(_ client: PairingIdentity, with host: PairingIdentity,
+                                   clientRoutes: TestPushRoutes, hostRoutes: TestPushRoutes) throws {
+        let local = (token: String(repeating: "01", count: 32), environment: "sandbox")
+        let token = String(repeating: "02", count: 32)
+        let invite = try KeyExchangeBridge.makeInvite(identity: host, token: token, environment: "sandbox",
+                                                      gatewayURL: "https://jika.example", mode: .registration)
+        let id = UUID()
+        let hello = try APNSGateway.enrollmentHello(identity: client, invite: invite, attempt: id, local: local)
+        let response = try APNSGateway.enrollmentReply(to: hello, identity: host, invite: invite, attempt: id,
+                                                       macToken: token, environment: "sandbox", bilateral: true)
+        try clientRoutes.save(APNSGateway.registeredRoute(from: response.message, identity: client,
+                                                          invite: invite, attempt: id, local: local))
+        try hostRoutes.save(response.route)
+        try client.pair(with: host.pairingCode)
+        try host.pair(with: client.pairingCode)
+    }
+
+    func testMacCanScanRegisterAndConnectInBothDirectionsWithSeparatePushGrants() async throws {
+        weak var destination: SessionModel?
+        var listenerChannel: RegistrationTestSocket?
+        var notification: Task<Void, Never>?
+        var registrationTimeout: Task<Void, Never>?
+        weak var viewer: SessionModel?
+        let openRegistration: SessionModel.OpenRegistration = { invite, notice, _ in
+            if notice != nil { return try XCTUnwrap(listenerChannel) }
+            let host = try XCTUnwrap(destination)
+            let attempt = UUID()
+            let (toHost, fromClient) = AsyncStream<String>.makeStream()
+            let (toClient, fromHost) = AsyncStream<String>.makeStream()
+            let server = RegistrationTestSocket(attempt, inbound: toHost, outbound: fromHost)
+            let client = RegistrationTestSocket(attempt, inbound: toClient, outbound: fromClient)
+            listenerChannel = server
+            let request = try KeyExchangeBridge.request(invite: invite, attempt: attempt, op: "channel-offer", identity: nil, frame: "YWJj")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+            let notice = try XCTUnwrap(KeyExchangeNotice(userInfo: ["x": XCTUnwrap(body["proof"]), "frame": "YWJj"]))
+            notification = Task { await host.receiveRegistrationNotice(notice) }
+            registrationTimeout = Task {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                client.close()
+                server.close()
+            }
+            return client
+        }
+
+        func model(_ identity: PairingIdentity, _ preferences: UserDefaults, routes: APNSRouteStore,
+                   role: SessionModel.Role = .mac) -> SessionModel {
+            SessionModel(role: role, identityProvider: { identity }, cloudStore: TestCloudMailbox(),
+                         cloudPreferences: preferences, pushRouteStore: routes, sendPush: { signal, expiry, route, identity in
+                _ = try APNSGateway.pushRequest(signal, expires: expiry, route: route, identity: identity)
+                let host = try XCTUnwrap(destination)
+                let accepted = await host.receivePushSignal(signal)
+                XCTAssertTrue(accepted, host.error ?? "")
+            }, sendAnswer: { answer, id, expiry, route, identity in
+                _ = try APNSGateway.bilateralReplyRequest(answer, session: id, expires: expiry, route: route, identity: identity)
+                let accepted = await viewer?.receivePushAnswer(answer, session: id)
+                XCTAssertEqual(accepted, true)
+            }, openRegistration: openRegistration, sendRegistrationPush: { request in
+                let wire = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(request.httpBody)) as? [String: Any])
+                if let frame = wire["frame"] as? String {
+                    let notice = try XCTUnwrap(KeyExchangeNotice(userInfo: ["x": XCTUnwrap(wire["proof"]), "frame": frame]))
+                    await destination?.receiveRegistrationNotice(notice)
+                } else {
+                    let signed = try XCTUnwrap(wire["request"] as? [String: String])
+                    let data = try APNSGateway.decodeBase64URL(XCTUnwrap(signed["body"]))
+                    let fields = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+                    let handled = await viewer?.receiveBilateralRegistration(["kind": try XCTUnwrap(fields["kind"]),
+                        "session": try XCTUnwrap(fields["session"]), "s": try XCTUnwrap(fields["signal"])])
+                    XCTAssertEqual(handled, true)
+                }
+            })
+        }
+
+        let (firstID, firstDefaults) = try device()
+        let (secondID, secondDefaults) = try device()
+        let firstRoutes = APNSRouteStore(service: "JIKA.tests." + UUID().uuidString)
+        let secondRoutes = APNSRouteStore(service: "JIKA.tests." + UUID().uuidString)
+        defer {
+            try? firstRoutes.remove(for: secondID.fingerprint)
+            try? secondRoutes.remove(for: firstID.fingerprint)
+            registrationTimeout?.cancel()
+        }
+        let first = model(firstID, firstDefaults, routes: firstRoutes)
+        let second = model(secondID, secondDefaults, routes: secondRoutes)
+
+        func register(_ client: SessionModel, with host: SessionModel) async throws {
+            destination = host
+            viewer = client
+            host.issueMacRegistrationQR()
+            let joined = await client.joinMacRegistrationQR(try XCTUnwrap(host.pushPairingQR))
+            await notification?.value
+            registrationTimeout?.cancel()
+            XCTAssertTrue(joined, client.registrationError ?? "")
+            XCTAssertTrue(host.registrationComplete, host.registrationError ?? "")
+        }
+        func connect(_ client: SessionModel, to host: SessionModel) async throws {
+            destination = host
+            viewer = client
+            await client.connectUsingPush(to: host.ownFingerprint)
+            try await waitUntil({ client.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
+            await client.reset()
+            await host.reset()
+        }
+
+        first.updatePushDeviceToken(Data(repeating: 1, count: 32))
+        second.updatePushDeviceToken(Data(repeating: 2, count: 32))
+        destination = second
+        // Either side can back out after one approval. The remaining screen must dismiss
+        // even if its user hasn't pressed a button, with no keys or routes installed.
+        enum Confirmation { case approvedClientCancels, unconfirmedClientCancels, bothApprove }
+        for outcome in [Confirmation.approvedClientCancels, .unconfirmedClientCancels, .bothApprove] {
+            second.issueMacRegistrationCode()
+            let code = try XCTUnwrap(second.registrationCode)
+            let joinedAsQR = await first.joinMacRegistrationQR(code)
+            XCTAssertFalse(joinedAsQR)
+            let task = Task { await first.joinMacRegistrationCode(code) }
+            try await waitUntil { first.registrationFingerprintCheck != nil && second.registrationFingerprintCheck != nil }
+            let clientCheck = try XCTUnwrap(first.registrationFingerprintCheck)
+            let hostCheck = try XCTUnwrap(second.registrationFingerprintCheck)
+            XCTAssertEqual(clientCheck.comparisonCode, hostCheck.comparisonCode)
+            XCTAssertEqual(clientCheck.ownerFingerprint, second.ownFingerprint)
+            XCTAssertEqual(hostCheck.requesterFingerprint, first.ownFingerprint)
+            let firstToApprove = outcome == .unconfirmedClientCancels ? second : first
+            firstToApprove.confirmRegistrationFingerprint(try XCTUnwrap(firstToApprove.registrationFingerprintCheck).id)
+            XCTAssertTrue(try XCTUnwrap(firstToApprove.registrationFingerprintCheck).approved)
+            XCTAssertTrue(first.registeredPeerFingerprints.isEmpty)
+            XCTAssertTrue(second.registeredPeerFingerprints.isEmpty)
+            XCTAssertNil(try firstRoutes.route(for: second.ownFingerprint, direction: .outgoing))
+            XCTAssertNil(try secondRoutes.route(for: first.ownFingerprint, direction: .incoming))
+            if outcome == .bothApprove {
+                second.confirmRegistrationFingerprint(hostCheck.id)
+            } else {
+                first.cancelKeyRegistration()
+                try await waitUntil({ !second.registrationBusy && second.registrationFingerprintCheck == nil }, timeout: .seconds(2))
+            }
+            let joined = await task.value
+            await notification?.value
+            registrationTimeout?.cancel()
+            XCTAssertEqual(joined, outcome == .bothApprove)
+            XCTAssertNil(first.registrationFingerprintCheck)
+            XCTAssertNil(second.registrationFingerprintCheck)
+            XCTAssertEqual(first.canConnectUsingPush(to: second.ownFingerprint), outcome == .bothApprove)
+            XCTAssertEqual(second.registeredPeerFingerprints.isEmpty, outcome != .bothApprove)
+        }
+        await first.unregisterDevice(second.ownFingerprint)
+        await second.unregisterDevice(first.ownFingerprint)
+
+        let (phoneID, phoneDefaults) = try device()
+        let phoneRoutes = APNSRouteStore(service: "JIKA.tests." + UUID().uuidString)
+        defer {
+            try? phoneRoutes.remove(for: second.ownFingerprint)
+            try? secondRoutes.remove(for: phoneID.fingerprint)
+        }
+        let phone = model(phoneID, phoneDefaults, routes: phoneRoutes, role: .phone)
+        phone.updatePushDeviceToken(Data(repeating: 3, count: 32))
+        second.issueMacRegistrationCode()
+        let phoneCode = try XCTUnwrap(second.registrationCode)
+        let phoneEnrollment = Task { await phone.joinMacRegistrationCode(phoneCode) }
+        try await waitUntil { phone.registrationFingerprintCheck != nil && second.registrationFingerprintCheck != nil }
+        let phoneCheck = try XCTUnwrap(phone.registrationFingerprintCheck)
+        let macCheck = try XCTUnwrap(second.registrationFingerprintCheck)
+        XCTAssertEqual(phoneCheck.comparisonCode, macCheck.comparisonCode)
+        XCTAssertEqual(macCheck.requesterFingerprint, phone.ownFingerprint)
+        phone.confirmRegistrationFingerprint(phoneCheck.id)
+        second.confirmRegistrationFingerprint(macCheck.id)
+        let enrolledPhone = await phoneEnrollment.value
+        await notification?.value
+        registrationTimeout?.cancel()
+        XCTAssertTrue(enrolledPhone, phone.registrationError ?? "")
+        XCTAssertTrue(phone.canConnectUsingPush(to: second.ownFingerprint))
+        try await withLoopbackDevices([phone, second]) { try await connect(phone, to: second) }
+        await second.unregisterDevice(phone.ownFingerprint)
+        second.issueMacRegistrationQR()
+        let selfScan = await second.joinMacRegistrationQR(try XCTUnwrap(second.pushPairingQR))
+        XCTAssertFalse(selfScan)
+        XCTAssertTrue(second.registeredPeerFingerprints.isEmpty)
+        try await register(first, with: second)
+        XCTAssertTrue(first.pushDeviceTokenAvailable)
+        XCTAssertTrue(first.canConnectUsingPush(to: second.ownFingerprint))
+        XCTAssertFalse(second.canConnectUsingPush(to: first.ownFingerprint))
+        #if os(macOS)
+        XCTAssertTrue(first.deviceListPeople.isEmpty)
+        XCTAssertEqual(second.deviceListPeople.flatMap(\.devices).map(\.id), [first.ownFingerprint])
+        #endif
+        try await withLoopbackDevices([first, second]) {
+            try await connect(first, to: second)
+            first.updatePushDeviceToken(Data(repeating: 1, count: 32))
+            try await register(second, with: first)
+            XCTAssertTrue(first.canConnectUsingPush(to: second.ownFingerprint))
+            XCTAssertTrue(second.canConnectUsingPush(to: first.ownFingerprint))
+            try await connect(second, to: first)
+            try await connect(first, to: second)
+        }
+        await first.unregisterDevice(second.ownFingerprint)
+        XCTAssertNil(try firstRoutes.route(for: second.ownFingerprint, direction: .outgoing))
+        XCTAssertNil(try firstRoutes.route(for: second.ownFingerprint, direction: .incoming))
+        XCTAssertFalse(first.canConnectUsingPush(to: second.ownFingerprint))
+    }
+
+    func testLegacyRouteKeepsPairingAndExplainsHowToRestorePush() async throws {
+        let (client, prefs) = try device()
+        let (host, _) = try device()
+        let routes = TestPushRoutes()
+        let token = String(repeating: "01", count: 32)
+        let qr = try APNSGateway.phoneQR(identity: client, token: token, environment: "sandbox")
+        let reply = try APNSGateway.acceptPhoneQR(qr, identity: host, token: String(repeating: "02", count: 32),
+                                                  environment: "sandbox", gatewayURL: "https://jika.example")
+        let oldRoute = try APNSGateway.acceptMacQR(XCTUnwrap(reply.replyQR), identity: client,
+                                                   token: token, environment: "sandbox").route
+        try routes.save(oldRoute)
+        try client.pair(with: host.pairingCode)
+        let phone = SessionModel(role: .phone, identityProvider: { client }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: prefs, pushRouteStore: routes, sendPush: { _, _, _, _ in
+            XCTFail("The legacy peer cannot return an Answer via push")
+        })
+        phone.updatePushDeviceToken(Data(repeating: 1, count: 32))
+        phone.personalDevices = [PersonalDevice(id: host.fingerprint, name: "Host", kind: .mac)]
+        phone.prefersAPNsOverICloud = true
+        XCTAssertEqual(phone.preferredOutgoingSignaling(for: host.fingerprint), .cloud)
+        phone.personalDevices = []
+        await phone.connectUsingPush(to: host.fingerprint)
+        XCTAssertEqual(phone.error, APNSGatewayError.requiresReregistration.localizedDescription)
+        XCTAssertEqual(phone.registeredPeerFingerprints, [host.fingerprint])
+        XCTAssertEqual(phone.pushProgress.attempts.first?.stage, .failed(.route))
+    }
+
+    func testIncomingPushReportsInterruptedAndUnconfirmedAnswers() async throws {
+        let (phoneKey, phonePrefs) = try device()
+        let (macKey, macPrefs) = try device()
+        let cloud = TestCloudMailbox()
+        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: cloud, cloudPreferences: phonePrefs)
+        let hostRoutes = TestPushRoutes()
+        try registerBilateral(phoneKey, with: macKey, clientRoutes: TestPushRoutes(), hostRoutes: hostRoutes)
+        var reply: CheckedContinuation<Void, Error>?
+        let mac = SessionModel(role: .mac, identityProvider: { macKey }, cloudStore: cloud, cloudPreferences: macPrefs,
+                               pushRouteStore: hostRoutes, sendAnswer: { _, _, _, _, _ in
+            try await withCheckedThrowingContinuation { reply = $0 }
+        })
+        defer { reply?.resume(throwing: CancellationError()) }
+        try phone.savePairingCode(macKey.pairingCode)
+        mac.updatePushDeviceToken(Data(repeating: 2, count: 32))
+
+
+        try await withLoopbackDevices([phone, mac]) {
+            await phone.createOffer()
+            let interruptedOffer = phone.outbound
+            let interrupted = Task { await mac.receivePushSignal(interruptedOffer) }
+            try await waitUntil { reply != nil }
+            XCTAssertTrue(mac.canRejectIncomingPushOffer(matching: interruptedOffer))
+            await mac.rejectIncomingPushOffer(matching: interruptedOffer)
+            XCTAssertFalse(mac.canRejectIncomingPushOffer(matching: interruptedOffer))
+            guard case .cancelled = mac.incomingPushExchange?.answer else {
+                return XCTFail("Declining this notification must end its unconfirmed send")
+            }
+            await phone.reset()
+            await phone.createOffer()
+            let stun = mac.stunAddress
+            mac.stunAddress = "bad address"
+            let prepared = await mac.receivePushSignal(phone.outbound)
+            XCTAssertFalse(prepared)
+            let failure = try XCTUnwrap(mac.incomingPushExchange)
+            guard case .preparationFailed = failure.answer else { return XCTFail("Expected an Answer preparation failure") }
+            reply?.resume()
+            reply = nil
+            let handled = await interrupted.value
+            XCTAssertFalse(handled)
+            XCTAssertEqual(mac.incomingPushExchange, failure, "A late gateway response belongs to the older Offer")
+            XCTAssertEqual(mac.pushProgress.attempts.map(\.stage),
+                           [.failed(.prepareAnswer), .cancelled])
+            mac.stunAddress = stun
+
+            await phone.reset()
+            await phone.createOffer()
+            let deliveredOffer = phone.outbound
+            let delivered = Task { await mac.receivePushSignal(deliveredOffer) }
+            try await waitUntil { reply != nil }
+            await mac.rejectIncomingPushOffer(matching: interruptedOffer)
+            XCTAssertTrue(mac.canRejectIncomingPushOffer(matching: deliveredOffer),
+                          "Declining an older notification must leave a newer connection active")
+            guard case let .sending(sentAt) = mac.incomingPushExchange?.answer else { return XCTFail("Expected sending time") }
+            phone.inbound = mac.outbound
+            await phone.acceptAnswer()
+            try await waitUntil({ phone.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            let lostResponse = URLError(.timedOut)
+            reply?.resume(throwing: lostResponse)
+            reply = nil
+            let connected = await delivered.value
+            XCTAssertTrue(connected)
+            XCTAssertEqual(mac.phase, .connected)
+            guard case let .failed(attempted, _, message) = mac.incomingPushExchange?.answer else {
+                return XCTFail("A connected peer must not imply that the Mac saw the relay acknowledgement")
+            }
+            XCTAssertEqual(attempted, sentAt)
+            XCTAssertEqual(message, lostResponse.localizedDescription)
+            XCTAssertEqual(mac.pushProgress.attempts.first?.stage, .failed(.forwardAnswer))
+            XCTAssertTrue(mac.canRejectIncomingPushOffer(matching: deliveredOffer))
+            await mac.rejectIncomingPushOffer(matching: deliveredOffer)
+            XCTAssertEqual(mac.phase, .idle)
+            await phone.reset()
+        }
+    }
+
+    func testDeclinedNotificationCannotStartWhenOfferOrTokenArrivesLater() async throws {
+        let (phoneKey, _) = try device()
+        let (macKey, macPrefs) = try device()
+        try phoneKey.pair(with: macKey.pairingCode)
+        let mac = SessionModel(role: .mac, identityProvider: { macKey },
+                               cloudStore: TestCloudMailbox(), cloudPreferences: macPrefs, pushRouteStore: TestPushRoutes())
+        let pending = try phoneKey.makeOffer(sdp: "test").token
+        let received = await mac.receivePushSignal(pending)
+        XCTAssertFalse(received)
+        XCTAssertEqual(mac.pushProgress.attempts.first?.stage, .waitingForToken)
+        await mac.rejectIncomingPushOffer(matching: pending)
+        XCTAssertEqual(mac.pushProgress.attempts.first?.stage, .cancelled)
+        mac.updatePushDeviceToken(Data(repeating: 2, count: 32))
+        let repeated = await mac.receivePushSignal(pending)
+        XCTAssertFalse(repeated)
+        XCTAssertEqual(mac.pushProgress.attempts.first?.stage, .cancelled)
+        let next = try phoneKey.makeOffer(sdp: "next").token
+        await mac.rejectIncomingPushOffer(matching: next)
+        let relaunched = SessionModel(role: .mac, identityProvider: { macKey }, cloudStore: TestCloudMailbox(),
+                                      cloudPreferences: macPrefs, pushRouteStore: TestPushRoutes())
+        let declined = await relaunched.receivePushSignal(next)
+        XCTAssertFalse(declined)
+        XCTAssertEqual(relaunched.pushProgress.attempts.first?.stage, .cancelled)
+        XCTAssertNil(relaunched.incomingPushExchange)
+    }
+
+    func testRecoveryResendsTheSamePushOfferWhileTheMacIsBusy() async throws {
+        let (phoneKey, phonePrefs) = try device()
+        let (macKey, macPrefs) = try device()
+        let cloud = TestCloudMailbox()
+        let routes = TestPushRoutes()
+        var offers: [String] = []
+        let hostRoutes = TestPushRoutes()
+        try registerBilateral(phoneKey, with: macKey, clientRoutes: routes, hostRoutes: hostRoutes)
+        var answers = 0
+        weak var host: SessionModel?
+        var releaseOldPeer: (() async throws -> Void)?
+        var dropOffers = false
+        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: cloud,
+                                 cloudPreferences: phonePrefs, pushRouteStore: routes, sendPush: { signal, _, _, _ in
+            offers.append(signal)
+            guard !dropOffers, let host else { return }
+            if offers.count == 2 { try await releaseOldPeer?() }
+            let handled = await host.receivePushSignal(signal)
+            if offers.count == 1 {
+                XCTAssertFalse(handled)
+                XCTAssertEqual(host.phase, .connected, "The first recovery Offer must not evict the existing connection")
+                try self.assertPushTimeline(host, [.offerReceived, .failed(.activeSession)])
+            } else {
+                XCTAssertTrue(handled)
+            }
+        })
+        let mac = SessionModel(role: .mac, identityProvider: { macKey }, cloudStore: cloud,
+                               cloudPreferences: macPrefs, pushRouteStore: hostRoutes, sendAnswer: { answer, id, _, _, _ in
+            answers += 1
+            let handled = await phone.receivePushAnswer(answer, session: id)
+            XCTAssertTrue(handled)
+        })
+        host = mac
+        phone.updatePushDeviceToken(Data(repeating: 1, count: 32))
+        mac.updatePushDeviceToken(Data(repeating: 2, count: 32))
+        let oldPhone = try XCTUnwrap(phone.makeOutgoingSession(for: mac.ownFingerprint))
+        releaseOldPeer = {
+            await oldPhone.reset()
+            try await self.waitUntil { mac.phase == .ended }
+        }
+        defer { releaseOldPeer = nil }
+        let retries: [Duration] = [.milliseconds(80), .milliseconds(80)]
+        try await withLoopbackDevices([oldPhone, phone, mac]) {
+            await oldPhone.createOffer()
+            mac.inbound = oldPhone.outbound
+            await mac.createAnswer()
+            oldPhone.inbound = mac.outbound
+            await oldPhone.acceptAnswer()
+            try await waitUntil { oldPhone.phase == .connected && mac.phase == .connected }
+
+            await phone.connectUsingPush(to: mac.ownFingerprint, retryIntervals: retries)
+            try await waitUntil({ phone.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            try await Task.sleep(for: .milliseconds(180))
+            XCTAssertEqual(offers.count, 2)
+            XCTAssertEqual(Set(offers).count, 1)
+            XCTAssertEqual(answers, 1)
+
+            await phone.reset()
+            await mac.reset()
+            dropOffers = true
+            await phone.connectUsingPush(to: mac.ownFingerprint, retryIntervals: retries)
+            XCTAssertEqual(phone.phase, .awaitingAnswer)
+            XCTAssertEqual(phone.pushStatus, L("Mac の応答を待っています"))
+            XCTAssertEqual(phone.connectionProgress?.stage, .waitingForAnswer)
+            await phone.reset()
+            XCTAssertNil(phone.connectionProgress)
+            try await Task.sleep(for: .milliseconds(180))
+            XCTAssertEqual(offers.count, 3, "An explicitly cancelled recovery must not resend the Offer")
+            XCTAssertEqual(answers, 1)
+        }
+    }
+
+    func testBilateralAnswerPushReachesOnlyItsWaitingLinkAndConnectsWithoutASocket() async throws {
+        let (phoneKey, phonePrefs) = try device()
+        let (macKey, macPrefs) = try device()
+        let phoneRoutes = TestPushRoutes()
+        let macRoutes = TestPushRoutes()
+        let phoneToken = Data(repeating: 1, count: 32)
+        let macToken = Data(repeating: 2, count: 32)
+        let local = (token: APNSGateway.hexToken(phoneToken), environment: "sandbox")
+        let invite = try KeyExchangeBridge.makeInvite(identity: macKey, token: APNSGateway.hexToken(macToken),
+                                                       environment: "sandbox", gatewayURL: "https://jika.example",
+                                                       mode: .registration)
+        let enrollmentID = UUID()
+        let hello = try APNSGateway.enrollmentHello(identity: phoneKey, invite: invite, attempt: enrollmentID, local: local)
+        let reply = try APNSGateway.enrollmentReply(to: hello, identity: macKey, invite: invite, attempt: enrollmentID,
+                                                    macToken: APNSGateway.hexToken(macToken), environment: "sandbox", bilateral: true)
+        try macRoutes.save(reply.route)
+        try phoneRoutes.save(APNSGateway.registeredRoute(from: reply.message, identity: phoneKey, invite: invite,
+                                                         attempt: enrollmentID, local: local))
+        try phoneKey.pair(with: macKey.pairingCode)
+        try macKey.pair(with: phoneKey.pairingCode)
+        let cloud = TestCloudMailbox()
+        cloud.check = { XCTFail("Two-way APNs must work without CloudKit") }
+        weak var home: OutgoingConnections?
+        let mac = SessionModel(role: .mac, identityProvider: { macKey }, cloudStore: cloud, cloudPreferences: macPrefs,
+                               pushRouteStore: macRoutes, sendAnswer: { signal, session, _, route, _ in
+            XCTAssertTrue(route.usesBilateralPush)
+            let receiver = try XCTUnwrap(home)
+            func deliver(_ value: String, to id: UUID) async -> Bool {
+                await receiver.receivePushNotification(["kind": "answer", "session": id.uuidString.lowercased(), "s": value])
+            }
+            let link = try XCTUnwrap(receiver.link(for: macKey.fingerprint))
+            XCTAssertEqual(link.model.connectionProgress?.stage, .sendingOffer)
+            let otherSession = UUID()
+            XCTAssertTrue(link.model.matchesOutgoingPush(session: session))
+            XCTAssertFalse(link.model.matchesOutgoingPush(session: otherSession))
+            let wrongLink = await deliver(signal, to: otherSession)
+            XCTAssertFalse(wrongLink)
+            let unauthenticated = await deliver("not a signed answer", to: session)
+            XCTAssertFalse(unauthenticated)
+            XCTAssertEqual(link.model.connectionProgress?.stage, .sendingOffer)
+            let received = await deliver(signal, to: session)
+            XCTAssertTrue(received)
+            let duplicate = await deliver(signal, to: session)
+            XCTAssertFalse(duplicate)
+            XCTAssertTrue(link.model.matchesOutgoingPush(session: session), "Opening a delivered notification can follow automatic handling")
+        })
+        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: cloud, cloudPreferences: phonePrefs,
+                                 pushRouteStore: phoneRoutes, sendPush: { signal, _, route, _ in
+            XCTAssertTrue(route.usesBilateralPush)
+            let handled = await mac.receivePushSignal(signal)
+            XCTAssertTrue(handled, mac.pushStatus ?? "")
+        })
+        mac.updatePushDeviceToken(macToken)
+        let connections = OutgoingConnections(setup: phone)
+        home = connections
+        // An old diagnostic override must not replace the user's initial preference.
+        phonePrefs.set(true, forKey: "JIKAPreferAPNs")
+        phone.personalDevices = [PersonalDevice(id: macKey.fingerprint, name: "Mac", kind: .mac)]
+        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
+        phone.prefersAPNsOverICloud = true
+        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
+        phone.updatePushDeviceToken(phoneToken)
+        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .push)
+        XCTAssertEqual(connections.targets.first?.canConnectUsingCloud, true)
+        let savedRoute = try XCTUnwrap(phoneRoutes.route(for: macKey.fingerprint, direction: .outgoing))
+        try phoneRoutes.remove(for: macKey.fingerprint, direction: .outgoing)
+        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
+        phone.personalDevices = []
+        XCTAssertNil(phone.preferredOutgoingSignaling(for: macKey.fingerprint))
+        try phoneRoutes.save(savedRoute)
+        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .push)
+        phone.personalDevices = [PersonalDevice(id: macKey.fingerprint, name: "Mac", kind: .mac)]
+        try await withLoopbackDevices([phone, mac]) {
+            let link = try XCTUnwrap(connections.connect(to: macKey.fingerprint))
+            XCTAssertTrue(link.model.prefersAPNsOverICloud)
+            let container = try XCTUnwrap(phone.transport.webView.superview)
+            container.addSubview(link.model.transport.webView)
+            try await waitUntil({ link.model.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            try await waitUntil { mac.pushProgress.attempts.first?.stage == .pushAnswerAccepted }
+            XCTAssertEqual(link.model.connectionProgress?.method, .push)
+            XCTAssertEqual(link.model.connectionProgress?.stage, .connected)
+            XCTAssertNil(mac.connectionProgress)
+            try assertPushTimeline(phone, [.preparingOffer, .sendingPushOffer, .pushAnswerReceived, .answerVerified])
+            try assertPushTimeline(mac, [.offerReceived, .offerVerified, .sendingAnswer, .pushAnswerAccepted])
+            phone.prefersAPNsOverICloud = false
+            XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
+            XCTAssertTrue(connections.connect(to: macKey.fingerprint)?.model === link.model)
+            XCTAssertTrue(link.model.usesPushSignaling)
+            await connections.disconnect(macKey.fingerprint)
+            await mac.reset()
+            phone.updatePushDeviceToken(Data(repeating: 3, count: 32))
+            phone.prefersAPNsOverICloud = true
+            XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
+            phone.prefersAPNsOverICloud = false
+            phone.personalDevices = []
+            XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .push)
+            let stale = try XCTUnwrap(connections.connect(to: macKey.fingerprint))
+            try await waitUntil { stale.model.error != nil }
+            XCTAssertEqual(phone.pushProgress.attempts.first?.stage, .failed(.route))
+            await connections.disconnect(macKey.fingerprint)
+        }
+    }
+
+    func testQRPairedDevicesExchangePushWithoutCloudAndMeasureVerifiedAnswer() async throws {
+        let (phoneKey, phonePrefs) = try device()
+        let (macKey, macPrefs) = try device()
+        let cloud = TestCloudMailbox()
+        cloud.check = { XCTFail("APNs signaling must work without a CloudKit account") }
+        let phoneRoutes = TestPushRoutes()
+        let macRoutes = TestPushRoutes()
+        let directory = InMemoryPersonalDirectory()
+        var discoveryPending = false
+        directory.beforeRegister = {
+            discoveryPending = true
+            try await Task.sleep(for: .seconds(120))
+        }
+        weak var recipient: SessionModel?
+        weak var initiator: SessionModel?
+        weak var activeHome: OutgoingConnections?
+        try registerBilateral(phoneKey, with: macKey, clientRoutes: phoneRoutes, hostRoutes: macRoutes)
+        var sentOffer: String?
+        var sentAnswer: String?
+        var macTokenAtDelivery: Data?
+        var notificationDate = Date.now.addingTimeInterval(-1)
+        let timingKey = "apns.socketTimings.v1." + macKey.fingerprint
+        let neighboringKey = "apns.socketTimings.v1.preference"
+        phonePrefs.set(["roundTrip": 1, "total": 2], forKey: timingKey)
+        phonePrefs.set("unrelated", forKey: neighboringKey)
+        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: cloud,
+                                 cloudPreferences: phonePrefs, pushRouteStore: phoneRoutes, sendPush: { signal, _, route, _ in
+            XCTAssertEqual(route.peerFingerprint, macKey.fingerprint)
+            sentOffer = signal
+            let previous = recipient?.incomingPushExchange
+            let received = await recipient?.receivePushSignal(signal, receivedAt: notificationDate)
+            if let token = macTokenAtDelivery {
+                XCTAssertEqual(received, false)
+                XCTAssertEqual(recipient?.incomingPushExchange, previous)
+                recipient?.updatePushDeviceToken(token)
+                macTokenAtDelivery = nil
+            } else {
+                XCTAssertEqual(received, true, recipient?.pushStatus ?? "")
+            }
+        })
+        XCTAssertNil(phonePrefs.object(forKey: timingKey))
+        XCTAssertEqual(phonePrefs.string(forKey: neighboringKey), "unrelated")
+        let mac = SessionModel(role: .mac, identityProvider: { macKey }, cloudStore: cloud,
+                               cloudPreferences: macPrefs, personalDirectoryFactory: { directory },
+                               pushRouteStore: macRoutes, sendAnswer: { signal, id, _, route, _ in
+            XCTAssertEqual(route.peerFingerprint, phoneKey.fingerprint)
+            let status = try XCTUnwrap(recipient?.incomingPushExchange)
+            XCTAssertEqual(status.peerFingerprint, phoneKey.fingerprint)
+            XCTAssertEqual(status.receivedAt, notificationDate)
+            guard case .sending = status.answer else {
+                return XCTFail("The Mac must show that it is sending before calling the gateway.")
+            }
+            sentAnswer = signal
+            let legacyPush = await initiator?.receivePushSignal(signal)
+            XCTAssertEqual(legacyPush, false)
+            let handled: Bool?
+            if let activeHome {
+                handled = await activeHome.receivePushNotification(["kind": "answer", "session": id.uuidString, "s": signal])
+            } else {
+                handled = await initiator?.receivePushAnswer(signal, session: id)
+            }
+            XCTAssertEqual(handled, true)
+        })
+        recipient = mac
+        initiator = phone
+        mac.startPersonalDiscovery(deviceName: "Mac")
+        defer { mac.stopPersonalDiscovery() }
+        try await waitUntil { discoveryPending }
+        let phoneToken = Data(repeating: 1, count: 32)
+        phone.updatePushDeviceToken(phoneToken)
+        mac.updatePushDeviceToken(Data(repeating: 2, count: 32))
+        XCTAssertTrue(phone.canConnectUsingPush(to: macKey.fingerprint), phone.pushStatus ?? "")
+        let (otherDevice, _) = try device()
+        try mac.savePairingCode(otherDevice.pairingCode)
+        try otherDevice.pair(with: macKey.pairingCode)
+        let unauthorizedOffer = try otherDevice.makeOffer(sdp: "untrusted push route")
+        let ignored = await mac.receivePushSignal(unauthorizedOffer.token)
+        XCTAssertFalse(ignored)
+        XCTAssertNil(mac.incomingPushExchange)
+        XCTAssertEqual(mac.phase, .idle)
+
+        try await withLoopbackDevices([phone, mac]) {
+            let logStart = DebugLogStore.shared.entries.last?.id ?? 0
+            await phone.connectUsingPush(to: mac.ownFingerprint)
+            try await waitUntil({ phone.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            XCTAssertNotNil(sentOffer)
+            XCTAssertNotNil(sentAnswer)
+            let newLogs = DebugLogStore.shared.entries.filter { $0.id > logStart }
+            func duration(_ event: String) throws -> Int {
+                let line = try XCTUnwrap(newLogs.last { $0.line.contains(" " + event + " durationMs=") })
+                return try XCTUnwrap(Int(line.line.components(separatedBy: "durationMs=").last ?? ""))
+            }
+            let roundTrip = try duration("push.answer.notification-verified")
+            XCTAssertGreaterThanOrEqual(roundTrip, 0)
+            XCTAssertGreaterThanOrEqual(try duration("push.connect.verified"), roundTrip)
+            XCTAssertNil(phonePrefs.object(forKey: timingKey))
+            XCTAssertFalse(phone.pushBusy)
+            XCTAssertFalse(mac.pushBusy)
+            let accepted = try XCTUnwrap(mac.incomingPushExchange)
+            guard case let .accepted(sentAt, acceptedAt) = accepted.answer else {
+                return XCTFail("Expected APNs to accept the reply")
+            }
+            XCTAssertLessThanOrEqual(accepted.receivedAt, sentAt)
+            XCTAssertLessThanOrEqual(sentAt, acceptedAt)
+            XCTAssertEqual(accepted.peerFingerprint, phone.ownFingerprint)
+            XCTAssertEqual(accepted.receivedAt, notificationDate)
+            try assertPushTimeline(mac, [.offerReceived, .offerVerified, .sendingAnswer, .pushAnswerAccepted])
+            try assertPushTimeline(phone, [.preparingOffer, .sendingPushOffer, .pushAnswerReceived, .answerVerified])
+            XCTAssertNil(phone.incomingPushExchange)
+            XCTAssertEqual(cloud.offers.count, 0)
+            XCTAssertEqual(cloud.answers.count, 0)
+            #if os(macOS)
+            XCTAssertFalse(mac.allowRemoteTerminal)
+            XCTAssertFalse(mac.receiverServices(for: phoneKey.fingerprint).screenEnabled)
+            #endif
+            await phone.reset()
+            await mac.reset()
+            let replayed = await mac.receivePushSignal(try XCTUnwrap(sentOffer))
+            XCTAssertFalse(replayed)
+            XCTAssertEqual(mac.incomingPushExchange, accepted)
+            XCTAssertEqual(mac.pushProgress.attempts.first?.stage, .failed(.replay))
+            let stale = await phone.receivePushSignal(try XCTUnwrap(sentAnswer))
+            XCTAssertFalse(stale)
+            XCTAssertEqual(mac.phase, .idle)
+            XCTAssertNil(phonePrefs.object(forKey: timingKey))
+            mac.reportPushRegistrationFailure(APNSGatewayError.invalidToken)
+            notificationDate = Date.now.addingTimeInterval(-2)
+            macTokenAtDelivery = Data(repeating: 2, count: 32)
+            let home = OutgoingConnections(setup: phone)
+            activeHome = home
+            phone.personalDevices = [PersonalDevice(id: mac.ownFingerprint, name: "Mac", kind: .mac)]
+            XCTAssertNotNil(phone.outgoingCloudRoute(for: mac.ownFingerprint))
+            let link = try XCTUnwrap(home.connectUsingPush(to: mac.ownFingerprint))
+            XCTAssertTrue(home.connect(to: mac.ownFingerprint)?.model === link.model)
+            XCTAssertTrue(home.connectUsingCloud(to: mac.ownFingerprint)?.model === link.model)
+            let container = try XCTUnwrap(phone.transport.webView.superview)
+            container.addSubview(link.model.transport.webView)
+            try await waitUntil({ link.model.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            XCTAssertTrue(link.model.usesPushSignaling)
+            XCTAssertNil(macTokenAtDelivery)
+            XCTAssertTrue(link.model.pushProgress === phone.pushProgress)
+            try await waitUntil { mac.pushProgress.attempts.first?.stage == .pushAnswerAccepted }
+            try assertPushTimeline(mac, [.offerReceived, .waitingForToken, .offerVerified, .sendingAnswer, .pushAnswerAccepted])
+            NotificationCenter.default.post(name: .CKAccountChanged, object: nil)
+            try await Task.sleep(for: .milliseconds(80))
+            XCTAssertTrue(home.link(for: mac.ownFingerprint)?.model === link.model)
+            XCTAssertEqual(link.model.phase, .connected)
+            await home.disconnect(mac.ownFingerprint)
+            await mac.reset()
+            // A rejected STUN setting fails before the WebRTC transport leaves idle.
+            // An explicit iCloud retry on that link must report its actual signaling route.
+            phone.useSTUN = true
+            phone.stunAddress = "invalid"
+            XCTAssertEqual(phone.preferredOutgoingSignaling(for: mac.ownFingerprint), .push)
+            let retry = try XCTUnwrap(home.connect(to: mac.ownFingerprint))
+            try await waitUntil { retry.model.error != nil }
+            XCTAssertEqual(retry.model.phase, .idle)
+            XCTAssertTrue(retry.model.usesPushSignaling)
+            cloud.check = { throw CloudSignalStoreError.account }
+            phone.useSTUN = false
+            // CKAccountChanged removed the previous account's device roster.
+            phone.personalDevices = [PersonalDevice(id: mac.ownFingerprint, name: "Mac", kind: .mac)]
+            XCTAssertTrue(home.connectUsingCloud(to: mac.ownFingerprint)?.model === retry.model)
+            XCTAssertTrue(retry.model.cloudBusy)
+            XCTAssertFalse(retry.model.usesPushSignaling)
+            await home.disconnect(mac.ownFingerprint)
+            phone.updatePushDeviceToken(Data(repeating: 3, count: 32))
+            XCTAssertTrue(phone.canConnectUsingPush(to: mac.ownFingerprint))
+            phone.reportPushRegistrationFailure(APNSGatewayError.invalidToken)
+            XCTAssertTrue(phone.canConnectUsingPush(to: mac.ownFingerprint))
+            await mac.unregisterDevice(phone.ownFingerprint)
+            XCTAssertNil(try macRoutes.route(for: phone.ownFingerprint, direction: .incoming))
+        }
+    }
+}

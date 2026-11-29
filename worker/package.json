@@ -1,0 +1,15 @@
+{
+  "name": "jika-apns",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "wrangler deploy --env='' --dry-run --outdir .wrangler/bundle/release && wrangler deploy --env development --dry-run --outdir .wrangler/bundle/development",
+    "deploy": "wrangler deploy --env=''",
+    "deploy:dev": "wrangler deploy --env development"
+  },
+  "devDependencies": {
+    "wrangler": "4.168.0"
+  }
+}

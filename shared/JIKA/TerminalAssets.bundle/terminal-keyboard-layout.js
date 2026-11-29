@@ -1,0 +1,394 @@
+"use strict";
+
+(() => {
+    const spec = window.jikaKeyboardSpec;
+    const labels = {
+        Menu: "≡", NumberRow: "123",
+        Shift: "⇧", Ctrl: "Ctrl", Alt: "Alt", Command: "⌘", Space: "␣", Backspace: "⌫", Delete: "Del",
+        Enter: "⏎", ShiftTab: "⇧Tab", Left: "←", Down: "↓", Up: "↑", Right: "→",
+        PageUp: "PgUp", PageDown: "PgDn"
+    };
+    const accessibilityLabels = {
+        Hide: ["キーボードを隠す", "Hide keyboard"], System: ["標準キーボードを開く", "Open system keyboard"],
+        OpenCustom: ["独自キーボードを開く", "Open custom keyboard"],
+        Dictation: ["音声入力下書き", "Dictation Draft"],
+        Esc: ["エスケープ", "Escape"], Tab: ["タブキー", "Tab key"], Enter: ["リターン", "Return"],
+        ShiftTab: ["シフト＋タブ", "Shift+Tab"], Backspace: ["バックスペース", "Backspace"],
+        Left: ["左矢印", "Left arrow"], Right: ["右矢印", "Right arrow"],
+        Up: ["上矢印", "Up arrow"], Down: ["下矢印", "Down arrow"],
+        Menu: ["ターミナルメニュー", "Terminal menu"], NumberRow: ["数字段", "Number row"],
+        Shortcuts: ["ショートカット", "Shortcuts"], Command: ["コマンド", "Command"], Space: ["スペース", "Space"],
+        CursorPad: ["上下左右にフリックしてカーソルを移動", "Flick in any direction to move the cursor"],
+        PagePad: ["上はPage Up、下はPage Down、左はHome、右はEnd", "Flick up for Page Up, down for Page Down, left for Home, or right for End"]
+    };
+    accessibilityLabels.OpenSystem = accessibilityLabels.System;
+    const iconTemplates = {
+        Dictation: "dictation-mic-icon", Hide: "hide-keyboard-icon", OpenCustom: "custom-keyboard-icon",
+        System: "system-keyboard-globe", OpenSystem: "system-keyboard-globe",
+        Shift: "shift-key-icon", Enter: "return-key-icon", Backspace: "backspace-key-icon",
+        CursorPad: "cursor-pad-icon", PagePad: "page-pad-icon", Shortcuts: "keyboard-shortcuts-icon"
+    };
+    const icons = document.createElement("template");
+    icons.innerHTML = `
+<template id="shift-key-icon">
+    <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+        <path d="M12 3.75 3.5 12.5h4.75v7.75h7.5V12.5h4.75Z"/>
+    </svg>
+</template>
+<template id="return-key-icon">
+    <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.5 5.25v5.5a3.5 3.5 0 0 1-3.5 3.5H3.5m4.75-4.75L3.5 14.25 8.25 19"/>
+    </svg>
+</template>
+<template id="backspace-key-icon">
+    <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 5.25h11a1.75 1.75 0 0 1 1.75 1.75v10A1.75 1.75 0 0 1 20 18.75H9L2.25 12Z"/>
+        <path d="m11.5 9.5 5 5m0-5-5 5"/>
+    </svg>
+</template>
+<template id="cursor-pad-icon">
+    <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 9V2.5m-3 3 3-3 3 3M12 15v6.5m-3-3 3 3 3-3M9 12H2.5m3-3-3 3 3 3M15 12h6.5m-3-3 3 3-3 3"/>
+    </svg>
+</template>
+<template id="page-pad-icon">
+    <svg aria-hidden="true" focusable="false" width="26" height="26" viewBox="0 0 26 26"
+         fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m10.5 6 2.5-2.5L15.5 6m-5 14 2.5 2.5 2.5-2.5M2 10.5v5m4-5L3.5 13 6 15.5M24 10.5v5m-4-5 2.5 2.5-2.5 2.5"/>
+        <text x="13" y="16.1" fill="currentColor" stroke="none" text-anchor="middle" font-size="9.5" font-weight="650">Pg</text>
+    </svg>
+</template>
+<template id="keyboard-shortcuts-icon">
+    <svg aria-hidden="true" focusable="false" width="22" height="20" viewBox="0 0 24 22"
+         fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">
+        <path d="m12 2 9.5 6.25L12 14.5 2.5 8.25Z" fill="currentColor" fill-opacity=".16"/>
+        <path d="m6.1 10.65-3.6 2.4L12 19.3l9.5-6.25-3.6-2.4"/>
+    </svg>
+</template>
+<template id="dictation-mic-icon">
+    <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M19.5 6V5.75A2.75 2.75 0 0 0 16.75 3h-12A2.75 2.75 0 0 0 2 5.75v8.5A2.75 2.75 0 0 0 4.75 17H10m-4-9h6m-6 3.75h3"/>
+        <rect x="15.5" y="8.75" width="5" height="8.5" rx="2.5" fill="currentColor" stroke="none"/>
+        <path d="M13.25 14a4.75 4.75 0 0 0 9.5 0M18 18.75V22m-2.5 0h5"/>
+    </svg>
+</template>
+<template id="system-keyboard-globe">
+    <svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="12" cy="12" r="9.5"/>
+        <ellipse cx="12" cy="12" rx="4" ry="9.5"/>
+        <path d="M3.7 7.5h16.6M2.5 12h19M3.7 16.5h16.6"/>
+    </svg>
+</template>
+<template id="custom-keyboard-icon">
+    <svg aria-hidden="true" focusable="false" width="22" height="20" viewBox="0 0 24 22"
+         fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="1.5" y="3" width="21" height="16" rx="3"/>
+        <path d="m6.5 7 2.8 2.5-2.8 2.5m5.2 0h4.3M6 15.6h1.3m2.5 0h7.8"/>
+    </svg>
+</template>
+<template id="hide-keyboard-icon">
+    <svg aria-hidden="true" focusable="false" width="22" height="20" viewBox="0 0 24 22"
+         fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="1.5" y="1.5" width="21" height="12" rx="2.6"/>
+        <path d="M5.5 5.5h.6m3.4 0h.6m3.4 0h.6m3.4 0h.6M7.6 9.5h8.8m-8.6 7.2 4.2 3.5 4.2-3.5"/>
+    </svg>
+</template>
+`;
+    function appendIcon(element, key) {
+        element.append(icons.content.getElementById(iconTemplates[key]).content.cloneNode(true));
+    }
+    document.querySelectorAll("#keys [data-icon]").forEach(button => appendIcon(button, button.dataset.icon));
+    const modifiers = new Set(["Shift", "Ctrl", "Alt", "Command"]);
+    const keyboardSwitches = new Set(["Hide", "System", "OpenSystem", "OpenCustom", "Dictation"]);
+    const normalize = key => typeof key === "string" ? {k: key} : key;
+    const blockCounts = Object.fromEntries(Object.entries(spec.families).map(([id, family]) => [
+        id, Math.max(...family.rows.map(row => row.keys.filter(key => key.gap).length))
+    ]));
+
+    function localized(ja, en) {
+        const strings = window.jikaTerminalLabels || {};
+        return strings[ja] ?? (document.documentElement.lang.startsWith("ja") ? ja : en);
+    }
+
+    function closestScreen(screens, width) {
+        return screens.reduce((nearest, screen) =>
+            Math.abs(screen.width - width) < Math.abs(nearest.width - width) ? screen : nearest);
+    }
+
+    function sidePadding(screen, safeInset) {
+        if (!Number.isFinite(safeInset)) return screen.pad.side;
+        // The wide landscape margins in the reference already include the camera.
+        const widthFamily = screen.widthFallback?.family ?? screen.family;
+        const layoutMargin = screen.orientation === "landscape" && widthFamily === "c16"
+            ? 4 : screen.pad.side;
+        return Math.max(layoutMargin, safeInset);
+    }
+
+    function geometry(options) {
+        const {width, height, safeInsets = {}} = options;
+        const viewportWidth = options.viewportWidth ?? width;
+        const orientation = width > height ? "landscape" : "portrait";
+        const screens = spec.screens.filter(screen => screen.orientation === orientation);
+        const reference = closestScreen(screens, width);
+        const left = sidePadding(reference, safeInsets.left);
+        const right = sidePadding(reference, safeInsets.right);
+        const availableWidth = viewportWidth - left - right;
+        let family = spec.familyByWidth.find(rule => rule.max === undefined || availableWidth <= rule.max).family;
+        const sameFamily = screens.filter(screen => (screen.widthFallback?.family ?? screen.family) === family);
+        let screen = sameFamily.length ? closestScreen(sameFamily, width) : reference;
+        if (screen.widthFallback) {
+            // A Duo display has its own layout when both the window dimensions
+            // and the available keyboard width match its reference screen.
+            if (screen.widthFallback.family === family &&
+                Math.abs(screen.width - width) <= 1 && Math.abs(screen.height - height) <= 1) {
+                family = screen.family;
+            } else {
+                screen = {...screen, ...screen.widthFallback};
+            }
+        }
+        const bottom = Number.isFinite(safeInsets.bottom) ? Math.max(0, safeInsets.bottom) : screen.pad.bottom;
+        const pitch = (availableWidth - blockCounts[family] * screen.blockGap + screen.gap) / spec.families[family].columns;
+        return {family, screen, pitch, left, right, bottom};
+    }
+
+    function shiftedValue(button) {
+        const {key, down} = button.dataset;
+        return down ?? (/^[0-9]$/.test(key) ? ")!@#$%^&*("[Number(key)] : undefined);
+    }
+
+    function paintShiftLabels(root, active) {
+        for (const button of root.querySelectorAll("button[data-key]")) {
+            const key = button.dataset.key;
+            if (key.length !== 1) continue;
+            let value = key;
+            if (active) value = /^[a-z]$/.test(key) ? key.toUpperCase() : shiftedValue(button) ?? key;
+            const label = button.querySelector(".key-label");
+            if (label.textContent === value) continue;
+            label.textContent = value;
+            button.setAttribute("aria-label", value);
+        }
+    }
+
+    function createKey(key, full, shortcutHold = false, screenSharing = false) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.tabIndex = -1;
+        button.dataset.key = key.k;
+        if (keyboardSwitches.has(key.k)) button.classList.add("keyboard-switch");
+        else button.classList.add(key.k.length === 1 ? "character-key" : "function-key");
+        const label = document.createElement("span");
+        label.className = "key-label";
+        const visualKey = screenSharing && key.k === "Menu" ? "Shortcuts" : key.k;
+        if (Object.hasOwn(iconTemplates, visualKey)) {
+            appendIcon(label, visualKey);
+        } else {
+            label.textContent = labels[key.k] ?? key.k;
+            if (label.textContent.length > 1) button.style.setProperty("--label-length", label.textContent.length);
+        }
+        button.append(label);
+        const accessible = accessibilityLabels[visualKey];
+        button.setAttribute("aria-label", accessible ? localized(...accessible) : key.k);
+        if (modifiers.has(key.k)) button.setAttribute("aria-pressed", "false");
+        if (key.k === "NumberRow") button.setAttribute("aria-pressed", String(full));
+        if (visualKey === "Shortcuts" || (key.k === "NumberRow" && shortcutHold)) {
+            if (screenSharing) {
+                button.setAttribute("aria-haspopup", "menu");
+            } else {
+                button.setAttribute("aria-controls", "shortcut-list");
+                button.setAttribute("aria-expanded", "false");
+            }
+            if (key.k === "NumberRow") {
+                button.dataset.hold = "Shortcuts";
+                button.setAttribute("aria-description", localized("長押しでショートカットを開きます。", "Hold to open shortcuts."));
+                appendIcon(button, "Shortcuts");
+            }
+        }
+        if (key.w) button.style.setProperty("--key-units", key.w);
+        if (key.gap) button.classList.add("keyboard-block-start");
+        if (key.c && full) return button;
+
+        const down = full ? key.d : key.compactDown ?? key.d;
+        const up = full ? key.u : key.compactUp ?? key.u;
+        for (const [property, action] of [["down", down], ["up", up]]) {
+            if (!action) continue;
+            button.dataset[property] = action;
+            if (property === "up" && action === down) continue;
+            const hint = document.createElement("span");
+            hint.className = "key-" + property;
+            hint.setAttribute("aria-hidden", "true");
+            hint.textContent = labels[action] ?? action;
+            button.append(hint);
+        }
+        return button;
+    }
+
+    const previews = new Map();
+    const opposite = {Up: "Down", Down: "Up", Left: "Right", Right: "Left"};
+    const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+    const previewText = document.createElement("canvas").getContext("2d");
+    previewText.font = "600 25px system-ui";
+
+    function adjacentKey(button, direction, centerX) {
+        if (direction === "Left") return button.previousElementSibling;
+        if (direction === "Right") return button.nextElementSibling;
+        const row = direction === "Up" ? button.parentElement.previousElementSibling : button.parentElement.nextElementSibling;
+        return row && Array.from(row.children).find(key => {
+            const bounds = key.getBoundingClientRect();
+            return bounds.left <= centerX && centerX < bounds.right;
+        });
+    }
+
+    function updateCoveredKey(target) {
+        if (!target) return;
+        // Several fingers can point at the same key. Releasing the latest one
+        // restores the label placement of whichever preview is still visible.
+        const pending = [...previews.values()].reverse().find(preview => preview.target === target);
+        if (pending) {
+            target.dataset.flickPreview = pending.tile.textContent;
+            target.style.setProperty("--uncovered-label-offset", pending.labelOffset + "px");
+        } else {
+            delete target.dataset.flickPreview;
+            target.style.removeProperty("--uncovered-label-offset");
+        }
+    }
+
+    function clearFlickPreview(button) {
+        const preview = previews.get(button);
+        if (!preview) return;
+        preview.tile.remove();
+        delete button.dataset.preview;
+        delete button.dataset.previewDirection;
+        previews.delete(button);
+        updateCoveredKey(preview.target);
+    }
+
+    function showFlickPreview(button, direction, action) {
+        clearFlickPreview(button);
+        const root = button.closest("#terminal-custom-keys");
+        if (!root || !action || !opposite[direction]) return;
+        const style = getComputedStyle(root);
+        const metric = name => parseFloat(style.getPropertyValue("--key-" + name));
+        const rect = button.getBoundingClientRect();
+        const centerX = (rect.left + rect.right) / 2;
+        const width = metric("pitch") - metric("gap");
+        const horizontal = direction === "Left" || direction === "Right";
+        const gap = metric(horizontal ? "gap" : "row-gap");
+        const viewport = window.visualViewport;
+        const minX = viewport?.offsetLeft ?? 0;
+        const minY = viewport?.offsetTop ?? 0;
+        const maxX = minX + (viewport?.width ?? window.innerWidth);
+        const maxY = minY + (viewport?.height ?? window.innerHeight);
+        const room = {Up: rect.top - minY, Down: maxY - metric("bottom") - rect.bottom,
+                      Left: rect.left - minX, Right: maxX - rect.right};
+        let side = direction;
+        let target = adjacentKey(button, side, centerX);
+        const required = gap + (horizontal ? width : rect.height);
+        if (!target && room[side] < required && room[opposite[side]] > room[side]) {
+            side = opposite[side];
+            target = adjacentKey(button, side, centerX);
+        }
+        const bounds = target?.getBoundingClientRect();
+        const height = bounds?.height ?? rect.height;
+        let x = centerX - width / 2;
+        let y = rect.top;
+        if (horizontal) {
+            x = side === "Left" ? (bounds?.right ?? rect.left - gap) - width : (bounds?.left ?? rect.right + gap);
+        } else {
+            if (bounds) x = clamp(x, bounds.left, bounds.right - width);
+            y = bounds?.top ?? (side === "Up" ? rect.top - gap - height : rect.bottom + gap);
+        }
+        x = clamp(x, minX, maxX - width);
+        y = clamp(y, minY, maxY - height);
+        const tile = document.createElement("span");
+        tile.className = "key-flick-preview";
+        tile.setAttribute("aria-hidden", "true");
+        tile.dataset.side = side;
+        tile.textContent = labels[action] ?? action;
+        tile.style.left = x + "px";
+        tile.style.top = y + "px";
+        tile.style.width = width + "px";
+        tile.style.height = height + "px";
+        const textWidth = previewText.measureText(tile.textContent).width;
+        tile.style.fontSize = Math.min(25, 25 * (width - 6) / textWidth) + "px";
+        const bridge = {Left: rect.left - (x + width), Right: x - rect.right,
+                        Up: rect.top - (y + height), Down: y - rect.bottom};
+        tile.style.setProperty("--bridge", Math.max(0, bridge[side]) + 3 + "px");
+
+        // Keep the underlying label centered in the larger uncovered part of
+        // wide keys (for example, Enter to the right of the direction pad).
+        let labelOffset = 0;
+        if (bounds && bounds.width > width * 1.5) {
+            const before = x - bounds.left;
+            const after = bounds.right - (x + width);
+            labelOffset = before > after ? (before - bounds.width) / 2 : (bounds.width - after) / 2;
+        }
+        button.dataset.preview = tile.textContent;
+        button.dataset.previewDirection = direction;
+        button.append(tile);
+        previews.set(button, {tile, target, labelOffset});
+        updateCoveredKey(target);
+    }
+
+    function render(custom, closed, options) {
+        const {family, screen, pitch, left, right, bottom} = geometry(options);
+        const temporary = options.numberRowOverride;
+        const full = temporary?.family === family && temporary.orientation === screen.orientation
+            ? temporary.full : options.full ?? (spec.defaults[screen.orientation] === "full");
+        custom.dataset.orientation = screen.orientation;
+        const wrapper = custom.parentElement;
+        const metrics = {
+            "key-left": left, "key-right": right, "key-bottom": bottom, "key-top": screen.pad.top,
+            "key-gap": screen.gap, "key-row-gap": screen.rowGap, "key-block-gap": screen.blockGap,
+            "key-pitch": pitch, "key-height": screen.keyH
+        };
+        for (const [name, value] of Object.entries(metrics)) {
+            wrapper.style.setProperty("--" + name, value + "px");
+        }
+        // Keep captured pointers (and focus) when only the available width changes.
+        const screenSharing = options.screenSharing === true;
+        if (custom.dataset.family !== family || custom.dataset.full !== String(full) ||
+            custom.dataset.screenSharing !== String(screenSharing)) {
+            for (const button of previews.keys()) clearFlickPreview(button);
+            const rows = spec.families[family].rows.filter(row => full || !row.fullOnly).map(row => {
+                const keys = full ? row.keys : row.compactKeys ?? row.keys;
+                return {height: row.h, keys: keys.map(raw => normalize(!full && raw.compact ? raw.compact : raw))};
+            });
+            if (screenSharing) {
+                // Split a single wide space, retaining its block boundary and total pitch.
+                for (const {keys} of rows) {
+                    const index = keys.findIndex(key => key.k === "Space" && key.w >= 2);
+                    if (index < 0) continue;
+                    const space = keys[index];
+                    keys.splice(index, 1, {k: "Command", gap: space.gap}, {...space, w: space.w - 1, gap: false});
+                    break;
+                }
+            }
+            const shortcutHold = !rows.some(row => row.keys.some(key => key.k === "Shortcuts"));
+            const elements = rows.map(row => {
+                const element = document.createElement("div");
+                element.className = "terminal-keyboard-row";
+                if (row.height) element.style.setProperty("--row-height", row.height);
+                for (const key of row.keys) element.append(createKey(key, full, shortcutHold, screenSharing));
+                return element;
+            });
+            custom.replaceChildren(...elements);
+            custom.dataset.family = family;
+            custom.dataset.full = String(full);
+            custom.dataset.screenSharing = String(screenSharing);
+            custom.setAttribute("aria-label", localized("独自キーボード", "Custom keyboard"));
+        }
+        if (closed && !closed.childElementCount) {
+            closed.replaceChildren(...spec.closedRow.map(key => createKey({k: key}, false)));
+            closed.setAttribute("aria-label", localized("ターミナルの操作キー", "Terminal keys"));
+        }
+        return {family, screen: screen.id};
+    }
+
+    window.TerminalKeyboardLayout = {render, showFlickPreview, clearFlickPreview, paintShiftLabels, shiftedValue};
+})();

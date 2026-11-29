@@ -1,0 +1,71 @@
+:root { color-scheme: dark; background: var(--terminal-background, #101416); }
+* { box-sizing: border-box; }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
+body { display: flex; flex-direction: column; }
+#terminal { min-height: 0; min-width: 0; overflow: hidden; flex: 1; padding: 6px 4px; position: relative; }
+/* FitAddon measures this box even when a fixed remote grid overflows it. */
+#terminal .terminal-viewport { width: 100%; height: 100%; }
+#keys { color-scheme: light dark; position: relative; display: flex; flex: none; gap: 6px; padding: 6px;
+    border-top: 1px solid var(--kb-separator); background: var(--kb-deck); -webkit-user-select: none; user-select: none; }
+#keys button { --key-fill: var(--kb-function); min-width: 0; flex: 1; min-height: 44px; padding: 0;
+    border: 1px solid var(--kb-border); border-radius: 10px; color: var(--kb-ink); background: var(--key-fill);
+    font: var(--kb-label-font); touch-action: manipulation; }
+#keys button[data-literal] { --key-fill: var(--kb-key); }
+#keys button:active { background: color-mix(in srgb, var(--kb-ink) 20%, var(--key-fill)); }
+#keys [data-key="keyboard"], #keys [data-key="OpenCustom"], #keys [data-key="Dictation"] { flex: 0 0 44px; display: grid; place-items: center; }
+#keys [data-icon] svg { pointer-events: none; }
+#keys .shortcut-keys {
+    display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto;
+    touch-action: pan-x; scrollbar-width: none;
+}
+#keys .shortcut-keys::-webkit-scrollbar { display: none; }
+#keys .shortcut-keys button { flex: none; min-width: 38px; padding-inline: 6px; }
+#keys .shortcut-keys button, #keys [data-pinned] { -webkit-touch-callout: none; }
+#keys .shortcut-keys button { position: relative; }
+#keys .shortcut-keys .group-start { margin-inline-start: 6px; }
+#keys .shortcut-keys .group-start::before {
+    content: ""; position: absolute; inset-inline-start: -7px; top: 28%; height: 44%;
+    border-inline-start: 1px solid var(--kb-separator); pointer-events: none;
+}
+#keys [data-literal], #keys [data-key="shortcuts"], #keys [data-pinned] { font-size: 22px; }
+#keys [data-pinned] { flex: 0 0 44px; display: grid; place-items: center; }
+#keys [hidden] { display: none; }
+#keys[inert], #terminal-keyboard[inert] { visibility: hidden; }
+#keys button[aria-expanded="true"], #keys button[aria-pressed="true"]:not([data-icon]) { color: var(--kb-on-accent); background: var(--kb-accent); }
+#keys button[data-icon="Hide"], #keys button[data-icon="OpenCustom"], #keys button[data-icon="Dictation"] {
+    --key-fill: var(--kb-switch);
+    color: var(--kb-switch-ink);
+}
+#keys [data-locked="true"]::after {
+    content: ""; position: absolute; inset-inline: 22%; bottom: 6px; height: 2px;
+    border-radius: 2px; background: currentColor; pointer-events: none;
+}
+#keys button:disabled { opacity: .5; }
+#shortcut-overlay { position: fixed; inset-inline: 0; z-index: 4; color-scheme: light dark; color: var(--kb-ink); }
+#shortcut-backdrop { position: absolute; inset: 0; }
+#shortcut-list { position: absolute; bottom: 4px; left: min(51px, 8vw);
+    width: min(250px, 86vw); max-height: max(0px, calc(100% - 8px)); overflow-y: auto; overscroll-behavior: contain; padding: 4px;
+    background: var(--kb-deck); border: 1px solid var(--kb-separator);
+    border-radius: 9px; box-shadow: 0 4px 16px #0005; }
+#shortcut-overlay.custom #shortcut-list { left: auto; right: max(6px, env(safe-area-inset-right)); }
+#shortcut-list button { display: flex; align-items: center; justify-content: space-between;
+    width: 100%; min-height: 44px; padding: 0 10px; background: var(--kb-function); text-align: left; color: inherit;
+    border: 1px solid var(--kb-border); border-radius: 10px; touch-action: manipulation; }
+#shortcut-list button:active { background: color-mix(in srgb, var(--kb-ink) 20%, var(--kb-function)); }
+#shortcut-list .chord { font: 600 13px ui-monospace, monospace; white-space: nowrap; }
+#shortcut-list .meaning { color: var(--kb-muted); font: 13px system-ui; }
+
+#terminal.fixed-size { overflow: auto; }
+#terminal.fixed-size .xterm { min-width: max-content; }
+
+/* Give WebKit an on-screen input target before xterm lays out its first cursor. */
+#terminal.phone-input .xterm-helper-textarea {
+    left: 0; min-width: 1px; min-height: 1em; font-size: 16px;
+    white-space: pre-wrap;
+}
+
+#terminal.visual-bell::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+    border: 3px solid var(--terminal-foreground, #e3e9e8); z-index: 3; }
+
+/* xterm ships an opaque black fallback behind its own scrollable surface. */
+#terminal.native-background .xterm-viewport { background-color: transparent; }

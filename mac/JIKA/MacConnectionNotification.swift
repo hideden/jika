@@ -1,0 +1,123 @@
+import AppKit
+import SwiftUI
+import UserNotifications
+
+enum MacConnectionNotice: Equatable, Sendable {
+    case connectionRequest(String), connectionReply(UUID)
+    case registrationRequest, registrationReply, guestRequest, guestReply
+
+    enum RegistrationSource: String {
+        case startup, retry
+    }
+
+    @MainActor
+    static func registerForPush(from source: RegistrationSource) {
+        let types: NSApplication.RemoteNotificationType = [.alert]
+        GuestDiagnostics.record("push.registration.requested source=\(source.rawValue) types=\(types.rawValue)")
+        NSApp.registerForRemoteNotifications(matching: types)
+    }
+
+    enum Category: String, CaseIterable {
+        case connectionRequest = "JIKA_CONNECTION_REQUEST"
+        case connectionReply = "JIKA_CONNECTION_REPLY"
+        case registrationRequest = "JIKA_REGISTRATION_REQUEST"
+        case registrationReply = "JIKA_REGISTRATION_REPLY"
+        case guestRequest = "JIKA_GUEST_REQUEST"
+        case guestReply = "JIKA_GUEST_REPLY"
+    }
+
+    static let reviewID = "JIKA_REVIEW_CONNECTION"
+    static let rejectID = "JIKA_REJECT_CONNECTION"
+
+    static var enabled: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["JIKA_UNIT_TEST_HOST"] == "1" { return false }
+        #endif
+        return true
+    }
+
+    init?(info: [AnyHashable: Any]) {
+        guard let aps = info["aps"] as? [String: Any], let value = aps["category"] as? String,
+              let category = Category(rawValue: value) else { return nil }
+        if info["x"] != nil {
+            guard info["kind"] == nil, info["s"] == nil, let exchange = KeyExchangeNotice(userInfo: info) else { return nil }
+            switch (category, exchange.mode, exchange.isAnswer) {
+            case (.registrationRequest, .registration, false): self = .registrationRequest
+            case (.registrationReply, .registration, true): self = .registrationReply
+            case (.guestRequest, .guest, false): self = .guestRequest
+            case (.guestReply, .guest, true): self = .guestReply
+            default: return nil
+            }
+        } else {
+            guard let signal = info["s"] as? String, !signal.isEmpty, signal.utf8.count <= 4096 else { return nil }
+            switch category {
+            case .connectionRequest where info["kind"] == nil && signal.hasPrefix("PLS1."):
+                self = .connectionRequest(signal)
+            case .connectionReply where info["kind"] as? String == "answer" && signal.hasPrefix("PLS1."):
+                guard let session = info["session"] as? String, let id = UUID(uuidString: session) else { return nil }
+                self = .connectionReply(id)
+            case .registrationReply where info["kind"] as? String == "enrollment-reply":
+                guard let session = info["session"] as? String, UUID(uuidString: session) != nil else { return nil }
+                self = .registrationReply
+            default: return nil
+            }
+        }
+    }
+
+    static var categories: Set<UNNotificationCategory> {
+        let review = UNNotificationAction(identifier: reviewID, title: L("確認"), options: [.foreground])
+        let reject = UNNotificationAction(identifier: rejectID, title: L("拒否"), options: [.destructive, .authenticationRequired])
+        return Set(Category.allCases.map { category in
+            UNNotificationCategory(identifier: category.rawValue, actions: category == .connectionRequest ? [review, reject] : [review],
+                                   intentIdentifiers: [], options: [])
+        })
+    }
+}
+
+@MainActor
+struct MacConnectionRequestReview: View {
+    @ObservedObject var model: SessionModel
+    let signal: String
+    let openPermissions: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("接続要求", systemImage: "arrow.down.left").font(.headline)
+            if let exchange = model.incomingPushExchange, exchange.matchesNotificationSignal(signal) {
+                let peer = exchange.peerFingerprint
+                let active = model.canRejectIncomingPushOffer(matching: signal)
+                let name = model.rememberedDisplayName(for: peer)
+                    ?? model.deviceListPeople.lazy.compactMap { $0.devices.first { $0.id == peer }?.displayName }.first
+                    ?? L("端末 \(String(peer.prefix(8)))")
+                Text(verbatim: name).font(.title2.weight(.semibold))
+                if active {
+                    if model.phase == .connected {
+                        Text("この Mac に接続中")
+                        ConnectionDetailsButton { ConnectionDetailsView(model: model, peerName: name) }
+                    } else if case .accepted = exchange.answer {
+                        ProgressView("接続を確立しています").controlSize(.small)
+                    } else {
+                        ProgressView("接続の応答を準備しています").controlSize(.small)
+                    }
+                    Button(model.phase == .connected ? L("切断") : L("拒否"), role: .destructive) {
+                        Task { await model.rejectIncomingPushOffer(matching: signal) }
+                    }
+                    .buttonStyle(MacDashboardToolbarButton())
+                    .accessibilityIdentifier("push.review.reject")
+                } else {
+                    Text("この通知に対応する接続は現在ありません。").foregroundStyle(JIKAStyle.muted)
+                }
+            } else {
+                Text("この通知に対応する接続は現在ありません。").foregroundStyle(JIKAStyle.muted)
+            }
+            Divider()
+            Button("アクセス許可を開く", action: openPermissions)
+                .buttonStyle(MacDashboardToolbarButton())
+            Spacer(minLength: 0)
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .foregroundStyle(JIKAStyle.ink)
+        .background(JIKAStyle.canvas)
+    }
+}

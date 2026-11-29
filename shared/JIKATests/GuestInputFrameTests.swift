@@ -1,0 +1,81 @@
+import XCTest
+@testable import JIKA
+
+final class GuestInputFrameTests: XCTestCase {
+    func testSupportedInputRoundTrips() throws {
+        let inputs: [GuestInputFrame] = [
+            .wakeDisplay, .movePointer(x: 0, y: 1), .heldModifiers([]), .heldModifiers([.command, .option]),
+            .modifiedPointer(.click, x: 0.5, y: 1, modifiers: [.command, .shift]),
+            .modifiedPointer(.beginDrag, x: 1, y: 0, modifiers: [.option]),
+            .click(x: 0, y: 1), .doubleClick(x: 0.5, y: 0.2), .secondaryClick(x: 1, y: 0),
+            .beginDrag(x: 0.25, y: 0.75), .moveDrag(x: 0.5, y: 0.5), .endDrag(x: 0.8, y: 0.2),
+            .scroll(x: 0.5, y: 0.5, deltaX: -120, deltaY: 120),
+            .text("日本語と👩‍💻"), .key(.returnKey, modifiers: []),
+            .key(.leftArrow, modifiers: [.shift, .control, .option, .command])
+        ]
+        for input in inputs {
+            XCTAssertTrue(input.isValid)
+            XCTAssertEqual(GuestInputFrame.decode(try encode(input)), input)
+        }
+    }
+
+    func testRejectsInvalidPositionsAndScrollDeltas() throws {
+        XCTAssertFalse(GuestInputFrame.beginDrag(x: .nan, y: 0).isValid)
+        XCTAssertFalse(GuestInputFrame.scroll(x: 0, y: 0, deltaX: .infinity, deltaY: 0).isValid)
+        let outside: [GuestInputFrame] = [
+            .modifiedPointer(.click, x: 1.1, y: 0, modifiers: [.control]),
+            .modifiedPointer(.doubleClick, x: 1, y: 0, modifiers: [.shift, .shift]), .heldModifiers([.command, .command]),
+            .movePointer(x: -0.01, y: 0.5), .click(x: -0.01, y: 0), .doubleClick(x: 0, y: 1.01),
+            .secondaryClick(x: 1.01, y: 0), .moveDrag(x: 0, y: -0.01),
+            .endDrag(x: 0, y: 1.01), .scroll(x: 0, y: 0, deltaX: 0, deltaY: 0),
+            .scroll(x: 0, y: 0, deltaX: -121, deltaY: 0), .scroll(x: 1.01, y: 0, deltaX: 0, deltaY: 1)
+        ]
+        for input in outside {
+            XCTAssertFalse(input.isValid)
+            XCTAssertNil(GuestInputFrame.decode(try encode(input)))
+        }
+    }
+
+    func testPhysicalKeyMappingForSingleASCIICharacters() {
+        for (text, key, shifted): (String, GuestInputFrame.Key, Bool) in [
+            ("a", .a, false), ("V", .v, true), (" ", .space, false), ("1", .one, false),
+            ("!", .one, true), ("{", .leftBracket, true), ("?", .slash, true), ("~", .grave, true),
+            ("|", .backslash, true), ("_", .minus, true), ("\u{22}", .quote, true)
+        ] {
+            XCTAssertEqual(GuestInputFrame.Key.fromASCII(text)?.key, key)
+            XCTAssertEqual(GuestInputFrame.Key.fromASCII(text)?.shifted, shifted)
+        }
+        for text in ["", "ab", "あ", "\n"] { XCTAssertNil(GuestInputFrame.Key.fromASCII(text)) }
+    }
+
+    func testFreeMovementCoalescesOnlyAdjacentFreePositions() {
+        let move = GuestInputFrame.movePointer(x: 0.5, y: 0.5)
+        let drag = GuestInputFrame.moveDrag(x: 0.25, y: 0.75)
+        XCTAssertTrue(move.canReplaceQueuedPosition(.movePointer(x: 0, y: 1)))
+        XCTAssertTrue(drag.canReplaceQueuedPosition(drag))
+        for barrier: GuestInputFrame in [.click(x: 0, y: 1), .beginDrag(x: 0, y: 1), .endDrag(x: 0, y: 1), .wakeDisplay] {
+            XCTAssertFalse(move.canReplaceQueuedPosition(barrier))
+            XCTAssertFalse(barrier.canReplaceQueuedPosition(move))
+        }
+        XCTAssertFalse(move.canReplaceQueuedPosition(drag))
+        XCTAssertFalse(drag.canReplaceQueuedPosition(move))
+    }
+
+    func testRejectsInvalidTextKeysAndOversizedMessages() throws {
+        let maximumText = String(repeating: "é", count: GuestInputFrame.maximumTextBytes / 2)
+        XCTAssertEqual(GuestInputFrame.decode(try encode(.text(maximumText))), .text(maximumText))
+        for text in ["", maximumText + "x", "a\u{0}", "a\u{7f}", "a\n", "a\u{2028}", "a\u{2029}"] {
+            XCTAssertNil(GuestInputFrame.decode(try encode(.text(text))))
+        }
+        XCTAssertNil(GuestInputFrame.decode(try encode(.key(.tab, modifiers: [.shift, .shift]))))
+        XCTAssertNil(GuestInputFrame.decode(#"{"key":{"_0":"arbitraryKey","modifiers":[]}}"#))
+        XCTAssertNil(GuestInputFrame.decode(#"{"key":{"_0":"tab","modifiers":["arbitraryModifier"]}}"#))
+        XCTAssertNil(GuestInputFrame.decode(#"{"terminal":{"command":"echo hi"}}"#))
+        let oversized = String(repeating: " ", count: GuestInputFrame.maximumBytes) + (try encode(.text("a")))
+        XCTAssertNil(GuestInputFrame.decode(oversized))
+    }
+
+    private func encode(_ frame: GuestInputFrame) throws -> String {
+        String(decoding: try JSONEncoder().encode(frame), as: UTF8.self)
+    }
+}

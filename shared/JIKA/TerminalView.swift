@@ -1,0 +1,1302 @@
+import Combine
+import SwiftUI
+import WebKit
+#if os(macOS)
+import AppKit
+#else
+import GameController
+#endif
+
+#if os(iOS)
+private enum TerminalPhoneKeyboardMode: String { case closed, custom, system }
+
+private struct TerminalDraftRequest: Identifiable {
+    let id = UUID()
+    let revision: UUID
+    let openWithSystemKeyboard: Bool
+}
+#endif
+
+@MainActor
+final class TerminalDisplay: ObservableObject {
+    fileprivate let isHost: Bool
+    @Published fileprivate(set) var revision = UUID()
+    @Published fileprivate(set) var renderError: String?
+    fileprivate var columns = 80
+    fileprivate var rows = 24
+    fileprivate enum Update {
+        case output(Data)
+        case grid(Int?, Int?)
+    }
+
+    init(isHost: Bool = false) {
+        self.isHost = isHost
+    }
+
+    func setGrid(columns: Int, rows: Int) {
+        guard (1...500).contains(columns), (1...300).contains(rows) else { return }
+        queueGrid(.grid(columns, rows))
+    }
+
+    func releaseGrid() { queueGrid(.grid(nil, nil)) }
+
+    #if os(macOS)
+    func findText(_ query: String, previous: Bool = false, incremental: Bool = false) async -> Bool {
+        guard let webView = storedSurface?.webView else { return false }
+        let result: Any? = try? await webView.callAsyncJavaScript("return peerTerminal.findText(query, previous, incremental)",
+            arguments: ["query": query, "previous": previous, "incremental": incremental], in: nil, contentWorld: .page)
+        return result as? Bool == true
+    }
+
+    func dismissSearch() {
+        guard let renderer = storedSurface else { return }
+        renderer.webView.evaluateJavaScript("peerTerminal.findText('', false, false)") { [weak renderer] _, _ in
+            // SwiftUI relinquishes the search field editor when it removes the bar.
+            // Restore this window's input target without activating the window.
+            guard let renderer, renderer.webView.window?.isVisible == true,
+                  !(renderer.webView.window?.firstResponder is NSTextView) else { return }
+            renderer.focusSelectedPane()
+        }
+    }
+    #endif
+
+    private func queueGrid(_ change: Update) {
+        guard renderError == nil else { return }
+        // Preserve wire order. A resize arriving after a snapshot must not be
+        // applied while that snapshot is still being parsed at the old size.
+        if case .grid = pending.last { pending.removeLast() }
+        guard pending.count < 4096 else { failBacklog(); return }
+        pending.append(change)
+        surface.drain()
+    }
+
+    func snapshot() async throws -> Data {
+        guard renderError == nil else { throw TerminalSnapshotError.unavailable }
+        let renderer = surface
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !renderer.idle || !pending.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+            guard renderer === storedSurface, renderError == nil, ContinuousClock.now < deadline else {
+                throw TerminalSnapshotError.unavailable
+            }
+        }
+        var response: Result<Any?, Error>?
+        renderer.serialize { response = $0 }
+        while response == nil {
+            try await Task.sleep(for: .milliseconds(20))
+            guard renderer === storedSurface, renderError == nil, ContinuousClock.now < deadline else {
+                throw TerminalSnapshotError.unavailable
+            }
+        }
+        guard renderer === storedSurface, renderError == nil,
+              let result = response, let state = try result.get() as? String,
+              state.utf8.count <= 512_000 else { throw TerminalSnapshotError.unavailable }
+        return Data(state.utf8)
+    }
+    private var pending: [Update] = []
+    private var queuedBytes = 0
+    private var storedSurface: TerminalSurface?
+    var onInput: ((Data) -> Void)?
+    var onResize: ((Int, Int) -> Void)?
+    var onFailure: (() -> Void)?
+    #if os(iOS)
+    var onSwitchTab: ((Bool) -> Void)?
+    fileprivate var phoneKeyboardMode: TerminalPhoneKeyboardMode = .closed
+    private var keyboardPresentationID: UUID?
+    fileprivate func beginKeyboardPresentation(_ id: UUID) {
+        guard keyboardPresentationID != id else { return }
+        keyboardPresentationID = id
+        if dictationDraft != nil { dictationDraft = nil }
+        phoneKeyboardMode = .closed
+        storedSurface?.closePhoneKeyboard()
+    }
+    @Published fileprivate var menuRequests = 0
+    @Published fileprivate var keyboardControlsHeight: CGFloat = 57
+    fileprivate func dismissShortcuts() {
+        storedSurface?.webView.evaluateJavaScript("window.peerTerminal?.dismissShortcuts()")
+    }
+    @Published fileprivate var dictationDraft: TerminalDraftRequest?
+
+    func cancelDictationDraft() {
+        dictationDraft = nil
+    }
+
+    fileprivate func resumeKeyboardAfterDraft() {
+        storedSurface?.closeDraftEditor()
+    }
+
+    fileprivate func setDraftKeyboardLayout(_ mode: VoiceDraftKeyboardMode, height: CGFloat, request: TerminalDraftRequest) {
+        guard dictationDraft?.id == request.id, let storedSurface else { return }
+        storedSurface.webView.callAsyncJavaScript("peerTerminal.setDraftKeyboardLayout(mode, height)",
+            arguments: ["mode": mode.rawValue, "height": Double(height)], in: nil, in: .page, completionHandler: nil)
+    }
+
+    fileprivate func prepareDictationInput(_ text: String, request: TerminalDraftRequest) async -> Data? {
+        guard dictationDraft?.id == request.id, revision == request.revision, let storedSurface else { return nil }
+        let bytes = await storedSurface.prepareDraftPaste(text)
+        guard !Task.isCancelled, dictationDraft?.id == request.id, revision == request.revision else { return nil }
+        return bytes
+    }
+    #endif
+    #if os(macOS)
+    fileprivate private(set) var isHostRunning = false
+    fileprivate(set) var hasTextSelection = false
+    var desktopWebView: WKWebView? { storedSurface?.webView }
+
+    func setHostRunning(_ running: Bool) {
+        guard isHost, isHostRunning != running else { return }
+        isHostRunning = running
+        storedSurface?.updateDesktopPresentation()
+    }
+    #endif
+
+    fileprivate var surface: TerminalSurface {
+        if let storedSurface { return storedSurface }
+        let surface = TerminalSurface(display: self)
+        storedSurface = surface
+        return surface
+    }
+
+    func append(_ data: Data) {
+        guard !data.isEmpty, renderError == nil else { return }
+        guard data.count <= 1024 * 1024 - queuedBytes else { failBacklog(); return }
+        queuedBytes += data.count
+        var start = data.startIndex
+        while start < data.endIndex {
+            var batch = Data()
+            if case let .output(last) = pending.last, last.count < 32 * 1024 {
+                pending.removeLast()
+                batch = last
+            }
+            let count = min(32 * 1024 - batch.count, data.endIndex - start)
+            batch.append(data[start..<(start + count)])
+            pending.append(.output(batch))
+            start += count
+        }
+        surface.drain()
+    }
+
+    fileprivate func nextUpdate() -> Update? {
+        guard !pending.isEmpty else { return nil }
+        let change = pending.removeFirst()
+        if case .output(let data) = change { queuedBytes -= data.count }
+        return change
+    }
+
+    private func failBacklog() {
+        fail(L("ターミナルの表示が追いつかないため、この画面での操作を終了しました。"))
+    }
+
+    fileprivate func fail(_ message: String) {
+        guard renderError == nil else { return }
+        renderError = message
+        pending.removeAll()
+        queuedBytes = 0
+        onFailure?()
+    }
+
+    func reset() {
+        #if os(iOS)
+        dictationDraft = nil
+        #endif
+        #if os(macOS)
+        hasTextSelection = false
+        #endif
+        storedSurface?.invalidate()
+        storedSurface = nil
+        pending.removeAll()
+        queuedBytes = 0
+        renderError = nil
+        columns = 80
+        rows = 24
+        revision = UUID()
+    }
+}
+
+private enum TerminalSnapshotError: LocalizedError {
+    case unavailable
+    var errorDescription: String? { L("ターミナル画面を同期できませんでした。再度接続してください。") }
+}
+
+@MainActor
+private final class TerminalReceiver: NSObject, WKScriptMessageHandler {
+    weak var surface: TerminalSurface?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let value = message.body as? [String: Any] else { return }
+        surface?.receive(value)
+    }
+}
+
+#if os(macOS)
+@MainActor
+private final class DesktopTerminalWebView: WKWebView {
+    // WKWebView's under-page color controls overscroll. On macOS the composited
+    // page has a separate backing switch; use a solid theme if it is unavailable.
+    var supportsClearPage: Bool { responds(to: NSSelectorFromString("_setDrawsBackground:")) }
+    override var isOpaque: Bool { !supportsClearPage }
+    var onWindowChange: (() -> Void)?
+    private weak var observedWindow: NSWindow?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let observedWindow {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.didChangeOcclusionStateNotification, object: observedWindow)
+        }
+        observedWindow = window
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowVisibilityChanged),
+                                                   name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        onWindowChange?()
+    }
+
+    @objc private func windowVisibilityChanged(_ notification: Notification) { onWindowChange?() }
+}
+#else
+private final class MobileTerminalWebView: WKWebView {
+    override var inputAccessoryView: UIView? { nil }
+}
+#endif
+
+@MainActor
+private final class TerminalSurface: NSObject, WKNavigationDelegate {
+    private static let accessibilityLocalization: WKUserScript = {
+        let keys = [
+            "ターミナルの操作キー", "キーボードを表示", "キーボードを隠す", "ショートカット", "Mac のターミナル",
+            "独自キーボードを開く", "標準キーボードを開く", "ターミナルメニュー", "独自キーボード", "数字段",
+            "、ロック中", "、次の1キーに適用",
+            "音声入力下書き",
+            "エスケープ", "タブキー", "シフト＋タブ", "リターン", "バックスペース",
+            "左矢印", "右矢印", "上矢印", "下矢印",
+            "タップで次の1キーに適用してショートカット一覧を開きます。ダブルタップでロックします。",
+            "タップで次の1キーに適用し、ダブルタップでロックします。"
+        ]
+        var labels = Dictionary(uniqueKeysWithValues: keys.map {
+            ($0, Bundle.main.localizedString(forKey: $0, value: $0, table: nil))
+        })
+        labels["lang"] = Bundle.main.preferredLocalizations.first ?? "ja"
+        let data = (try? JSONEncoder().encode(labels)) ?? Data("{}".utf8)
+        return WKUserScript(source: "window.jikaTerminalLabels = " + String(decoding: data, as: UTF8.self),
+                            injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    }()
+
+    let webView: WKWebView
+    private weak var display: TerminalDisplay?
+    private let isHost: Bool
+    private let page: URL?
+    private var ready = false
+    private var writing = false
+    private var enabled = false
+    private var backgroundReplies = false
+    private var appearance = TerminalAppearance.standard
+    #if os(iOS)
+    private var pageVisible = false
+    private var keyboardVisible = false
+    private var portraitFull = TerminalKeyboardPreferences.portraitFull
+    private var landscapeFull = TerminalKeyboardPreferences.landscapeFull
+    private var repeatDelayMilliseconds = TerminalKeyboardPreferences.repeatDelayMilliseconds(for: .terminal)
+    private var keyboardGeometry: [CGFloat] = []
+    private var accessoryObservation: AnyCancellable?
+    #else
+    private var profileObservation: AnyCancellable?
+    private var selected = false
+    private var running = false
+    private var viewportVisible = false
+    private var pendingHostViewport: CGSize?
+    #endif
+    private var valid = true
+    var idle: Bool { valid && ready && !writing }
+
+    init(display: TerminalDisplay) {
+        self.display = display
+        isHost = display.isHost
+        page = Bundle.main.url(forResource: "TerminalAssets", withExtension: "bundle")?
+            .appendingPathComponent("terminal.html")
+        let configuration = WKWebViewConfiguration()
+        configuration.userContentController.addUserScript(Self.accessibilityLocalization)
+        configuration.websiteDataStore = .nonPersistent()
+        #if os(iOS)
+        configuration.userContentController.addUserScript(ProgrammingAccessory.terminalScript)
+        configuration.dataDetectorTypes = []
+        #else
+        // A terminal can still receive output while its workspace is closed.
+        configuration.preferences.inactiveSchedulingPolicy = .none
+        #endif
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        let receiver = TerminalReceiver()
+        configuration.userContentController.add(receiver, name: "terminalEvents")
+        #if os(macOS)
+        let desktopView = DesktopTerminalWebView(frame: .zero, configuration: configuration)
+        webView = desktopView
+        #else
+        webView = MobileTerminalWebView(frame: .zero, configuration: configuration)
+        #endif
+        super.init()
+        #if os(macOS)
+        if desktopView.supportsClearPage {
+            desktopView.setValue(false, forKey: "drawsBackground")
+            desktopView.underPageBackgroundColor = .clear
+        }
+        profileObservation = TerminalProfileStore.shared.$profile.sink { [weak self] in self?.setAppearance($0) }
+        desktopView.onWindowChange = { [weak self] in self?.updateDesktopPresentation() }
+        updateDesktopPresentation()
+        #endif
+        receiver.surface = self
+        webView.navigationDelegate = self
+        webView.allowsLinkPreview = false
+        #if os(iOS)
+        accessoryObservation = TerminalAccessoryPreferences.shared.$layout.sink { [weak self] layout in
+            self?.applyAccessoryLayout(layout)
+        }
+        webView.scrollView.isScrollEnabled = false
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        #endif
+        if let page {
+            webView.loadFileURL(page, allowingReadAccessTo: page.deletingLastPathComponent())
+        } else {
+            Task { @MainActor [weak self] in self?.reportFailure() }
+        }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let localPage = navigationAction.targetFrame?.isMainFrame == true &&
+            navigationAction.request.url?.standardizedFileURL == page?.standardizedFileURL
+        decisionHandler(localPage && navigationAction.navigationType == .other ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // If initialization failed (for example a missing bundled script), didFinish
+        // still fires even though no "ready" message ever arrives.
+        webView.evaluateJavaScript("typeof window.peerTerminal === 'object'") { [weak self] result, _ in
+            if result as? Bool != true { self?.reportFailure() }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { reportFailure() }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { reportFailure() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { reportFailure() }
+
+    fileprivate func receive(_ message: [String: Any]) {
+        guard valid, let type = message["type"] as? String else { return }
+        switch type {
+        case "ready":
+            ready = true
+            #if os(iOS)
+            let touchControls = true
+            #else
+            let touchControls = false
+            #endif
+            webView.evaluateJavaScript("peerTerminal.setHost(\(isHost), \(touchControls))")
+            applyAppearance()
+            #if os(macOS)
+            updateViewport()
+            #else
+            webView.evaluateJavaScript("peerTerminal.setKeyboardVisible(\(keyboardVisible))")
+            applyAccessoryLayout(TerminalAccessoryPreferences.shared.layout)
+            applyCustomKeyboardPreferences()
+            updateKeyboardGeometry()
+            #endif
+            applyInputMode()
+            drain()
+        case "input", "reply":
+            #if os(iOS)
+            if type == "input", display?.dictationDraft != nil { return }
+            #endif
+            guard type == "input" ? enabled : backgroundReplies,
+                  let base64 = message["value"] as? String, base64.utf8.count <= 1368,
+                  let bytes = Data(base64Encoded: base64), !bytes.isEmpty, bytes.count <= 1024 else { return }
+            display?.onInput?(bytes)
+        #if os(iOS)
+        case "switchTab":
+            guard enabled, pageVisible, !isHost, display?.dictationDraft == nil,
+                  let forward = message["forward"] as? Bool else { return }
+            display?.onSwitchTab?(forward)
+        case "keyboardPreference":
+            guard enabled, pageVisible, display?.dictationDraft == nil, let name = message["mode"] as? String,
+                  let mode = TerminalPhoneKeyboardMode(rawValue: name) else { return }
+            display?.phoneKeyboardMode = mode
+            // Focusing an HTML textarea can leave DOM focus in place while UIKit's
+            // input session still belongs to the previous editor or keyboard.
+            if mode == .system, webView.window != nil, !keyboardVisible {
+                webView.becomeFirstResponder()
+                webView.evaluateJavaScript("peerTerminal.showKeyboard('system')")
+            }
+        case "dictationDraft":
+            guard let systemKeyboard = message["systemKeyboard"] as? Bool else { return }
+            openDictationDraft(systemKeyboard: systemKeyboard)
+        case "terminalMenu":
+            guard enabled, pageVisible, display?.dictationDraft == nil else { return }
+            display?.menuRequests += 1
+        case "keyboardControlsHeight":
+            guard let height = message["height"] as? CGFloat, height.isFinite,
+                  (0...webView.bounds.height).contains(height), display?.keyboardControlsHeight != height else { return }
+            display?.keyboardControlsHeight = height
+            updateKeyboardGeometry()
+        #endif
+        #if os(macOS)
+        case "selection":
+            if let selected = message["selected"] as? Bool { display?.hasTextSelection = selected }
+        #endif
+        case "resize":
+            guard let cols = message["cols"] as? Int, (2...500).contains(cols),
+                  let rows = message["rows"] as? Int, (1...250).contains(rows) else { return }
+            display?.columns = cols
+            display?.rows = rows
+            if enabled { display?.onResize?(cols, rows) }
+        #if os(macOS)
+        case "hostGridSize":
+            guard isHost, selected, let width = message["width"] as? Double,
+                  let height = message["height"] as? Double, width.isFinite, height.isFinite,
+                  width > 0, height > 0 else { return }
+            pendingHostViewport = NSSize(width: width, height: height)
+            growSelectedHostWindow()
+        case "hostGridReleased":
+            pendingHostViewport = nil
+        #endif
+        default: break
+        }
+    }
+
+    func serialize(completion: @escaping (Result<Any?, Error>) -> Void) {
+        webView.evaluateJavaScript("peerTerminal.serialize()") { value, error in
+            completion(error.map { .failure($0) } ?? .success(value))
+        }
+    }
+
+    func setActive(_ value: Bool, backgroundReplies: Bool = false) {
+        let changed = enabled != value
+        guard changed || self.backgroundReplies != backgroundReplies else { return }
+        enabled = value
+        self.backgroundReplies = backgroundReplies
+        #if os(macOS)
+        if changed, !value, let window = webView.window, let responder = window.firstResponder as? NSView,
+           responder === webView || responder.isDescendant(of: webView) {
+            window.makeFirstResponder(nil)
+        }
+        #endif
+        if ready { applyInputMode() }
+        if changed, value, let display { display.onResize?(display.columns, display.rows) }
+    }
+
+    private func applyInputMode() {
+        var script = "peerTerminal.setActive(\(enabled), \(backgroundReplies))"
+        #if os(iOS)
+        if enabled && pageVisible && display?.dictationDraft == nil { script += "; " + phoneKeyboardPresentationScript() }
+        #else
+        if !enabled { script += "; peerTerminal.hideKeyboard()" }
+        #endif
+        webView.evaluateJavaScript(script)
+        #if os(macOS)
+        if enabled { focusSelectedPane() }
+        #endif
+    }
+
+    #if os(macOS)
+    func setPresentation(running: Bool, selected: Bool) {
+        self.running = running
+        self.selected = selected
+        webView.isHidden = !selected
+        updateDesktopPresentation()
+    }
+
+    fileprivate func updateDesktopPresentation() {
+        guard valid else { return }
+        let visible = selected && webView.window != nil
+        if visible { growSelectedHostWindow() } else { pendingHostViewport = nil }
+        if viewportVisible != visible {
+            viewportVisible = visible
+            if ready { updateViewport() }
+        }
+        let sessionRunning = isHost ? display?.isHostRunning == true : running
+        setActive(visible && sessionRunning, backgroundReplies: isHost && sessionRunning)
+    }
+
+    private func updateViewport() {
+        webView.evaluateJavaScript("peerTerminal.setViewportActive(\(viewportVisible))")
+    }
+
+    private func growSelectedHostWindow() {
+        guard let target = pendingHostViewport, selected, isHost, let window = webView.window,
+              window is TerminalGridWindow, window.isVisible, !window.isMiniaturized,
+              let screen = window.screen, webView.bounds.width > 0, webView.bounds.height > 0 else { return }
+        pendingHostViewport = nil
+        guard !window.inLiveResize, !window.styleMask.contains(.fullScreen), !window.isZoomed else { return }
+        let frame = window.frame
+        let requested = CGSize(width: target.width + frame.width - webView.bounds.width,
+                               height: target.height + frame.height - webView.bounds.height)
+        let grown = TerminalGridWindowGeometry.grownFrame(frame, requested: requested, on: screen.visibleFrame)
+        if grown != frame { window.setFrame(grown, display: true) }
+    }
+
+    fileprivate func focusSelectedPane() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, valid, enabled, let window = webView.window,
+                  window.makeFirstResponder(webView) else { return }
+            webView.evaluateJavaScript("peerTerminal.showKeyboard()")
+        }
+    }
+    #endif
+
+    func setAppearance(_ newValue: TerminalAppearance) {
+        guard valid, appearance != newValue else { return }
+        appearance = newValue
+        if ready { applyAppearance() }
+    }
+
+    private func applyAppearance() {
+        let options: [String: Any] = [
+            "theme": appearance.theme.rawValue,
+            "ansi": appearance.theme.ansi,
+            "fontFamily": appearance.fontFamily.css,
+            "scrollback": appearance.scrollback,
+            "cursorStyle": appearance.cursorStyle.rawValue,
+            "cursorBlink": appearance.cursorBlink,
+            "optionAsMeta": appearance.optionAsMeta,
+            "visualBell": appearance.visualBell,
+            "nativeBackground": usesNativeBackground
+        ]
+        webView.callAsyncJavaScript(
+            "peerTerminal.setAppearance(fontSize, foreground, background, options)",
+            arguments: ["fontSize": appearance.fontSize, "foreground": appearance.foreground,
+                        "background": appearance.background, "options": options],
+            in: nil, in: .page, completionHandler: nil
+        )
+    }
+
+    #if os(macOS)
+    private var usesNativeBackground: Bool { (webView as? DesktopTerminalWebView)?.supportsClearPage == true }
+    #else
+    private var usesNativeBackground: Bool { false }
+
+    private func applyAccessoryLayout(_ layout: TerminalAccessoryLayout) {
+        guard valid, ready else { return }
+        webView.callAsyncJavaScript("peerTerminal.setAccessoryLayout(ids)", arguments: ["ids": layout.visibleIDs],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
+
+    func setCustomKeyboardPreferences(portraitFull: Bool, landscapeFull: Bool, repeatDelayMilliseconds: Int) {
+        guard self.portraitFull != portraitFull || self.landscapeFull != landscapeFull ||
+                self.repeatDelayMilliseconds != repeatDelayMilliseconds else { return }
+        self.portraitFull = portraitFull
+        self.landscapeFull = landscapeFull
+        self.repeatDelayMilliseconds = repeatDelayMilliseconds
+        if ready { applyCustomKeyboardPreferences() }
+    }
+
+    private func applyCustomKeyboardPreferences() {
+        webView.evaluateJavaScript("peerTerminal.setCustomKeyboardPreferences(\(portraitFull), \(landscapeFull), \(repeatDelayMilliseconds))")
+    }
+
+    func updateKeyboardGeometry() {
+        guard valid, ready, let window = webView.window, !webView.bounds.isEmpty else { return }
+        let bounds = webView.bounds
+        let height = min(bounds.height, display?.keyboardControlsHeight ?? 57)
+        let keyboard = CGRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height)
+        let safe = TerminalKeyboardInsets.inWindow(window, keyboard: webView.convert(keyboard, to: window))
+        let values = [window.bounds.width, window.bounds.height, safe.left, safe.right, safe.bottom]
+        guard keyboardGeometry != values else { return }
+        keyboardGeometry = values
+        webView.callAsyncJavaScript("peerTerminal.setKeyboardGeometry(...dimensions)",
+                                    arguments: ["dimensions": values.map { Double($0) }],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
+
+    func setKeyboardVisible(_ visible: Bool) {
+        guard valid else { return }
+        keyboardVisible = visible
+        if ready { webView.evaluateJavaScript("peerTerminal.setKeyboardVisible(\(visible))") }
+    }
+
+    private func phoneKeyboardPresentationScript(resuming: Bool = false) -> String {
+        let mode = display?.phoneKeyboardMode ?? .closed
+        // Keep physical keystrokes going to xterm without presenting a software
+        // keyboard when the terminal opens with a hardware keyboard attached.
+        let hardware = mode == .closed && GCKeyboard.coalesced != nil
+        if mode != .closed || hardware { webView.becomeFirstResponder() }
+        return "peerTerminal.restorePhoneKeyboard('\(mode.rawValue)', \(hardware), \(resuming))"
+    }
+
+    func closePhoneKeyboard() {
+        guard valid, ready else { return }
+        webView.evaluateJavaScript("peerTerminal.setDraftOpen(false); peerTerminal.restorePhoneKeyboard('closed', false)")
+    }
+
+    func setPageVisible(_ visible: Bool) {
+        guard valid, pageVisible != visible else { return }
+        pageVisible = visible
+        guard ready && enabled else { return }
+        if visible {
+            // Let UIKit finish presenting the terminal before activating WebKit's editor.
+            DispatchQueue.main.async { [weak self] in self?.restoreVisiblePhoneKeyboard() }
+        } else {
+            webView.evaluateJavaScript("peerTerminal.hideKeyboard()")
+        }
+    }
+
+    func restoreVisiblePhoneKeyboard() {
+        guard valid, ready, enabled, pageVisible, display?.dictationDraft == nil, webView.window != nil else { return }
+        webView.evaluateJavaScript(phoneKeyboardPresentationScript(resuming: true))
+    }
+
+    private func openDictationDraft(systemKeyboard: Bool) {
+        guard valid, ready, enabled, pageVisible, !isHost, webView.window != nil,
+              let display, display.dictationDraft == nil else { return }
+        if !systemKeyboard && display.phoneKeyboardMode == .system { display.phoneKeyboardMode = .closed }
+        display.dictationDraft = TerminalDraftRequest(revision: display.revision, openWithSystemKeyboard: systemKeyboard)
+        webView.evaluateJavaScript("peerTerminal.setDraftOpen(true)")
+    }
+
+    func closeDraftEditor() {
+        guard valid, ready, display?.dictationDraft == nil else { return }
+        var script = "peerTerminal.setDraftOpen(false)"
+        if enabled, pageVisible, webView.window != nil { script += "; " + phoneKeyboardPresentationScript(resuming: true) }
+        webView.evaluateJavaScript(script)
+    }
+
+    func prepareDraftPaste(_ text: String) async -> Data? {
+        guard valid, ready, enabled, pageVisible, !isHost else { return nil }
+        let result = try? await webView.callAsyncJavaScript("return peerTerminal.prepareDraftPaste(text)",
+            arguments: ["text": text], in: nil, contentWorld: .page)
+        guard valid, enabled, pageVisible, let paste = result as? String, !paste.isEmpty else { return nil }
+        return Data(paste.utf8)
+    }
+    #endif
+
+    func drain() {
+        guard valid, ready, !writing, let update = display?.nextUpdate() else { return }
+        let script: String
+        let args: [String: Any]
+        switch update {
+        case let .output(batch):
+            script = "return await peerTerminal.write(bytes)"
+            args = ["bytes": batch.base64EncodedString()]
+        case let .grid(cols, rows):
+            script = "peerTerminal.setGrid(cols, rows); return true"
+            args = ["cols": cols as Any? ?? NSNull(), "rows": rows as Any? ?? NSNull()]
+        }
+        writing = true
+        webView.callAsyncJavaScript(script, arguments: args, in: nil, in: .page) { [weak self] result in
+            guard let self, self.valid else { return }
+            self.writing = false
+            if case .failure = result { self.reportFailure() }
+            else { self.drain() }
+        }
+    }
+
+    func invalidate() {
+        valid = false
+        webView.stopLoading()
+        webView.navigationDelegate = nil
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "terminalEvents")
+    }
+
+    private func reportFailure() {
+        guard valid else { return }
+        invalidate()
+        display?.fail(L("ターミナル画面を読み込めませんでした。シェルを開き直してください。"))
+    }
+}
+
+#if os(macOS)
+@MainActor
+private struct TerminalWebView: NSViewRepresentable {
+    let display: TerminalDisplay
+    let isSelected: Bool
+    var running = false
+    var onInput: ((Data) -> Void)? = nil
+    var onResize: ((Int, Int) -> Void)? = nil
+    var onFailure: (() -> Void)? = nil
+
+    func makeNSView(context: Context) -> WKWebView {
+        if let onInput { display.onInput = onInput }
+        if let onResize { display.onResize = onResize }
+        if let onFailure { display.onFailure = onFailure }
+        return display.surface.webView
+    }
+
+    func updateNSView(_ nsView: WKWebView, context: Context) {
+        display.surface.setPresentation(running: running, selected: isSelected)
+    }
+}
+
+@MainActor
+struct ShellTerminalPane: View {
+    @ObservedObject private var terminal: LocalTerminalSession
+    @ObservedObject private var display: TerminalDisplay
+    private let isSelected: Bool
+
+    init(terminal: LocalTerminalSession, isSelected: Bool = true) {
+        self.terminal = terminal
+        display = terminal.display
+        self.isSelected = isSelected
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let error = display.renderError {
+                Text(error).font(.callout).padding(8)
+            } else if case let .closed(reason) = terminal.state {
+                Text(reason).font(.callout).padding(8)
+            }
+            TerminalWebView(display: display, isSelected: isSelected)
+                .id(display.revision)
+        }
+    }
+}
+
+@MainActor
+struct RemoteTerminalPane: View {
+    @ObservedObject private var model: SessionModel
+    @ObservedObject private var display: TerminalDisplay
+    private let isSelected: Bool
+
+    let showsTabBar: Bool
+
+    init(model: SessionModel, isSelected: Bool = true, showsTabBar: Bool = true) {
+        self.model = model
+        display = model.terminalDisplay
+        self.isSelected = isSelected
+        self.showsTabBar = showsTabBar
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RemoteTerminalHeader(model: model, renderError: display.renderError, showsTabBar: showsTabBar)
+            TerminalWebView(
+                display: display,
+                isSelected: isSelected,
+                running: model.terminalState == .active && model.remoteTerminalInputAllowed,
+                onInput: { [weak model] bytes in model?.sendTerminalInput(bytes) },
+                onResize: { [weak model] columns, rows in model?.resizeTerminal(columns: columns, rows: rows) },
+                onFailure: { [weak model] in model?.closeTerminal() }
+            )
+            .id(display.revision)
+        }
+    }
+}
+#else
+@MainActor
+private struct TerminalWebView: UIViewControllerRepresentable {
+    let model: SessionModel
+    let display: TerminalDisplay
+    let inputEnabled: Bool
+    let appearance: TerminalAppearance
+    let keyboardPresentationID: UUID
+    @AppStorage(TerminalKeyboardPreferences.portraitFullKey) private var portraitFull = false
+    @AppStorage(TerminalKeyboardPreferences.landscapeFullKey) private var landscapeFull = false
+    @AppStorage(TerminalKeyboardPreferences.Scope.terminal.repeatDelayTenthsKey)
+    private var repeatDelayTenths = TerminalKeyboardPreferences.defaultRepeatDelayTenths
+    final class Controller: UIViewController {
+        let surface: TerminalSurface
+
+        init(surface: TerminalSurface) {
+            self.surface = surface
+            super.init(nibName: nil, bundle: nil)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func loadView() {
+            // A live shell can outlast its presentation. Each controller owns
+            // its container while the same renderer moves between them.
+            let container = UIView()
+            let renderer = surface.webView
+            container.addSubview(renderer)
+            renderer.translatesAutoresizingMaskIntoConstraints = false
+            // The IME may belong to the overlaid draft rather than to WebKit.
+            // Its guide excludes only the part still covering this container.
+            container.keyboardLayoutGuide.usesBottomSafeArea = false
+            NSLayoutConstraint.activate([
+                renderer.leadingAnchor.constraint(equalTo: container.leadingAnchor),
+                renderer.trailingAnchor.constraint(equalTo: container.trailingAnchor),
+                renderer.topAnchor.constraint(equalTo: container.topAnchor),
+                renderer.bottomAnchor.constraint(equalTo: container.keyboardLayoutGuide.topAnchor)
+            ])
+            view = container
+        }
+
+        private var hostsRenderer: Bool { isViewLoaded && surface.webView.superview === view }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            if hostsRenderer { surface.updateKeyboardGeometry() }
+        }
+
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            let center = NotificationCenter.default
+            for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+                center.addObserver(self, selector: #selector(keyboardChanged(_:)), name: name, object: nil)
+            }
+        }
+
+        @objc private func keyboardChanged(_ notification: Notification) {
+            guard hostsRenderer, let window = viewIfLoaded?.window, let screen = window.windowScene?.screen else { return }
+            if let sourceScreen = notification.object as? UIScreen, sourceScreen !== screen { return }
+            if notification.name == UIResponder.keyboardWillHideNotification {
+                surface.setKeyboardVisible(false)
+            } else if let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                let localFrame = window.convert(frame, from: screen.coordinateSpace)
+                surface.setKeyboardVisible(!window.bounds.intersection(localFrame).isEmpty)
+            }
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            if hostsRenderer { surface.setPageVisible(true) }
+        }
+
+        override func viewWillDisappear(_ animated: Bool) {
+            super.viewWillDisappear(animated)
+            if hostsRenderer { surface.setPageVisible(false) }
+        }
+    }
+
+    func makeUIViewController(context: Context) -> Controller {
+        display.beginKeyboardPresentation(keyboardPresentationID)
+        display.onInput = { [weak model] bytes in model?.sendTerminalInput(bytes) }
+        display.onSwitchTab = { [weak model] forward in model?.selectAdjacentRemoteTerminalTab(forward: forward) }
+        display.onResize = { [weak model] columns, rows in model?.resizeTerminal(columns: columns, rows: rows) }
+        display.onFailure = { [weak model] in model?.closeTerminal() }
+        return Controller(surface: display.surface)
+    }
+
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.surface.setAppearance(appearance)
+        controller.surface.setActive(inputEnabled)
+        controller.surface.setCustomKeyboardPreferences(
+            portraitFull: portraitFull, landscapeFull: landscapeFull,
+            repeatDelayMilliseconds: TerminalKeyboardPreferences.repeatDelayMilliseconds(forTenths: repeatDelayTenths)
+        )
+    }
+}
+#endif
+
+#if os(macOS)
+@MainActor
+private struct RemoteTerminalHeader: View {
+    @ObservedObject var model: SessionModel
+    let renderError: String?
+    let showsTabBar: Bool
+
+    private var hasCatalog: Bool {
+        model.remoteTerminalTabsAvailable
+    }
+
+    var body: some View {
+        if showsTabBar && hasCatalog && !model.remoteTerminalTabs.isEmpty {
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 6) {
+                    ForEach(model.remoteTerminalTabs) { tab in
+                        let isSelected = tab.id == model.selectedRemoteTerminalTabID
+                        Button { model.selectRemoteTerminalTab(tab.id) } label: {
+                            Text("\(tab.number)  \(tab.title)")
+                                .font(.callout.weight(isSelected ? .semibold : .regular))
+                                .foregroundStyle(isSelected ? JIKAStyle.accent : JIKAStyle.muted)
+                                .lineLimit(1)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(
+                                    isSelected ? JIKAStyle.accent.opacity(0.12) : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 8)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("タブ \(tab.number)、\(tab.title)")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("共有ターミナル")
+        }
+
+        if let renderError {
+            Text(renderError).font(.callout).padding(8)
+        } else {
+            switch model.terminalState {
+            case .opening: ProgressView("Mac のシェルに接続中").padding(8)
+            case .closed(let reason): Text(reason).font(.callout).padding(8)
+            case .idle, .active:
+                if hasCatalog && model.remoteTerminalTabs.isEmpty {
+                    Text("接続先に共有中のターミナルがありません。").font(.callout).padding(8)
+                }
+            }
+        }
+    }
+}
+#endif
+
+@MainActor
+struct TerminalLaunchButton: View {
+    @ObservedObject var model: SessionModel
+    let showTerminal: () -> Void
+
+    @discardableResult
+    static func open(_ model: SessionModel) -> Bool {
+        guard model.remoteTerminalAllowed, model.terminalChannelReady else { return false }
+        GuestDiagnostics.record("viewer.terminal.tapped")
+        switch model.terminalState {
+        case .idle, .closed: model.openTerminal(columns: 80, rows: 24)
+        case .opening, .active: break
+        }
+        return true
+    }
+
+    var body: some View {
+        Button("ターミナルを開く", systemImage: "terminal") {
+            if Self.open(model) { showTerminal() }
+        }
+        .disabled(!model.terminalChannelReady || !model.remoteTerminalAllowed)
+        .accessibilityIdentifier("peer.terminal.open")
+    }
+}
+
+#if os(iOS)
+@MainActor
+struct TerminalPage: View {
+    @ObservedObject var model: SessionModel
+    @ObservedObject var display: TerminalDisplay
+    var peerName: String? = nil
+    var onReturn: (() -> Void)? = nil
+    @AppStorage(JIKAStyle.appearancePreferenceKey) private var appAppearance = JIKAAppearance.system
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.terminalCameraEdge) private var cameraEdge
+    @State private var showsMenu = false
+    @State private var keyboardPresentationID = UUID()
+    @State private var showsAccessorySettings = false
+    @State private var showsSettings = false
+    @State private var tabError: String?
+    @ObservedObject private var profiles = TerminalProfileStore.shared
+    @AppStorage("terminal.appearance.followHostColors") private var followHostColors = true
+    @AppStorage("terminal.appearance.overrideFontSize") private var overrideFontSize =
+        UserDefaults.standard.object(forKey: "terminal.appearance.fontSize") != nil
+
+    private var appearance: TerminalAppearance {
+        guard var host = model.remoteTerminalAppearance else { return profiles.profile }
+        if overrideFontSize { host.fontSize = profiles.profile.fontSize }
+        if !followHostColors { host.copyColors(from: profiles.profile) }
+        return host
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PhoneTerminalTabStrip(model: model)
+                .environment(\.colorScheme, .dark)
+            TerminalWebView(model: model, display: display,
+                            inputEnabled: model.terminalState == .active && model.remoteTerminalInputAllowed,
+                            appearance: appearance, keyboardPresentationID: keyboardPresentationID)
+                .id(display.revision)
+                .allowsHitTesting(display.dictationDraft == nil)
+                .overlay { terminalStatus.environment(\.colorScheme, .dark) }
+                .overlay {
+                    MovableViewerMenuButton(label: "ターミナルメニュー", identifier: "terminal.tabs.menu",
+                                            avoidsDisplayOcclusions: !cameraEdge.isEmpty, open: openMenu) { button in
+                        button.popover(isPresented: $showsMenu) { menu }
+                    }
+                    .padding(.bottom, display.keyboardControlsHeight)
+                    .environment(\.colorScheme, .dark)
+                }
+                .ignoresSafeArea(.container, edges: cameraEdge)
+        }
+        .ignoresSafeArea(.container, edges: .bottom)
+        .environment(\.layoutDirection, .leftToRight)
+        .background(Color(terminalHex: appearance.background).ignoresSafeArea())
+        .preferredColorScheme(appAppearance.colorScheme)
+        .immersiveScreenPresentation()
+        .onAppear { GuestDiagnostics.record("viewer.terminal.visible") }
+        .overlay {
+            if let request = display.dictationDraft {
+                VoiceDraftEditor(identifierPrefix: "terminal.dictation", openWithSystemKeyboard: request.openWithSystemKeyboard,
+                                 onControlsHeightChange: { mode, height in
+                                     display.setDraftKeyboardLayout(mode, height: height, request: request)
+                                 },
+                                 onCancel: display.cancelDictationDraft,
+                                 onInsert: { text in
+                                     guard let bytes = await display.prepareDictationInput(text, request: request),
+                                           model.terminalState == .active, model.remoteTerminalInputAllowed,
+                                           model.terminalChannelReady, let send = display.onInput else { return false }
+                                     send(bytes)
+                                     return model.terminalState == .active && model.terminalChannelReady
+                                 })
+                .id(request.id)
+            }
+        }
+        .onChange(of: display.dictationDraft?.id) { _, id in
+            if id == nil { display.resumeKeyboardAfterDraft() }
+        }
+        .onDisappear { display.cancelDictationDraft() }
+        .onChange(of: model.selectedRemoteTerminalTabID) { _, _ in display.dictationDraft = nil }
+        .onChange(of: model.terminalState == .active && model.remoteTerminalInputAllowed) { _, allowed in
+            if !allowed { display.dictationDraft = nil }
+        }
+        .onChange(of: display.menuRequests) { _, _ in openMenu() }
+        .onChange(of: model.remoteTabCreationError) { _, error in
+            if let error { tabError = error }
+        }
+        .onChange(of: model.remoteTabClosureError) { _, error in
+            if let error { tabError = error }
+        }
+        .alert("タブの操作を完了できませんでした", isPresented: Binding(
+            get: { tabError != nil }, set: { if !$0 { tabError = nil } }
+        ), presenting: tabError) { _ in
+            Button("閉じる", role: .cancel) {}
+        } message: { message in
+            Text(verbatim: message)
+        }
+    }
+
+    private func openMenu() {
+        display.dismissShortcuts()
+        showsSettings = false
+        showsMenu = true
+    }
+
+    var menu: some View {
+        ViewerMenuPanel(title: showsSettings ? "ターミナル設定" : "ターミナル",
+                        backLabel: "ターミナルメニューに戻る", backID: "terminal.settings.back",
+                        closeID: "terminal.menu.close", height: showsSettings ? 460 : 224,
+                        back: showsSettings ? { showsSettings = false } : nil,
+                        close: { showsMenu = false }) {
+            if showsSettings {
+                CustomKeyboardSettings(scope: .terminal)
+                Divider()
+                ViewerMenuAction("補助キーをカスタマイズ", icon: "keyboard", id: "terminal.settings.accessory") {
+                    showsAccessorySettings = true
+                }
+                .sheet(isPresented: $showsAccessorySettings) { TerminalAccessorySettings() }
+                Divider()
+                Text("外観").font(.headline).accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                appearanceSettings()
+            } else {
+                ViewerMenuAction("ターミナル設定", icon: "slider.horizontal.3", id: "terminal.settings") {
+                    showsSettings = true
+                }
+                Divider()
+                connectionSummary
+                Divider()
+                ViewerMenuAction("接続画面に戻る", icon: "chevron.backward", id: "terminal.menu.return") {
+                    showsMenu = false
+                    if let onReturn { onReturn() } else { dismiss() }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var terminalStatus: some View {
+        if let error = display.renderError {
+            statusMessage(error)
+        } else {
+            switch model.terminalState {
+            case .opening:
+                ProgressView("Mac のシェルに接続中")
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+                    .allowsHitTesting(false)
+            case .closed(let reason): statusMessage(reason)
+            case .idle, .active: EmptyView()
+            }
+        }
+    }
+
+    private func statusMessage(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .padding(12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.horizontal, 16)
+            .allowsHitTesting(false)
+    }
+
+    private func appearanceSettings() -> TerminalAppearanceSettings {
+        TerminalAppearanceSettings(
+            appearance: appearance,
+            fontSize: Binding(get: { appearance.fontSize }, set: { size in
+                var profile = profiles.profile
+                profile.fontSize = size
+                profiles.save(profile)
+                overrideFontSize = true
+            }),
+            foreground: colorSelection(\.foreground),
+            background: colorSelection(\.background),
+            theme: Binding(get: { appearance.theme }, set: { theme in
+                var profile = profiles.profile
+                profile.selectTheme(theme)
+                profiles.save(profile)
+                followHostColors = false
+            }),
+            hostAvailable: model.remoteTerminalAppearance != nil,
+            followHostColors: $followHostColors,
+            followHostFontSize: Binding(get: { !overrideFontSize }, set: { overrideFontSize = !$0 }),
+            reset: {
+                profiles.save(.standard)
+                overrideFontSize = false
+                followHostColors = true
+            }
+        )
+    }
+
+    private var connectionSummary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            LabeledContent("接続先") {
+                Text(verbatim: model.peerDisplayName ?? peerName ?? model.peerFingerprint.flatMap(model.rememberedDisplayName(for:)) ?? "Mac")
+            }
+            .accessibilityIdentifier("terminal.settings.peer")
+            LabeledContent("往復遅延") {
+                if model.phase == .connected {
+                    ConnectionLatencyLabel(transport: model.transport)
+                } else {
+                    Text(verbatim: "—")
+                }
+            }
+            .accessibilityIdentifier("terminal.settings.latency")
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+    }
+
+    private func colorSelection(_ keyPath: WritableKeyPath<TerminalAppearance, String>) -> Binding<Color> {
+        Binding(get: { Color(terminalHex: appearance[keyPath: keyPath]) }, set: { color in
+            guard let hex = color.terminalHex else { return }
+            var profile = profiles.profile
+            profile[keyPath: keyPath] = hex
+            profiles.save(profile)
+            followHostColors = false
+        })
+    }
+
+}
+
+@MainActor
+struct TerminalTabCloseButton: View {
+    let tab: TerminalTabInfo
+    let height: CGFloat
+    let close: () -> Void
+    @State private var confirming = false
+
+    var body: some View {
+        Button { confirming = true } label: {
+            Image(systemName: "xmark")
+                .font(.footnote.weight(.semibold))
+                .frame(width: 44, height: height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("タブ \(tab.number)「\(tab.title)」を閉じる")
+        .accessibilityIdentifier("terminal.tabs.close." + tab.id.uuidString)
+        .alert("タブ \(tab.number)「\(tab.title)」を閉じますか？", isPresented: $confirming) {
+            Button("キャンセル", role: .cancel) {}
+                .accessibilityIdentifier("terminal.tabs.close.cancel")
+            Button("タブを閉じる", role: .destructive, action: close)
+                .accessibilityIdentifier("terminal.tabs.close.confirm")
+        } message: {
+            Text("接続先の Mac でこのタブのシェルと実行中のプロセスを終了します。")
+        }
+    }
+}
+
+@MainActor
+private struct TerminalAppearanceSettings: View {
+    let appearance: TerminalAppearance
+    @Binding var fontSize: Int
+    @Binding var foreground: Color
+    @Binding var background: Color
+    @Binding var theme: TerminalTheme
+    let hostAvailable: Bool
+    @Binding var followHostColors: Bool
+    @Binding var followHostFontSize: Bool
+    let reset: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sample
+                .padding(.vertical, 10)
+            if hostAvailable {
+                Toggle("Macの文字サイズに合わせる", isOn: $followHostFontSize)
+                    .accessibilityIdentifier("terminal.settings.host-font")
+            }
+            Stepper(value: $fontSize, in: TerminalAppearance.fontSizeRange) {
+                HStack {
+                    Text("文字サイズ")
+                    Spacer(minLength: 4)
+                    Text(verbatim: String(appearance.fontSize))
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("文字サイズ")
+                .accessibilityValue(Text(verbatim: String(appearance.fontSize)))
+            }
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("terminal.settings.font-size")
+            Divider()
+            if hostAvailable {
+                Toggle("Macの配色に合わせる", isOn: $followHostColors)
+                    .accessibilityIdentifier("terminal.settings.host-colors")
+            }
+            Picker("テーマ", selection: $theme) {
+                ForEach(TerminalTheme.allCases, id: \.self) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu)
+            .disabled(hostAvailable && followHostColors)
+            ColorPicker("文字色", selection: $foreground, supportsOpacity: false)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("terminal.settings.foreground")
+                .disabled(hostAvailable && followHostColors)
+            Divider()
+            ColorPicker("背景色", selection: $background, supportsOpacity: false)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("terminal.settings.background")
+                .disabled(hostAvailable && followHostColors)
+            Divider()
+            Button("初期設定に戻す", action: reset)
+                .frame(minHeight: 44, alignment: .leading)
+                .accessibilityIdentifier("terminal.settings.reset")
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+    }
+
+    private var sample: some View {
+        Text(verbatim: "~ % echo JIKA\nJIKA")
+            .font(.custom(appearance.fontFamily.title, fixedSize: CGFloat(appearance.fontSize)))
+            .foregroundStyle(foreground)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
+            .background(background, in: RoundedRectangle(cornerRadius: 6))
+            .overlay {
+                RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.15))
+            }
+            .accessibilityLabel("文字と背景の見本")
+    }
+}
+
+private extension Color {
+    @MainActor
+    var terminalHex: String? {
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB),
+              let color = UIColor(self).cgColor.converted(to: sRGB, intent: .relativeColorimetric, options: nil),
+              let components = color.components, components.count >= 3 else { return nil }
+        func channel(_ value: CGFloat) -> Int {
+            Int((min(1, max(0, value)) * 255).rounded())
+        }
+        return String(format: "#%02x%02x%02x", channel(components[0]), channel(components[1]), channel(components[2]))
+    }
+
+}
+#endif
+
+extension Color {
+    init(terminalHex hex: String) {
+        let rgb = UInt32(hex.dropFirst(), radix: 16) ?? 0
+        self.init(.sRGB, red: Double((rgb >> 16) & 0xff) / 255,
+                  green: Double((rgb >> 8) & 0xff) / 255, blue: Double(rgb & 0xff) / 255)
+    }
+}

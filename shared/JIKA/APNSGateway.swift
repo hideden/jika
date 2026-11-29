@@ -1,0 +1,748 @@
+import CryptoKit
+import Foundation
+import Security
+
+enum APNSGatewayError: LocalizedError {
+    case invalidQR, wrongDevice, invalidToken, invalidURL, invalidSignal, unpaired, expired, tooLarge
+    case gateway(Int, String?), invalidResponse, requiresReregistration, keychain(OSStatus)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidQR: return L("この端末の JIKA で、相手の APNs ペアリング QR を読み取ってください。")
+        case .wrongDevice: return L("この登録リクエストは端末と一致しません。Mac で新しい登録 QR を表示してください。")
+        case .invalidToken: return L("APNs の端末登録が完了していません。")
+        case .invalidURL: return L("プッシュ通知の接続先が無効です。Mac で新しい QR を表示して読み取り直してください。")
+        case .invalidSignal: return L("接続情報を読み取れません。もう一度接続してください。")
+        case .unpaired: return L("相手の端末を APNs 用 QR で登録してください。")
+        case .expired: return L("接続リクエストの有効期限が切れました。")
+        case .tooLarge: return L("接続情報が APNs の 4,096 バイトを超えました。Offer・Answer の QR 交換を使ってください。")
+        case .requiresReregistration: return L("両方の端末で JIKA を更新し、Mac の新しい登録 QR または招待コードでもう一度登録してください。")
+        case .invalidResponse: return L("接続ゲートウェイから有効な応答がありません。")
+        case .gateway(let status, let reason):
+            if status == 429 {
+                return L("短時間の接続要求が多いため、通知を送れませんでした。少し待ってからもう一度接続してください。")
+            }
+            if reason == "Unregistered" || reason == "BadDeviceToken" || reason == "DeviceTokenNotForTopic" {
+                return L("宛先端末の通知トークンが無効です。両方の端末で JIKA を開き、Mac の登録 QR をもう一度読み取ってください。")
+            }
+            return L("接続ゲートウェイの要求に失敗しました（HTTP \(status)\(reason.map { " / " + $0 } ?? "")）。")
+        case .keychain(let error): return L("APNs ペアリングをキーチェーンで開けません（\(error)）。")
+        }
+    }
+}
+
+/// Each device stores only its outgoing grant and a hash of its own registration at pairing time.
+struct APNSRoute: Codable {
+    enum Direction: String { case outgoing, incoming }
+    let peerFingerprint: String
+    let gatewayURL: URL
+    fileprivate let grant: APNSGateway.Envelope
+    fileprivate let localRegistration: String?
+    fileprivate var bilateral: Bool?
+    var usesBilateralPush: Bool { bilateral == true }
+
+    /// Use the signed grant's destination, including legacy two-QR grants that bound both local tokens.
+    var direction: Direction {
+        get throws { try APNSGateway.direction(of: grant) }
+    }
+
+    func matchesLocal(token: String, environment: String) -> Bool {
+        localRegistration == APNSGateway.registrationHash(token: token, environment: environment)
+    }
+}
+
+struct APNSPairingResult {
+    let peerCode: String
+    let route: APNSRoute
+    let replyQR: String?
+}
+
+enum APNSGateway {
+    private static let productionURL = "https://jika-apns.hideden.dev"
+    private static let developmentURL = "https://jika-apns-dev.hideden.dev"
+    private static let legacyEndpoint = "https://jika-apns.jika-apns.workers.dev/push"
+
+    static func serviceURL(for environment: String) throws -> String {
+        switch environment {
+        case "sandbox": return developmentURL
+        case "production": return productionURL
+        default: throw APNSGatewayError.invalidToken
+        }
+    }
+
+    enum SignaturePurpose: String {
+        case exchangeTicket = "jika.push.exchange-ticket.v1."
+        case exchangeMac = "jika.push.exchange-mac.v1."
+        case exchangePhone = "jika.push.exchange-phone.v1."
+        case grant = "jika.push.grant.v1."
+        case request = "jika.push.request.v1."
+        case phone = "jika.push.phone.v1."
+        case mac = "jika.push.mac.v1."
+        case enrollmentHello = "jika.register.phone.v1."
+        case enrollmentReply = "jika.register.mac.v1."
+        case enrollmentConfirmation = "jika.register.confirmation.v1."
+
+        func signedBytes(_ body: String) -> Data { Data((rawValue + body).utf8) }
+    }
+
+    struct Envelope: Codable {
+        let body: String
+        let signature: String
+    }
+
+    private struct Grant: Codable {
+        var owner: String?
+        let sender: String
+        let token: String?
+        let topic: String
+        let environment: String
+        var purpose: String?
+        var receiver: String?
+        var macAlerts: Bool?
+    }
+
+    private struct Request: Encodable {
+        let grant: String
+        let signal: String
+        let expires: Int
+        var presentation: String?
+        var senderName: String?
+        var kind: String?
+        var session: String?
+    }
+
+    private struct PhoneQR: Codable {
+        let key: String
+        let token: String
+        let environment: String
+        let supportedProtocolVersions: [Int]?
+    }
+
+    private struct MacQR: Codable {
+        let key: String
+        let phoneRegistration: String
+        let gatewayURL: URL
+        let grant: Envelope
+        let protocolVersion: Int?
+    }
+
+    private struct EnrollmentHello: Codable {
+        let invitation: UUID
+        let attempt: UUID
+        let owner: String
+        let phone: String
+        var returnGrant: Envelope?
+        var name: String?
+        var supportedProtocolVersions: [Int]?
+    }
+
+    private struct EnrollmentReply: Codable {
+        let invitation: UUID
+        let attempt: UUID
+        let owner: String
+        let phone: String
+        let grant: Envelope
+        var bilateral: Bool?
+        var name: String?
+        var protocolVersion: Int?
+    }
+
+    private struct Response: Decodable {
+        let accepted: Bool?
+        let error: String?
+    }
+
+    private static let phonePrefix = "JIPA1P."
+    private static let macPrefix = "JIPA1M."
+    static let phoneTopic = "dev.hideden.jika-ios"
+    static let macTopic = "dev.hideden.jika-mac"
+    private static let diagnosticsHeader = "X-JIKA-Diagnostics"
+    private static let deliveryDiagnostics = "apns-delivery-v1"
+
+    fileprivate static func direction(of envelope: Envelope) throws -> APNSRoute.Direction {
+        let grant = try JSONDecoder().decode(Grant.self, from: decodeBase64URL(envelope.body))
+        switch grant.topic {
+        case macTopic where grant.purpose == nil && grant.token != nil: return .outgoing
+        case phoneTopic where grant.purpose == nil && grant.token != nil: return .incoming
+        case phoneTopic where grant.purpose == "answer" && grant.token == nil: return .incoming
+        case macTopic, phoneTopic:
+            if grant.purpose == "bilateral-answer", grant.token != nil { return .incoming }
+            throw APNSGatewayError.invalidQR
+        default: throw APNSGatewayError.invalidQR
+        }
+    }
+
+    static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    static func decodeBase64URL(_ string: String) throws -> Data {
+        let clean = string.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        let padded = clean + String(repeating: "=", count: (4 - clean.utf8.count % 4) % 4)
+        guard let data = Data(base64Encoded: padded), base64URL(data) == string else {
+            throw APNSGatewayError.invalidQR
+        }
+        return data
+    }
+
+    static func hexToken(_ token: Data) -> String { token.map { String(format: "%02x", $0) }.joined() }
+
+    static func validateRegistration(token: String, environment: String) throws {
+        guard (2...512).contains(token.utf8.count), token.utf8.count.isMultiple(of: 2),
+              token.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              environment == "sandbox" || environment == "production" else { throw APNSGatewayError.invalidToken }
+    }
+
+    private static func registrationDigest(token: String, environment: String) -> SHA256.Digest {
+        SHA256.hash(data: Data(("jika.push.registration.v1." + environment + "." + token).utf8))
+    }
+
+    fileprivate static func registrationHash(token: String, environment: String) -> String {
+        base64URL(Data(registrationDigest(token: token, environment: environment)))
+    }
+
+    static func diagnosticDestinationID(token: String, environment: String) -> String? {
+        guard (try? validateRegistration(token: token, environment: environment)) != nil else { return nil }
+        return hexToken(Data(registrationDigest(token: token, environment: environment).prefix(8)))
+    }
+
+    // Identifies this signed request in the local log, including resends. Distinct from Apple's delivery ID.
+    private static func diagnosticRequestID(_ request: URLRequest) -> String {
+        hexToken(Data(SHA256.hash(data: request.httpBody ?? Data()).prefix(8)))
+    }
+
+    static func logPrepared(_ request: URLRequest, operation: String, destinationID: String?, topic: String,
+                            environment: String, session: UUID? = nil) {
+        guard let destinationID, [macTopic, phoneTopic].contains(topic),
+              ["sandbox", "production"].contains(environment) else { return }
+        var line = "push.gateway.prepared operation=\(operation) requestID=\(diagnosticRequestID(request))"
+        line += " destination=\(destinationID.uppercased()) topic=\(topic) environment=\(environment)"
+        if let session { line += " session=\(session.uuidString)" }
+        GuestDiagnostics.record(line)
+    }
+
+    @MainActor static func diagnosticDestinationID(for route: APNSRoute, identity: PairingIdentity) -> String? {
+        guard let grant = verifiedOutgoingGrant(for: route, identity: identity), let token = grant.token else { return nil }
+        return diagnosticDestinationID(token: token, environment: grant.environment)
+    }
+
+    @MainActor private static func verifiedOutgoingGrant(for route: APNSRoute, identity: PairingIdentity) -> Grant? {
+        guard let owner = identity.registeredPushSigningKey(for: route.peerFingerprint),
+              let grant = try? checkGrant(route, identity: identity, topic: macTopic),
+              grant.owner == nil || grant.owner == owner,
+              let verifier = try? Curve25519.Signing.PublicKey(rawRepresentation: decodeBase64URL(owner)),
+              (try? verify(route.grant, purpose: .grant, with: verifier)) != nil,
+              let token = grant.token, (try? validateRegistration(token: token, environment: grant.environment)) != nil
+        else { return nil }
+        return grant
+    }
+
+    static func endpointURL(_ input: String) throws -> URL {
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count <= 255,
+              var url = URLComponents(string: value), url.scheme?.lowercased() == "https",
+              let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.query == nil, url.fragment == nil, ["", "/", "/push"].contains(url.percentEncodedPath)
+        else { throw APNSGatewayError.invalidURL }
+        url.path = "/push"
+        guard let endpoint = url.url else { throw APNSGatewayError.invalidURL }
+        return endpoint
+    }
+
+    // The legacy URL remains part of signed QR data. Translate it only for transport.
+    static func transportEndpoint(_ gateway: URL, environment: String) throws -> URL {
+        let endpoint = try endpointURL(gateway.absoluteString)
+        if endpoint.absoluteString == legacyEndpoint {
+            return try endpointURL(serviceURL(for: environment))
+        }
+        return endpoint
+    }
+
+    private static func isServiceEndpoint(_ endpoint: URL) -> Bool {
+        endpoint.absoluteString == productionURL + "/push" || endpoint.absoluteString == developmentURL + "/push"
+    }
+
+    @MainActor private static func signed<T: Encodable>(_ value: T, purpose: SignaturePurpose, identity: PairingIdentity) throws -> Envelope {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let body = base64URL(try encoder.encode(value))
+        let signature = try identity.signPushBody(body, purpose: purpose)
+        return Envelope(body: body, signature: base64URL(signature))
+    }
+
+    private static func verify(_ envelope: Envelope, purpose: SignaturePurpose,
+                               with verifier: Curve25519.Signing.PublicKey) throws {
+        let signature = try decodeBase64URL(envelope.signature)
+        guard signature.count == 64, verifier.isValidSignature(signature, for: purpose.signedBytes(envelope.body)) else {
+            throw APNSGatewayError.invalidQR
+        }
+    }
+
+    private static func parseQR<T: Decodable>(_ code: String, prefix: String, as type: T.Type) throws -> (T, Envelope) {
+        guard code.utf8.count <= 2_800, code.hasPrefix(prefix) else { throw APNSGatewayError.invalidQR }
+        let fields = code.dropFirst(prefix.count).split(separator: ".", omittingEmptySubsequences: false)
+        guard fields.count == 2, fields[1].utf8.count == 86 else { throw APNSGatewayError.invalidQR }
+        let envelope = Envelope(body: String(fields[0]), signature: String(fields[1]))
+        guard let value = try? JSONDecoder().decode(type, from: decodeBase64URL(envelope.body)) else {
+            throw APNSGatewayError.invalidQR
+        }
+        return (value, envelope)
+    }
+
+    @MainActor static func phoneQR(identity: PairingIdentity, token: String, environment: String) throws -> String {
+        try validateRegistration(token: token, environment: environment)
+        let phone = PhoneQR(key: identity.pairingCode, token: token, environment: environment,
+                            supportedProtocolVersions: JIKAProtocolVersion.supported)
+        let qr = try signed(phone, purpose: .phone, identity: identity)
+        return phonePrefix + qr.body + "." + qr.signature
+    }
+
+    @MainActor static func acceptPhoneQR(_ qr: String, identity: PairingIdentity, token: String,
+                              environment: String, gatewayURL: String) throws -> APNSPairingResult {
+        try validateRegistration(token: token, environment: environment)
+        let endpoint = try endpointURL(gatewayURL)
+        let (phone, registration) = try parseQR(qr, prefix: phonePrefix, as: PhoneQR.self)
+        let phoneKey = try PairingIdentity.pushVerifier(for: phone.key)
+        try verify(registration, purpose: .phone, with: phoneKey)
+        let version = try JIKAProtocolVersion.negotiate(phone.supportedProtocolVersions)
+        try validateRegistration(token: phone.token, environment: phone.environment)
+        guard identity.pairingCode != phone.key else { throw APNSGatewayError.wrongDevice }
+
+        // The owner authorizes one signing key and one APNs destination per direction.
+        let toMac = Grant(owner: identity.apnsOwnerPublicKey, sender: base64URL(phoneKey.rawRepresentation),
+                          token: token, topic: macTopic, environment: environment)
+        let toPhone = Grant(sender: identity.apnsOwnerPublicKey, token: phone.token, topic: phoneTopic, environment: phone.environment)
+        let mac = MacQR(key: identity.pairingCode,
+                        phoneRegistration: registrationHash(token: phone.token, environment: phone.environment),
+                        gatewayURL: endpoint, grant: try signed(toMac, purpose: .grant, identity: identity),
+                        protocolVersion: version)
+        let reply = try signed(mac, purpose: .mac, identity: identity)
+        let route = APNSRoute(peerFingerprint: try PairingIdentity.fingerprint(forPairingCode: phone.key),
+                              gatewayURL: endpoint, grant: try signed(toPhone, purpose: .grant, identity: identity),
+                              localRegistration: registrationHash(token: token, environment: environment))
+        return APNSPairingResult(peerCode: phone.key, route: route, replyQR: macPrefix + reply.body + "." + reply.signature)
+    }
+
+    @MainActor static func acceptMacQR(_ qr: String, identity: PairingIdentity, token: String, environment: String) throws -> APNSPairingResult {
+        try validateRegistration(token: token, environment: environment)
+        let (mac, response) = try parseQR(qr, prefix: macPrefix, as: MacQR.self)
+        let macKey = try PairingIdentity.pushVerifier(for: mac.key)
+        try verify(response, purpose: .mac, with: macKey)
+        _ = try JIKAProtocolVersion.validateSelection(mac.protocolVersion, offered: JIKAProtocolVersion.supported)
+        try verify(mac.grant, purpose: .grant, with: macKey)
+        let local = registrationHash(token: token, environment: environment)
+        guard let grant = try? JSONDecoder().decode(Grant.self, from: decodeBase64URL(mac.grant.body)),
+              grant.owner == nil || grant.owner == base64URL(macKey.rawRepresentation),
+              mac.phoneRegistration == local, grant.sender == identity.apnsOwnerPublicKey, grant.topic == macTopic else {
+            throw APNSGatewayError.wrongDevice
+        }
+        guard let token = grant.token else { throw APNSGatewayError.invalidToken }
+        try validateRegistration(token: token, environment: grant.environment)
+        guard identity.pairingCode != mac.key else { throw APNSGatewayError.wrongDevice }
+        let route = APNSRoute(peerFingerprint: try PairingIdentity.fingerprint(forPairingCode: mac.key),
+                              gatewayURL: try endpointURL(mac.gatewayURL.absoluteString), grant: mac.grant,
+                              localRegistration: local)
+        return APNSPairingResult(peerCode: mac.key, route: route, replyQR: nil)
+    }
+
+    @discardableResult @MainActor private static func checkGrant(_ route: APNSRoute, identity: PairingIdentity,
+                                                                 topic: String? = nil) throws -> Grant {
+        guard identity.registeredPeerFingerprints.contains(route.peerFingerprint),
+              let grant = try? JSONDecoder().decode(Grant.self, from: decodeBase64URL(route.grant.body)),
+              grant.sender == identity.apnsOwnerPublicKey, topic == nil || grant.topic == topic else {
+            throw APNSGatewayError.unpaired
+        }
+        if let purpose = grant.purpose {
+            guard purpose == "answer", topic == phoneTopic, grant.token == nil,
+                  let receiver = identity.registeredPushSigningKey(for: route.peerFingerprint),
+                  grant.receiver == receiver else { throw APNSGatewayError.unpaired }
+        }
+        return grant
+    }
+
+    private static func encodeEnvelope(_ envelope: Envelope) throws -> String {
+        String(decoding: try JSONEncoder().encode(envelope), as: UTF8.self)
+    }
+
+    private static func readEnrollment<T: Decodable>(_ text: String, as type: T.Type) throws -> (T, Envelope) {
+        guard text.utf8.count <= 6_144,
+              let envelope = try? JSONDecoder().decode(Envelope.self, from: Data(text.utf8)),
+              let body = try? decodeBase64URL(envelope.body),
+              let value = try? JSONDecoder().decode(type, from: body) else { throw APNSGatewayError.invalidQR }
+        return (value, envelope)
+    }
+
+    typealias LocalRegistration = (token: String, environment: String)
+
+    @MainActor static func enrollmentHello(identity: PairingIdentity, invite: KeyExchangeInvite,
+                                           attempt: UUID, local: LocalRegistration? = nil, topic: String = phoneTopic) throws -> String {
+        guard invite.mode == .registration, invite.expires > .now, identity.pairingCode != invite.ownerCode else {
+            throw APNSGatewayError.invalidQR
+        }
+        var hello = EnrollmentHello(invitation: invite.id, attempt: attempt, owner: invite.ownerCode,
+                                    phone: identity.pairingCode, supportedProtocolVersions: JIKAProtocolVersion.supported)
+        if let local {
+            guard invite.supportsDirectChannel || invite.supportsBilateralPush,
+                  [phoneTopic, macTopic].contains(topic) else { throw APNSGatewayError.invalidQR }
+            try validateRegistration(token: local.token, environment: local.environment)
+            let macKey = try PairingIdentity.pushVerifier(for: invite.ownerCode)
+            let grant = Grant(owner: identity.apnsOwnerPublicKey, sender: base64URL(macKey.rawRepresentation),
+                              token: local.token, topic: topic, environment: local.environment, purpose: "bilateral-answer",
+                              macAlerts: topic == macTopic ? true : nil)
+            hello.returnGrant = try signed(grant, purpose: .grant, identity: identity)
+            hello.name = DeviceDisplayName.current
+        }
+        return try encodeEnvelope(signed(hello, purpose: .enrollmentHello, identity: identity))
+    }
+
+    @MainActor static func enrollmentRequester(in text: String, identity: PairingIdentity,
+                                               invite: KeyExchangeInvite, attempt: UUID) throws -> String {
+        try verifiedEnrollmentHello(text, identity: identity, invite: invite, attempt: attempt).hello.phone
+    }
+
+    @MainActor private static func verifiedEnrollmentHello(_ text: String, identity: PairingIdentity,
+                                                            invite: KeyExchangeInvite, attempt: UUID)
+        throws -> (hello: EnrollmentHello, version: Int) {
+        let (hello, proof) = try readEnrollment(text, as: EnrollmentHello.self)
+        guard invite.mode == .registration, invite.expires > .now, hello.invitation == invite.id,
+              hello.attempt == attempt, hello.owner == identity.pairingCode, invite.ownerCode == hello.owner,
+              hello.phone != hello.owner else { throw APNSGatewayError.wrongDevice }
+        let phoneSigner = try PairingIdentity.pushVerifier(for: hello.phone)
+        try verify(proof, purpose: .enrollmentHello, with: phoneSigner)
+        return (hello, try JIKAProtocolVersion.negotiate(hello.supportedProtocolVersions))
+    }
+
+    @MainActor static func enrollmentReply(to text: String, identity: PairingIdentity, invite: KeyExchangeInvite,
+                                           attempt: UUID, macToken: String, environment: String, bilateral: Bool = false)
+        throws -> (route: APNSRoute, peerCode: String, message: String, name: String?) {
+        let (hello, version) = try verifiedEnrollmentHello(text, identity: identity, invite: invite, attempt: attempt)
+        let requester = hello.phone
+        let phoneSigner = try PairingIdentity.pushVerifier(for: requester)
+        try validateRegistration(token: macToken, environment: environment)
+        let phoneSigningKey = base64URL(phoneSigner.rawRepresentation)
+        let destination = Grant(owner: identity.apnsOwnerPublicKey, sender: phoneSigningKey,
+                                token: macToken, topic: macTopic, environment: environment)
+        let reply = EnrollmentReply(invitation: invite.id, attempt: attempt, owner: identity.pairingCode, phone: requester,
+                                    grant: try signed(destination, purpose: .grant, identity: identity),
+                                    bilateral: bilateral ? true : nil, name: bilateral ? DeviceDisplayName.current : nil,
+                                    protocolVersion: version)
+        let responseOnly: Envelope
+        if bilateral {
+            guard invite.supportsDirectChannel || invite.supportsBilateralPush,
+                  let returnGrant = hello.returnGrant else { throw APNSGatewayError.invalidQR }
+            _ = try validateReturnGrant(returnGrant, sender: identity.apnsOwnerPublicKey, owner: phoneSigner)
+            responseOnly = returnGrant
+        } else {
+            guard hello.returnGrant == nil else { throw APNSGatewayError.invalidQR }
+            responseOnly = try answerGrant(identity: identity, receiver: phoneSigningKey, environment: environment)
+        }
+        let route = APNSRoute(peerFingerprint: try PairingIdentity.fingerprint(forPairingCode: requester),
+                              gatewayURL: invite.gatewayURL, grant: responseOnly,
+                              localRegistration: registrationHash(token: macToken, environment: environment),
+                              bilateral: bilateral ? true : nil)
+        return (route, requester, try encodeEnvelope(signed(reply, purpose: .enrollmentReply, identity: identity)),
+                hello.name.flatMap(DeviceDisplayName.normalized))
+    }
+
+    @MainActor private static func answerGrant(identity: PairingIdentity, receiver: String, environment: String) throws -> Envelope {
+        let grant = Grant(owner: identity.apnsOwnerPublicKey, sender: identity.apnsOwnerPublicKey, token: nil, topic: phoneTopic,
+                          environment: environment, purpose: "answer", receiver: receiver)
+        return try signed(grant, purpose: .grant, identity: identity)
+    }
+
+    @MainActor static func registeredRoute(from text: String, identity: PairingIdentity, invite: KeyExchangeInvite,
+                                           attempt: UUID, local: LocalRegistration? = nil) throws -> APNSRoute {
+        try registeredPeer(from: text, identity: identity, invite: invite, attempt: attempt, local: local).route
+    }
+
+    @MainActor static func registeredPeer(from text: String, identity: PairingIdentity, invite: KeyExchangeInvite,
+                                          attempt: UUID, local: LocalRegistration?) throws -> (route: APNSRoute, name: String?) {
+        let (reply, proof) = try readEnrollment(text, as: EnrollmentReply.self)
+        guard invite.mode == .registration, invite.expires > .now, reply.invitation == invite.id,
+              reply.attempt == attempt, reply.owner == invite.ownerCode, reply.phone == identity.pairingCode,
+              reply.phone != reply.owner, (reply.bilateral == true) == (local != nil) else { throw APNSGatewayError.wrongDevice }
+        let verifier = try PairingIdentity.pushVerifier(for: invite.ownerCode)
+        try verify(proof, purpose: .enrollmentReply, with: verifier)
+        try invite.validateReplyVersion(reply.protocolVersion)
+        try verify(reply.grant, purpose: .grant, with: verifier)
+        let grant = try JSONDecoder().decode(Grant.self, from: decodeBase64URL(reply.grant.body))
+        guard grant.owner == nil || grant.owner == base64URL(verifier.rawRepresentation),
+              grant.topic == macTopic, grant.sender == identity.apnsOwnerPublicKey,
+              grant.purpose == nil, let token = grant.token else { throw APNSGatewayError.invalidQR }
+        try validateRegistration(token: token, environment: grant.environment)
+        if let local { try validateRegistration(token: local.token, environment: local.environment) }
+        let route = APNSRoute(peerFingerprint: try PairingIdentity.fingerprint(forPairingCode: invite.ownerCode),
+                         gatewayURL: invite.gatewayURL, grant: reply.grant,
+                         localRegistration: local.map { registrationHash(token: $0.token, environment: $0.environment) },
+                         bilateral: reply.bilateral)
+        return (route, reply.name.flatMap(DeviceDisplayName.normalized))
+    }
+
+    private static func validateReturnGrant(_ envelope: Envelope, sender: String, owner: Curve25519.Signing.PublicKey) throws -> Grant {
+        try verify(envelope, purpose: .grant, with: owner)
+        let grant = try JSONDecoder().decode(Grant.self, from: decodeBase64URL(envelope.body))
+        guard grant.owner == base64URL(owner.rawRepresentation), grant.sender == sender, [phoneTopic, macTopic].contains(grant.topic),
+              grant.purpose == "bilateral-answer", let token = grant.token else { throw APNSGatewayError.invalidQR }
+        try validateRegistration(token: token, environment: grant.environment)
+        return grant
+    }
+
+    @MainActor static func bilateralReplyRequest(_ signal: String, session: UUID, expires: Date, route: APNSRoute,
+                                                 identity: PairingIdentity, enrollmentPeer: String? = nil) throws -> URLRequest {
+        guard route.usesBilateralPush else { throw APNSGatewayError.unpaired }
+        let owner: Curve25519.Signing.PublicKey
+        if let enrollmentPeer {
+            guard try PairingIdentity.fingerprint(forPairingCode: enrollmentPeer) == route.peerFingerprint else {
+                throw APNSGatewayError.wrongDevice
+            }
+            owner = try PairingIdentity.pushVerifier(for: enrollmentPeer)
+        } else {
+            guard let signer = identity.registeredPushSigningKey(for: route.peerFingerprint) else { throw APNSGatewayError.unpaired }
+            owner = try Curve25519.Signing.PublicKey(rawRepresentation: decodeBase64URL(signer))
+        }
+        let grant = try validateReturnGrant(route.grant, sender: identity.apnsOwnerPublicKey, owner: owner)
+        let kind = enrollmentPeer == nil ? "answer" : "enrollment-reply"
+        let id = session.uuidString.lowercased()
+        let payload: [String: Any] = ["aps": ["content-available": 1], "kind": kind, "session": id, "s": signal]
+        guard signal.utf8.count <= 4096,
+              try JSONSerialization.data(withJSONObject: payload, options: [.withoutEscapingSlashes]).count <= 4096 else {
+            throw APNSGatewayError.tooLarge
+        }
+        if enrollmentPeer == nil { try validateSignal(signal) } else { _ = try decodeBase64URL(signal) }
+        let message = Request(grant: route.grant.signature, signal: signal, expires: try expirySeconds(expires, now: .now),
+                              presentation: grant.topic == macTopic ? "mac-reply-alert-v1" : nil, kind: kind, session: id)
+        var endpoint = try transportEndpoint(route.gatewayURL, environment: grant.environment)
+        if isServiceEndpoint(endpoint) { endpoint = try endpointURL(serviceURL(for: grant.environment)) }
+        var http = try post(to: endpoint, grant: route.grant, request: signed(message, purpose: .request, identity: identity))
+        #if DEBUG
+        if grant.environment == "sandbox" { requestDeliveryID(in: &http) }
+        #endif
+        logPrepared(http, operation: kind, destinationID: grant.token.flatMap { diagnosticDestinationID(token: $0, environment: grant.environment) },
+                    topic: grant.topic, environment: grant.environment, session: session)
+        return http
+    }
+
+    @MainActor static func sendBilateralAnswer(_ signal: String, session: UUID, expires: Date, route: APNSRoute,
+                                               identity: PairingIdentity) async throws {
+        try await sendRequest(bilateralReplyRequest(signal, session: session, expires: expires, route: route, identity: identity))
+    }
+
+    private static func expirySeconds(_ expires: Date, now: Date) throws -> Int {
+        guard expires.timeIntervalSince(now) <= 330,
+              let expiry = Int(exactly: expires.timeIntervalSince1970.rounded(.down)),
+              Double(expiry) > now.timeIntervalSince1970 else { throw APNSGatewayError.expired }
+        return expiry
+    }
+
+    static func validateSignal(_ signal: String) throws {
+        guard signal.hasPrefix("PLS1."), let ciphertext = Data(base64Encoded: String(signal.dropFirst(5))),
+              ciphertext.count > 112, ciphertext.base64EncodedString() == String(signal.dropFirst(5))
+        else { throw APNSGatewayError.invalidSignal }
+    }
+
+    @MainActor static func pushRequest(_ signal: String, expires: Date, route: APNSRoute,
+                                       identity: PairingIdentity, now: Date = .now) throws -> URLRequest {
+        let grant = try checkGrant(route, identity: identity)
+        let expiry = try expirySeconds(expires, now: now)
+        var request = Request(grant: route.grant.signature, signal: signal, expires: expiry)
+        // The gateway may omit the optional alert to fit APNs' payload limit. PLS1 is ASCII base64.
+        let payloadOverhead = #"{"aps":{"content-available":1},"s":""}"#.utf8.count
+        if verifiedOutgoingGrant(for: route, identity: identity) != nil {
+            request.presentation = "connection-alert-v1"
+            request.senderName = DeviceDisplayName.current
+        }
+        guard signal.utf8.count + payloadOverhead <= 4096 else { throw APNSGatewayError.tooLarge }
+        try validateSignal(signal)
+        let envelope = try signed(request, purpose: .request, identity: identity)
+        var endpoint = try transportEndpoint(route.gatewayURL, environment: grant.environment)
+        // In two-QR registrations the phone may have a different APNs environment from the Mac.
+        if grant.topic == phoneTopic && isServiceEndpoint(endpoint) {
+            endpoint = try endpointURL(serviceURL(for: grant.environment))
+        }
+        var http = try post(to: endpoint, grant: route.grant, request: envelope)
+#if DEBUG
+        if grant.environment == "sandbox", request.presentation != nil {
+            requestDeliveryID(in: &http)
+        }
+#endif
+        logPrepared(http, operation: "offer", destinationID: grant.token.flatMap { diagnosticDestinationID(token: $0, environment: grant.environment) },
+                    topic: grant.topic, environment: grant.environment)
+        return http
+    }
+
+    private static func post(to url: URL, grant: Envelope, request: Envelope) throws -> URLRequest {
+        var http = URLRequest(url: url)
+        http.httpMethod = "POST"
+        http.timeoutInterval = 30
+        http.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        http.httpBody = try JSONEncoder().encode(["grant": grant, "request": request])
+        return http
+    }
+
+    private final class RedirectPolicy: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+
+    static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: RedirectPolicy(), delegateQueue: nil)
+    }()
+
+    @MainActor static func send(_ signal: String, expires: Date, route: APNSRoute, identity: PairingIdentity) async throws {
+        _ = try await sendReportingDelivery(signal, expires: expires, route: route, identity: identity)
+    }
+
+    @MainActor static func sendReportingDelivery(_ signal: String, expires: Date, route: APNSRoute,
+                                                 identity: PairingIdentity) async throws -> String? {
+        let request = try pushRequest(signal, expires: expires, route: route, identity: identity)
+        let response = try await sendRequest(request)
+#if DEBUG
+        if request.value(forHTTPHeaderField: diagnosticsHeader) == deliveryDiagnostics {
+            let presentation = response.value(forHTTPHeaderField: "X-JIKA-APNS-Presentation")
+            GuestDiagnostics.record(presentation == "alert-10" ? "push.offer.presentation alert-10" : "push.offer.presentation unconfirmed")
+        }
+#endif
+        return deliveryID(from: response, for: request)
+    }
+
+#if DEBUG
+    static func requestDeliveryID(in request: inout URLRequest) {
+        request.setValue(deliveryDiagnostics, forHTTPHeaderField: diagnosticsHeader)
+    }
+#endif
+
+    static func deliveryID(from response: HTTPURLResponse, for request: URLRequest) -> String? {
+        guard request.value(forHTTPHeaderField: diagnosticsHeader) == deliveryDiagnostics,
+              let id = response.value(forHTTPHeaderField: "apns-unique-id"),
+              !id.isEmpty, id.utf8.count <= 128, id.utf8.allSatisfy({ (33...126).contains($0) }) else { return nil }
+        return id
+    }
+
+    @discardableResult static func sendRequest(_ request: URLRequest, using session: URLSession = APNSGateway.session) async throws -> HTTPURLResponse {
+        let requestID = diagnosticRequestID(request)
+        do {
+            let response = try await acceptedResponse(for: request, using: session)
+            var line = "push.gateway.accepted requestID=\(requestID) http=\(response.statusCode)"
+            if let id = response.value(forHTTPHeaderField: "apns-id").flatMap(UUID.init(uuidString:)) {
+                line += " apnsID=\(id.uuidString)"
+            }
+            if let id = deliveryID(from: response, for: request) { line += " deliveryID=\(id)" }
+            DebugLogStore.shared.record(line)
+            return response
+        } catch {
+            let status: String
+            switch error {
+            case APNSGatewayError.gateway(let code, let reason):
+                // Only export known categories. A custom gateway can return arbitrary error text.
+                switch reason {
+                case "BadDeviceToken", "DeviceTokenNotForTopic", "Unregistered", "InvalidProviderToken",
+                     "ExpiredProviderToken", "TooManyRequests", "APNsRejected", "APNsUnreachable", "GatewayConfiguration":
+                    status = "http=\(code) reason=\(reason ?? "")"
+                default: status = "http=\(code)"
+                }
+            case let error as URLError: status = "urlError=\(error.errorCode)"
+            default: status = "invalid-response"
+            }
+            GuestDiagnostics.record("push.gateway.failed requestID=\(requestID) \(status)")
+            throw error
+        }
+    }
+
+    private static func acceptedResponse(for request: URLRequest, using session: URLSession) async throws -> HTTPURLResponse {
+        let (bytes, response) = try await session.bytes(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APNSGatewayError.invalidResponse }
+        var data = Data()
+        for try await byte in bytes {
+            guard data.count < 512 else {
+                bytes.task.cancel()
+                // Cloudflare can return a full HTML page for an edge rate limit.
+                if http.statusCode == 429 { throw APNSGatewayError.gateway(429, nil) }
+                throw APNSGatewayError.invalidResponse
+            }
+            data.append(byte)
+        }
+        let body = try? JSONDecoder().decode(Response.self, from: data)
+        guard http.statusCode == 200 else {
+            let reason = body?.error.flatMap { code in
+                code.utf8.count <= 48 && code.utf8.allSatisfy {
+                    (65...90).contains($0) || (97...122).contains($0) || $0 == 95
+                } ? code : nil
+            }
+            throw APNSGatewayError.gateway(http.statusCode, reason)
+        }
+        guard body?.accepted == true else { throw APNSGatewayError.invalidResponse }
+        return http
+    }
+}
+
+struct APNSRouteStore {
+    private let service: String
+    init(service: String = (Bundle.main.bundleIdentifier ?? "dev.hideden.jika") + ".apnsRoutes.v1") {
+        self.service = service
+    }
+
+    private func query(_ fingerprint: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+         kSecAttrAccount as String: fingerprint, kSecUseDataProtectionKeychain as String: true]
+    }
+
+    private func read(account: String, fingerprint: String) throws -> APNSRoute? {
+        var lookup = query(account)
+        lookup[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        let status = SecItemCopyMatching(lookup as CFDictionary, &value)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = value as? Data else { throw APNSGatewayError.keychain(status) }
+        let route = try JSONDecoder().decode(APNSRoute.self, from: data)
+        guard route.peerFingerprint == fingerprint else { throw APNSGatewayError.invalidQR }
+        return route
+    }
+
+    func route(for fingerprint: String, direction: APNSRoute.Direction) throws -> APNSRoute? {
+        if let route = try read(account: fingerprint + "." + direction.rawValue, fingerprint: fingerprint) {
+            guard try route.direction == direction else { throw APNSGatewayError.invalidQR }
+            return route
+        }
+        guard let legacy = try read(account: fingerprint, fingerprint: fingerprint),
+              try legacy.direction == direction else { return nil }
+        return legacy
+    }
+
+    func save(_ route: APNSRoute) throws {
+        let item = try query(route.peerFingerprint + "." + route.direction.rawValue)
+        let data = try JSONEncoder().encode(route)
+        let attributes: [String: Any] = [kSecValueData as String: data,
+                                          kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
+        let newItem = item.merging(attributes) { _, value in value }
+        var status = SecItemAdd(newItem as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            status = SecItemUpdate(item as CFDictionary, attributes as CFDictionary)
+        }
+        guard status == errSecSuccess else { throw APNSGatewayError.keychain(status) }
+    }
+
+    private func delete(account: String) throws {
+        let status = SecItemDelete(query(account) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw APNSGatewayError.keychain(status) }
+    }
+
+    func remove(for fingerprint: String, direction: APNSRoute.Direction) throws {
+        if let legacy = try read(account: fingerprint, fingerprint: fingerprint), try legacy.direction == direction {
+            try delete(account: fingerprint)
+        }
+        try delete(account: fingerprint + "." + direction.rawValue)
+    }
+
+    func remove(for fingerprint: String) throws {
+        try delete(account: fingerprint)
+        try delete(account: fingerprint + "." + APNSRoute.Direction.outgoing.rawValue)
+        try delete(account: fingerprint + "." + APNSRoute.Direction.incoming.rawValue)
+    }
+}

@@ -1,0 +1,94 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+struct DebugLogView: View {
+    @ObservedObject var store = DebugLogStore.shared
+    @State private var document: DebugLogDocument?
+    @State private var exporting = false
+    @State private var saveError: String?
+
+    var body: some View {
+        let entries = store.entries
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 8) {
+                #if os(macOS)
+                Text("デバッグログ").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                #endif
+                Text("最新1,000行をこの起動中だけ保持します。保存するファイルにはOSとJIKAのバージョンを含みます。")
+                    .font(.subheadline)
+                    .foregroundStyle(JIKAStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    document = DebugLogDocument(text: store.exportText())
+                    exporting = true
+                } label: {
+                    Label("ログを保存", systemImage: "square.and.arrow.down")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("debugLog.save")
+            }
+            .padding(16)
+            Divider()
+            if entries.isEmpty {
+                ContentUnavailableView("まだ記録がありません", systemImage: "list.bullet.rectangle")
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(entries.reversed()) { entry in
+                            Text(verbatim: entry.line)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    }
+                    .font(.system(.footnote, design: .monospaced))
+                    .textSelection(.enabled)
+                    .padding(16)
+                }
+                .accessibilityIdentifier("debugLog.entries")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .foregroundStyle(JIKAStyle.ink)
+        .background(JIKAStyle.canvas)
+        #if os(iOS)
+        .navigationTitle("デバッグログ")
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .fileExporter(isPresented: $exporting, document: document, contentType: .plainText,
+                      defaultFilename: document?.filename) { result in
+            document = nil
+            if case .failure(let error) = result, (error as? CocoaError)?.code != .userCancelled {
+                saveError = error.localizedDescription
+            }
+        }
+        .alert("ログを保存できませんでした", isPresented: Binding(
+            get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+        )) {
+            Button("閉じる", role: .cancel) {}
+        } message: {
+            Text(verbatim: saveError ?? "")
+        }
+    }
+}
+
+struct DebugLogDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.plainText]
+    let data: Data
+    let filename: String
+
+    init(text: String) {
+        data = Data(text.utf8)
+        let date = ISO8601DateFormatter().string(from: .now).replacingOccurrences(of: ":", with: "-")
+        filename = "JIKA-debug-\(date).txt"
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let contents = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
+        data = contents
+        filename = configuration.file.preferredFilename ?? "JIKA-debug.txt"
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}

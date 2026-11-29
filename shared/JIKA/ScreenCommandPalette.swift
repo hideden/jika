@@ -1,0 +1,74 @@
+#if os(iOS)
+import SwiftUI
+
+struct ScreenCommand: Identifiable {
+    let id: String
+    let title: String
+    let chord: String
+    let key: GuestInputFrame.Key
+    let modifiers: [GuestInputFrame.Modifier]
+
+    static let macCommands = [
+        Self(id: "copy", title: L("コピー"), chord: "⌘C", key: .c, modifiers: [.command]),
+        Self(id: "paste", title: L("ペースト"), chord: "⌘V", key: .v, modifiers: [.command]),
+        Self(id: "cut", title: L("カット"), chord: "⌘X", key: .x, modifiers: [.command]),
+        Self(id: "undo", title: L("取り消す"), chord: "⌘Z", key: .z, modifiers: [.command]),
+        Self(id: "redo", title: L("やり直す"), chord: "⇧⌘Z", key: .z, modifiers: [.shift, .command]),
+        Self(id: "selectAll", title: L("すべて選択"), chord: "⌘A", key: .a, modifiers: [.command]),
+        Self(id: "switchApp", title: L("アプリ切替"), chord: "⌘Tab", key: .tab, modifiers: [.command]),
+        Self(id: "spotlight", title: "Spotlight", chord: "⌘Space", key: .space, modifiers: [.command]),
+        Self(id: "missionControl", title: "Mission Control", chord: "⌃↑", key: .upArrow, modifiers: [.control]),
+        Self(id: "closeWindow", title: L("ウインドウを閉じる"), chord: "⌘W", key: .w, modifiers: [.command]),
+        Self(id: "quit", title: L("アプリを終了"), chord: "⌘Q", key: .q, modifiers: [.command]),
+        Self(id: "forceQuit", title: L("強制終了"), chord: "⌥⌘Esc", key: .escape, modifiers: [.option, .command])
+    ]
+    static let controlCommands = ProgrammingAccessory.terminalShortcuts.map {
+        Self(id: "control." + $0.letter.rawValue, title: $0.description, chord: $0.title,
+             key: $0.letter, modifiers: [.control])
+    }
+    static let all = macCommands + controlCommands
+}
+
+/// Only the list intercepts taps. A tap on the shared image can still be a Command-click.
+struct ScreenCommandPalette: View {
+    @ObservedObject var input: ScreenAccessoryInput
+    let available: CGSize
+
+    var body: some View {
+        if input.showsCommands { list }
+    }
+
+    private var list: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(ScreenCommand.all) { action in
+                    if action.id == ScreenCommand.controlCommands.first?.id { Divider() }
+                    Button {
+                        input.performCommand(action.key, modifiers: action.modifiers)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Text(verbatim: action.title).font(.callout)
+                            Spacer(minLength: 0)
+                            Text(verbatim: action.chord)
+                                .font(.system(.callout, design: .monospaced).weight(.semibold))
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("screen.controls.command." + action.id)
+                }
+            }
+        }
+        .frame(width: min(320, max(0, available.width - 8)),
+               height: min(320, available.height * 0.60))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .padding(4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Mac のショートカット")
+        .accessibilityAction(.escape) { input.dismissCommands() }
+    }
+}
+#endif

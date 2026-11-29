@@ -1,0 +1,11 @@
+/* Japanese source strings are the localization keys. */
+/* Older gateways used these keys for connection requests. */
+"JIKA_CONNECTION_REQUEST" = "登録済みの端末から、このMacへの接続リクエストが届きました。";
+"JIKA_CONNECTION_REQUEST_FROM" = "%@から、このMacへの接続リクエストが届きました。";
+/* macOS push notification bodies. The sending device name, if available, is the title. */
+"A paired device is requesting a connection to this Mac." = "登録済みの端末から、このMacへの接続リクエストが届きました。";
+"A device is requesting registration with this Mac." = "このMacに端末登録のリクエストが届きました。";
+"A Mac responded to your device registration request." = "相手のMacから、端末登録のリクエストへの応答が届きました。";
+"A Mac responded to your connection request." = "相手のMacから、接続リクエストへの応答が届きました。";
+"A guest is requesting a connection to this Mac." = "招待したゲストから、接続リクエストが届きました。";
+"A Mac responded to your guest connection request." = "招待元のMacから、ゲスト接続のリクエストへの応答が届きました。";

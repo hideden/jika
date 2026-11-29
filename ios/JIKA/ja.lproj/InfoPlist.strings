@@ -1,0 +1,4 @@
+"NSLocalNetworkUsageDescription" = "選んだ端末に直接接続するために、ローカルネットワークを使用します。";
+"NSCameraUsageDescription" = "相手の端末に表示された接続用 QR コードを読み取るためにカメラを使用します。";
+"NSMicrophoneUsageDescription" = "音声入力下書きのマイクを押したときに、話した内容を取り込むために使用します。";
+"NSSpeechRecognitionUsageDescription" = "話した内容をこの端末で文字に変換し、ターミナルや画面共有に挿入する前に確認できるようにします。";

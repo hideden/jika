@@ -1,0 +1,406 @@
+import Combine
+import SwiftUI
+import UIKit
+import WebKit
+
+@MainActor
+private final class ScreenKeyboardReceiver: NSObject, WKScriptMessageHandler {
+    weak var keyboard: ScreenRepeatKeyboard?
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let payload = message.body as? [String: Any] else { return }
+        keyboard?.receive(payload)
+    }
+}
+
+@MainActor
+final class ScreenInlineKeyboardBridge {
+    weak var responder: ScreenKeyboardResponder? {
+        didSet { keyboard?.resume() }
+    }
+    // Keep the loaded local document during system-keyboard and closed modes.
+    // The viewer releases it when the screen-sharing presentation ends.
+    var keyboard: ScreenRepeatKeyboard?
+}
+
+@MainActor
+struct ScreenInlineKeyboard: UIViewRepresentable {
+    let input: ScreenAccessoryInput
+    let bridge: ScreenInlineKeyboardBridge
+    let showSystemKeyboard: () -> Void
+    let hideKeyboard: () -> Void
+    let updateHeight: (CGFloat) -> Void
+    var showRenderedKeys: (Bool) -> Void = { _ in }
+
+    func makeUIView(context: Context) -> ScreenRepeatKeyboard {
+        let view: ScreenRepeatKeyboard
+        if let reusable = bridge.keyboard, reusable.window == nil {
+            view = reusable
+        } else {
+            view = ScreenRepeatKeyboard(send: input.send)
+        }
+        view.accessibilityIdentifier = "screen.keyboard.custom"
+        view.acceptsInput = { [weak bridge, weak view] in
+            guard let bridge, let view, bridge.keyboard === view else { return false }
+            return bridge.responder?.allowsInlineKeyboardInput == true
+        }
+        view.afterPendingPaste = { [weak bridge] action in
+            bridge?.responder?.afterPendingKeyboardPaste(action)
+        }
+        bridge.keyboard = view
+        return view
+    }
+
+    func updateUIView(_ view: ScreenRepeatKeyboard, context: Context) {
+        view.heightChanged = updateHeight
+        view.renderedKeysChanged = showRenderedKeys
+        view.updateControls(input: input, showSystemKeyboard: showSystemKeyboard, hideKeyboard: hideKeyboard)
+    }
+
+    static func dismantleUIView(_ view: ScreenRepeatKeyboard, coordinator: ()) {
+        view.heightChanged = { _ in }
+        view.renderedKeysChanged = { _ in }
+        view.acceptsInput = { false }
+        view.cancelRepeating()
+        view.updateControls(input: nil, showSystemKeyboard: {}, hideKeyboard: {})
+    }
+}
+
+/// The screen viewer owns this panel's position and height in the app window.
+@MainActor
+final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
+    typealias Modifier = GuestInputFrame.Modifier
+
+    private let webView: WKWebView
+    private let scope: TerminalKeyboardPreferences.Scope
+    private let fallbackInput: ScreenAccessoryInput
+    private weak var accessoryInput: ScreenAccessoryInput?
+    private var input: ScreenAccessoryInput { accessoryInput ?? fallbackInput }
+    private var subscriptions = Set<AnyCancellable>()
+    private var showSystem: () -> Void = {}
+    private var hide: () -> Void = {}
+    var acceptsInput: () -> Bool = { true }
+    var heightChanged: (CGFloat) -> Void = { _ in }
+    var renderedKeysChanged: (Bool) -> Void = { _ in }
+    var afterPendingPaste: (@escaping () -> Void) -> Void = { $0() }
+    var showLocalEditingCommands: (() -> Void)?
+    private(set) var isReady = false
+
+    private var loadingStarted = false
+    private var documentReady = false
+    private var session = 0
+    private var suspended = false
+    private var foreground = true
+    static let initialHeight: CGFloat = 180
+    private var height = ScreenRepeatKeyboard.initialHeight
+    private var lastConfiguration: NSDictionary?
+    private var lastModes: [String: String]?
+    private var canAct: Bool {
+        foreground && !suspended && window != nil && !isHidden && isUserInteractionEnabled && acceptsInput()
+    }
+
+    init(scope: TerminalKeyboardPreferences.Scope = .screen, send: @escaping (GuestInputFrame) -> Void) {
+        self.scope = scope
+        fallbackInput = ScreenAccessoryInput(send: send)
+        let receiver = ScreenKeyboardReceiver()
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.dataDetectorTypes = []
+        configuration.userContentController.add(receiver, name: "screenKeyboard")
+        webView = WKWebView(frame: .zero, configuration: configuration)
+        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: height))
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = UIColor(JIKAStyle.canvas)
+        receiver.keyboard = self
+        webView.navigationDelegate = self
+        webView.isOpaque = false
+        webView.backgroundColor = .clear
+        webView.scrollView.backgroundColor = .clear
+        webView.scrollView.isScrollEnabled = false
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.allowsLinkPreview = false
+        addSubview(webView)
+        observeInput()
+        let notifications = NotificationCenter.default
+        notifications.addObserver(self, selector: #selector(willResignActive), name: UIApplication.willResignActiveNotification, object: nil)
+        notifications.addObserver(self, selector: #selector(didBecomeActive), name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func loadKeyboard() {
+        guard let assets = Bundle.main.url(forResource: "TerminalAssets", withExtension: "bundle") else { return }
+        loadingStarted = true
+        webView.loadFileURL(assets.appendingPathComponent("screen-keyboard.html"), allowingReadAccessTo: assets)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        documentReady = false
+        loadingStarted = false
+        isReady = false
+        renderedKeysChanged(false)
+        invalidateSession()
+        setNeedsLayout()
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: height)
+    }
+
+    override func systemLayoutSizeFitting(_ targetSize: CGSize) -> CGSize {
+        var size = super.systemLayoutSizeFitting(targetSize)
+        size.height = height
+        return size
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard window != nil, bounds.width > 0, bounds.height > 0 else { return }
+        // Establish WebKit's viewport before loading the page for the first time.
+        if webView.frame != bounds { webView.frame = bounds }
+        if loadingStarted { configurePage() } else { loadKeyboard() }
+    }
+
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        setNeedsLayout()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window == nil {
+            isReady = false
+            cancelRepeating()
+        } else {
+            lastConfiguration = nil
+            setNeedsLayout()
+            resume()
+        }
+    }
+
+    override var isHidden: Bool {
+        didSet {
+            guard oldValue != isHidden else { return }
+            if isHidden { cancelRepeating() } else { resume() }
+        }
+    }
+
+    override var isUserInteractionEnabled: Bool {
+        didSet {
+            guard oldValue != isUserInteractionEnabled else { return }
+            if isUserInteractionEnabled { resume() } else { cancelRepeating() }
+        }
+    }
+
+    @objc private func willResignActive() {
+        foreground = false
+        cancelRepeating()
+    }
+
+    @objc private func didBecomeActive() {
+        foreground = true
+        resume()
+    }
+
+    private func invalidateSession() {
+        session += 1
+        lastConfiguration = nil
+        lastModes = nil
+        input.setPressedModifiers([])
+    }
+
+    func cancelRepeating() {
+        guard !suspended else { return }
+        suspended = true
+        invalidateSession()
+        if documentReady { webView.evaluateJavaScript("window.screenKeyboard.cancel()") }
+        configurePage()
+    }
+
+    func resume() {
+        suspended = false
+        configurePage()
+    }
+
+    func updateControls(input: ScreenAccessoryInput?, showSystemKeyboard: @escaping () -> Void, hideKeyboard: @escaping () -> Void) {
+        showSystem = showSystemKeyboard
+        hide = hideKeyboard
+        if accessoryInput !== input {
+            invalidateSession()
+            accessoryInput = input
+            observeInput()
+        }
+        configurePage()
+        refreshModes()
+    }
+
+    private func observeInput() {
+        subscriptions.removeAll()
+        input.objectWillChange.sink { [weak self] in
+            Task { @MainActor [weak self] in self?.refreshModes() }
+        }.store(in: &subscriptions)
+        input.pressedModifiersConsumed.sink { [weak self] in
+            guard let self, canAct, documentReady else { return }
+            webView.evaluateJavaScript("window.screenKeyboard.consumeHeld()")
+        }.store(in: &subscriptions)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.setNeedsLayout() }
+            .store(in: &subscriptions)
+    }
+
+    private var modes: [String: String] {
+        Dictionary(uniqueKeysWithValues: Modifier.allCases.map { modifier in
+            let mode: String
+            switch input.state(of: modifier) {
+            case .off: mode = "off"
+            case .once: mode = "once"
+            case .locked: mode = "locked"
+            }
+            return (modifier.rawValue, mode)
+        })
+    }
+
+    private func refreshModes() {
+        guard documentReady, lastConfiguration != nil else { return }
+        let modes = self.modes
+        guard modes != lastModes else { return }
+        lastModes = modes
+        webView.callAsyncJavaScript("window.screenKeyboard.setModifiers(modes)", arguments: ["modes": modes],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
+
+    private func configurePage() {
+        guard documentReady, let window, bounds.width > 0 else { return }
+        let safe = TerminalKeyboardInsets.inWindow(window, keyboard: convert(bounds, to: window))
+        let insets: [String: CGFloat] = [
+            "left": safe.left, "right": safe.right, "bottom": safe.bottom
+        ]
+        var values: [String: Any] = [
+            "width": window.bounds.width, "height": window.bounds.height, "viewportWidth": bounds.width,
+            "safeInsets": insets, "enabled": canAct, "session": session,
+            "portraitFull": TerminalKeyboardPreferences.portraitFull,
+            "landscapeFull": TerminalKeyboardPreferences.landscapeFull,
+            "screenSharing": scope == .screen,
+            "repeatDelayMs": TerminalKeyboardPreferences.repeatDelayMilliseconds(for: scope),
+            "language": Bundle.main.preferredLocalizations.first ?? "ja"
+        ]
+        let geometry = values as NSDictionary
+        guard geometry != lastConfiguration else { return }
+        lastConfiguration = geometry
+        let modes = self.modes
+        values["modifiers"] = modes
+        lastModes = modes
+        let configuredSession = session
+        webView.callAsyncJavaScript("""
+            window.screenKeyboard.configure(configuration);
+            const firstKey = document.querySelector('#terminal-custom-keys button');
+            return !!firstKey && firstKey.getBoundingClientRect().width > 0;
+            """, arguments: ["configuration": values],
+                                    in: nil, in: .page) { [weak self] result in
+            guard let self, self.session == configuredSession, self.window != nil else { return }
+            let rendered: Bool
+            if case let .success(value) = result { rendered = value as? Bool == true } else { rendered = false }
+            if self.isReady != rendered {
+                self.isReady = rendered
+                if rendered { GuestDiagnostics.record("viewer.keyboard.inline-rendered") }
+                self.renderedKeysChanged(rendered)
+            }
+        }
+    }
+
+    fileprivate func receive(_ payload: [String: Any]) {
+        guard let type = payload["type"] as? String else { return }
+        if type == "ready" {
+            documentReady = true
+            lastConfiguration = nil
+            configurePage()
+            return
+        }
+        guard payload["session"] as? Int == session else { return }
+        if type == "height" {
+            guard let number = payload["height"] as? NSNumber else { return }
+            let requested = CGFloat(truncating: number).rounded(.up)
+            guard requested.isFinite, requested > 0, requested <= (window?.bounds.height ?? 0) else { return }
+            height = requested
+            invalidateIntrinsicContentSize()
+            heightChanged(requested)
+            return
+        }
+        guard canAct else { return }
+        if type == "action" {
+            switch payload["action"] as? String {
+            case "Hide":
+                cancelRepeating()
+                hide()
+            case "System":
+                cancelRepeating()
+                showSystem()
+            case "Shortcuts", "Menu":
+                if let showLocalEditingCommands { showLocalEditingCommands() } else { input.toggleCommands() }
+            default: break
+            }
+            return
+        }
+        let sourceSession = session
+        afterPendingPaste { [weak self] in
+            guard let self, self.session == sourceSession, self.canAct else { return }
+            self.receiveInput(type, payload)
+        }
+    }
+
+    private func receiveInput(_ type: String, _ payload: [String: Any]) {
+        switch type {
+        case "key":
+            guard let key = payload["key"] as? String else { return }
+            sendKey(key, shifted: payload["shifted"] as? String, held: modifiers(payload["held"]))
+        case "modifier":
+            guard let name = payload["modifier"] as? String, let modifier = Modifier(rawValue: name),
+                  let count = payload["count"] as? Int, count == 1 || count == 2 else { return }
+            // A click on the remote surface may already have consumed the first tap.
+            let tapCount = input.state(of: modifier) == .off ? 1 : count
+            input.tap(modifier, count: tapCount, showCommands: false)
+            refreshModes()
+        case "held":
+            input.setPressedModifiers(modifiers(payload["modifiers"]))
+        default: break
+        }
+    }
+
+    private func modifiers(_ value: Any?) -> [Modifier] {
+        let names = value as? [String] ?? []
+        return Modifier.allCases.filter { names.contains($0.rawValue) }
+    }
+
+    private static let namedKeys: [String: GuestInputFrame.Key] = [
+        "Esc": .escape, "Tab": .tab, "ShiftTab": .tab, "Enter": .returnKey, "Space": .space,
+        "Backspace": .backspace, "Delete": .delete, "Left": .leftArrow, "Right": .rightArrow,
+        "Up": .upArrow, "Down": .downArrow, "Home": .home, "End": .end,
+        "PageUp": .pageUp, "PageDown": .pageDown
+    ]
+
+    private func sendKey(_ key: String, shifted: String?, held: [Modifier]) {
+        var flags = Set(held)
+        if let named = Self.namedKeys[key] {
+            if key == "ShiftTab" { flags.insert(.shift) }
+            input.send(.key(named, modifiers: Modifier.allCases.filter(flags.contains)))
+        } else {
+            guard let ascii = GuestInputFrame.Key.fromASCII(key) else { return }
+            let shift = flags.contains(.shift) || input.state(of: .shift) != .off
+            let chord = [Modifier.command, .control, .option].contains { flags.contains($0) || input.state(of: $0) != .off }
+            // Letter strokes compose with the selected Mac input source. Plain symbols
+            // retain their printed meaning on both JIS and ANSI hardware layouts.
+            if chord || key.first?.isLetter == true {
+                if ascii.shifted { flags.insert(.shift) }
+                input.send(.key(ascii.key, modifiers: Modifier.allCases.filter(flags.contains)))
+            } else {
+                let text = shift ? (shifted ?? key) : key
+                guard GuestInputFrame.Key.fromASCII(text) != nil else { return }
+                input.sendLiteral(text)
+            }
+        }
+        refreshModes()
+    }
+}

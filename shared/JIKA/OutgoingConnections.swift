@@ -1,0 +1,350 @@
+import CloudKit
+import Combine
+import Foundation
+
+@MainActor
+final class OutgoingConnections: ObservableObject {
+    struct Target: Identifiable {
+        let id: String
+        let name: String
+        let registered: Bool
+        let canConnectUsingCloud: Bool
+    }
+
+    struct Link: Identifiable {
+        let id: String
+        fileprivate(set) var fallbackName: String
+        let model: SessionModel
+        @MainActor var name: String { model.peerDisplayName ?? fallbackName }
+    }
+
+    let setup: SessionModel
+    @Published private(set) var links: [Link] = []
+    private var setupChanges: AnyCancellable?
+    private var accountChanges: AnyCancellable?
+    private var linkChanges: [String: AnyCancellable] = [:]
+    private var verifiedHosts: [String: AnyCancellable] = [:]
+    private var scheduledStarts: [String: SessionModel.OutgoingSignalingMethod] = [:]
+    private var disconnecting: Set<String> = []
+    private var reconciling = false
+    private struct BackgroundLink {
+        let terminalTabID: UUID?
+        let terminalConnectionStart: Date?
+        let screenConnectionStart: Date?
+        var attemptedTerminalRepair = false
+    }
+    private var backgroundLinks: [String: BackgroundLink] = [:]
+    private var clientAway = false
+    private var resumeDeadline: ContinuousClock.Instant?
+
+    init(setup: SessionModel? = nil) {
+        self.setup = setup ?? SessionModel()
+        setupChanges = self.setup.objectWillChange.sink { [weak self] _ in
+            self?.objectWillChange.send()
+            self?.scheduleLinkReconciliation()
+        }
+        accountChanges = NotificationCenter.default.publisher(for: .CKAccountChanged)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.closeCloudLinks() }
+    }
+
+    var targets: [Target] {
+        let registered = Set(setup.registeredPeerFingerprints)
+        let devices = Dictionary(setup.personalDevices.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var available = devices.values.filter { $0.kind == .mac }.map {
+            let trusted = registered.contains($0.id)
+            return Target(id: $0.id, name: link(for: $0.id)?.model.peerDisplayName ?? $0.name,
+                          registered: trusted, canConnectUsingCloud: trusted)
+        }
+        available += registered.filter { devices[$0] == nil }.map { fingerprint in
+            let previousName = link(for: fingerprint)?.model.peerDisplayName ?? setup.rememberedDisplayName(for: fingerprint)
+            return Target(id: fingerprint, name: previousName ?? "Mac \(fingerprint.suffix(6))", registered: true,
+                          canConnectUsingCloud: setup.outgoingCloudRoute(for: fingerprint) != nil)
+        }
+        available += setup.sharedMacRegistrationTargets.keys.filter {
+            !registered.contains($0) && devices[$0] == nil
+        }.map { Target(id: $0, name: "Mac \($0.suffix(6))", registered: false, canConnectUsingCloud: false) }
+        return available.sorted { first, second in
+            let order = first.name.localizedStandardCompare(second.name)
+            return order == .orderedSame ? first.id < second.id : order == .orderedAscending
+        }
+    }
+
+    func link(for fingerprint: String) -> Link? {
+        links.first { $0.id == fingerprint }
+    }
+
+    func receivePushNotification(_ info: [AnyHashable: Any]) async -> Bool {
+        switch info["kind"] as? String {
+        case "enrollment-reply":
+            return await setup.receiveBilateralRegistration(info)
+        case "answer":
+            guard let value = info["session"] as? String, let session = UUID(uuidString: value),
+                  let signal = info["s"] as? String,
+                  let link = links.first(where: { $0.model.acceptsPushAnswer(session: session) }),
+                  isCurrent(link) else { return false }
+            return await link.model.receivePushAnswer(signal, session: session)
+        default:
+            return false
+        }
+    }
+
+    func resetPairings() async {
+        let fingerprints = setup.registeredPeerFingerprints
+        for fingerprint in fingerprints {
+            await setup.unregisterDevice(fingerprint)
+            await disconnect(fingerprint)
+        }
+    }
+
+    func refresh() {
+        setup.refreshPersonalDevices()
+    }
+
+    func clientWillResignActive() {
+        guard !clientAway else { return }
+        clientAway = true
+        // UIKit can briefly report active between two app switches while WebKit
+        // is still bringing back the terminal channel. Keep that tab's identity.
+        let returning = resumeDeadline.map { ContinuousClock.now <= $0 } ?? false
+        backgroundLinks = backgroundLinks.filter { id, previous in
+            guard returning, let link = link(for: id), isCurrent(link), link.model.phase == .connected,
+                  previous.terminalTabID != nil, let source = previous.terminalConnectionStart else { return false }
+            return !link.model.terminalChannelReady && link.model.connectedAt == source
+        }
+        resumeDeadline = nil
+        rememberConnectedLinks()
+    }
+
+    func clientDidEnterBackground() {
+        if clientAway {
+            // A second Mac can finish connecting between the two UIKit notifications.
+            rememberConnectedLinks()
+        } else {
+            clientWillResignActive()
+        }
+    }
+
+    private func rememberConnectedLinks() {
+        for link in links where backgroundLinks[link.id] == nil && isCurrent(link) {
+            let model = link.model
+            guard model.phase == .connected else { continue }
+            backgroundLinks[link.id] = BackgroundLink(
+                terminalTabID: model.selectedRemoteTerminalTabID,
+                terminalConnectionStart: model.remoteTerminalAllowed ? model.connectedAt : nil,
+                screenConnectionStart: model.remoteScreenAvailable && model.registeredScreen != nil ? model.connectedAt : nil
+            )
+        }
+    }
+
+    func clientDidBecomeActive() {
+        guard clientAway else { return }
+        clientAway = false
+        // WebKit can report a suspended connection's loss after UIKit becomes active,
+        // including at the end of the transport's 30-second route recovery period.
+        resumeDeadline = .now + .seconds(45)
+        for link in links {
+            reconnectInterruptedLink(link)
+            repairClosedTerminal(link)
+        }
+    }
+
+    private func repairClosedTerminal(_ link: Link) {
+        guard !clientAway, let resumeDeadline, .now <= resumeDeadline, isCurrent(link),
+              let previous = backgroundLinks[link.id], !previous.attemptedTerminalRepair,
+              let tab = previous.terminalTabID, let source = previous.terminalConnectionStart,
+              link.model.phase == .connected, link.model.connectedAt == source, !link.model.terminalChannelReady else { return }
+        Task { [weak self] in
+            guard let self, !self.clientAway, self.isCurrent(link),
+                  let current = self.backgroundLinks[link.id], !current.attemptedTerminalRepair,
+                  current.terminalConnectionStart == source, current.terminalTabID == tab else { return }
+            self.backgroundLinks[link.id]?.attemptedTerminalRepair = true
+            await link.model.recoverTerminalChannel(tab: tab, source: source)
+        }
+    }
+
+    private func reconnectInterruptedLink(_ link: Link) {
+        guard !clientAway, let resumeDeadline, .now <= resumeDeadline,
+              link.model.phase == .ended, link.model.transport.connectionWasInterrupted,
+              let previous = backgroundLinks[link.id], isCurrent(link),
+              let method = setup.preferredOutgoingSignaling(for: link.id) else { return }
+        GuestDiagnostics.record("viewer.app.reconnect")
+        _ = startConnection(to: link.id, using: method, recovering: previous)
+    }
+
+    enum Registration { case personal, shared }
+
+    var canRegister: Bool {
+        (setup.phase == .idle || setup.phase == .ended) && !setup.cloudBusy && !setup.cloudSharingBusy &&
+            !setup.personalDiscoveryBusy && setup.personalPairing == nil
+    }
+
+    func register(_ target: Target) async -> Registration? {
+        guard canRegister, !setup.registeredPeerFingerprints.contains(target.id) else { return nil }
+        if setup.phase == .ended { await setup.reset() }
+        guard canRegister, setup.phase == .idle, !setup.registeredPeerFingerprints.contains(target.id) else { return nil }
+        if let device = setup.personalDevices.first(where: { $0.id == target.id && $0.kind == .mac }) {
+            setup.startPersonalPairing(with: device)
+            return .personal
+        }
+        return setup.selectSharedRegistration(target.id) ? .shared : nil
+    }
+
+    @discardableResult
+    func connect(to fingerprint: String) -> Link? {
+        if let existing = link(for: fingerprint), isCurrent(existing), existing.model.phase == .connected { return existing }
+        guard let method = setup.preferredOutgoingSignaling(for: fingerprint) else { return nil }
+        return startConnection(to: fingerprint, using: method)
+    }
+
+    @discardableResult
+    func connectUsingCloud(to fingerprint: String) -> Link? {
+        guard setup.outgoingCloudRoute(for: fingerprint) != nil else { return nil }
+        return startConnection(to: fingerprint, using: .cloud)
+    }
+
+    @discardableResult
+    func connectUsingPush(to fingerprint: String) -> Link? {
+        guard setup.canConnectUsingPush(to: fingerprint) else { return nil }
+        return startConnection(to: fingerprint, using: .push)
+    }
+
+    private func startConnection(to fingerprint: String, using method: SessionModel.OutgoingSignalingMethod,
+                                 recovering: BackgroundLink? = nil) -> Link? {
+        guard let link = selectLink(to: fingerprint) else { return nil }
+        guard scheduledStarts[fingerprint] == nil, !link.model.cloudBusy, !link.model.pushBusy,
+              link.model.phase == .idle || link.model.phase == .ended else { return link }
+        backgroundLinks.removeValue(forKey: fingerprint)
+        if method == .cloud, link.model.phase == .idle {
+            startCloud(link)
+            return link
+        }
+        scheduledStarts[fingerprint] = method
+        let startedAt = ContinuousClock.now
+        Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.link(for: fingerprint)?.model === link.model { self.scheduledStarts.removeValue(forKey: fingerprint) }
+            }
+            guard self.isCurrent(link) else { return }
+            if link.model.phase == .ended { await link.model.reset() }
+            guard self.isCurrent(link), link.model.phase == .idle else { return }
+            link.model.preferredTerminalTabOnReconnect = recovering?.terminalTabID
+            link.model.pendingTerminalReturn = recovering?.terminalConnectionStart.map { PeerToolReturnPermission(source: $0) }
+            link.model.pendingScreenReturn = recovering?.screenConnectionStart.map { PeerToolReturnPermission(source: $0) }
+            switch method {
+            case .push:
+                link.model.useSTUN = self.setup.useSTUN
+                link.model.stunAddress = self.setup.stunAddress
+                link.model.usePushRegistration(from: self.setup)
+                // The host may still be waiting for the previous peer's 30-second ICE
+                // recovery window. Repeat this Offer past that window while awaiting an Answer.
+                let retries: [Duration] = recovering == nil ? [] : [.seconds(6), .seconds(12), .seconds(20)]
+                await link.model.connectUsingPush(to: fingerprint, startedAt: startedAt, retryIntervals: retries)
+            case .cloud:
+                self.startCloud(link)
+            }
+        }
+        return link
+    }
+
+    func disconnect(_ fingerprint: String) async {
+        guard let link = link(for: fingerprint), disconnecting.insert(fingerprint).inserted else { return }
+        backgroundLinks.removeValue(forKey: fingerprint)
+        await link.model.reset()
+        links.removeAll { $0.id == fingerprint }
+        linkChanges.removeValue(forKey: fingerprint)
+        verifiedHosts.removeValue(forKey: fingerprint)
+        scheduledStarts.removeValue(forKey: fingerprint)
+        disconnecting.remove(fingerprint)
+    }
+
+    private func selectLink(to fingerprint: String) -> Link? {
+        guard !disconnecting.contains(fingerprint),
+              let target = targets.first(where: { $0.id == fingerprint && $0.registered }) else { return nil }
+        if let existing = link(for: fingerprint) { return existing }
+        guard let model = setup.makeOutgoingSession(for: fingerprint) else { return nil }
+        let link = Link(id: target.id, fallbackName: target.name, model: model)
+        model.onConnectionInterrupted = { [weak self, weak model] in
+            guard let self, let current = self.link(for: fingerprint), current.model === model else { return }
+            self.reconnectInterruptedLink(current)
+        }
+        model.onTerminalChannelClosed = { [weak self, weak model] in
+            guard let self, let current = self.link(for: fingerprint), current.model === model else { return }
+            self.repairClosedTerminal(current)
+        }
+        linkChanges[fingerprint] = model.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        links.append(link)
+        return link
+    }
+
+    private func isCurrent(_ link: Link) -> Bool {
+        guard !disconnecting.contains(link.id), let current = self.link(for: link.id) else { return false }
+        return current.model === link.model && setup.registeredPeerFingerprints.contains(link.id)
+    }
+
+    private func startCloud(_ link: Link) {
+        guard isCurrent(link), link.model.phase == .idle, !link.model.cloudBusy,
+              let route = setup.outgoingCloudRoute(for: link.id) else { return }
+        link.model.useSTUN = setup.useSTUN
+        link.model.stunAddress = setup.stunAddress
+        if case .shared(let location) = route {
+            verifiedHosts[link.id] = link.model.$phase
+                .filter { $0 == .connected }.prefix(1)
+                .sink { [weak self] _ in
+                    guard let self, self.isCurrent(link) else { return }
+                    self.setup.rememberOutgoingMac(link.id, at: location)
+                }
+        }
+        link.model.connectOutgoingUsingCloud(via: route)
+    }
+
+    private func scheduleLinkReconciliation() {
+        guard !reconciling else { return }
+        reconciling = true
+        Task { [weak self] in
+            guard let self else { return }
+            self.reconciling = false
+            let registered = Set(self.setup.registeredPeerFingerprints)
+            let names = Dictionary(self.setup.personalDevices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+            for index in self.links.indices {
+                let link = self.links[index]
+                if let name = names[link.id] ?? self.setup.rememberedDisplayName(for: link.id),
+                   name != link.fallbackName { self.links[index].fallbackName = name }
+            }
+            for link in self.links where !registered.contains(link.id) {
+                Task { [weak self] in
+                    guard let self, !self.setup.registeredPeerFingerprints.contains(link.id) else { return }
+                    await self.disconnect(link.id)
+                }
+            }
+        }
+    }
+
+    private func closeCloudLinks() {
+        for link in links where !link.model.usesPushSignaling && scheduledStarts[link.id] != .push {
+            backgroundLinks.removeValue(forKey: link.id)
+            Task { [weak self] in
+                guard let self, let current = self.link(for: link.id),
+                      current.model === link.model, !current.model.usesPushSignaling,
+                      self.scheduledStarts[link.id] != .push else { return }
+                await self.disconnect(link.id)
+            }
+        }
+    }
+}
+
+extension OutgoingConnections {
+    var visibleTargets: [Target] {
+        targets.filter { target in
+            if !target.registered || target.canConnectUsingCloud || setup.canConnectUsingPush(to: target.id) { return true }
+            guard let model = link(for: target.id)?.model else { return false }
+            return model.cloudBusy || (model.phase != .idle && model.phase != .ended)
+        }.sorted { first, second in
+            @MainActor func priority(_ target: Target) -> Int {
+                OutgoingDeviceState(model: link(for: target.id)?.model, registered: target.registered).rawValue
+            }
+            return priority(first) < priority(second)
+        }
+    }
+}

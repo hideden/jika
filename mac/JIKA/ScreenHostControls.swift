@@ -1,0 +1,319 @@
+import AppKit
+import SwiftUI
+
+enum MacServiceLevel: Int, CaseIterable {
+    case off, view, interact
+
+    init(enabled: Bool, input: Bool) {
+        self = !enabled ? .off : input ? .interact : .view
+    }
+}
+
+struct MacServicePicker: View {
+    nonisolated static let width: CGFloat = 146
+    let title: String
+    let interaction: String
+    @Binding var level: MacServiceLevel
+    @Environment(\.isEnabled) private var isEnabled
+
+    private func label(_ option: MacServiceLevel) -> String {
+        switch option {
+        case .off: L("オフ")
+        case .view: L("閲覧")
+        case .interact: interaction
+        }
+    }
+
+    var body: some View {
+        // AppKit delivers segment actions inside SwiftUI's update transaction.
+        let choice = Binding(get: { level }, set: { newLevel in
+            Task { @MainActor in level = newLevel }
+        })
+        Picker(title, selection: choice) {
+            ForEach(MacServiceLevel.allCases, id: \.self) { option in Text(label(option)).tag(option) }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .accessibilityLabel(title)
+        .frame(width: Self.width)
+        // Keep AppKit's selected bezel inside the opaque part of the rounded track.
+        // The full segment hit targets and keyboard focus ring remain native.
+        .clipShape(Rectangle().inset(by: 4))
+        .overlay {
+            HStack(spacing: 0) {
+                ForEach(MacServiceLevel.allCases, id: \.self) { option in
+                    let selected = option == level
+                    let grantsService = selected && option != .off
+                    Text(label(option))
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(grantsService ? JIKAStyle.accentText : selected ? JIKAStyle.ink : JIKAStyle.muted)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(grantsService ? JIKAStyle.accentSoft : selected ? JIKAStyle.surface : Color.clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .overlay {
+                            if selected {
+                                RoundedRectangle(cornerRadius: 6)
+                                    .strokeBorder(grantsService ? JIKAStyle.accentLine : JIKAStyle.separator)
+                            }
+                        }
+                }
+            }
+            .padding(2)
+            .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(JIKAStyle.separator) }
+            .overlay {
+                if !isEnabled { RoundedRectangle(cornerRadius: 8).fill(JIKAStyle.raised.opacity(0.45)) }
+            }
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+        }
+    }
+}
+
+@MainActor
+struct MacReceiverServices: View {
+    @ObservedObject var model: SessionModel
+    let fingerprint: String
+    var columnWidth: CGFloat = MacServicePicker.width
+    var showsColumnLabels = false
+    var showsDisplayPicker = true
+
+    var popoverLayout = false
+
+    var body: some View {
+        let services = model.receiverServices(for: fingerprint)
+        let terminal = MacServicePicker(title: L("ターミナル"), interaction: L("入力"), level: Binding(get: {
+            MacServiceLevel(enabled: services.terminalEnabled, input: services.terminalInputAllowed)
+        }, set: { level in
+            model.setReceiverTerminalInputAllowed(level == .interact, for: fingerprint)
+            model.setReceiverTerminalEnabled(level != .off, for: fingerprint)
+        }))
+        .help("「入力」はキー入力とタブの作成・終了を許可します。")
+        .accessibilityIdentifier("receive.terminal")
+        let screen = ReceiverScreenControls(enabled: services.screenEnabled, displayID: services.screenDisplayID,
+                                            allowsControl: services.screenControlAllowed, showsDisplayPicker: showsDisplayPicker,
+                                            setDisplay: { model.setReceiverScreenDisplay($0, for: fingerprint) },
+                                            setControl: { model.setReceiverScreenControlAllowed($0, for: fingerprint) })
+        if popoverLayout {
+            VStack(spacing: 8) {
+                LabeledContent("ターミナル") { terminal }
+                Divider()
+                LabeledContent("画面共有") { screen }
+            }
+        } else {
+            HStack(alignment: .top, spacing: 0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if showsColumnLabels { Text("ターミナル").font(.caption).foregroundStyle(JIKAStyle.muted) }
+                    terminal
+                }
+                .frame(width: columnWidth, alignment: .leading)
+                VStack(alignment: .leading, spacing: 4) {
+                    if showsColumnLabels { Text("画面共有").font(.caption).foregroundStyle(JIKAStyle.muted) }
+                    screen
+                }
+                .frame(width: columnWidth, alignment: .leading)
+            }
+        }
+    }
+}
+
+@MainActor
+struct MacGuestServices: View {
+    @ObservedObject var guest: GuestConnectionModel
+    var invitation: MacGuestReception.InvitationServices? = nil
+    var showsDisplayPicker = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let terminal = guest.terminalSession { GuestTerminalControls(model: terminal, willChange: { invitation?.cancelPendingTerminal() }) }
+            LabeledContent("画面共有") {
+                ReceiverScreenControls(enabled: guest.isSharing, displayID: guest.sharedDisplay?.id,
+                                       allowsControl: guest.permitsRemoteControl, showsDisplayPicker: showsDisplayPicker,
+                                       preparing: guest.isSelectingScreen,
+                                       allowsDisplayChangeWhileSharing: false,
+                                       willChange: { invitation?.cancelPendingScreen() },
+                                       setDisplay: { display in
+                                           if let display { await guest.startSharingAndWaitForDisplay(displayID: display) }
+                                           else { guest.stopScreenSharing() }
+                                       },
+                                       setControl: { await guest.setRemoteControlAllowed($0) })
+            }
+            if let reason = guest.errorMessage ?? guest.remoteControlStatus {
+                Text(reason).font(.callout).foregroundStyle(JIKAStyle.muted)
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
+@MainActor
+private struct GuestTerminalControls: View {
+    @ObservedObject var model: SessionModel
+    let willChange: () -> Void
+
+    var body: some View {
+        LabeledContent("ターミナル") {
+            MacServicePicker(title: L("ターミナル"), interaction: L("入力"), level: Binding(get: {
+                MacServiceLevel(enabled: model.guestTerminalAllowed, input: model.guestTerminalInputConsent)
+            }, set: { level in
+                willChange()
+                model.setGuestTerminalAllowed(level != .off, acceptsInput: level == .interact)
+            }))
+            .disabled(!model.terminalChannelReady)
+            .help("「入力」はキー入力とタブの作成・終了を許可します。")
+            .accessibilityIdentifier("receive.terminal")
+        }
+    }
+}
+
+@MainActor
+enum ReceiverPermissionIssue {
+    case screenRecording, accessibility
+
+    func isResolved(screenAccess: MacScreenCaptureAccess, accessibilityTrusted: () -> Bool) -> Bool {
+        switch self {
+        case .screenRecording: screenAccess.check(requestIfNeeded: false)
+        case .accessibility: accessibilityTrusted()
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .screenRecording: MacScreenCaptureAccess.recoveryInstructions
+        case .accessibility: L("システム設定で \(JIKABrand.name) のアクセシビリティを許可してください。")
+        }
+    }
+
+    var settingsURL: URL {
+        let pane = self == .screenRecording ? "Privacy_ScreenCapture" : "Privacy_Accessibility"
+        return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!
+    }
+}
+
+@MainActor
+struct ReceiverScreenControls: View {
+    let enabled: Bool
+    let displayID: CGDirectDisplayID?
+    let allowsControl: Bool
+    var showsDisplayPicker = true
+    var preparing = false
+    var allowsDisplayChangeWhileSharing = true
+    var willChange: () -> Void = {}
+    let setDisplay: (CGDirectDisplayID?) async -> Void
+    let setControl: (Bool) async -> Void
+    @State private var displays: [GuestScreenDisplayOption] = []
+    @State private var selection: CGDirectDisplayID?
+    @State private var permissionIssue: ReceiverPermissionIssue?
+    @State private var changing = false
+
+    private var selectedDisplay: GuestScreenDisplayOption? {
+        if enabled && displayID == nil { return nil }
+        if let id = displayID ?? selection { return displays.first { $0.id == id } }
+        return displays.first(where: \.isMain) ?? displays.first
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            MacServicePicker(title: L("画面共有"), interaction: L("操作"), level: Binding(get: {
+                MacServiceLevel(enabled: enabled, input: allowsControl)
+            }, set: { change($0) }))
+            .disabled(changing || preparing || (!enabled && selectedDisplay == nil))
+            .accessibilityIdentifier("receive.screen")
+            if showsDisplayPicker && (displays.count > 1 || (enabled && selectedDisplay == nil)) {
+                Picker("共有するディスプレイ", selection: Binding(get: { selectedDisplay?.id }, set: { id in
+                    selection = id
+                    if enabled, allowsDisplayChangeWhileSharing, let id { Task { await setDisplay(id) } }
+                })) {
+                    if selectedDisplay == nil {
+                        Text(enabled ? L("ディスプレイの復帰待ち") : L("接続されていません")).tag(CGDirectDisplayID?.none)
+                    }
+                    ForEach(displays) { display in Text(displayName(display)).tag(Optional(display.id)) }
+                }
+                .labelsHidden()
+                .controlSize(.small)
+                .disabled(preparing || changing || (enabled && !allowsDisplayChangeWhileSharing))
+                .accessibilityLabel("共有するディスプレイ")
+            }
+            if let permissionIssue {
+                Text(permissionIssue.message).font(.caption).foregroundStyle(JIKAStyle.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Button("システム設定を開く") { NSWorkspace.shared.open(permissionIssue.settingsURL) }
+                    if permissionIssue == .screenRecording {
+                        Button("\(JIKABrand.name) を Finder に表示") {
+                            NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
+                        }
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
+        }
+        .onAppear(perform: refreshDisplays)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+            refreshDisplays()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.screensDidWakeNotification)) { _ in
+            refreshDisplays()
+        }
+        .onChange(of: displayID) { _, _ in refreshDisplays() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if permissionIssue?.isResolved(screenAccess: MacScreenCaptureAccess(), accessibilityTrusted: { GuestScreenInput.isTrusted }) == true {
+                permissionIssue = nil
+            }
+        }
+    }
+
+    private func change(_ level: MacServiceLevel) {
+        guard !changing, !preparing else { return }
+        permissionIssue = nil
+        if level != .off && !enabled {
+            guard selectedDisplay != nil else { return }
+            guard MacScreenCaptureAccess().check(requestIfNeeded: true) else {
+                permissionIssue = .screenRecording
+                return
+            }
+        }
+        if level == .interact && !GuestScreenInput.isTrusted {
+            GuestScreenInput.requestAccessibility()
+            guard GuestScreenInput.isTrusted else {
+                permissionIssue = .accessibility
+                return
+            }
+        }
+        willChange()
+        changing = true
+        Task {
+            if level == .off { await setDisplay(nil) }
+            else {
+                if !enabled, let display = selectedDisplay { await setDisplay(display.id) }
+                await setControl(level == .interact)
+            }
+            changing = false
+        }
+    }
+
+    private func displayName(_ option: GuestScreenDisplayOption) -> String {
+        if option.isMain { return L("\(option.name)（メイン）") }
+        let matching = displays.filter { $0.name == option.name && !$0.isMain }
+        guard matching.count > 1, let index = matching.firstIndex(of: option) else { return option.name }
+        return L("\(option.name)（\(index + 1)）")
+    }
+
+    private func refreshDisplays() {
+        displays = GuestScreenCapture.displayOptions()
+        if let selection, !displays.contains(where: { $0.id == selection }) { self.selection = nil }
+    }
+}
+
+extension GuestConnectionModel {
+    @MainActor
+    func startSharingAndWaitForDisplay(displayID: CGDirectDisplayID) async {
+        await startSharing(displayID: displayID)
+        // Do not carry a pending control grant across a long display sleep.
+        let deadline = ContinuousClock.now + .seconds(6)
+        while isSelectingScreen && phase == .connected && ContinuousClock.now < deadline {
+            do { try await Task.sleep(for: .milliseconds(30)) } catch { return }
+        }
+    }
+}

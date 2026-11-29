@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 146 146" role="img" aria-labelledby="title">
+  <title id="title">JIKA アイコン「J とプロンプト」</title>
+  <defs>
+    <radialGradient id="crt-glass" cx="46%" cy="43%" r="72%" fx="38%" fy="33%">
+      <stop stop-color="#242A26"/>
+      <stop offset=".56" stop-color="#171C19"/>
+      <stop offset="1" stop-color="#070A08"/>
+    </radialGradient>
+  </defs>
+  <rect width="146" height="146" rx="34" fill="url(#crt-glass)"/>
+  <g transform="translate(20 20) scale(1.06)" fill="none" stroke="#66F577"
+     stroke-width="11" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M13 29 L34 47 L13 65"/>
+    <path d="M67 25 H74 Q80 25 80 31 V60 Q80 74 66 74 H47"/>
+  </g>
+</svg>

@@ -1,0 +1,2 @@
+JIKA_APP_NAME = JIKA
+JIKA_APP_NAME[config=Debug] = JIKA dev
