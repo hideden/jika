@@ -4,6 +4,12 @@
 <dict>
     <key>CKSharingSupported</key>
     <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <!-- The embedded browser displays HTTP sites entered by the user. -->
+        <key>NSAllowsArbitraryLoadsInWebContent</key>
+        <true/>
+    </dict>
     <key>NSScreenCaptureUsageDescription</key>
     <string>ゲストに画面を共有するとき、選んだディスプレイの画面全体を直接送信します。</string>
 </dict>

@@ -29,15 +29,20 @@ struct MacReceiveTab: View {
     private struct Columns {
         let bodyPadding: CGFloat
         let service: CGFloat
+        let serviceCount: Int
         let inline: Bool
         static let rowInset: CGFloat = 16
         static let more: CGFloat = 26
 
         init(contentWidth: CGFloat) {
             bodyPadding = contentWidth >= 560 ? 26 : 16
-            let rowWidth = contentWidth - bodyPadding * 2 - Self.rowInset * 2 - Self.more
-            inline = rowWidth >= 130 + MacServicePicker.width * 2
-            service = max(MacServicePicker.width, min(196, (rowWidth - 148) / 2))
+            let rowWidth = contentWidth - 2 * (bodyPadding + Self.rowInset)
+            let minimumColumn = MacServicePicker.width + 8
+            let identityAndMenu = 130 + Self.more
+            inline = rowWidth >= identityAndMenu + 4 * minimumColumn
+            serviceCount = rowWidth >= 4 * minimumColumn ? 4 : rowWidth >= 2 * minimumColumn ? 2 : 1
+            let available = inline ? rowWidth - identityAndMenu : rowWidth
+            service = min(196, max(MacServicePicker.width, available / CGFloat(serviceCount)))
         }
     }
 
@@ -182,6 +187,8 @@ struct MacReceiveTab: View {
                     if columns.inline {
                         Text("ターミナル").frame(width: columns.service, alignment: .leading)
                         Text("画面共有").frame(width: columns.service, alignment: .leading)
+                        Text("ファイル共有").frame(width: columns.service, alignment: .leading)
+                        Text("ブラウザ").frame(width: columns.service, alignment: .leading)
                         Color.clear.frame(width: Columns.more, height: 1)
                     }
                 }
@@ -306,7 +313,7 @@ struct MacReceiveTab: View {
         .accessibilityIdentifier("receive.device.row")
 
         let controls = MacReceiverServices(model: model, fingerprint: device.id, columnWidth: columns.service,
-                                           showsColumnLabels: !columns.inline)
+                                           columnCount: columns.serviceCount, showsColumnLabels: !columns.inline)
         let menu = Menu {
             Button("相手の名前を変更") { name = person.name; renaming = person }
             if people.count > 1 {
@@ -346,7 +353,7 @@ struct MacReceiveTab: View {
         .tint(JIKAStyle.muted)
         return VStack(alignment: .leading, spacing: 4) {
             if columns.inline {
-                HStack(spacing: 0) {
+                HStack(alignment: .top, spacing: 0) {
                     identity.padding(.trailing, 8).frame(maxWidth: .infinity, alignment: .leading)
                     controls
                     menu.frame(width: Columns.more)

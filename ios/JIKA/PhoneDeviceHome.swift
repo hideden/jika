@@ -84,7 +84,7 @@ struct PhoneDeviceHome: View {
                             if let link = connections.link(for: target.id) {
                                 VStack(spacing: 0) {
                                     deviceButton(target)
-                                    PhoneQuickTools(model: link.model, screenAvailable: link.model.remoteScreenAvailable,
+                                    PhoneQuickTools(model: link.model, files: link.model.files, browser: link.model.browser, screenAvailable: link.model.remoteScreenAvailable,
                                                     screenID: "peer.screen.open") { showPeer(target.id, $0) }
                                 }
                                 .phoneCard()
@@ -306,7 +306,7 @@ private struct PhoneGuestHomeCard: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier(guest.method.connectedID)
             if let terminal = guest.model.terminalSession {
-                PhoneQuickTools(model: terminal, screenAvailable: screenAvailable, screenID: "guest.screen.open", open: open)
+                PhoneQuickTools(model: terminal, files: terminal.files, browser: terminal.browser, screenAvailable: screenAvailable, screenID: "guest.screen.open", open: open)
             }
         }
         .phoneCard()
@@ -317,15 +317,20 @@ private struct PhoneGuestHomeCard: View {
 @MainActor
 private struct PhoneQuickTools: View {
     @ObservedObject var model: SessionModel
+    @ObservedObject var files: FileTransferSession
+    @ObservedObject var browser: BrowserTunnelSession
+    @State private var showingBrowser = false
+    @State private var showingFiles = false
     let screenAvailable: Bool
     let screenID: String
     let open: (PhonePeerTool) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        if model.remoteTerminalAllowed || screenAvailable {
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(spacing: 10))
-            layout {
+        let count = [model.remoteTerminalAllowed, screenAvailable, files.access != .off, browser.allowed].filter { $0 }.count
+        if count > 0 {
+            let columns = typeSize.isAccessibilitySize ? 1 : (count == 4 ? 2 : count)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                 if model.remoteTerminalAllowed {
                     TerminalLaunchButton(model: model) { open(.terminal) }
                         .labelStyle(PhoneQuickToolStyle(title: "ターミナル"))
@@ -335,6 +340,20 @@ private struct PhoneQuickTools: View {
                         .labelStyle(PhoneQuickToolStyle(title: "画面共有"))
                         .accessibilityIdentifier(screenID)
                 }
+                if files.access != .off {
+                    Button("ファイル転送", systemImage: "folder") { showingFiles = true }
+                        .labelStyle(PhoneQuickToolStyle(title: "ファイル転送"))
+                        .accessibilityIdentifier("peer.files.open")
+                }
+                if browser.allowed {
+                    Button("ブラウザ", systemImage: "globe") { showingBrowser = true }
+                        .labelStyle(PhoneQuickToolStyle(title: "ブラウザ"))
+                        .accessibilityIdentifier("peer.browser.open")
+                }
+            }
+            .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
+            .fullScreenCover(isPresented: $showingBrowser) {
+                RemoteBrowserView(session: browser, peerName: model.peerDisplayName ?? L("接続先の Mac"))
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 14)

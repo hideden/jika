@@ -122,7 +122,7 @@ private struct PhonePeerDetail: View {
         PhonePeerOverview {
             if model.phase == .connected {
                 PhoneConnectedHeader(name: displayName, transport: model.transport)
-                PhonePeerActions(model: model, screenThumbnail: model.screenThumbnail, screenAvailable: model.remoteScreenAvailable,
+                PhonePeerActions(model: model, files: model.files, browser: model.browser, screenThumbnail: model.screenThumbnail, screenAvailable: model.remoteScreenAvailable,
                                  screenID: "peer.screen.open", canControlScreen: model.registeredScreen?.canSendRemoteControl == true,
                                  showTerminal: { show(.terminal) },
                                  showScreen: { show(.screen) })

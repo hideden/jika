@@ -288,6 +288,94 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testTouchDeliversTUIWheelAtOriginalCellOnlyWhileInputIsAllowed() async throws {
+        try await withBundledTerminal { web, events in
+            let done = expectation(description: "All wheel input crossed the WebKit bridge")
+            var phase = ""
+            var inputByPhase: [String: Data] = [:]
+            events.receive = { message in
+                if let next = message["wheelPhase"] as? String {
+                    phase = next
+                    if next == "done" { done.fulfill() }
+                }
+            }
+            events.input = { bytes in inputByPhase[phase, default: Data()].append(bytes) }
+            _ = try await web.callAsyncJavaScript(#"""
+                peerTerminal.setHost(false, true);
+                peerTerminal.setActive(true);
+                peerTerminal.setGrid(30, 16);
+                const write = text => peerTerminal.write(btoa(text));
+                const mouseApp = '\x1b[?1049h\x1b[?1000h\x1b[?1006h';
+                const shell = '\x1b[?1006l\x1b[?1000l\x1b[?1049l';
+                const phase = name => window.webkit.messageHandlers.terminalEvents.postMessage({type:'test', wheelPhase:name});
+                async function paint(count) {
+                    for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
+                }
+                await write(mouseApp);
+                await paint(2);
+                const screen = document.querySelector('.xterm-screen');
+                const rect = screen.getBoundingClientRect();
+                const rowHeight = rect.height / 16;
+                const x = rect.left + 8.5 * rect.width / 30;
+                const y = rect.top + 6.5 * rowHeight;
+                function swipe(direction, fast = false) {
+                    const time = performance.now();
+                    const interval = fast ? 16 : 90;
+                    function touch(type, step, elapsed) {
+                        const clientY = y + direction * step * rowHeight;
+                        const point = {identifier: 1, clientX: x, clientY, pageX: x, pageY: clientY};
+                        const list = points => Object.assign(points, {item: i => points[i]});
+                        const event = new Event(type, {bubbles:true, cancelable:true});
+                        Object.defineProperties(event, {
+                            touches: {value:list(type === 'touchend' ? [] : [point])},
+                            changedTouches: {value:list([point])},
+                            timeStamp: {value:time + elapsed}
+                        });
+                        screen.dispatchEvent(event);
+                    }
+                    touch('touchstart', 0, 0);
+                    for (let step = 1; step <= 4; step++) touch('touchmove', step, step * interval);
+                    touch('touchend', 4, 4 * interval + (fast ? 2 : 140));
+                }
+                phase('wheelUp'); swipe(1);
+                phase('wheelDown'); swipe(-1);
+                phase('fling'); swipe(1, true);
+                phase('coast'); await paint(7);
+                await write(shell);
+                phase('shell'); await paint(8); swipe(1);
+                peerTerminal.setAppearance(13, '#e3e9e8', '#101416', {scrollback:0});
+                phase('noHistory'); swipe(1); swipe(-1);
+                await write('\x1b[?1049h');
+                phase('physicalWheel'); screen.dispatchEvent(new WheelEvent('wheel', {
+                    bubbles:true, cancelable:true, deltaMode:WheelEvent.DOM_DELTA_LINE, deltaY:-1, clientX:x, clientY:y
+                }));
+                phase('alternateFlick'); swipe(1);
+                await write('\x1b[?1049l');
+                await write(mouseApp);
+                peerTerminal.setActive(false);
+                phase('readOnly'); swipe(-1, true); await paint(8);
+                phase('done');
+                return true;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [done], timeout: 3)
+            for (phase, direction) in [("wheelUp", 64), ("wheelDown", 65), ("fling", 64), ("coast", 64)] {
+                let text = String(decoding: inputByPhase[phase] ?? Data(), as: UTF8.self)
+                let wheel = "\u{1b}[<\(direction);9;7M"
+                XCTAssertFalse(text.isEmpty, phase)
+                XCTAssertEqual(text.replacingOccurrences(of: wheel, with: ""), "", phase)
+            }
+            XCTAssertNil(inputByPhase["shell"], "A finished TUI's flick must not send input to the shell")
+            XCTAssertNil(inputByPhase["noHistory"], "Disabling shell history must not turn a flick into arrow keys")
+            for phase in ["physicalWheel", "alternateFlick"] {
+                let text = String(decoding: inputByPhase[phase] ?? Data(), as: UTF8.self)
+                XCTAssertFalse(text.isEmpty, phase)
+                XCTAssertEqual(text.replacingOccurrences(of: "\u{1b}[A", with: ""), "", phase)
+            }
+            XCTAssertNil(inputByPhase["readOnly"], "A viewer without input access can only scroll locally")
+        }
+    }
+
+    @MainActor
     func testTerminalKeyboardSwitchesKeepOneInputEditorAndUseTheSameClosedRow() async throws {
         try await withBundledTerminal { web, events in
             var bytes = Data()
@@ -893,6 +981,34 @@ final class TerminalRendererTests: XCTestCase {
             await fulfillment(of: [complete], timeout: 5)
             XCTAssertEqual(dedicated as? Bool, true)
             XCTAssertEqual(received, Data([0x03, 0x04]))
+        }
+    }
+
+    @MainActor
+    func testSnapshotRestoresMouseTrackingAndCoordinateEncodingForJoiningViewer() async throws {
+        try await withBundledTerminal { web, _ in
+            let result = try await web.callAsyncJavaScript(#"""
+                await peerTerminal.write(btoa('\x1b[?1049h\x1b[?1002h'));
+                const replies = [];
+                for (const mode of ['\x1b[?1006h', '\x1b[?1016h', '\x1b[?1016l']) {
+                    await peerTerminal.write(btoa(mode));
+                    const viewer = new Terminal();
+                    let reply = '';
+                    viewer.onData(text => { reply += text; });
+                    // Ask the joining terminal whether drag tracking, SGR cells and SGR pixels are set.
+                    const queries = '\x1b[?1002$p\x1b[?1006$p\x1b[?1016$p';
+                    await new Promise(resolve => viewer.write(peerTerminal.serialize() + queries, resolve));
+                    replies.push(reply);
+                    viewer.dispose();
+                }
+                return replies;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            let csi = "\u{1b}[?"
+            XCTAssertEqual(result as? [String], [
+                "\(csi)1002;1$y\(csi)1006;1$y\(csi)1016;2$y",
+                "\(csi)1002;1$y\(csi)1006;2$y\(csi)1016;1$y",
+                "\(csi)1002;1$y\(csi)1006;2$y\(csi)1016;2$y"
+            ])
         }
     }
 

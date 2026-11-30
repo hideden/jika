@@ -29,7 +29,14 @@ final class MacHomeTests: XCTestCase {
             window.setContentSize(size)
             window.makeKeyAndOrderFront(nil)
             window.contentView?.layoutSubtreeIfNeeded()
-            let toggle: NSSwitch = try await control(in: window) { $0.window === window && !$0.visibleRect.isEmpty }
+            func visibleSwitches() -> [NSSwitch] {
+                views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }
+            }
+            try await waitUntil { visibleSwitches().count == 2 }
+            // Screen-control protection sits above the display-awake switch.
+            let toggle = try XCTUnwrap(visibleSwitches().max {
+                $0.convert($0.bounds, to: nil).midY < $1.convert($1.bounds, to: nil).midY
+            })
             XCTAssertEqual(toggle.state, expected ? .on : .off)
             XCTAssertEqual(defaults.bool(forKey: key), expected)
             try click(toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil), in: window)
@@ -224,7 +231,65 @@ final class MacHomeTests: XCTestCase {
         XCTAssertTrue(terminal.sendAction(terminal.action, to: terminal.target))
         try await waitUntil { !model.receiverServices(for: phone.fingerprint).terminalEnabled }
         XCTAssertFalse(model.receiverServices(for: phone.fingerprint).screenEnabled)
+
+        let files = try await picker("DL/UL")
+        XCTAssertEqual(files.label(forSegment: 0), L("オフ"))
+        XCTAssertEqual(files.label(forSegment: 1), "DL")
+        XCTAssertEqual(files.selectedSegment, 0)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("JIKA-Share-\(UUID())", isDirectory: true)
+        let folder = scratch.appendingPathComponent("Samples", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
+        try model.setSharedFolder(folder, access: .readOnly, for: phone.fingerprint)
+        let downloads: NSSegmentedControl = try await control(in: window) {
+            $0.segmentCount == 3 && $0.label(forSegment: 2) == "DL/UL" && $0.selectedSegment == 1
+        }
+        let pickerFrame = downloads.convert(downloads.bounds, to: nil)
+        let folderLine = NSRect(x: pickerFrame.minX, y: pickerFrame.minY - 32, width: pickerFrame.width, height: 32)
+        let folderText = try visibleText(in: window, rect: folderLine)
+        XCTAssertTrue(folderText.localizedCaseInsensitiveContains(folder.lastPathComponent), folderText)
+        downloads.selectedSegment = 2
+        XCTAssertTrue(downloads.sendAction(downloads.action, to: downloads.target))
+        try await waitUntil { model.sharedFolder(for: phone.fingerprint)?.access == .readWrite }
+        XCTAssertEqual(model.sharedFolder(for: phone.fingerprint)?.name, folder.lastPathComponent)
+
+        let browser: NSSegmentedControl = try await control(in: window) {
+            $0.segmentCount == 2 && $0.label(forSegment: 1) == L("有効")
+        }
+        XCTAssertEqual(browser.label(forSegment: 0), L("オフ"))
+        XCTAssertEqual(browser.selectedSegment, 0)
+        browser.selectedSegment = 1
+        XCTAssertTrue(browser.sendAction(browser.action, to: browser.target))
+        try await waitUntil { model.browserAllowed(for: phone.fingerprint) }
+        let uploads = try await picker("DL/UL")
+        uploads.selectedSegment = 0
+        XCTAssertTrue(uploads.sendAction(uploads.action, to: uploads.target))
+        try await waitUntil { model.sharedFolder(for: phone.fingerprint) == nil }
+        XCTAssertTrue(model.browserAllowed(for: phone.fingerprint))
         XCTAssertFalse(connections.registered.targets.contains { $0.id == phone.fingerprint })
+    }
+
+    func testSettingsShowsBundleVersionAtBothWindowWidths() async throws {
+        let suite = "JIKA.SettingsFooter.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = try identity(defaults: defaults)
+        let model = SessionModel(role: .mac, identityProvider: { owner }, cloudPreferences: defaults)
+        let preferences = MacPreferencesView(section: .constant(.appearance), connections: OutgoingConnections(setup: model))
+        let controller = NSHostingController(rootView: preferences.defaultAppStorage(defaults))
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let version = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        let build = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String)
+        for width in [820, 440] {
+            window.setContentSize(NSSize(width: width, height: 520))
+            window.orderFront(nil)
+            let footer = try visibleText(in: window, rect: NSRect(x: 0, y: 0, width: width, height: 46))
+            XCTAssertTrue(footer.contains(version), footer)
+            XCTAssertTrue(footer.contains(build), footer)
+        }
     }
 
     func testAppearancePickerUpdatesOpenWindowsAndAttachedSheet() async throws {
@@ -527,11 +592,25 @@ final class MacHomeTests: XCTestCase {
         return try XCTUnwrap(views(of: T.self, in: window).first(where: predicate))
     }
 
-    private func waitUntil(_ predicate: () -> Bool) async throws {
+    private func visibleText(in window: NSWindow, rect: NSRect) throws -> String {
+        let content = try XCTUnwrap(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        content.displayIfNeeded()
+        let region = content.convert(rect, from: nil).intersection(content.bounds)
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: region))
+        content.cacheDisplay(in: region, to: bitmap)
+        let image = try XCTUnwrap(bitmap.cgImage)
+        let recognition = VNRecognizeTextRequest()
+        recognition.recognitionLanguages = ["ja-JP", "en-US"]
+        try VNImageRequestHandler(cgImage: image).perform([recognition])
+        return (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+    }
+
+    private func waitUntil(file: StaticString = #filePath, line: UInt = #line, _ predicate: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(4)
         while !predicate() {
             guard ContinuousClock.now < deadline else {
-                XCTFail("The window did not reach its expected state")
+                XCTFail("The window did not reach its expected state", file: file, line: line)
                 throw CocoaError(.userCancelled)
             }
             try await Task.sleep(for: .milliseconds(25))

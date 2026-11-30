@@ -7,6 +7,10 @@
     const label = "peerlink.text.v1";
     const terminalLabel = "peerlink.terminal.v1";
     const terminalResumeProtocol = "jika-terminal-resume-v1";
+    const fileLabel = "jika-files-v1";
+    const maxFileFrameBytes = 60 * 1024;
+    const browserLabel = "jika-browser-v1";
+    const maxBrowserFrameBytes = 20 * 1024;
     const displayNameLabel = "jika-device-name-v1";
     const maxDisplayNameBytes = 96;
     const lanLabel = "jika-lan-info-v1";
@@ -130,6 +134,8 @@
         clearInterval(session.monitor);
         clearHeldTerminalRetry(session);
         session.cancelGather?.();
+        session.files?.close();
+        session.browser?.close();
         session.displayNames?.close();
         session.lanChannel?.close();
         session.terminal?.close();
@@ -279,6 +285,16 @@
             if ((channel.label === guestScreenLabel || channel.label.startsWith(registeredScreenPrefix)) &&
                 channel.protocol && !videoQuality(channel.protocol)) {
                 channel.close();
+                return;
+            }
+            if (channel.label === fileLabel) {
+                if (mode === "registered" && role === "answer" && !session.files) attachFiles(session, channel);
+                else channel.close();
+                return;
+            }
+            if (channel.label === browserLabel) {
+                if (mode === "registered" && role === "answer" && !session.browser) attachBrowser(session, channel);
+                else channel.close();
                 return;
             }
             if (channel.label === displayNameLabel) {
@@ -947,6 +963,71 @@
 
     function connectionChannel(session) {
         return session.mode === "guestScreen" ? session.guestScreen : session.channel;
+    }
+
+    function announceFiles(session) {
+        if (session.fileEnabled && !session.fileReady && session.files?.readyState === "open") {
+            session.fileReady = true;
+            emit(session, "fileReady");
+        }
+    }
+
+    function attachFiles(session, channel) {
+        session.files = channel;
+        channel.onopen = () => announceFiles(session);
+        channel.onmessage = ({ data }) => {
+            if (active !== session || session.files !== channel) return;
+            if (!session.fileReady || typeof data !== "string" || !data.length ||
+                data.length > maxFileFrameBytes || countReceived(session, data) > maxFileFrameBytes) {
+                channel.close();
+                return;
+            }
+            emit(session, "fileFrame", data);
+        };
+        channel.onclose = () => {
+            if (active !== session || session.files !== channel) return;
+            session.files = null;
+            session.fileReady = false;
+            emit(session, "fileClosed");
+        };
+        channel.onerror = () => channel.close();
+        announceFiles(session);
+    }
+
+    function announceBrowser(session) {
+        if (!session.browserEnabled || session.browser?.readyState !== "open") return;
+        if (!session.browserHello) {
+            session.browserHello = true;
+            sendData(session, session.browser, "ready");
+        }
+        if (session.browserPeerReady && !session.browserReady) {
+            session.browserReady = true;
+            emit(session, "browserReady");
+        }
+    }
+
+    function attachBrowser(session, channel) {
+        session.browser = channel;
+        channel.onopen = () => announceBrowser(session);
+        channel.onmessage = ({ data }) => {
+            if (active !== session || session.browser !== channel) return;
+            if (typeof data !== "string" || !data.length || data.length > maxBrowserFrameBytes ||
+                countReceived(session, data) > maxBrowserFrameBytes) { channel.close(); return; }
+            if (data === "ready" && !session.browserPeerReady) {
+                session.browserPeerReady = true;
+                announceBrowser(session);
+            } else if (session.browserReady) {
+                emit(session, "browserFrame", data);
+            } else channel.close();
+        };
+        channel.onclose = () => {
+            if (active !== session || session.browser !== channel) return;
+            session.browser = null;
+            session.browserReady = session.browserHello = session.browserPeerReady = false;
+            emit(session, "browserClosed");
+        };
+        channel.onerror = () => channel.close();
+        announceBrowser(session);
     }
 
     function publishDisplayName(session) {
@@ -2022,6 +2103,40 @@
                 if (payloadSize(JSON.stringify(frame)) > 768) delete frame.observed;
             }
             sendLANFrame(session, frame);
+        },
+        enableBrowser(token) {
+            const session = current(token);
+            if (session.mode !== "registered") return;
+            session.browserEnabled = true;
+            if (session.role === "offer" && !session.browser) {
+                attachBrowser(session, session.pc.createDataChannel(browserLabel, { ordered: true }));
+            }
+            announceBrowser(session);
+        },
+        sendBrowserFrame(token, { text }) {
+            const session = current(token);
+            if (!session.browserReady || session.browser?.readyState !== "open" || !text.length ||
+                payloadSize(text) > maxBrowserFrameBytes || session.browser.bufferedAmount > 4 * 1024 * 1024) {
+                session.browser?.close();
+                throw Error("接続が終了しました");
+            }
+            sendData(session, session.browser, text);
+        },
+        enableFiles(token) {
+            const session = current(token);
+            if (session.mode !== "registered" || !session.route) return;
+            session.fileEnabled = true;
+            if (session.role === "offer" && !session.files) {
+                attachFiles(session, session.pc.createDataChannel(fileLabel, { ordered: true }));
+            }
+            announceFiles(session);
+        },
+        sendFileFrame(token, { text }) {
+            const session = current(token);
+            if (!session.fileReady || session.files?.readyState !== "open" ||
+                !text.length || payloadSize(text) > maxFileFrameBytes ||
+                session.files.bufferedAmount > 2 * maxFileFrameBytes) throw Error("ファイル転送の通信が終了しました。");
+            sendData(session, session.files, text);
         },
         sendDisplayName(token, { name }) {
             const session = current(token);

@@ -4,6 +4,7 @@ import CryptoKit
 import XCTest
 #if os(macOS)
 import AppKit
+import Network
 #else
 import UIKit
 #endif
@@ -2022,3 +2023,253 @@ extension CloudExchangeTests {
         }
     }
 }
+
+#if os(macOS)
+extension CloudExchangeTests {
+    func testPhoneTransfersFilesOverRegisteredConnection() async throws {
+        try await exerciseFileTransfer(as: .phone)
+    }
+
+    func testPhoneBrowsesThroughRegisteredMac() async throws {
+        try await exerciseBrowser(as: .phone)
+    }
+
+    func testMacBrowsesThroughRegisteredMac() async throws {
+        try await exerciseBrowser(as: .mac)
+    }
+
+    func testBrowserRendersMacLocalhostAndProxiedSiteInOneTab() async throws {
+        let (viewer, host) = try devices(using: TestCloudMailbox())
+        let site = try BrowserPageTestServer()
+        try await site.start()
+        defer { site.stop() }
+
+        // Both test peers share a kernel. Give the simulated Mac its own port
+        // namespace while keeping the actual WebKit, WebRTC and TCP paths.
+        let reservation = try BrowserPageTestServer()
+        try await reservation.start()
+        let forwardedPort = reservation.port
+        reservation.stop()
+        var dials: [String] = []
+        host.browser = BrowserTunnelSession(session: host) { name, port, stream in
+            guard (name == "localhost" || name == "development-site.invalid"), port == forwardedPort else {
+                throw URLError(.cannotConnectToHost)
+            }
+            dials.append(name)
+            try await BrowserHostConnection.connect(host: "127.0.0.1", port: site.port, stream: stream)
+        }
+        try await withLoopbackDevices([viewer, host]) {
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            host.setBrowserAllowed(true, for: viewer.ownFingerprint)
+            viewer.connectUsingCloud()
+            try await waitUntil({ viewer.browser.allowed }, timeout: .seconds(25))
+            let tab = RemoteBrowserTab(session: viewer.browser)
+            await tab.start()
+            defer { tab.stop() }
+            let web = try XCTUnwrap(tab.webView, tab.errorText ?? "")
+            web.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
+            viewer.transport.webView.superview?.addSubview(web)
+            for name in ["localhost", "development-site.invalid"] {
+                let path = "/" + name
+                let url = "http://" + name + ":" + String(forwardedPort) + path
+                tab.navigate(url)
+                try await waitUntil { tab.errorText != nil || (!web.isLoading && web.title == "Test Page" && web.url?.absoluteString == url) }
+                XCTAssertNil(tab.errorText)
+                XCTAssertTrue(site.paths.contains(path))
+                XCTAssertTrue(dials.contains(name))
+                if name == "localhost" {
+                    let live = try await BrowserPageTestServer.liveMessage(in: web)
+                    XCTAssertEqual(live, BrowserPageTestServer.livePayload)
+                    // An unrelated client on the viewing device lacks the tab's credential.
+                    let socket = BrowserSocket(NWConnection(host: .ipv4(.loopback),
+                                                           port: try XCTUnwrap(.init(rawValue: forwardedPort)), using: .tcp))
+                    defer { socket.close() }
+                    try await socket.start()
+                    try await socket.write(Data("GET /unrelated HTTP/1.1\r\nHost: localhost:\(forwardedPort)\r\n\r\n".utf8))
+                    let head = try await BrowserHTTPReader().through(Data("\r\n\r\n".utf8), maximum: 4096, from: socket)
+                    XCTAssertTrue(String(decoding: head, as: UTF8.self).hasPrefix("HTTP/1.1 403"))
+                    XCTAssertFalse(site.paths.contains("/unrelated"))
+                }
+            }
+            XCTAssertFalse(site.receivedForwardingCredential)
+            // A service already bound on the viewer must never receive this navigation.
+            tab.navigate("http://localhost:\(site.port)/wrong-mac")
+            try await waitUntil { tab.errorText != nil }
+            XCTAssertFalse(site.paths.contains("/wrong-mac"))
+            await viewer.reset()
+            await host.reset()
+        }
+    }
+
+    private func exerciseBrowser(as role: SessionModel.Role) async throws {
+        let (viewer, host) = try devices(using: TestCloudMailbox(), initiatorRole: role)
+        let destination = role == .phone ? "localhost" : "127.0.0.1"
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let server = try NWListener(using: parameters)
+        defer { server.cancel() }
+        server.newConnectionHandler = { connection in
+            Task { @MainActor in
+                let socket = BrowserSocket(connection)
+                defer { socket.close() }
+                do {
+                    try await socket.start()
+                    while let data = try await socket.read() { try await socket.write(data) }
+                    try await socket.finishWriting()
+                } catch { /* Revoking permission closes the active TCP connection. */ }
+            }
+        }
+        server.start(queue: .main)
+        try await waitUntil { server.state == .ready && (server.port?.rawValue ?? 0) > 0 }
+        let port = try XCTUnwrap(server.port?.rawValue)
+
+        try await withLoopbackDevices([viewer, host]) {
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            viewer.connectUsingCloud()
+            try await waitUntil({ viewer.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
+            XCTAssertFalse(viewer.browser.allowed)
+            do {
+                _ = try await viewer.browser.open(host: destination, port: port)
+                XCTFail("An ungranted viewer opened a TCP connection")
+            } catch {}
+            host.setBrowserAllowed(true, for: viewer.ownFingerprint)
+            try await waitUntil { viewer.browser.allowed }
+            let stream = try await viewer.browser.open(host: destination, port: port)
+            let payload = Data((0..<120_000).map { UInt8(truncatingIfNeeded: $0) })
+            try await stream.write(payload)
+            try await stream.finishWriting()
+            var echoed = Data()
+            while let bytes = try await stream.read() { echoed.append(bytes) }
+            XCTAssertEqual(echoed, payload)
+            stream.close()
+
+            let active = try await viewer.browser.open(host: destination, port: port)
+            host.setBrowserAllowed(false, for: viewer.ownFingerprint)
+            try await waitUntil { !viewer.browser.allowed }
+            do {
+                try await active.write(Data([1]))
+                XCTFail("Revoked session still forwarded data")
+            } catch {}
+            XCTAssertEqual(viewer.phase, .connected)
+            await viewer.reset()
+            await host.reset()
+        }
+    }
+
+    func testMacTransfersFilesOverRegisteredConnection() async throws {
+        try await exerciseFileTransfer(as: .mac)
+    }
+
+    func testConcurrentFileGrantsAreIsolatedAndRevocationStopsUpload() async throws {
+        let store = TestCloudMailbox()
+        let (phone, host) = try devices(using: store)
+        let (identity, preferences) = try device()
+        try identity.pair(with: host.ownCode)
+        try host.savePairingCode(identity.pairingCode)
+        let second = SessionModel(role: .mac, identityProvider: { identity }, cloudStore: store,
+                                  cloudPollInterval: .milliseconds(25), cloudPreferences: preferences)
+        let fm = FileManager.default
+        let fixture = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = fixture.appendingPathComponent("Shared", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: fixture) }
+        let source = fixture.appendingPathComponent("payload")
+        try Data(repeating: 0xAB, count: 256 * 1024).write(to: source)
+        host.enableConcurrentRegisteredReception()
+        try await withLoopbackDevices([host, phone, second]) {
+            let container = try XCTUnwrap(host.transport.webView.superview)
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            for client in [phone, second] {
+                client.connectUsingCloud()
+                try await waitUntil({
+                    for child in host.incomingRegisteredSessions where child.transport.webView.superview == nil {
+                        container.addSubview(child.transport.webView)
+                    }
+                    return client.phase == .connected && host.incomingRegisteredSession(for: client.ownFingerprint)?.phase == .connected
+                }, timeout: .seconds(25))
+            }
+            try host.setSharedFolder(root, access: .readWrite, for: phone.ownFingerprint)
+            try await waitUntil { phone.files.access == .readWrite && second.files.grant != nil }
+            XCTAssertEqual(second.files.access, .off)
+            let revoke = phone.files.$progress.compactMap { $0 }.first { $0 > 0 }.sink { _ in
+                host.clearSharedFolder(for: phone.ownFingerprint)
+            }
+            defer { revoke.cancel() }
+            do {
+                try await phone.files.upload(source, to: ["payload"])
+                XCTFail("Revoked transfer completed")
+            } catch {}
+            try await waitUntil { phone.files.access == .off }
+            try await waitUntil { (try? fm.contentsOfDirectory(atPath: root.path)) == [] }
+            XCTAssertEqual(second.files.access, .off)
+            XCTAssertEqual(second.phase, .connected)
+            try host.setSharedFolder(root, access: .readOnly, for: second.ownFingerprint)
+            try await waitUntil { second.files.access == .readOnly }
+            XCTAssertEqual(phone.files.access, .off)
+            let remaining = try await second.files.list([])
+            XCTAssertTrue(remaining.isEmpty)
+            await host.disconnectRegisteredDevice(second.ownFingerprint)
+            await host.disconnectRegisteredDevice(phone.ownFingerprint)
+        }
+    }
+
+    private func exerciseFileTransfer(as role: SessionModel.Role) async throws {
+        let (client, host) = try devices(using: TestCloudMailbox(), initiatorRole: role)
+        let fm = FileManager.default
+        let fixture = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = fixture.appendingPathComponent("Shared", isDirectory: true)
+        let folder = root.appendingPathComponent("写真", isDirectory: true)
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: fixture) }
+        // Cross several data-channel messages and include bytes that are not valid UTF-8.
+        let bytes = Data((0..<100_003).map { UInt8(truncatingIfNeeded: $0) })
+        let source = fixture.appendingPathComponent("original.bin")
+        try bytes.write(to: source)
+        try Data().write(to: folder.appendingPathComponent("empty"))
+        try await withLoopbackDevices([client, host]) {
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            client.connectUsingCloud()
+            try await waitUntil({ client.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
+            XCTAssertEqual(client.files.access, .off)
+            try host.setSharedFolder(root, access: .readOnly, for: client.ownFingerprint)
+            try await waitUntil { client.files.access == .readOnly }
+            let children = try await client.files.list([])
+            XCTAssertEqual(children.map(\.name), ["写真"])
+            XCTAssertTrue(try XCTUnwrap(children.first).isDirectory)
+            let output = fixture.appendingPathComponent("received")
+            try await client.files.download(["写真", "empty"], to: output)
+            XCTAssertEqual(try Data(contentsOf: output), Data())
+            try fm.removeItem(at: output)
+            let target = ["写真", "original.bin"]
+            do {
+                try await client.files.upload(source, to: target)
+                XCTFail("Read-only access permitted an upload")
+            } catch {}
+            XCTAssertFalse(fm.fileExists(atPath: folder.appendingPathComponent("original.bin").path))
+            try host.setSharedFolder(root, access: .readWrite, for: client.ownFingerprint)
+            try await waitUntil { client.files.access == .readWrite }
+            try await client.files.upload(source, to: target)
+            try await client.files.download(target, to: output)
+            XCTAssertEqual(try Data(contentsOf: output), bytes)
+            try Data([0xFF]).write(to: source)
+            do {
+                try await client.files.upload(source, to: target)
+                XCTFail("An upload replaced an existing file")
+            } catch {}
+            XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("original.bin")), bytes)
+            host.clearSharedFolder(for: client.ownFingerprint)
+            try await waitUntil { client.files.access == .off }
+            do {
+                _ = try await client.files.list([])
+                XCTFail("Revoked access permitted listing")
+            } catch {}
+            await client.reset()
+            await host.reset()
+        }
+    }
+}
+#endif

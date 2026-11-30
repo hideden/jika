@@ -187,7 +187,7 @@ struct PhoneGuestPeerDetail: View {
         PhonePeerOverview {
             PhoneConnectedHeader(name: displayName, transport: session.model.transport)
             if let terminal = session.model.terminalSession {
-                PhonePeerActions(model: terminal, screenThumbnail: session.model.screenThumbnail,
+                PhonePeerActions(model: terminal, files: terminal.files, browser: terminal.browser, screenThumbnail: session.model.screenThumbnail,
                                  screenAvailable: screenAvailable, screenID: "guest.screen.open",
                                  canControlScreen: session.model.canSendRemoteControl,
                                  showTerminal: { tool = .terminal }, showScreen: { tool = .screen })
@@ -230,6 +230,10 @@ struct PhoneGuestPeerDetail: View {
 @MainActor
 struct PhonePeerActions: View {
     @ObservedObject var model: SessionModel
+    @ObservedObject var files: FileTransferSession
+    @ObservedObject var browser: BrowserTunnelSession
+    @State private var showingBrowser = false
+    @State private var showingFiles = false
     @ObservedObject var screenThumbnail: ScreenThumbnailStore
     let screenAvailable: Bool
     let screenID: String
@@ -239,8 +243,9 @@ struct PhonePeerActions: View {
     @ScaledMetric(relativeTo: .body) private var toolWidth: CGFloat = 142
 
     var body: some View {
-        if model.remoteTerminalAllowed || screenAvailable {
-            let columns: [GridItem] = model.remoteTerminalAllowed && screenAvailable
+        let toolCount = [model.remoteTerminalAllowed, screenAvailable, files.access != .off, browser.allowed].filter { $0 }.count
+        if toolCount > 0 {
+            let columns: [GridItem] = toolCount > 1
                 ? [GridItem(.adaptive(minimum: toolWidth), spacing: 12)] : [GridItem(.flexible())]
             LazyVGrid(columns: columns, spacing: 12) {
                 if model.remoteTerminalAllowed {
@@ -257,8 +262,22 @@ struct PhonePeerActions: View {
                                                   allowsInput: canControlScreen))
                     .accessibilityIdentifier(screenID)
                 }
+                if files.access != .off {
+                    Button("ファイル転送", systemImage: "folder") { showingFiles = true }
+                        .labelStyle(PhoneToolTileStyle(tool: .files, allowsInput: files.access == .readWrite))
+                        .accessibilityIdentifier("peer.files.open")
+                }
+                if browser.allowed {
+                    Button("ブラウザ", systemImage: "globe") { showingBrowser = true }
+                        .labelStyle(PhoneToolTileStyle(tool: .browser, allowsInput: true))
+                        .accessibilityIdentifier("peer.browser.open")
+                }
             }
             .buttonStyle(.plain)
+            .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
+            .fullScreenCover(isPresented: $showingBrowser) {
+                RemoteBrowserView(session: browser, peerName: model.peerDisplayName ?? L("接続先の Mac"))
+            }
         } else {
             Label("Macの許可を待っています", systemImage: "clock")
                 .font(.callout)
@@ -272,7 +291,20 @@ struct PhonePeerActions: View {
 }
 
 private struct PhoneToolTileStyle: LabelStyle {
-    let tool: PhonePeerTool
+    enum Tool {
+        case terminal, screen, files, browser
+
+        var title: String {
+            switch self {
+            case .terminal: L("ターミナル")
+            case .screen: L("画面共有")
+            case .files: L("ファイル転送")
+            case .browser: L("ブラウザ")
+            }
+        }
+    }
+
+    let tool: Tool
     var tabs: [TerminalTabInfo] = []
     var preview: ScreenThumbnailStore.Snapshot?
     let allowsInput: Bool
@@ -300,7 +332,7 @@ private struct PhoneToolTileStyle: LabelStyle {
                         Image(decorative: preview.image, scale: 1).resizable().scaledToFit()
                     }
                 } else {
-                    Image(systemName: "macwindow.on.rectangle")
+                    configuration.icon
                         .font(.system(size: 34, weight: .light))
                         .foregroundStyle(JIKAStyle.accentText)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -316,7 +348,7 @@ private struct PhoneToolTileStyle: LabelStyle {
             HStack(spacing: 9) {
                 configuration.icon.foregroundStyle(JIKAStyle.accentText)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: tool == .terminal ? L("ターミナル") : L("画面共有"))
+                    Text(verbatim: tool.title)
                         .fixedSize(horizontal: false, vertical: true)
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(JIKAStyle.ink)
@@ -338,9 +370,13 @@ private struct PhoneToolTileStyle: LabelStyle {
         .contentShape(RoundedRectangle(cornerRadius: 22))
     }
     private var caption: String {
+        if tool == .browser { return L("接続先のMac経由") }
         if tool == .terminal {
             if tabs.isEmpty { return allowsInput ? L("操作可能") : L("閲覧のみ") }
             return tabs.count == 1 ? L("1 タブ") : L("\(tabs.count) タブ")
+        }
+        if tool == .files {
+            return allowsInput ? L("アップロード・ダウンロード") : L("読み取り専用")
         }
         if let preview {
             return "\(preview.sourceWidth) × \(preview.sourceHeight)"

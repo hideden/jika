@@ -90,6 +90,8 @@ final class SessionModel: ObservableObject {
 
     let role: Role
     let transport: Transport
+    lazy var files = FileTransferSession(session: self)
+    lazy var browser = BrowserTunnelSession(session: self)
     let isGuestTerminal: Bool
     @Published private(set) var remoteTerminalAllowed = false
     @Published private(set) var remoteTerminalInputAllowed = false
@@ -113,6 +115,10 @@ final class SessionModel: ObservableObject {
                 incomingPushDeadline = nil
             }
             if phase == .ended || phase == .resetting {
+                if !isGuestTerminal {
+                    files.disconnected()
+                    browser.disconnected()
+                }
                 if connectionProgress != nil { connectionProgress = nil }
                 connectedAt = nil
                 signalingKeys = nil
@@ -423,6 +429,12 @@ final class SessionModel: ObservableObject {
         }
         transport.onEvent = { [weak self] event in self?.receive(event) }
         transport.onPeerDisplayName = { [weak self] name in self?.receiveDisplayName(name) }
+        transport.onFileTransferReady = { [weak self] in self?.files.channelOpened() }
+        transport.onFileTransferClosed = { [weak self] in self?.files.disconnected() }
+        transport.onFileTransferFrame = { [weak self] frame in self?.files.receive(frame) }
+        transport.onBrowserReady = { [weak self] in self?.browser.channelOpened() }
+        transport.onBrowserClosed = { [weak self] in self?.browser.disconnected() }
+        transport.onBrowserFrame = { [weak self] frame in self?.browser.receive(frame) }
         transport.onRegisteredScreenRequested = { [weak self] id, grant, preference in
             self?.receiveScreenRequest(id, grant: grant, preference: preference)
         }
@@ -713,6 +725,7 @@ final class SessionModel: ObservableObject {
             for index in people.indices { people[index].devices.removeAll { $0.id == fingerprint } }
             people.removeAll { $0.devices.isEmpty }
         }
+        NotificationCenter.default.post(name: .browserPermissionChanged, object: fingerprint)
         #endif
         if peerFingerprint == fingerprint || phase == .idle || phase == .ended {
             peerFingerprint = identity.peerFingerprint
@@ -1773,7 +1786,17 @@ final class SessionModel: ObservableObject {
             }
             phase = .connected
             advanceConnectionProgress(to: .connected)
-            if newlyConnected, signalingKeys != nil { transport.startDisplayNameExchange() }
+            if newlyConnected, signalingKeys != nil {
+                transport.startDisplayNameExchange()
+                if !isGuestTerminal, let peer = peerPublicKeys?.fingerprint, registeredPeerFingerprints.contains(peer) {
+                    Task { [weak self] in
+                        guard let self, phase == .connected, peerPublicKeys?.fingerprint == peer else { return }
+                        await transport.enableFiles()
+                        guard phase == .connected, peerPublicKeys?.fingerprint == peer else { return }
+                        await transport.enableBrowser()
+                    }
+                }
+            }
             #if os(macOS)
             if newlyConnected, cloudBusy, let fingerprint = peerPublicKeys?.fingerprint {
                 (deviceListOwner ?? self).addToDeviceList([fingerprint])
@@ -2054,7 +2077,7 @@ final class SessionModel: ObservableObject {
         applyReceiverScreenPolicy(for: fingerprint)
     }
 
-    private func updateReceiverDevice(_ fingerprint: String, change: (inout TerminalPerson.Device) -> Void) {
+    func updateReceiverDevice(_ fingerprint: String, change: (inout TerminalPerson.Device) -> Void) {
         guard registeredPeerFingerprints.contains(fingerprint) else { return }
         updateTerminalPeople { people in
             guard let person = people.firstIndex(where: { $0.devices.contains { $0.id == fingerprint } }),
@@ -2626,6 +2649,8 @@ final class SessionModel: ObservableObject {
             pendingDisplayCheck = nil
             if registeredScreenDisplayID != nil { setRegisteredScreenDisplay(nil) }
             incomingCloudAccount = .revoked
+            files.hostAuthorizationRevoked()
+            browser.refreshPermission()
         }
         confirmedOwnTerminalDevices.removeAll()
         refreshTerminalPeople()
@@ -2702,7 +2727,7 @@ final class SessionModel: ObservableObject {
         for session in incomingRegisteredSessions { session.updateRemoteTerminalAuthorization() }
     }
 
-    private func terminalPerson(for fingerprint: String) -> TerminalPerson? {
+    func terminalPerson(for fingerprint: String) -> TerminalPerson? {
         if incomingPeerFingerprint != nil, let deviceListOwner {
             return deviceListOwner.terminalPerson(for: fingerprint)
         }

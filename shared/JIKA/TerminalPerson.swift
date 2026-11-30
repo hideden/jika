@@ -23,6 +23,8 @@ struct TerminalPerson: Codable, Equatable, Identifiable {
         // Store the physical display identity across launches, never fall back to another screen.
         var screenDisplayUUID: String?
         var screenControlAllowed: Bool?
+        var fileShare: MacSharedFolderGrant?
+        var browserAllowed: Bool?
 
         var displayName: String {
             let suffix = String(id.prefix(8))

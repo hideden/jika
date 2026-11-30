@@ -88,7 +88,7 @@
         }
         showKeyboard();
     }
-    let touchStart, momentumFrame = null, ignoreTouchClickUntil = 0;
+    let touchStart, touchWheelPan, momentumFrame = null, ignoreTouchClickUntil = 0;
     panel.addEventListener("click", event => {
         if (event.detail > 0 && event.pointerType !== "mouse" && performance.now() < ignoreTouchClickUntil) return;
         showKeyboardFromTap();
@@ -101,7 +101,7 @@
         const braking = stopTerminalMomentum();
         ignoreTouchClickUntil = braking ? performance.now() + 500 : 0;
         touchStart = event.touches.length === 1 && !hasSelectedText()
-            ? {id: point.identifier, x: point.clientX, y: point.clientY, time: event.timeStamp,
+            ? {id: point.identifier, x: point.clientX, y: point.clientY, time: event.timeStamp, wheelMode: applicationWheelMode(),
                pan: null, braking}
             : null;
     }, {capture: true, passive: true});
@@ -119,7 +119,9 @@
             const axis = dx >= dy ? "x" : "y";
             if (sharedOverflow(axis) || (axis === "y" && panel.classList.contains("phone-input"))) {
                 const position = axis === "x" ? -touchStart.x : -touchStart.y;
-                touchStart.pan = {axis, position, samples: [{position, time: touchStart.time}],
+                touchStart.pan = {axis, position, x: touchStart.x, y: touchStart.y,
+                                  wheelMode: axis === "y" ? touchStart.wheelMode : null, wheelPixels: 0,
+                                  samples: [{position, time: touchStart.time}],
                                   direction: 0, lastMovement: touchStart.time};
                 historyScrollPixels = 0;
             }
@@ -161,10 +163,12 @@
 
     function input(bytes, isReply = false) {
         if ((!isReply && (!active || draftOpen)) || !bytes.length) return;
-        if (!isReply) stopTerminalMomentum();
-        if (sharedViewport && !isReply) {
-            followSharedCursor = true;
-            scheduleSharedReveal();
+        if (!isReply && !touchWheelPan) {
+            stopTerminalMomentum();
+            if (sharedViewport) {
+                followSharedCursor = true;
+                scheduleSharedReveal();
+            }
         }
         for (let start = 0; start < bytes.length; start += 1024) {
             const slice = bytes.subarray(start, start + 1024);
@@ -731,12 +735,52 @@
         return axis === "x" ? viewport.scrollWidth > viewport.clientWidth : viewport.scrollHeight > viewport.clientHeight;
     }
 
+    function applicationWheelMode() {
+        const buffer = terminal.buffer.active;
+        if (!active || !viewportActive || draftOpen || buffer.viewportY !== buffer.baseY) return null;
+        const mode = terminal.modes.mouseTrackingMode;
+        if (mode === "vt200" || mode === "drag" || mode === "any") return mode;
+        // In a fitting alternate screen, xterm also supports apps which use its
+        // ordinary wheel-to-cursor behavior (the same path as a Mac trackpad).
+        return mode === "none" && buffer.type === "alternate" && !sharedOverflow("y") ? "alternate" : null;
+    }
+
+    function dispatchTouchWheel(pan, distance) {
+        if (!distance) return;
+        let steps = 1, delta = distance, deltaMode = WheelEvent.DOM_DELTA_PIXEL;
+        if (pan.wheelMode) {
+            if (pan.wheelMode !== applicationWheelMode()) return;
+            const height = cellSize().height;
+            if (!(height > 0)) return;
+            if (Math.sign(distance) !== Math.sign(pan.wheelPixels)) pan.wheelPixels = 0;
+            pan.wheelPixels += distance;
+            const lines = Math.trunc(pan.wheelPixels / height);
+            pan.wheelPixels -= lines * height;
+            // One line-mode event is one physical notch. Bound bursts after a
+            // delayed touch sample so a TUI won't keep scrolling on stale input.
+            steps = Math.min(6, Math.abs(lines));
+            delta = Math.sign(lines);
+            deltaMode = WheelEvent.DOM_DELTA_LINE;
+        }
+        touchWheelPan = pan;
+        try {
+            for (let i = 0; i < steps; i++) {
+                terminal.element.dispatchEvent(new WheelEvent("wheel", {
+                    bubbles: true, cancelable: true, clientX: pan.x, clientY: pan.y, deltaMode,
+                    deltaX: pan.axis === "x" ? delta : 0, deltaY: pan.axis === "y" ? delta : 0
+                }));
+            }
+        } finally {
+            touchWheelPan = null;
+        }
+    }
+
     function moveTerminalTouch(pan, point, time) {
         const position = pan.axis === "x" ? -point.clientX : -point.clientY;
         const previous = pan.samples.at(-1);
         const delta = position - pan.position;
         pan.position = position;
-        panTerminalViewport(pan.axis === "x" ? delta : 0, pan.axis === "y" ? delta : 0);
+        dispatchTouchWheel(pan, delta);
         if (time <= previous.time) return;
         if (delta) {
             const direction = Math.sign(delta);
@@ -759,11 +803,21 @@
     }
 
     function cancelTerminalPan() {
+        if (touchStart?.pan) ignoreTouchClickUntil = performance.now() + 500;
         touchStart = null;
         stopTerminalMomentum();
     }
 
-    function canPanTerminal(axis, direction) {
+    terminal.buffer.onBufferChange(cancelTerminalPan);
+    let lastMouseMode = terminal.modes.mouseTrackingMode;
+    terminal._core.coreMouseService.onProtocolChange(() => {
+        const mode = terminal.modes.mouseTrackingMode;
+        if (mode !== lastMouseMode) cancelTerminalPan();
+        lastMouseMode = mode;
+    });
+
+    function canPanTerminal({axis, wheelMode}, direction) {
+        if (wheelMode) return wheelMode === applicationWheelMode();
         if (axis === "x") {
             return sharedOverflow("x") && (direction < 0 ? viewport.scrollLeft > 0 :
                 viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 0.5);
@@ -774,7 +828,8 @@
             viewport.scrollTop + viewport.clientHeight < viewport.scrollHeight - 0.5);
     }
 
-    function startTerminalMomentum({axis, samples, lastMovement}, releasedAt) {
+    function startTerminalMomentum(pan, releasedAt) {
+        const {samples, lastMovement} = pan;
         const first = samples[0];
         const last = samples.at(-1);
         const duration = releasedAt - first.time;
@@ -782,22 +837,22 @@
         let velocity = Math.max(-7, Math.min(7, (last.position - first.position) / duration));
         if (Math.abs(velocity) < 0.12) return;
         const direction = Math.sign(velocity);
-        const timeConstant = 330;
+        const timeConstant = pan.wheelMode ? 220 : 330;
         const start = performance.now();
         let previous = start;
         const coast = now => {
             momentumFrame = null;
             if (!viewportActive || document.hidden || hasSelectedText() || now - start > 2200 ||
-                !canPanTerminal(axis, direction)) return;
+                !canPanTerminal(pan, direction)) return;
             const elapsed = Math.min(50, Math.max(0, now - previous));
             previous = Math.max(previous, now);
             const nextVelocity = velocity * Math.exp(-elapsed / timeConstant);
             const distance = (velocity - nextVelocity) * timeConstant;
-            panTerminalViewport(axis === "x" ? distance : 0, axis === "y" ? distance : 0);
+            dispatchTouchWheel(pan, distance);
             velocity = nextVelocity;
             if (Math.abs(velocity) >= 0.025) momentumFrame = requestAnimationFrame(coast);
         };
-        if (canPanTerminal(axis, direction)) momentumFrame = requestAnimationFrame(coast);
+        if (canPanTerminal(pan, direction)) momentumFrame = requestAnimationFrame(coast);
     }
 
     function panTerminalViewport(dx, dy) {
@@ -829,6 +884,18 @@
     }
 
     viewport.addEventListener("wheel", event => {
+        if (touchWheelPan) {
+            // Application wheels continue to xterm, which encodes the mouse
+            // report at the original touch position. Local wheels use pixels.
+            if (!touchWheelPan.wheelMode) {
+                event.preventDefault();
+                event.stopPropagation();
+                panTerminalViewport(event.deltaX, event.deltaY);
+            } else {
+                followSharedCursor = pendingSearchReveal = false;
+            }
+            return;
+        }
         stopTerminalMomentum();
         // Keep xterm's wheel and mouse-reporting behavior when the fixed grid fits.
         const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
@@ -1134,7 +1201,11 @@
             // Full-screen programs use the alternate buffer, but their shell's
             // normal history still needs to be restored when they exit.
             const retained = Math.min(terminal.options.scrollback, terminal.buffer.normal.baseY);
-            const limit = 512000;
+            // SerializeAddon restores mouse tracking but omits the coordinate encoding.
+            // Read xterm's parsed state so mode resets and alternate-screen transitions agree with the host.
+            const encoding = terminal._core.coreMouseService.activeEncoding;
+            const mouseMode = encoding === "SGR" ? "\x1b[?1006h" : encoding === "SGR_PIXELS" ? "\x1b[?1016h" : "";
+            const limit = 512000 - mouseMode.length;
             let lines = 0;
             let state = serializer.serialize({scrollback: lines});
             if (encoder.encode(state).byteLength > limit) throw new Error("Terminal snapshot too large");
@@ -1152,9 +1223,10 @@
                     step = Math.max(1, Math.floor((count - lines) / 2));
                 }
             }
-            return state;
+            return state + mouseMode;
         },
         setActive(value, replyWhenInactive = false) {
+            if (active && !value) cancelTerminalPan();
             active = value;
             backgroundReplies = replyWhenInactive;
             terminal.options.disableStdin = !value;

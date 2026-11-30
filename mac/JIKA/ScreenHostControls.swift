@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-enum MacServiceLevel: Int, CaseIterable {
+enum MacServiceLevel: Int {
     case off, view, interact
 
     init(enabled: Bool, input: Bool) {
@@ -14,37 +14,40 @@ struct MacServicePicker: View {
     let title: String
     let interaction: String
     @Binding var level: MacServiceLevel
-    @Environment(\.isEnabled) private var isEnabled
-
-    private func label(_ option: MacServiceLevel) -> String {
-        switch option {
-        case .off: L("オフ")
-        case .view: L("閲覧")
-        case .interact: interaction
-        }
+    var body: some View {
+        MacPermissionPicker(title: title, options: [(.off, L("オフ")), (.view, L("閲覧")), (.interact, interaction)],
+                            selection: $level)
     }
+}
+
+struct MacPermissionPicker<Option: Hashable>: View {
+    let title: String
+    // The first segment turns the service off.
+    let options: [(value: Option, title: String)]
+    @Binding var selection: Option
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         // AppKit delivers segment actions inside SwiftUI's update transaction.
-        let choice = Binding(get: { level }, set: { newLevel in
-            Task { @MainActor in level = newLevel }
+        let choice = Binding(get: { selection }, set: { newValue in
+            Task { @MainActor in selection = newValue }
         })
         Picker(title, selection: choice) {
-            ForEach(MacServiceLevel.allCases, id: \.self) { option in Text(label(option)).tag(option) }
+            ForEach(options, id: \.value) { option in Text(verbatim: option.title).tag(option.value) }
         }
         .pickerStyle(.segmented)
         .labelsHidden()
         .accessibilityLabel(title)
-        .frame(width: Self.width)
+        .frame(width: MacServicePicker.width)
         // Keep AppKit's selected bezel inside the opaque part of the rounded track.
         // The full segment hit targets and keyboard focus ring remain native.
         .clipShape(Rectangle().inset(by: 4))
         .overlay {
             HStack(spacing: 0) {
-                ForEach(MacServiceLevel.allCases, id: \.self) { option in
-                    let selected = option == level
-                    let grantsService = selected && option != .off
-                    Text(label(option))
+                ForEach(options, id: \.value) { option in
+                    let selected = option.value == selection
+                    let grantsService = selected && option.value != options.first?.value
+                    Text(verbatim: option.title)
                         .font(.system(size: 11.5, weight: .semibold))
                         .foregroundStyle(grantsService ? JIKAStyle.accentText : selected ? JIKAStyle.ink : JIKAStyle.muted)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -75,6 +78,7 @@ struct MacReceiverServices: View {
     @ObservedObject var model: SessionModel
     let fingerprint: String
     var columnWidth: CGFloat = MacServicePicker.width
+    var columnCount = 4
     var showsColumnLabels = false
     var showsDisplayPicker = true
 
@@ -94,25 +98,35 @@ struct MacReceiverServices: View {
                                             allowsControl: services.screenControlAllowed, showsDisplayPicker: showsDisplayPicker,
                                             setDisplay: { model.setReceiverScreenDisplay($0, for: fingerprint) },
                                             setControl: { model.setReceiverScreenControlAllowed($0, for: fingerprint) })
+        let files = MacSharedFolderControls(model: model, peer: fingerprint)
+        let browser = MacBrowserPermissionControl(model: model, peer: fingerprint)
         if popoverLayout {
             VStack(spacing: 8) {
                 LabeledContent("ターミナル") { terminal }
                 Divider()
                 LabeledContent("画面共有") { screen }
+                Divider()
+                LabeledContent("ファイル共有") { files }
+                Divider()
+                LabeledContent("ブラウザ") { browser }
             }
         } else {
-            HStack(alignment: .top, spacing: 0) {
-                VStack(alignment: .leading, spacing: 4) {
-                    if showsColumnLabels { Text("ターミナル").font(.caption).foregroundStyle(JIKAStyle.muted) }
-                    terminal
-                }
-                .frame(width: columnWidth, alignment: .leading)
-                VStack(alignment: .leading, spacing: 4) {
-                    if showsColumnLabels { Text("画面共有").font(.caption).foregroundStyle(JIKAStyle.muted) }
-                    screen
-                }
-                .frame(width: columnWidth, alignment: .leading)
+            let column = GridItem(.fixed(columnWidth), spacing: 0, alignment: .topLeading)
+            LazyVGrid(columns: Array(repeating: column, count: columnCount), alignment: .leading, spacing: 10) {
+                serviceColumn("ターミナル") { terminal }
+                serviceColumn("画面共有") { screen }
+                serviceColumn("ファイル共有") { files }
+                serviceColumn("ブラウザ") { browser }
             }
+            .frame(width: columnWidth * CGFloat(columnCount), alignment: .leading)
+        }
+    }
+
+    private func serviceColumn<Control: View>(_ title: LocalizedStringKey,
+                                              @ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if showsColumnLabels { Text(title).font(.caption).foregroundStyle(JIKAStyle.muted) }
+            control()
         }
     }
 }

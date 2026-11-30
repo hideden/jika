@@ -45,6 +45,12 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     private static let maximumGuestControlPacketBytes = 3 * 1024
     let webView: WKWebView
     var onEvent: ((TransportEvent) -> Void)?
+    var onFileTransferReady: (() -> Void)?
+    var onFileTransferClosed: (() -> Void)?
+    var onFileTransferFrame: ((FileTransferFrame) -> Void)?
+    var onBrowserReady: (() -> Void)?
+    var onBrowserClosed: (() -> Void)?
+    var onBrowserFrame: ((BrowserTunnelFrame) -> Void)?
     var onPeerDisplayName: ((String) -> Void)?
     var onRegisteredScreenRequested: ((UUID, UUID, ScreenVideoPreference) -> Void)?
     var onRegisteredScreenGrant: ((UUID?) -> Void)?
@@ -154,6 +160,20 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         if event.hasPrefix("guest"), let scope = payload["screenID"] as? String, !scope.isEmpty,
            UUID(uuidString: scope) != registeredScreenID { return }
         switch event {
+        case "browserReady": onBrowserReady?()
+        case "browserClosed": onBrowserClosed?()
+        case "browserFrame":
+            if value.utf8.count <= BrowserTunnelFrame.maximumBytes,
+               let frame = try? JSONDecoder().decode(BrowserTunnelFrame.self, from: Data(value.utf8)) {
+                onBrowserFrame?(frame)
+            }
+        case "fileReady": onFileTransferReady?()
+        case "fileClosed": onFileTransferClosed?()
+        case "fileFrame":
+            if value.utf8.count <= FileTransferFrame.maximumBytes,
+               let frame = try? JSONDecoder().decode(FileTransferFrame.self, from: Data(value.utf8)) {
+                onFileTransferFrame?(frame)
+            }
         case "peerDisplayName":
             if let name = DeviceDisplayName.normalized(value) { onPeerDisplayName?(name) }
         case "lanAddressesRequested":
@@ -497,6 +517,30 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func send(_ text: String) async throws {
         _ = try await call("send", ["text": text])
+    }
+
+    func enableFiles() async {
+        _ = try? await call("enableFiles", [:])
+    }
+
+    func enableBrowser() async {
+        _ = try? await call("enableBrowser", [:])
+    }
+
+    func sendBrowserFrame(_ frame: BrowserTunnelFrame) async throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let data = try encoder.encode(frame)
+        guard data.count <= BrowserTunnelFrame.maximumBytes else { throw URLError(.dataLengthExceedsMaximum) }
+        _ = try await call("sendBrowserFrame", ["text": String(decoding: data, as: UTF8.self)])
+    }
+
+    func sendFileFrame(_ frame: FileTransferFrame) async throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let data = try encoder.encode(frame)
+        guard data.count <= FileTransferFrame.maximumBytes else { throw FileTransferError.invalidResponse }
+        _ = try await call("sendFileFrame", ["text": String(decoding: data, as: UTF8.self)])
     }
 
     func sendDisplayName(_ name: String) async throws {

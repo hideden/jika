@@ -85,7 +85,7 @@ struct MacGuestDetail: View {
     var body: some View {
         Group {
             if let terminal = guest.model.terminalSession {
-                MacPeerTools(name: liveName ?? guest.name, model: terminal, guest: guest.model, workspace: workspace, screenWindows: screenWindows,
+                MacPeerTools(name: liveName ?? guest.name, model: terminal, files: terminal.files, browser: terminal.browser, guest: guest.model, workspace: workspace, screenWindows: screenWindows,
                              close: close, openTerminal: openTerminal, disconnect: { guest.model.stop() })
             }
         }
@@ -106,7 +106,7 @@ struct MacRegisteredDetail: View {
 
     var body: some View {
         if model.phase == .connected {
-            MacPeerTools(name: model.peerDisplayName ?? link.name, model: model, guest: nil, workspace: workspace, screenWindows: screenWindows,
+            MacPeerTools(name: model.peerDisplayName ?? link.name, model: model, files: model.files, browser: model.browser, guest: nil, workspace: workspace, screenWindows: screenWindows,
                          close: close, openTerminal: openTerminal,
                          disconnect: disconnect)
         } else {
@@ -144,6 +144,10 @@ struct MacRegisteredDetail: View {
 private struct MacPeerTools: View {
     let name: String
     @ObservedObject var model: SessionModel
+    @ObservedObject var files: FileTransferSession
+    @ObservedObject var browser: BrowserTunnelSession
+    @State private var showingBrowser = false
+    @State private var showingFiles = false
     let guest: GuestConnectionModel?
     @ObservedObject var workspace: TerminalWorkspace
     let screenWindows: MacPeerScreenWindows
@@ -179,6 +183,14 @@ private struct MacPeerTools: View {
                         }
                         .disabled(!hasRoom || !model.canOpenRemoteTerminal || !model.terminalChannelReady)
                     }
+                    if files.access != .off {
+                        toolCard(L("ファイル転送"), subtitle: files.rootName,
+                                 symbol: "folder", identifier: "peer.files.open") { showingFiles = true }
+                    }
+                    if browser.allowed {
+                        toolCard(L("ブラウザ"), subtitle: L("接続先のMac経由"),
+                                 symbol: "globe", identifier: "peer.browser.open") { showingBrowser = true }
+                    }
                     if showsScreen {
                         toolCard(L("画面共有"), subtitle: L("別ウインドウで開く"), symbol: "display",
                                  identifier: "peer.screen.open") {
@@ -189,7 +201,7 @@ private struct MacPeerTools: View {
                 if model.remoteTerminalAllowed && !workspace.hasRoomToOpenRemote(model) {
                     Text("タブは最大 \(TerminalTabInfo.maximumOpenTabs) 枚です。この Mac でタブを 1 枚閉じてください。")
                         .font(.callout).foregroundStyle(JIKAStyle.muted)
-                } else if !model.remoteTerminalAllowed && !showsScreen {
+                } else if !model.remoteTerminalAllowed && !showsScreen && files.access == .off && !browser.allowed {
                     Label("Mac の許可を待っています", systemImage: "clock").foregroundStyle(JIKAStyle.muted)
                 }
                 if let guest {
@@ -203,6 +215,8 @@ private struct MacPeerTools: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(JIKAStyle.canvas)
+        .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
+        .sheet(isPresented: $showingBrowser) { RemoteBrowserView(session: browser, peerName: name) }
         .onReceive(guest?.$remoteScreenAvailable.eraseToAnyPublisher() ?? Just(false).eraseToAnyPublisher()) {
             guestScreenAvailable = $0
         }

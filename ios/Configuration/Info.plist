@@ -4,6 +4,12 @@
 <dict>
     <key>CKSharingSupported</key>
     <true/>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <!-- The embedded browser displays HTTP sites entered by the user. -->
+        <key>NSAllowsArbitraryLoadsInWebContent</key>
+        <true/>
+    </dict>
     <key>UIBackgroundModes</key>
     <array>
         <string>remote-notification</string>

@@ -101,6 +101,7 @@ struct MacPreferencesView: View {
                             .accessibilityIdentifier("mac.settings." + item.rawValue)
                         }
                         Spacer()
+                        versionFooter.padding(.horizontal, 10)
                     }
                     .padding(.horizontal, 10).padding(.top, 8)
                     .frame(width: min(236, max(180, area.size.width * 0.24)))
@@ -120,10 +121,21 @@ struct MacPreferencesView: View {
                     .padding(.horizontal, 14).frame(height: 44).background(JIKAStyle.sidebar)
                     Divider()
                     form
+                    versionFooter.padding(.horizontal, 14)
                 }
             }
         }
         .background(JIKAStyle.canvas)
+    }
+
+    private var versionFooter: some View {
+        Text("バージョン \(JIKABrand.version)（ビルド \(JIKABrand.build)）")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 8)
+            .accessibilityIdentifier("mac.settings.appVersion")
     }
 
     @ViewBuilder private var form: some View {

@@ -59,16 +59,12 @@ final class DebugLogStore: ObservableObject, @unchecked Sendable {
     }
 
     func exportText() -> String {
-        let bundle = Bundle.main
-        let name = bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "JIKA"
-        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "unknown"
-        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown"
         #if os(macOS)
         let platform = "macOS"
         #else
         let platform = "iOS"
         #endif
-        let header = ["JIKA debug log", "App: \(name) \(version) (build \(build))",
+        let header = ["JIKA debug log", "App: \(JIKABrand.name) \(JIKABrand.version) (build \(JIKABrand.build))",
                       "OS: \(platform) \(ProcessInfo.processInfo.operatingSystemVersionString)",
                       "Exported: \(Date.now.ISO8601Format())", ""]
         return (header + entries.map(\.line)).joined(separator: "\n") + "\n"
