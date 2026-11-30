@@ -18,17 +18,63 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         }
     }
 
-    // The peer may hold output while it captures the initial screen. Otherwise
-    // each chunk is rendered locally even when a peer is attached.
-    var holdOutputIfNeeded: ((Data) -> Bool)?
+    enum RemoteUpdate {
+        case ownership(canResize: Bool, shared: Bool)
+        case grid(columns: Int, rows: Int)
+        case opened(snapshot: Data)
+        case output(Data)
+        case failed(String)
+    }
+
+    private struct Grid: Equatable {
+        let columns: Int
+        let rows: Int
+
+        var isValid: Bool { (1...500).contains(columns) && (1...300).contains(rows) }
+        var update: RemoteUpdate { .grid(columns: columns, rows: rows) }
+    }
+
+    private struct Ownership: Equatable {
+        let canResize: Bool
+        let shared: Bool
+
+        var update: RemoteUpdate { .ownership(canResize: canResize, shared: shared) }
+    }
+
+    private struct RemoteAttachment {
+        let supportsSharedSize: Bool
+        let receive: (RemoteUpdate) -> Void
+        var writable: Bool
+        var preferredGrid: Grid
+        var ready = false
+        var outputPaused = false
+        var reportedOwnership: Ownership?
+    }
+
+    private struct Bootstrap {
+        let id = UUID()
+        let grid: Grid
+        var tail: [RemoteUpdate] = []
+        var bytes = 0
+        var invalidated = false
+    }
+
     var onStateChange: ((TerminalState) -> Void)?
     var onTitleChange: (() -> Void)?
-    var onLocalGridChange: (() -> Void)?
     var onShellExit: (() -> Void)?
 
     private let host = ShellHost()
     private(set) var localGrid = (columns: 80, rows: 24)
-    private var usesSharedGrid = false
+    private var terminalGrid = Grid(columns: 80, rows: 24)
+    private var remoteAttachments: [UUID: RemoteAttachment] = [:]
+    private var resizeOwner: UUID?
+    private var remoteGridLocked = false
+    private var bootstrap: Bootstrap?
+    private var bootstrapTimeout: Task<Void, Never>?
+
+    private var sharedViewport: Bool {
+        remoteAttachments.count > 1 || (remoteGridLocked && resizeOwner == nil)
+    }
 
     init(directory: URL = FileManager.default.homeDirectoryForCurrentUser) {
         number = Self.nextNumber
@@ -36,8 +82,9 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         self.directory = directory
         title = TerminalTabInfo(id: id, number: number, title: ShellHost.defaultTitle()).title
         host.onOutput = { [weak self] bytes in
-            guard let self, self.holdOutputIfNeeded?(bytes) != true else { return }
+            guard let self else { return }
             self.display.append(bytes)
+            self.relay(.output(bytes), byteCount: bytes.count)
         }
         host.onTitle = { [weak self] title in
             guard let self, self.state == .active else { return }
@@ -48,6 +95,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         }
         display.onInput = { [weak self] bytes in self?.sendInput(bytes) }
         display.onResize = { [weak self] columns, rows in self?.resize(columns: columns, rows: rows) }
+        display.onOutputPressureChange = { [weak self] _ in self?.refreshOutputPause() }
         display.onFailure = { [weak self] in self?.finish(reason: L("Mac のターミナル画面を表示できませんでした。")) }
     }
 
@@ -58,6 +106,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         do {
             try host.launch(in: directory, environment: environment)
             try host.open(columns: localGrid.columns, rows: localGrid.rows)
+            terminalGrid = Grid(columns: localGrid.columns, rows: localGrid.rows)
             state = .active
         } catch { finish(reason: error.localizedDescription) }
     }
@@ -69,13 +118,15 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     }
 
     func resize(columns: Int, rows: Int) {
-        guard (1...500).contains(columns), (1...300).contains(rows) else { return }
-        let changed = localGrid != (columns, rows)
+        let grid = Grid(columns: columns, rows: rows)
+        guard grid.isValid else { return }
         localGrid = (columns, rows)
-        guard state == .active, !usesSharedGrid else { return }
-        if changed { onLocalGridChange?() }
-        do { try host.resize(columns: columns, rows: rows) }
-        catch { finish(reason: error.localizedDescription) }
+        guard !remoteGridLocked, terminalGrid != grid, updatePTYGrid(grid) else { return }
+        // The native viewport fits xterm before reporting its grid to Swift. A
+        // pending snapshot will be recaptured after a natural resize so the
+        // snapshot and the grid sent with it agree.
+        bootstrap?.invalidated = true
+        relay(grid.update)
     }
 
     func close() {
@@ -83,30 +134,233 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         finish(reason: L("Mac のシェルを終了しました。"))
     }
 
-    func resizeForPeer(columns: Int, rows: Int) -> Bool {
+    func canAttachRemote(supportsSharedSize: Bool) -> Bool {
+        remoteAttachments.isEmpty || (supportsSharedSize && remoteAttachments.values.allSatisfy(\.supportsSharedSize))
+    }
+
+    func attachRemote(id: UUID, writable: Bool, columns: Int, rows: Int, supportsSharedSize: Bool,
+                      receive: @escaping (RemoteUpdate) -> Void) -> Bool {
+        let grid = Grid(columns: columns, rows: rows)
+        guard state == .active, grid.isValid, remoteAttachments[id] == nil,
+              canAttachRemote(supportsSharedSize: supportsSharedSize) else { return false }
+        remoteAttachments[id] = RemoteAttachment(supportsSharedSize: supportsSharedSize, receive: receive,
+                                                 writable: writable, preferredGrid: grid)
+        if writable && !remoteGridLocked {
+            becomeResizeOwner(id, grid: grid)
+        } else {
+            updateMacViewport()
+            publishOwnership()
+        }
+        beginBootstrapIfNeeded()
+        return remoteAttachments[id] != nil
+    }
+
+    func detachRemote(id: UUID) {
+        guard remoteAttachments.removeValue(forKey: id) != nil else { return }
+        if resizeOwner == id { resizeOwner = nil }
+        updateAfterDetach()
+    }
+
+    func setRemoteOutputPaused(_ paused: Bool, for id: UUID) {
+        guard let attachment = remoteAttachments[id], attachment.outputPaused != paused else { return }
+        remoteAttachments[id]?.outputPaused = paused
+        refreshOutputPause()
+    }
+
+    func setRemoteWritable(_ writable: Bool, for id: UUID) {
+        guard let attachment = remoteAttachments[id], attachment.writable != writable else { return }
+        remoteAttachments[id]?.writable = writable
+        if !writable && resizeOwner == id {
+            resizeOwner = nil
+            if remoteAttachments.count == 1 { restoreMacGrid() }
+        }
+        // A legacy sole viewer has no explicit take-over command. It can resume
+        // controlling the grid as soon as input is granted again.
+        if writable && (!remoteGridLocked || !attachment.supportsSharedSize) {
+            becomeResizeOwner(id, grid: attachment.preferredGrid)
+        } else {
+            updateMacViewport()
+            publishOwnership()
+        }
+    }
+
+    func sendInput(_ data: Data, from id: UUID) {
+        guard let attachment = remoteAttachments[id], attachment.ready, attachment.writable else { return }
+        sendInput(data)
+    }
+
+    func resizeForPeer(id: UUID, columns: Int, rows: Int) {
+        let grid = Grid(columns: columns, rows: rows)
+        guard grid.isValid, let attachment = remoteAttachments[id], attachment.ready, attachment.writable else { return }
+        remoteAttachments[id]?.preferredGrid = grid
+        guard resizeOwner == id, terminalGrid != grid, updatePTYGrid(grid) else { return }
+        updateMacViewport()
+        relay(grid.update)
+    }
+
+    func claimResize(id: UUID, columns: Int, rows: Int) {
+        let grid = Grid(columns: columns, rows: rows)
+        guard grid.isValid, let attachment = remoteAttachments[id], attachment.ready, attachment.writable,
+              attachment.supportsSharedSize else { return }
+        remoteAttachments[id]?.preferredGrid = grid
+        becomeResizeOwner(id, grid: grid)
+    }
+
+    private func becomeResizeOwner(_ id: UUID, grid: Grid) {
+        let changed = terminalGrid != grid
+        guard updatePTYGrid(grid) else { return }
+        resizeOwner = id
+        remoteGridLocked = true
+        updateMacViewport()
+        publishOwnership()
+        if changed { relay(grid.update) }
+    }
+
+    private func updatePTYGrid(_ grid: Grid) -> Bool {
         guard state == .active else { return false }
+        if terminalGrid == grid { return true }
         do {
-            try host.resize(columns: columns, rows: rows)
-            usesSharedGrid = true
-            display.setGrid(columns: columns, rows: rows)
-            return state == .active
+            try host.resize(columns: grid.columns, rows: grid.rows)
+            terminalGrid = grid
+            return true
         } catch {
             finish(reason: error.localizedDescription)
             return false
         }
     }
 
-    func restoreLocalGrid() {
-        guard usesSharedGrid else { return }
-        usesSharedGrid = false
+    private func updateMacViewport() {
+        guard remoteGridLocked else { return }
+        display.setGrid(columns: terminalGrid.columns, rows: terminalGrid.rows, sharedViewport: sharedViewport)
+    }
+
+    private func publishOwnership() {
+        for id in Array(remoteAttachments.keys) {
+            guard let attachment = remoteAttachments[id] else { continue }
+            let ownership = Ownership(canResize: resizeOwner == id, shared: sharedViewport)
+            guard attachment.reportedOwnership != ownership else { continue }
+            remoteAttachments[id]?.reportedOwnership = ownership
+            attachment.receive(ownership.update)
+        }
+    }
+
+    private func updateAfterDetach() {
+        defer { refreshOutputPause() }
+        if !remoteAttachments.values.contains(where: { !$0.ready }) { clearBootstrap() }
+        if remoteAttachments.isEmpty {
+            restoreMacGrid()
+        } else {
+            updateMacViewport()
+            publishOwnership()
+        }
+    }
+
+    private func restoreMacGrid() {
+        guard remoteGridLocked else { return }
+        remoteGridLocked = false
         display.releaseGrid()
         resize(columns: localGrid.columns, rows: localGrid.rows)
     }
 
+    private func refreshOutputPause() {
+        // Keep room for the frame currently being delivered while the pending
+        // snapshot reaches its marker. The local display and attached viewers
+        // each have their own low-water notification.
+        let snapshotBackpressured = bootstrap.map {
+            !$0.invalidated && ($0.bytes >= 96 * 1024 || $0.tail.count >= 3072)
+        } ?? false
+        host.setOutputPaused(display.isOutputBackpressured || snapshotBackpressured ||
+                             remoteAttachments.values.contains(where: \.outputPaused))
+    }
+
+    private func relay(_ update: RemoteUpdate, byteCount: Int = 0) {
+        defer { refreshOutputPause() }
+        if let bootstrap, !bootstrap.invalidated {
+            if bootstrap.bytes + byteCount > 128 * 1024 || bootstrap.tail.count >= 4096 {
+                failBootstrap(L("画面更新が多いため参加できませんでした。もう一度開いてください。"))
+            } else {
+                self.bootstrap?.bytes += byteCount
+                self.bootstrap?.tail.append(update)
+            }
+        }
+        for id in Array(remoteAttachments.keys) {
+            guard let attachment = remoteAttachments[id], attachment.ready else { continue }
+            attachment.receive(update)
+        }
+    }
+
+    private func beginBootstrapIfNeeded() {
+        guard bootstrap == nil, remoteAttachments.values.contains(where: { !$0.ready }) else { return }
+        let request = Bootstrap(grid: terminalGrid)
+        bootstrap = request
+        bootstrapTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(8)) }
+            catch { return }
+            guard let self, self.bootstrap?.id == request.id else { return }
+            self.failBootstrap(L("Mac の画面を取得できませんでした。再度開いてください。"))
+        }
+        // Capture after all earlier xterm updates. Later output keeps flowing
+        // to the Mac and active remotes while only new attachments need a tail.
+        display.captureSnapshot { [weak self] result in
+            self?.completeBootstrap(request.id, result: result)
+        }
+    }
+
+    private func completeBootstrap(_ id: UUID, result: Result<Data, Error>) {
+        guard let request = bootstrap, request.id == id else { return }
+        defer { refreshOutputPause() }
+        if request.invalidated {
+            clearBootstrap()
+            beginBootstrapIfNeeded()
+            return
+        }
+        guard case .success(let snapshot) = result else {
+            failBootstrap(L("Mac の画面を取得できませんでした。再度開いてください。"))
+            return
+        }
+        let waiting = remoteAttachments.compactMap { $0.value.ready ? nil : $0.key }
+        clearBootstrap()
+        for id in waiting {
+            guard let attachment = remoteAttachments[id] else { continue }
+            attachment.receive(request.grid.update)
+            guard remoteAttachments[id] != nil else { continue }
+            attachment.receive(.opened(snapshot: snapshot))
+            for update in request.tail {
+                guard remoteAttachments[id] != nil else { break }
+                attachment.receive(update)
+            }
+            remoteAttachments[id]?.ready = true
+        }
+    }
+
+    private func failBootstrap(_ reason: String) {
+        clearBootstrap()
+        let waiting = remoteAttachments.filter { !$0.value.ready }
+        for id in waiting.keys {
+            remoteAttachments.removeValue(forKey: id)
+            if resizeOwner == id { resizeOwner = nil }
+        }
+        updateAfterDetach()
+        for attachment in waiting.values { attachment.receive(.failed(reason)) }
+    }
+
+    private func clearBootstrap() {
+        bootstrapTimeout?.cancel()
+        bootstrapTimeout = nil
+        bootstrap = nil
+    }
+
     private func finish(reason: String, shellExited: Bool = false) {
         host.stop()
+        let attachments = remoteAttachments.values
+        remoteAttachments.removeAll()
+        clearBootstrap()
+        resizeOwner = nil
+        let wasLocked = remoteGridLocked
+        remoteGridLocked = false
         state = .closed(reason)
-        restoreLocalGrid()
+        if wasLocked { display.releaseGrid() }
+        for attachment in attachments { attachment.receive(.failed(reason)) }
         if shellExited, case .closed = state { onShellExit?() }
     }
 

@@ -97,6 +97,8 @@ final class TransportRecoveryTests: XCTestCase {
             oldResult(direct); await oldCheck;
             check(seen("connected").length === 1, "stale snapshot resumed a newer path");
             await api.sendTerminal(token, {text: frame("input", {id: "old", bytes: "AQ=="})});
+            const consumed = frame("outputConsumed", {id: "old", bytes: 1024});
+            await api.sendTerminal(token, {text: consumed});
             await api.sendTerminal(token, {text: frame("close", {id: "old"})});
             await api.sendTerminal(token, {text: frame("requestPermission")});
             const interruptedCreation = await api.sendTerminal(token, {text: frame("createTab", {requestID: "old"})});
@@ -117,8 +119,54 @@ final class TransportRecoveryTests: XCTestCase {
             const newTab = frame("createTab", {requestID: "new"});
             await api.sendTerminal(token, {text: newTab});
             advance(31000);
-            check(!pc.closed && term.sent.join() === [frame("close", {id: "old"}), frame("requestPermission"), newKey, newTab].join(),
+            check(!pc.closed && term.sent.join() === [consumed, frame("close", {id: "old"}), frame("requestPermission"), newKey, newTab].join(),
                   "lost a lifecycle frame, failed to send after recovery, or replayed stale input");
+            return true;
+            """)
+    }
+
+    func testTerminalSendsWithinBudgetAndRetriesTransientTransportPressure() async throws {
+        try await exercise("""
+            await start("registered", "answer");
+            const term = channels.get("peerlink.terminal.v1");
+            const output = bytes => frame("output", {id: "tab", bytes});
+            const first = output("AQ=="), second = output("Ag=="), third = output("Aw==");
+            const send = term.send.bind(term);
+            let attempts = 0, hasPressure = true;
+            term.send = data => {
+                attempts++;
+                if (hasPressure) throw new DOMException("Send buffer is full", "OperationError");
+                send(data);
+            };
+            term.bufferedAmount = 128 * 1024 - first.length + 1;
+            const pending = api.sendTerminal(token, {text: first});
+            check(attempts === 0, "ignored the pending frame's size");
+            term.bufferedAmount--;
+            advance(20); await settle();
+            check(attempts === 1 && !term.sent.length, "did not retry with room in the nominal budget");
+            hasPressure = false;
+            advance(20); await pending;
+            check(term.sent.join() === first, "failed to send the first frame exactly once");
+
+            report = new Map(); await monitor();
+            await api.sendTerminal(token, {text: second});
+            await api.sendTerminal(token, {text: third});
+            hasPressure = true;
+            report = direct; await monitor();
+            check(term.readyState === "open" && term.sent.join() === first, "transient pressure closed the held queue");
+            hasPressure = false;
+            advance(20);
+            check(term.sent.join() === [first, second, third].join(), "held output was dropped, reordered or repeated");
+
+            hasPressure = true;
+            const stalled = api.sendTerminal(token, {text: first});
+            advance(5000);
+            check(await stalled === "congested", "direct send ignored its congestion deadline");
+            report = new Map(); await monitor();
+            await api.sendTerminal(token, {text: second});
+            report = direct; await monitor();
+            advance(5000);
+            check(term.readyState === "closed" && !pc.closed, "held congestion did not close only the terminal");
             return true;
             """)
     }
@@ -490,6 +538,8 @@ final class TransportRecoveryTests: XCTestCase {
             hostTerminal.onmessage({data: frame("openTab", {id: "old"})});
             const resize = frame("resize", {id: "old", columns: 40, rows: 10});
             hostTerminal.onmessage({data: resize});
+            const consumed = frame("outputConsumed", {id: "old", bytes: 1024});
+            hostTerminal.onmessage({data: consumed});
             const shellOutput = frame("output", {id: "still-allowed", bytes: "AQ=="});
             const ended = frame("ended", {id: "old", reason: "closed"});
             await api.sendTerminal(token, {text: frame("output", {id: "old", bytes: "AQ=="})});
@@ -500,7 +550,8 @@ final class TransportRecoveryTests: XCTestCase {
             report = direct; await monitor();
             hostControl.onmessage({data: JSON.stringify(input)});
             hostControl.onmessage({data: JSON.stringify({...input, sequence: 2})});
-            check(seen("guestInput").length === 1 && seen("terminal").map(e => e.value).join() === resize, "unsafe terminal control or lost resize");
+            check(seen("guestInput").length === 1 && seen("terminal").map(e => e.value).join() === [resize, consumed].join(),
+                  "unsafe terminal control or lost lifecycle frame");
             const cancel = {type: "cancel", grant, sequence: 3};
             hostControl.onmessage({data: JSON.stringify({...cancel, grant: "22222222-2222-4222-8222-222222222222"})});
             check(seen("guestInputInterrupted").length === 1, "accepted another grant's cancellation");

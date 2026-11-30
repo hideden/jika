@@ -250,17 +250,24 @@ struct MacReceiveTab: View {
     }
 
     private func displayName(for device: TerminalPerson.Device) -> String {
-        if model.registeredScreenPeer == device.id, let name = model.peerDisplayName { return name }
+        if let session = incomingSession(for: device.id), session.registeredScreenPeer == device.id,
+           let name = session.peerDisplayName { return name }
         if let outgoing = connections.registered.link(for: device.id)?.model,
            outgoing.phase == .connected, let name = outgoing.peerDisplayName { return name }
         return model.personalDevices.first { $0.id == device.id }?.name ?? device.displayName
+    }
+
+    private func incomingSession(for fingerprint: String) -> SessionModel? {
+        model.incomingRegisteredSession(for: fingerprint) ??
+            (model.registeredScreenPeer == fingerprint ? model : nil)
     }
 
     private func deviceRow(_ row: ListedDevice, people: [TerminalPerson], hasNamesake: Bool, columns: Columns) -> some View {
         let device = row.device
         let person = row.person
         let displayName = row.name
-        let incoming = model.registeredScreenPeer == device.id
+        let incomingSession = self.incomingSession(for: device.id)
+        let incoming = incomingSession?.registeredScreenPeer == device.id
         let outgoingModel = connections.registered.link(for: device.id)?.model
         let outgoing = outgoingModel?.phase == .connected
         let known = model.personalDevices.first { $0.id == device.id }
@@ -275,10 +282,11 @@ struct MacReceiveTab: View {
             subtitle = nil
         }
         let icon = known.map { $0.kind == .mac ? "laptopcomputer" : "iphone" } ?? "display.2"
-        let pushIssue = !incoming && model.usesPushSignaling && model.error != nil &&
-            model.incomingPushExchange?.peerFingerprint == device.id
-            ? model.incomingPushExchange?.answer.failureMessage : nil
-        let issue = model.incomingProtocolIssue?.peer == device.id ? model.incomingProtocolIssue?.message : pushIssue
+        let reception = incomingSession ?? model
+        let pushIssue = !incoming && reception.usesPushSignaling && reception.error != nil &&
+            reception.incomingPushExchange?.peerFingerprint == device.id
+            ? reception.incomingPushExchange?.answer.failureMessage : nil
+        let issue = reception.incomingProtocolIssue?.peer == device.id ? reception.incomingProtocolIssue?.message : pushIssue
         let identity = HStack(spacing: 10) {
             ConnectionGlyph(systemName: icon, connected: incoming || outgoing, size: 32)
             VStack(alignment: .leading, spacing: 2) {
@@ -311,9 +319,9 @@ struct MacReceiveTab: View {
             if person.devices.count > 1 {
                 Button("別の人として分ける") { model.moveTerminalDevice(device.id, to: nil) }
             }
-            if incoming {
+            if let incomingSession, incoming {
                 Button(outgoing ? L("接続情報（この Mac に接続）") : L("接続情報")) {
-                    detail = IncomingDetail(model: model, name: displayName)
+                    detail = IncomingDetail(model: incomingSession, name: displayName)
                 }
             }
             if let outgoingModel, outgoing {
@@ -348,9 +356,9 @@ struct MacReceiveTab: View {
                 controls
             }
             if let issue { Text(issue).font(.caption).foregroundStyle(JIKAStyle.danger) }
-            if incoming, let issue = model.registeredScreenError {
+            if incoming, let issue = incomingSession?.registeredScreenError {
                 Text(issue).font(.caption).foregroundStyle(JIKAStyle.danger)
-            } else if incoming, device.screenDisplayUUID != nil, model.registeredScreenDisplayID == nil {
+            } else if incoming, device.screenDisplayUUID != nil, incomingSession?.registeredScreenDisplayID == nil {
                 Text("ディスプレイの復帰待ち").font(.caption).foregroundStyle(JIKAStyle.muted)
             }
         }

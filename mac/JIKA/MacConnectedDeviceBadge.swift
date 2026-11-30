@@ -9,26 +9,26 @@ struct MacConnectedDeviceBadge: View {
     @State private var showing = false
 
     private enum Peer: Identifiable {
-        case registered(String, name: String, icon: String)
+        case registered(String, name: String, icon: String, session: SessionModel)
         case guest(MacGuestReception.Entry)
 
         var id: String {
             switch self {
-            case .registered(let fingerprint, _, _): fingerprint
+            case .registered(let fingerprint, _, _, _): fingerprint
             case .guest(let entry): entry.rowID
             }
         }
 
         @MainActor var name: String {
             switch self {
-            case .registered(_, let name, _): name
+            case .registered(_, let name, _, _): name
             case .guest(let entry): entry.name
             }
         }
 
         var symbol: String {
             switch self {
-            case .registered(_, _, let symbol): symbol
+            case .registered(_, _, let symbol, _): symbol
             case .guest: "person"
             }
         }
@@ -36,12 +36,13 @@ struct MacConnectedDeviceBadge: View {
 
     private var peers: [Peer] {
         var result = [Peer]()
-        if let fingerprint = model.registeredScreenPeer {
+        for session in [model] + model.incomingRegisteredSessions {
+            guard let fingerprint = session.registeredScreenPeer else { continue }
             let known = model.personalDevices.first { $0.id == fingerprint }
             let device = model.terminalPeople.lazy.compactMap { $0.devices.first { $0.id == fingerprint } }.first
-            let name = model.peerDisplayName ?? known?.name ?? device?.displayName ?? L("端末 \(String(fingerprint.prefix(8)))")
+            let name = session.peerDisplayName ?? known?.name ?? device?.displayName ?? L("端末 \(String(fingerprint.prefix(8)))")
             let icon = known.map { $0.kind == .mac ? "laptopcomputer" : "iphone" } ?? "display.2"
-            result.append(.registered(fingerprint, name: name, icon: icon))
+            result.append(.registered(fingerprint, name: name, icon: icon, session: session))
         }
         result += guests.connected.filter { $0.model.isHost }.map(Peer.guest)
         return result
@@ -121,7 +122,7 @@ struct MacConnectedDeviceBadge: View {
                         Spacer(minLength: 0)
                         Button("切断", role: .destructive) {
                             switch peer {
-                            case .registered(let id, _, _): Task { await model.disconnectRegisteredDevice(id) }
+                            case .registered(let id, _, _, _): Task { await model.disconnectRegisteredDevice(id) }
                             case .guest(let entry): guests.remove(entry)
                             }
                         }
@@ -130,7 +131,7 @@ struct MacConnectedDeviceBadge: View {
                     }
                     VStack {
                         switch peer {
-                        case .registered(let id, _, _):
+                        case .registered(let id, _, _, _):
                             MacReceiverServices(model: model, fingerprint: id, showsDisplayPicker: false, popoverLayout: true)
                         case .guest(let entry):
                             MacGuestServices(guest: entry.model, invitation: entry.services, showsDisplayPicker: false)
@@ -146,7 +147,7 @@ struct MacConnectedDeviceBadge: View {
 
     private func startTime(for peer: Peer) -> Date? {
         switch peer {
-        case .registered: model.connectedAt
+        case .registered(_, _, _, let session): session.connectedAt
         case .guest(let entry): entry.model.connectedAt
         }
     }

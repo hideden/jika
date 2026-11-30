@@ -19,26 +19,32 @@ private struct TerminalDraftRequest: Identifiable {
 
 @MainActor
 final class TerminalDisplay: ObservableObject {
+    private static let outputHighWatermark = 256 * 1024
+    private static let outputLowWatermark = 128 * 1024
+    private static let outputHardLimit = 1024 * 1024
+
     fileprivate let isHost: Bool
     @Published fileprivate(set) var revision = UUID()
     @Published fileprivate(set) var renderError: String?
     fileprivate var columns = 80
     fileprivate var rows = 24
+    private(set) var measuredStableGrid: (columns: Int, rows: Int)?
     fileprivate enum Update {
         case output(Data)
-        case grid(Int?, Int?)
+        case grid(Int?, Int?, sharedViewport: Bool)
+        case snapshot((Result<Data, Error>) -> Void)
     }
 
     init(isHost: Bool = false) {
         self.isHost = isHost
     }
 
-    func setGrid(columns: Int, rows: Int) {
+    func setGrid(columns: Int, rows: Int, sharedViewport: Bool = false) {
         guard (1...500).contains(columns), (1...300).contains(rows) else { return }
-        queueGrid(.grid(columns, rows))
+        queueGrid(.grid(columns, rows, sharedViewport: sharedViewport))
     }
 
-    func releaseGrid() { queueGrid(.grid(nil, nil)) }
+    func releaseGrid() { queueGrid(.grid(nil, nil, sharedViewport: false)) }
 
     #if os(macOS)
     func findText(_ query: String, previous: Bool = false, incremental: Bool = false) async -> Bool {
@@ -70,34 +76,52 @@ final class TerminalDisplay: ObservableObject {
         surface.drain()
     }
 
-    func snapshot() async throws -> Data {
-        guard renderError == nil else { throw TerminalSnapshotError.unavailable }
-        let renderer = surface
-        let deadline = ContinuousClock.now + .seconds(8)
-        while !renderer.idle || !pending.isEmpty {
-            try await Task.sleep(for: .milliseconds(20))
-            guard renderer === storedSurface, renderError == nil, ContinuousClock.now < deadline else {
-                throw TerminalSnapshotError.unavailable
-            }
+    func captureSnapshot(_ completion: @escaping (Result<Data, Error>) -> Void) {
+        guard renderError == nil, pending.count < 4096 else {
+            completion(.failure(TerminalSnapshotError.unavailable))
+            return
         }
-        var response: Result<Any?, Error>?
-        renderer.serialize { response = $0 }
+        // Serialize at this point in the display stream, before any later
+        // resize or output can change the screen copied to the joining peer.
+        pending.append(.snapshot(completion))
+        surface.drain()
+    }
+
+    func snapshot() async throws -> Data {
+        let deadline = ContinuousClock.now + .seconds(8)
+        var response: Result<Data, Error>?
+        captureSnapshot { response = $0 }
         while response == nil {
             try await Task.sleep(for: .milliseconds(20))
-            guard renderer === storedSurface, renderError == nil, ContinuousClock.now < deadline else {
-                throw TerminalSnapshotError.unavailable
-            }
+            guard ContinuousClock.now < deadline else { throw TerminalSnapshotError.unavailable }
         }
-        guard renderer === storedSurface, renderError == nil,
-              let result = response, let state = try result.get() as? String,
-              state.utf8.count <= 512_000 else { throw TerminalSnapshotError.unavailable }
-        return Data(state.utf8)
+        guard let response else { throw TerminalSnapshotError.unavailable }
+        return try response.get()
     }
     private var pending: [Update] = []
     private var queuedBytes = 0
     private var storedSurface: TerminalSurface?
+    private(set) var isOutputBackpressured = false
+    var onOutputPressureChange: ((Bool) -> Void)?
+    var onOutputConsumed: ((Int) -> Void)?
     var onInput: ((Data) -> Void)?
     var onResize: ((Int, Int) -> Void)?
+    var onRemoteResize: ((Int, Int, Int, Int) -> Void)?
+    fileprivate func reportViewport(columns: Int, rows: Int, stableColumns: Int, stableRows: Int, enabled: Bool) {
+        self.columns = columns
+        self.rows = rows
+        measuredStableGrid = (stableColumns, stableRows)
+        if enabled { notifyViewport() }
+    }
+
+    fileprivate func notifyViewport() {
+        if let onRemoteResize {
+            let size = measuredStableGrid ?? (columns, rows)
+            onRemoteResize(columns, rows, size.columns, size.rows)
+        } else {
+            onResize?(columns, rows)
+        }
+    }
     var onFailure: (() -> Void)?
     #if os(iOS)
     var onSwitchTab: ((Bool) -> Void)?
@@ -159,7 +183,7 @@ final class TerminalDisplay: ObservableObject {
 
     func append(_ data: Data) {
         guard !data.isEmpty, renderError == nil else { return }
-        guard data.count <= 1024 * 1024 - queuedBytes else { failBacklog(); return }
+        guard data.count <= Self.outputHardLimit - queuedBytes else { failBacklog(); return }
         queuedBytes += data.count
         var start = data.startIndex
         while start < data.endIndex {
@@ -173,14 +197,28 @@ final class TerminalDisplay: ObservableObject {
             pending.append(.output(batch))
             start += count
         }
+        updateOutputPressure()
         surface.drain()
     }
 
     fileprivate func nextUpdate() -> Update? {
         guard !pending.isEmpty else { return nil }
-        let change = pending.removeFirst()
-        if case .output(let data) = change { queuedBytes -= data.count }
-        return change
+        return pending.removeFirst()
+    }
+
+    fileprivate func didConsumeOutput(_ count: Int) {
+        // The WebKit write may finish after the display failed and discarded the queue.
+        guard renderError == nil, count <= queuedBytes else { return }
+        queuedBytes -= count
+        onOutputConsumed?(count)
+        updateOutputPressure()
+    }
+
+    private func updateOutputPressure() {
+        let pressured = isOutputBackpressured ? queuedBytes > Self.outputLowWatermark : queuedBytes >= Self.outputHighWatermark
+        guard isOutputBackpressured != pressured else { return }
+        isOutputBackpressured = pressured
+        onOutputPressureChange?(pressured)
     }
 
     private func failBacklog() {
@@ -190,8 +228,7 @@ final class TerminalDisplay: ObservableObject {
     fileprivate func fail(_ message: String) {
         guard renderError == nil else { return }
         renderError = message
-        pending.removeAll()
-        queuedBytes = 0
+        discardPendingUpdates()
         onFailure?()
     }
 
@@ -204,12 +241,22 @@ final class TerminalDisplay: ObservableObject {
         #endif
         storedSurface?.invalidate()
         storedSurface = nil
-        pending.removeAll()
-        queuedBytes = 0
+        discardPendingUpdates()
         renderError = nil
         columns = 80
         rows = 24
+        measuredStableGrid = nil
         revision = UUID()
+    }
+
+    private func discardPendingUpdates() {
+        let discarded = pending
+        pending.removeAll()
+        queuedBytes = 0
+        updateOutputPressure()
+        for case .snapshot(let completion) in discarded {
+            completion(.failure(TerminalSnapshotError.unavailable))
+        }
     }
 }
 
@@ -296,7 +343,8 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     private var portraitFull = TerminalKeyboardPreferences.portraitFull
     private var landscapeFull = TerminalKeyboardPreferences.landscapeFull
     private var repeatDelayMilliseconds = TerminalKeyboardPreferences.repeatDelayMilliseconds(for: .terminal)
-    private var keyboardGeometry: (dimensions: [CGFloat], isPhone: Bool)?
+    private var keyboardGeometry: (dimensions: [CGFloat], isPad: Bool)?
+    private var unobscuredViewport: (height: CGFloat, bottomInset: CGFloat)?
     private var accessoryObservation: AnyCancellable?
     #else
     private var profileObservation: AnyCancellable?
@@ -306,7 +354,6 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     private var pendingHostViewport: CGSize?
     #endif
     private var valid = true
-    var idle: Bool { valid && ready && !writing }
 
     init(display: TerminalDisplay) {
         self.display = display
@@ -397,6 +444,7 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             webView.evaluateJavaScript("peerTerminal.setKeyboardVisible(\(keyboardVisible))")
             applyAccessoryLayout(TerminalAccessoryPreferences.shared.layout)
             applyCustomKeyboardPreferences()
+            applyUnobscuredViewport()
             updateKeyboardGeometry()
             #endif
             applyInputMode()
@@ -443,9 +491,11 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         case "resize":
             guard let cols = message["cols"] as? Int, (2...500).contains(cols),
                   let rows = message["rows"] as? Int, (1...250).contains(rows) else { return }
-            display?.columns = cols
-            display?.rows = rows
-            if enabled { display?.onResize?(cols, rows) }
+            let stableCols = message["stableCols"] as? Int ?? cols
+            let stableRows = message["stableRows"] as? Int ?? rows
+            guard (2...500).contains(stableCols), (1...250).contains(stableRows) else { return }
+            display?.reportViewport(columns: cols, rows: rows, stableColumns: stableCols, stableRows: stableRows,
+                                    enabled: enabled)
         #if os(macOS)
         case "hostGridSize":
             guard isHost, selected, let width = message["width"] as? Double,
@@ -457,12 +507,6 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             pendingHostViewport = nil
         #endif
         default: break
-        }
-    }
-
-    func serialize(completion: @escaping (Result<Any?, Error>) -> Void) {
-        webView.evaluateJavaScript("peerTerminal.serialize()") { value, error in
-            completion(error.map { .failure($0) } ?? .success(value))
         }
     }
 
@@ -478,7 +522,7 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         }
         #endif
         if ready { applyInputMode() }
-        if changed, value, let display { display.onResize?(display.columns, display.rows) }
+        if changed, value { display?.notifyViewport() }
     }
 
     private func applyInputMode() {
@@ -590,6 +634,20 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         webView.evaluateJavaScript("peerTerminal.setCustomKeyboardPreferences(\(portraitFull), \(landscapeFull), \(repeatDelayMilliseconds))")
     }
 
+    func updateUnobscuredViewport(height: CGFloat, bottomInset: CGFloat) {
+        guard valid, height.isFinite, height > 0, bottomInset.isFinite, (0..<height).contains(bottomInset),
+              unobscuredViewport.map({ $0 != (height, bottomInset) }) ?? true else { return }
+        unobscuredViewport = (height, bottomInset)
+        if ready { applyUnobscuredViewport() }
+    }
+
+    private func applyUnobscuredViewport() {
+        guard let size = unobscuredViewport else { return }
+        webView.callAsyncJavaScript("peerTerminal.setUnobscuredViewport(height, bottomInset)",
+                                    arguments: ["height": Double(size.height), "bottomInset": Double(size.bottomInset)],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
+
     func updateKeyboardGeometry() {
         guard valid, ready, let window = webView.window, !webView.bounds.isEmpty else { return }
         let bounds = webView.bounds
@@ -597,11 +655,11 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         let keyboard = CGRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height)
         let safe = TerminalKeyboardInsets.inWindow(window, keyboard: webView.convert(keyboard, to: window))
         let values = [window.bounds.width, window.bounds.height, safe.left, safe.right, safe.bottom]
-        let isPhone = window.traitCollection.userInterfaceIdiom == .phone
-        if let geometry = keyboardGeometry, geometry.dimensions == values, geometry.isPhone == isPhone { return }
-        keyboardGeometry = (values, isPhone)
-        webView.callAsyncJavaScript("peerTerminal.setKeyboardGeometry(...dimensions, isPhone)",
-                                    arguments: ["dimensions": values.map { Double($0) }, "isPhone": isPhone],
+        let isPad = window.traitCollection.userInterfaceIdiom == .pad
+        if let geometry = keyboardGeometry, geometry.dimensions == values, geometry.isPad == isPad { return }
+        keyboardGeometry = (values, isPad)
+        webView.callAsyncJavaScript("peerTerminal.setKeyboardGeometry(...dimensions, isPad)",
+                                    arguments: ["dimensions": values.map { Double($0) }, "isPad": isPad],
                                     in: nil, in: .page, completionHandler: nil)
     }
 
@@ -670,20 +728,38 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         guard valid, ready, !writing, let update = display?.nextUpdate() else { return }
         let script: String
         let args: [String: Any]
+        let outputByteCount: Int
         switch update {
         case let .output(batch):
             script = "return await peerTerminal.write(bytes)"
             args = ["bytes": batch.base64EncodedString()]
-        case let .grid(cols, rows):
-            script = "peerTerminal.setGrid(cols, rows); return true"
-            args = ["cols": cols as Any? ?? NSNull(), "rows": rows as Any? ?? NSNull()]
+            outputByteCount = batch.count
+        case let .grid(cols, rows, sharedViewport):
+            script = "peerTerminal.setGrid(cols, rows, sharedViewport); return true"
+            args = ["cols": cols as Any? ?? NSNull(), "rows": rows as Any? ?? NSNull(), "sharedViewport": sharedViewport]
+            outputByteCount = 0
+        case let .snapshot(completion):
+            writing = true
+            webView.evaluateJavaScript("peerTerminal.serialize()") { [weak self] value, error in
+                if let self, self.valid, error == nil, let state = value as? String, state.utf8.count <= 512_000 {
+                    completion(.success(Data(state.utf8)))
+                } else {
+                    completion(.failure(TerminalSnapshotError.unavailable))
+                }
+                self?.writing = false
+                self?.drain()
+            }
+            return
         }
         writing = true
         webView.callAsyncJavaScript(script, arguments: args, in: nil, in: .page) { [weak self] result in
             guard let self, self.valid else { return }
-            self.writing = false
             if case .failure = result { self.reportFailure() }
-            else { self.drain() }
+            else {
+                if outputByteCount > 0 { self.display?.didConsumeOutput(outputByteCount) }
+                self.writing = false
+                self.drain()
+            }
         }
     }
 
@@ -708,12 +784,12 @@ private struct TerminalWebView: NSViewRepresentable {
     let isSelected: Bool
     var running = false
     var onInput: ((Data) -> Void)? = nil
-    var onResize: ((Int, Int) -> Void)? = nil
+    var onRemoteResize: ((Int, Int, Int, Int) -> Void)? = nil
     var onFailure: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> WKWebView {
         if let onInput { display.onInput = onInput }
-        if let onResize { display.onResize = onResize }
+        if let onRemoteResize { display.onRemoteResize = onRemoteResize }
         if let onFailure { display.onFailure = onFailure }
         return display.surface.webView
     }
@@ -771,10 +847,22 @@ struct RemoteTerminalPane: View {
                 isSelected: isSelected,
                 running: model.terminalState == .active && model.remoteTerminalInputAllowed,
                 onInput: { [weak model] bytes in model?.sendTerminalInput(bytes) },
-                onResize: { [weak model] columns, rows in model?.resizeTerminal(columns: columns, rows: rows) },
+                onRemoteResize: { [weak model] columns, rows, stableColumns, stableRows in
+                    model?.resizeTerminal(columns: columns, rows: rows, stableColumns: stableColumns, stableRows: stableRows)
+                },
                 onFailure: { [weak model] in model?.closeTerminal() }
             )
             .id(display.revision)
+            .overlay(alignment: .topTrailing) {
+                if model.canFitTerminalToThisDevice {
+                    Button("この端末にサイズを合わせる", systemImage: "arrow.up.left.and.arrow.down.right") {
+                        model.fitTerminalToThisDevice()
+                    }
+                    .controlSize(.small)
+                    .padding(8)
+                    .accessibilityIdentifier("terminal.fitToDevice")
+                }
+            }
         }
     }
 }
@@ -823,7 +911,12 @@ private struct TerminalWebView: UIViewControllerRepresentable {
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
-            if hostsRenderer { surface.updateKeyboardGeometry() }
+            if hostsRenderer, let window = view.window {
+                let bottom = view.convert(view.bounds, to: window).maxY
+                let safeBottom = window.safeAreaLayoutGuide.layoutFrame.maxY
+                surface.updateUnobscuredViewport(height: view.bounds.height, bottomInset: max(0, bottom - safeBottom))
+                surface.updateKeyboardGeometry()
+            }
         }
 
         override func viewDidLoad() {
@@ -860,7 +953,9 @@ private struct TerminalWebView: UIViewControllerRepresentable {
         display.beginKeyboardPresentation(keyboardPresentationID)
         display.onInput = { [weak model] bytes in model?.sendTerminalInput(bytes) }
         display.onSwitchTab = { [weak model] forward in model?.selectAdjacentRemoteTerminalTab(forward: forward) }
-        display.onResize = { [weak model] columns, rows in model?.resizeTerminal(columns: columns, rows: rows) }
+        display.onRemoteResize = { [weak model] columns, rows, stableColumns, stableRows in
+            model?.resizeTerminal(columns: columns, rows: rows, stableColumns: stableColumns, stableRows: stableRows)
+        }
         display.onFailure = { [weak model] in model?.closeTerminal() }
         return Controller(surface: display.surface)
     }
@@ -1007,6 +1102,7 @@ struct TerminalPage: View {
                 .ignoresSafeArea(.container, edges: cameraEdge)
         }
         .ignoresSafeArea(.container, edges: .bottom)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
         .environment(\.layoutDirection, .leftToRight)
         .background(Color(terminalHex: appearance.background).ignoresSafeArea())
         .preferredColorScheme(appAppearance.colorScheme)
@@ -1062,7 +1158,7 @@ struct TerminalPage: View {
     var menu: some View {
         ViewerMenuPanel(title: showsSettings ? "ターミナル設定" : "ターミナル",
                         backLabel: "ターミナルメニューに戻る", backID: "terminal.settings.back",
-                        closeID: "terminal.menu.close", height: showsSettings ? 460 : 224,
+                        closeID: "terminal.menu.close", height: showsSettings ? 460 : (model.canFitTerminalToThisDevice ? 268 : 224),
                         back: showsSettings ? { showsSettings = false } : nil,
                         close: { showsMenu = false }) {
             if showsSettings {
@@ -1079,6 +1175,13 @@ struct TerminalPage: View {
             } else {
                 ViewerMenuAction("ターミナル設定", icon: "slider.horizontal.3", id: "terminal.settings") {
                     showsSettings = true
+                }
+                if model.canFitTerminalToThisDevice {
+                    ViewerMenuAction("この端末にサイズを合わせる", icon: "arrow.up.left.and.arrow.down.right",
+                                     id: "terminal.fitToDevice") {
+                        model.fitTerminalToThisDevice()
+                        showsMenu = false
+                    }
                 }
                 Divider()
                 connectionSummary

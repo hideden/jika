@@ -13,7 +13,7 @@
     const initialGrid = {cols: 80, rows: 24};
     const defaultFontSize = 13;
     const terminal = new Terminal({
-        ...initialGrid, scrollback: 1000, fontSize: defaultFontSize, fontFamily: "Menlo, monospace",
+        ...initialGrid, scrollback: 10_000, fontSize: defaultFontSize, fontFamily: "Menlo, monospace",
         cursorBlink: true, allowTransparency: true, theme: {background: "#101416", foreground: "#e3e9e8"},
         disableStdin: true, linkHandler: {activate() {}}
     });
@@ -24,6 +24,7 @@
     let search;
     let host = false, active = false, backgroundReplies = false, replying = false;
     let draftOpen = false;
+    let sharedViewport = false, followSharedCursor = false;
     // Only the host answers a terminal application's capability/position queries.
     // Both renderers continue to receive the same bytes and accept real keystrokes.
     function handleHostQuery() {
@@ -56,7 +57,14 @@
     viewport.className = "terminal-viewport";
     panel.append(viewport);
     terminal.open(viewport);
-    terminal.onSelectionChange(() => notify({type: "selection", selected: terminal.hasSelection()}));
+    terminal.onSelectionChange(() => {
+        const selected = terminal.hasSelection();
+        if (selected) {
+            followSharedCursor = false;
+            stopTerminalMomentum();
+        }
+        notify({type: "selection", selected});
+    });
     terminal.textarea.setAttribute("autocapitalize", "none");
     terminal.textarea.setAttribute("autocorrect", "off");
     terminal.textarea.setAttribute("spellcheck", "false");
@@ -80,16 +88,21 @@
         }
         showKeyboard();
     }
-    panel.addEventListener("click", showKeyboardFromTap);
-    // xterm's scroll handler can consume touchend before Safari synthesizes a click.
-    let touchStart;
+    let touchStart, momentumFrame = null, ignoreTouchClickUntil = 0;
+    panel.addEventListener("click", event => {
+        if (event.detail > 0 && event.pointerType !== "mouse" && performance.now() < ignoreTouchClickUntil) return;
+        showKeyboardFromTap();
+    });
     function hasSelectedText() {
         return terminal.hasSelection() || window.getSelection()?.isCollapsed === false;
     }
     panel.addEventListener("touchstart", event => {
         const point = event.touches[0];
+        const braking = stopTerminalMomentum();
+        ignoreTouchClickUntil = braking ? performance.now() + 500 : 0;
         touchStart = event.touches.length === 1 && !hasSelectedText()
-            ? {id: point.identifier, x: point.clientX, y: point.clientY, time: event.timeStamp}
+            ? {id: point.identifier, x: point.clientX, y: point.clientY, time: event.timeStamp,
+               pan: null, braking}
             : null;
     }, {capture: true, passive: true});
     panel.addEventListener("touchmove", event => {
@@ -101,28 +114,58 @@
         }
         const dx = Math.abs(point.clientX - touchStart.x);
         const dy = Math.abs(point.clientY - touchStart.y);
+        if (!touchStart.pan && !hasSelectedText() &&
+            event.timeStamp - touchStart.time < 500 && Math.max(dx, dy) >= 12) {
+            const axis = dx >= dy ? "x" : "y";
+            if (sharedOverflow(axis) || (axis === "y" && panel.classList.contains("phone-input"))) {
+                const position = axis === "x" ? -touchStart.x : -touchStart.y;
+                touchStart.pan = {axis, position, samples: [{position, time: touchStart.time}],
+                                  direction: 0, lastMovement: touchStart.time};
+                historyScrollPixels = 0;
+            }
+        }
+        if (touchStart.pan) {
+            moveTerminalTouch(touchStart.pan, point, event.timeStamp);
+            if (event.cancelable) event.preventDefault();
+            return;
+        }
         if (dy >= 12 && dy > dx) touchStart = null;
-    }, {capture: true, passive: true});
-    panel.addEventListener("touchcancel", () => { touchStart = null; }, {capture: true, passive: true});
+    }, {capture: true, passive: false});
+    panel.addEventListener("touchcancel", cancelTerminalPan, {capture: true, passive: true});
     panel.addEventListener("touchend", event => {
         const start = touchStart;
         touchStart = null;
         const point = event.changedTouches[0];
-        if (host || !active || !start || !point || point.identifier !== start.id ||
-            event.touches.length !== 0 || hasSelectedText()) return;
+        if (!start || !point || point.identifier !== start.id || event.touches.length !== 0) return;
         const dx = point.clientX - start.x;
         const dy = point.clientY - start.y;
+        const tapped = Math.hypot(dx, dy) < 12;
+        if (start.pan || (start.braking && tapped)) {
+            if (event.cancelable) event.preventDefault();
+            ignoreTouchClickUntil = performance.now() + 500;
+            if (start.pan && !hasSelectedText()) {
+                moveTerminalTouch(start.pan, point, event.timeStamp);
+                startTerminalMomentum(start.pan, event.timeStamp);
+            }
+            return;
+        }
+        if (host || !active || hasSelectedText()) return;
         const elapsed = event.timeStamp - start.time;
-        if (elapsed < 500 && Math.hypot(dx, dy) < 12) {
+        if (elapsed < 500 && tapped) {
             showKeyboardFromTap();
-        } else if (panel.classList.contains("phone-input") && elapsed <= 600 &&
+        } else if (!sharedOverflow("x") && panel.classList.contains("phone-input") && elapsed <= 600 &&
                    Math.abs(dx) >= 55 && Math.abs(dx) >= 1.5 * Math.abs(dy)) {
             notify({type: "switchTab", forward: dx < 0});
         }
-    }, {capture: true, passive: true});
+    }, {capture: true, passive: false});
 
     function input(bytes, isReply = false) {
         if ((!isReply && (!active || draftOpen)) || !bytes.length) return;
+        if (!isReply) stopTerminalMomentum();
+        if (sharedViewport && !isReply) {
+            followSharedCursor = true;
+            scheduleSharedReveal();
+        }
         for (let start = 0; start < bytes.length; start += 1024) {
             const slice = bytes.subarray(start, start + 1024);
             notify({type: isReply ? "reply" : "input", value: btoa(String.fromCharCode(...slice))});
@@ -483,10 +526,14 @@
         }, true);
     }
     window.addEventListener("blur", cancelAccessoryTouch);
-    window.addEventListener("pagehide", cancelAccessoryTouch);
+    window.addEventListener("pagehide", () => {
+        cancelAccessoryTouch();
+        cancelTerminalPan();
+    });
     document.addEventListener("visibilitychange", () => {
         if (document.hidden) {
             cancelAccessoryTouch();
+            cancelTerminalPan();
             showShortcuts(false);
         }
     });
@@ -528,27 +575,28 @@
         keyboardRoot.hidden = !phone || system;
         customRows.hidden = keyboardRoot.hidden || mode !== "custom";
         closedRow.hidden = keyboardRoot.hidden || mode === "custom";
-        if (keyboardRoot.hidden) return;
+        if (!phone) return;
         const width = keyboardGeometry?.width ?? window.innerWidth;
         const height = keyboardGeometry?.height ?? window.innerHeight;
-        const isPhone = keyboardGeometry?.isPhone;
+        const isPad = keyboardGeometry?.isPad;
         const viewportWidth = document.documentElement.clientWidth;
         const safeInsets = keyboardGeometry?.safeInsets ?? {left: 0, right: 0, bottom: 0};
         const full = width > height ? landscapeFull : portraitFull;
-        const signature = [width, height, isPhone, viewportWidth, safeInsets.left, safeInsets.right, safeInsets.bottom,
+        const signature = [width, height, isPad, viewportWidth, safeInsets.left, safeInsets.right, safeInsets.bottom,
             full, numberRowOverride?.family, numberRowOverride?.orientation, numberRowOverride?.full].join("/");
         if (keyboardLayoutSignature === signature) return;
         cancelTerminalKeyTouches();
         if (!shortcutList.hidden && keyboardRoot.contains(paletteOpener)) showShortcuts(false);
-        window.TerminalKeyboardLayout.render(customRows, closedRow, {width, height, isPhone, viewportWidth, safeInsets, full, numberRowOverride});
+        window.TerminalKeyboardLayout.render(customRows, closedRow, {width, height, isPad, viewportWidth, safeInsets, full, numberRowOverride});
         keyboardLayoutSignature = signature;
         for (const button of keyboardRoot.querySelectorAll("button")) button.disabled = !active;
         paintTerminalKeyModifiers();
     }
 
-    function setKeyboardGeometry(width, height, left, right, bottom, isPhone) {
-        keyboardGeometry = {width, height, isPhone, safeInsets: {left, right, bottom}};
+    function setKeyboardGeometry(width, height, left, right, bottom, isPad) {
+        keyboardGeometry = {width, height, isPad, safeInsets: {left, right, bottom}};
         renderKeyboardRows();
+        fitViewport();
     }
     function setCustomKeyboardPreferences(vertical, horizontal, delayMs = repeatDelayMs) {
         if (numberRowOverride && (numberRowOverride.orientation === "portrait"
@@ -667,10 +715,181 @@
         sendAccessoryKey(button);
     });
 
-    let lastCols = 0, lastRows = 0, fixedGrid = null, viewportActive = true;
+    let lastGridReport = "", lastCols = 0, lastRows = 0, fixedGrid = null, viewportActive = true;
     let hostCell = null;
     let preferredFontSize = defaultFontSize;
     let requestedHostSize = "";
+    let unobscuredViewport;
+    let historyScrollPixels = 0;
+    let pendingSearchReveal = false, sharedRevealFrame = 0;
+
+    const cellSize = () => terminal._core._renderService.dimensions.css.cell;
+    function scrollGutter() { return terminal.options.scrollback === 0 ? 0 : (terminal.options.overviewRuler?.width || 14); }
+
+    function sharedOverflow(axis) {
+        if (!sharedViewport) return false;
+        return axis === "x" ? viewport.scrollWidth > viewport.clientWidth : viewport.scrollHeight > viewport.clientHeight;
+    }
+
+    function moveTerminalTouch(pan, point, time) {
+        const position = pan.axis === "x" ? -point.clientX : -point.clientY;
+        const previous = pan.samples.at(-1);
+        const delta = position - pan.position;
+        pan.position = position;
+        panTerminalViewport(pan.axis === "x" ? delta : 0, pan.axis === "y" ? delta : 0);
+        if (time <= previous.time) return;
+        if (delta) {
+            const direction = Math.sign(delta);
+            if (direction !== pan.direction) pan.samples = [previous];
+            pan.direction = direction;
+            pan.lastMovement = time;
+        }
+        pan.samples.push({position, time});
+        // Keep a recent segment, including its leading sample for a slow drag.
+        while (pan.samples.length > 2 && (pan.samples[1].time < time - 100 || pan.samples.length > 16)) {
+            pan.samples.shift();
+        }
+    }
+
+    function stopTerminalMomentum() {
+        if (momentumFrame === null) return false;
+        cancelAnimationFrame(momentumFrame);
+        momentumFrame = null;
+        return true;
+    }
+
+    function cancelTerminalPan() {
+        touchStart = null;
+        stopTerminalMomentum();
+    }
+
+    function canPanTerminal(axis, direction) {
+        if (axis === "x") {
+            return sharedOverflow("x") && (direction < 0 ? viewport.scrollLeft > 0 :
+                viewport.scrollLeft + viewport.clientWidth < viewport.scrollWidth - 0.5);
+        }
+        const buffer = terminal.buffer.active;
+        if (direction < 0 ? buffer.viewportY > 0 : buffer.viewportY < buffer.baseY) return true;
+        return sharedOverflow("y") && (direction < 0 ? viewport.scrollTop > 0 :
+            viewport.scrollTop + viewport.clientHeight < viewport.scrollHeight - 0.5);
+    }
+
+    function startTerminalMomentum({axis, samples, lastMovement}, releasedAt) {
+        const first = samples[0];
+        const last = samples.at(-1);
+        const duration = releasedAt - first.time;
+        if (duration < 12 || releasedAt - lastMovement > 90) return;
+        let velocity = Math.max(-7, Math.min(7, (last.position - first.position) / duration));
+        if (Math.abs(velocity) < 0.12) return;
+        const direction = Math.sign(velocity);
+        const timeConstant = 330;
+        const start = performance.now();
+        let previous = start;
+        const coast = now => {
+            momentumFrame = null;
+            if (!viewportActive || document.hidden || hasSelectedText() || now - start > 2200 ||
+                !canPanTerminal(axis, direction)) return;
+            const elapsed = Math.min(50, Math.max(0, now - previous));
+            previous = Math.max(previous, now);
+            const nextVelocity = velocity * Math.exp(-elapsed / timeConstant);
+            const distance = (velocity - nextVelocity) * timeConstant;
+            panTerminalViewport(axis === "x" ? distance : 0, axis === "y" ? distance : 0);
+            velocity = nextVelocity;
+            if (Math.abs(velocity) >= 0.025) momentumFrame = requestAnimationFrame(coast);
+        };
+        if (canPanTerminal(axis, direction)) momentumFrame = requestAnimationFrame(coast);
+    }
+
+    function panTerminalViewport(dx, dy) {
+        followSharedCursor = false;
+        pendingSearchReveal = false;
+        if (sharedViewport && dx) viewport.scrollLeft += dx;
+        if (!dy) return;
+        const buffer = terminal.buffer.active;
+        // At the history/active-screen boundary, scroll through the retained
+        // lines before continuing down through the oversized active grid.
+        if (sharedViewport && (dy < 0 || buffer.viewportY === buffer.baseY)) {
+            const top = viewport.scrollTop;
+            viewport.scrollTop += dy;
+            dy -= viewport.scrollTop - top;
+        }
+        if (!dy) return;
+        const height = cellSize().height;
+        if (!height || (dy < 0 && buffer.viewportY === 0) || (dy > 0 && buffer.viewportY === buffer.baseY)) {
+            historyScrollPixels = 0;
+            return;
+        }
+        if (Math.sign(dy) !== Math.sign(historyScrollPixels)) historyScrollPixels = 0;
+        historyScrollPixels += dy;
+        const lines = Math.trunc(historyScrollPixels / height);
+        if (lines) {
+            historyScrollPixels -= lines * height;
+            terminal.scrollLines(lines);
+        }
+    }
+
+    viewport.addEventListener("wheel", event => {
+        stopTerminalMomentum();
+        // Keep xterm's wheel and mouse-reporting behavior when the fixed grid fits.
+        const horizontal = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+        if (!sharedOverflow(horizontal ? "x" : "y") || !event.cancelable || event.ctrlKey) return;
+        if (active && terminal.element.classList.contains("enable-mouse-events") && !event.shiftKey) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const unit = event.deltaMode === 2 ? (horizontal ? viewport.clientWidth : viewport.clientHeight)
+                   : event.deltaMode === 1 ? cellSize().height : 1;
+        panTerminalViewport(horizontal ? event.deltaX * unit : 0, horizontal ? 0 : event.deltaY * unit);
+    }, {capture: true, passive: false});
+
+    viewport.addEventListener("pointerdown", event => {
+        if (event.pointerType !== "touch") stopTerminalMomentum();
+        if (sharedViewport && event.target === viewport) followSharedCursor = false;
+    });
+
+    function revealSharedCell(column, row) {
+        const {width, height} = cellSize();
+        if (!width || !height || column < 0 || row < 0 || row >= terminal.rows) return;
+        const left = width * Math.min(column, terminal.cols - 1);
+        const top = height * row;
+        if (left < viewport.scrollLeft) viewport.scrollLeft = left;
+        else if (left + width > viewport.scrollLeft + viewport.clientWidth) viewport.scrollLeft = left + width - viewport.clientWidth;
+        if (top < viewport.scrollTop) viewport.scrollTop = top;
+        else if (top + height > viewport.scrollTop + viewport.clientHeight) viewport.scrollTop = top + height - viewport.clientHeight;
+    }
+
+    function scheduleSharedReveal() {
+        if (!viewportActive || !sharedViewport || sharedRevealFrame || (!followSharedCursor && !pendingSearchReveal)) return;
+        sharedRevealFrame = requestAnimationFrame(() => {
+            sharedRevealFrame = 0;
+            if (!viewportActive || !sharedViewport) return;
+            const buffer = terminal.buffer.active;
+            if (pendingSearchReveal) {
+                const result = terminal.getSelectionPosition();
+                if (!result) pendingSearchReveal = false;
+                else if (result.start.y >= buffer.viewportY && result.start.y < buffer.viewportY + terminal.rows) {
+                    pendingSearchReveal = false;
+                    revealSharedCell(result.start.x, result.start.y - buffer.viewportY);
+                }
+            } else if (followSharedCursor && buffer.viewportY === buffer.baseY) {
+                revealSharedCell(buffer.cursorX, buffer.cursorY);
+            }
+        });
+    }
+    terminal.onCursorMove(scheduleSharedReveal);
+    terminal.onScroll(scheduleSharedReveal);
+
+    function stableRowsForVisibleRows(rows) {
+        if (!panel.classList.contains("phone-input") || !unobscuredViewport) return rows;
+        // A shared PTY uses the one-row accessory even while a larger keyboard covers the viewer.
+        const keyStyle = getComputedStyle(keyboardRoot);
+        const closedStyle = getComputedStyle(closedRow);
+        const panelStyle = getComputedStyle(panel);
+        const cssNumber = value => parseFloat(value) || 0;
+        const accessoryHeight = (cssNumber(keyStyle.getPropertyValue("--key-height")) || 44) +
+            cssNumber(keyStyle.borderTopWidth) + cssNumber(closedStyle.paddingTop) + unobscuredViewport.bottomInset;
+        const terminalPadding = cssNumber(panelStyle.paddingTop) + cssNumber(panelStyle.paddingBottom);
+        return Math.floor((unobscuredViewport.height - accessoryHeight - terminalPadding) / cellSize().height);
+    }
 
     function applyFontMetrics(size, family) {
         if (preferredFontSize === size && terminal.options.fontFamily === family) return;
@@ -689,13 +908,12 @@
     function fitSharedHost() {
         // Keep reporting the Mac's natural grid to the PTY owner for when the peer detaches.
         // The displayed grid, including its wrap positions, still belongs to the peer.
-        const cell = () => terminal._core._renderService.dimensions.css.cell;
         if (!hostCell) {
-            const {width, height} = cell();
+            const {width, height} = cellSize();
             if (!width || !height) return;
             hostCell = {width, height};
         }
-        const gutter = terminal.options.scrollback === 0 ? 0 : (terminal.options.overviewRuler?.width || 14);
+        const gutter = scrollGutter();
         const availableWidth = Math.max(1, viewport.clientWidth - gutter);
         const availableHeight = viewport.clientHeight;
         const gridWidth = fixedGrid.cols * hostCell.width;
@@ -713,8 +931,8 @@
         if (terminal.options.fontSize !== tenths / 10) terminal.options.fontSize = tenths / 10;
         // xterm rounds cell heights to device pixels. A proportional estimate alone
         // can clip the bottom row, especially with many rows in a short window.
-        const fits = () => cell().width * fixedGrid.cols <= availableWidth &&
-            cell().height * fixedGrid.rows <= availableHeight;
+        const fits = () => cellSize().width * fixedGrid.cols <= availableWidth &&
+            cellSize().height * fixedGrid.rows <= availableHeight;
         if (!fits() && tenths > 10) {
             let low = 10, high = tenths - 1;
             while (low < high) {
@@ -729,15 +947,23 @@
     }
     function fitViewport() {
         if (!viewportActive || !viewport.clientWidth || !viewport.clientHeight) return;
-        const size = host && fixedGrid ? fitSharedHost() : fit.proposeDimensions();
+        const size = host && fixedGrid && !sharedViewport ? fitSharedHost() : fit.proposeDimensions();
         if (!size) return;
         const cols = Math.max(2, Math.min(500, size.cols));
         const rows = Math.max(1, Math.min(250, size.rows));
+        const stableCols = cols;
+        const stableRows = Math.max(1, Math.min(250, stableRowsForVisibleRows(rows)));
         const grid = fixedGrid ?? {cols, rows};
         if (terminal.cols !== grid.cols || terminal.rows !== grid.rows) terminal.resize(grid.cols, grid.rows);
-        if (cols !== lastCols || rows !== lastRows) {
+        if (sharedViewport) {
+            viewport.style.setProperty("--terminal-grid-width", (fixedGrid.cols * cellSize().width + scrollGutter()) + "px");
+            scheduleSharedReveal();
+        }
+        const report = [cols, rows, stableCols, stableRows].join("/");
+        if (report !== lastGridReport) {
+            lastGridReport = report;
             lastCols = cols; lastRows = rows;
-            notify({type: "resize", cols, rows});
+            notify({type: "resize", cols, rows, stableCols, stableRows});
         }
     }
     new ResizeObserver(fitViewport).observe(viewport);
@@ -769,6 +995,7 @@
         },
         setViewportActive(value) {
             if (!value) {
+                cancelTerminalPan();
                 requestedHostSize = "";
                 cancelAccessoryTouch();
                 cancelTerminalKeyTouches();
@@ -777,11 +1004,29 @@
             viewportActive = value;
             fitViewport();
         },
-        setGrid(cols, rows) {
-            if (host && fixedGrid && (!cols || !rows)) notify({type: "hostGridReleased"});
+        setUnobscuredViewport(height, bottomInset) {
+            if (!Number.isFinite(height) || height <= 0 || !Number.isFinite(bottomInset) || bottomInset < 0) return;
+            if (unobscuredViewport?.height === height && unobscuredViewport.bottomInset === bottomInset) return;
+            unobscuredViewport = {height, bottomInset};
+            fitViewport();
+        },
+        setGrid(cols, rows, shared = false) {
+            const nextShared = Boolean(cols && rows && shared);
+            if (host && !sharedViewport && (nextShared || (fixedGrid && (!cols || !rows)))) {
+                notify({type: "hostGridReleased"});
+            }
             fixedGrid = cols && rows ? {cols, rows} : null;
-            if (!fixedGrid) restoreHostFont();
-            panel.classList.toggle("fixed-size", Boolean(fixedGrid));
+            if (!fixedGrid || (nextShared && !sharedViewport)) restoreHostFont();
+            if (nextShared !== sharedViewport) {
+                cancelTerminalPan();
+                sharedViewport = nextShared;
+                followSharedCursor = nextShared;
+                pendingSearchReveal = false;
+                historyScrollPixels = 0;
+                viewport.scrollLeft = viewport.scrollTop = 0;
+            }
+            panel.classList.toggle("fixed-size", Boolean(fixedGrid) && !sharedViewport);
+            panel.classList.toggle("shared-viewport", sharedViewport);
             // The WebView may be offscreen when attaching to a running session.
             if (fixedGrid) terminal.resize(cols, rows);
             else if (!viewportActive) terminal.resize(lastCols || initialGrid.cols, lastRows || initialGrid.rows);
@@ -833,6 +1078,7 @@
             draftKeyboardMode = keyboardMode;
             draftFooterHeight = 0;
             if (open) {
+                cancelTerminalPan();
                 focusCustomAfterDismissal = false;
                 cancelAccessoryTouch();
                 cancelTerminalKeyTouches();
@@ -868,8 +1114,21 @@
             if (active && !panel.classList.contains("phone-input") && document.activeElement === textarea) terminal.input(text, true);
         },
         clearDisplay() { terminal.clear(); },
-        scrollToTop() { terminal.scrollToTop(); },
-        scrollToBottom() { terminal.scrollToBottom(); },
+        scrollToTop() {
+            terminal.scrollToTop();
+            if (sharedViewport) {
+                followSharedCursor = pendingSearchReveal = false;
+                viewport.scrollTop = 0;
+            }
+        },
+        scrollToBottom() {
+            stopTerminalMomentum();
+            terminal.scrollToBottom();
+            if (sharedViewport) {
+                followSharedCursor = pendingSearchReveal = false;
+                viewport.scrollTop = viewport.scrollHeight;
+            }
+        },
         serialize() {
             // Include as much retained history as fits the existing terminal snapshot envelope.
             // Full-screen programs use the alternate buffer, but their shell's
@@ -916,6 +1175,8 @@
             if (!expectedMode || keyboardMode === expectedMode) reopenKeyboard();
         },
         findText(query, previous, incremental) {
+            stopTerminalMomentum();
+            pendingSearchReveal = false;
             if (!query) {
                 terminal.clearSelection();
                 return false;
@@ -924,14 +1185,22 @@
                 search = new SearchAddon.SearchAddon();
                 terminal.loadAddon(search);
             }
-            return previous ? search.findPrevious(query) : search.findNext(query, {incremental});
+            const found = previous ? search.findPrevious(query) : search.findNext(query, {incremental});
+            if (sharedViewport && found) {
+                pendingSearchReveal = true;
+                scheduleSharedReveal();
+            }
+            return found;
         },
         setKeyboardVisible, setAccessoryLayout, setKeyboardGeometry, setCustomKeyboardPreferences, restorePhoneKeyboard,
         dismissShortcuts() { cancelAccessoryTouch(); showShortcuts(false); },
-        hideKeyboard() { focusCustomAfterDismissal = false; cancelAccessoryTouch(); cancelTerminalKeyTouches(); showShortcuts(false); terminal.blur(); },
+        hideKeyboard() { cancelTerminalPan(); focusCustomAfterDismissal = false; cancelAccessoryTouch(); cancelTerminalKeyTouches(); showShortcuts(false); terminal.blur(); },
         write(base64) {
             const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
-            return new Promise(resolve => terminal.write(bytes, () => resolve(true)));
+            return new Promise(resolve => terminal.write(bytes, () => {
+                scheduleSharedReveal();
+                resolve(true);
+            }));
         }
     };
     setAccessoryLayout(catalogue?.terminalDefaultKeys ?? []);

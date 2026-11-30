@@ -14,10 +14,11 @@ final class TerminalProfileTests: XCTestCase {
         XCTAssertEqual(profiles.profile.fontSize, 4)
         XCTAssertEqual(profiles.profile.foreground, "#ffaacc")
         XCTAssertEqual(profiles.profile.background, TerminalTheme.jika.background)
+        XCTAssertEqual(profiles.profile.scrollback, 10_000)
         var custom = profiles.profile
         custom.selectTheme(.solarizedLight)
         custom.optionAsMeta = true
-        custom.scrollback = 30_000
+        custom.scrollback = 1_000
         custom.backgroundOpacity = 68
         profiles.save(custom)
         XCTAssertEqual(TerminalProfileStore(defaults: defaults).profile, custom)

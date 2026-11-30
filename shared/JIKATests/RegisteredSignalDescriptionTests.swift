@@ -27,6 +27,27 @@ final class RegisteredSignalDescriptionTests: XCTestCase {
         XCTAssertEqual(decoded.sdp, description.sdp)
     }
 
+    func testConnectionRejectionRequiresAnAnswerWithOneKnownReason() throws {
+        let description = RegisteredSignalDescription(kind: .answer, id: UUID(), issuedAt: .now, sdp: "",
+                                                      connectionRejection: .alreadyConnected)
+        let compact = try XCTUnwrap(description.encodedPayload())
+        let decoded = try XCTUnwrap(RegisteredSignalDescription.decodePayload(compact))
+        XCTAssertEqual(decoded.id, description.id)
+        XCTAssertEqual(decoded.kind, .answer)
+        XCTAssertEqual(decoded.connectionRejection, .alreadyConnected)
+        XCTAssertNil(decoded.rejectionVersions)
+
+        var invalid = compact
+        invalid[invalid.startIndex] = 0x18
+        XCTAssertNil(RegisteredSignalDescription.decodePayload(invalid))
+        invalid[invalid.startIndex] = 0x1d
+        XCTAssertNil(RegisteredSignalDescription.decodePayload(invalid))
+        invalid = compact
+        invalid[invalid.index(before: invalid.endIndex)] = 0xff
+        XCTAssertNil(RegisteredSignalDescription.decodePayload(invalid))
+        XCTAssertNil(RegisteredSignalDescription.decodePayload(compact + Data([0])))
+    }
+
     func testRejectsInvalidFlagsTimestampAndUTF8() throws {
         let description = RegisteredSignalDescription(kind: .offer, id: UUID(), issuedAt: .now, sdp: "a")
         let compact = try XCTUnwrap(description.encodedPayload())

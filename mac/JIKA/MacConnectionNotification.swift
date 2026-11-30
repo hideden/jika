@@ -83,23 +83,24 @@ struct MacConnectionRequestReview: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Label("接続要求", systemImage: "arrow.down.left").font(.headline)
-            if let exchange = model.incomingPushExchange, exchange.matchesNotificationSignal(signal) {
+            let session = model.incomingPushSession(matching: signal) ?? model
+            if let exchange = session.incomingPushExchange, exchange.matchesNotificationSignal(signal) {
                 let peer = exchange.peerFingerprint
-                let active = model.canRejectIncomingPushOffer(matching: signal)
+                let active = session.canRejectIncomingPushOffer(matching: signal)
                 let name = model.rememberedDisplayName(for: peer)
                     ?? model.deviceListPeople.lazy.compactMap { $0.devices.first { $0.id == peer }?.displayName }.first
                     ?? L("端末 \(String(peer.prefix(8)))")
                 Text(verbatim: name).font(.title2.weight(.semibold))
                 if active {
-                    if model.phase == .connected {
+                    if session.phase == .connected {
                         Text("この Mac に接続中")
-                        ConnectionDetailsButton { ConnectionDetailsView(model: model, peerName: name) }
+                        ConnectionDetailsButton { ConnectionDetailsView(model: session, peerName: name) }
                     } else if case .accepted = exchange.answer {
                         ProgressView("接続を確立しています").controlSize(.small)
                     } else {
                         ProgressView("接続の応答を準備しています").controlSize(.small)
                     }
-                    Button(model.phase == .connected ? L("切断") : L("拒否"), role: .destructive) {
+                    Button(session.phase == .connected ? L("切断") : L("拒否"), role: .destructive) {
                         Task { await model.rejectIncomingPushOffer(matching: signal) }
                     }
                     .buttonStyle(MacDashboardToolbarButton())

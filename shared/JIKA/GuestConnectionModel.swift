@@ -112,7 +112,6 @@ final class GuestConnectionModel: ObservableObject {
     @Published private(set) var guestControlRequested = false
     private var screenInput = GuestScreenInput()
     private var inputRecovery: Task<Void, Never>?
-    private var didReportCursorMove = false
     #endif
 
     init(qualityPreferences: UserDefaults = .standard) {
@@ -902,7 +901,6 @@ final class GuestConnectionModel: ObservableObject {
             inputRecovery?.cancel()
             inputRecovery = nil
             screenInput.releaseAllInput()
-            didReportCursorMove = false
             remoteControlStatus = nil
             // The wake button can use the existing grant immediately. On resume, queued clicks
             // from before sleep must never land on the newly visible desktop.
@@ -1037,10 +1035,7 @@ final class GuestConnectionModel: ObservableObject {
                 self.revokeHostControl()
                 return
             }
-            if self.inputRecovery != nil {
-                self.tryCursorMove(frame)
-                return
-            }
+            guard self.inputRecovery == nil else { return }
             let heldBeforeInput = self.screenInput.hasHeldModifiers
             switch self.screenInput.handle(frame) {
             case .applied:
@@ -1056,15 +1051,6 @@ final class GuestConnectionModel: ObservableObject {
                 case .inputInUse:
                     self.waitForInputTarget(grant: grant)
                     self.remoteControlStatus = L("別の接続相手が操作中です。")
-                case .secureInput, .protectedFrontmost, .frontmostUnavailable:
-                    self.tryCursorMove(frame)
-                    // Pointer hit-testing can fail while a verified keyboard destination is available.
-                    if heldBeforeInput || Self.requestsModifierLock(frame) ||
-                        (reason != .secureInput && !self.screenInput.canResumeInteraction) {
-                        self.waitForInputTarget(grant: grant)
-                    } else {
-                        self.remoteControlStatus = L("操作の許可はオンです。この入力は送信されませんでした。")
-                    }
                 default:
                     if heldBeforeInput || Self.requestsModifierLock(frame) {
                         self.waitForInputTarget(grant: grant)
@@ -1086,17 +1072,7 @@ final class GuestConnectionModel: ObservableObject {
         return false
     }
 
-    private func tryCursorMove(_ frame: GuestInputFrame) {
-        guard screenInput.moveCursorForUnavailableTap(frame), !didReportCursorMove else { return }
-        didReportCursorMove = true
-        GuestDiagnostics.record("host.cursor.position-request.accepted")
-    }
-
-    private static func waitsForInputTarget(_ reason: GuestScreenInput.Rejection?) -> Bool {
-        reason == .frontmostUnavailable || reason == .protectedFrontmost
-    }
-
-    private func waitForInputTarget(grant: UUID?) {
+    private func waitForInputTarget(grant: UUID) {
         guard inputRecovery == nil else { return }
         GuestDiagnostics.record("host.control.held")
         remoteControlStatus = L("操作の許可はオンです。操作できるウインドウに戻ると再開します。")
@@ -1107,11 +1083,9 @@ final class GuestConnectionModel: ObservableObject {
                 guard let self, self.controlGrant == grant,
                       self.registeredControlRequested || self.guestControlRequested else { return }
                 if self.capture?.isSuspendedForDisplaySleep == true { continue }
-                if (grant == nil || self.controlForWakeOnly), !self.screenInput.hasGrant, let display = self.sharedDisplay,
+                if self.controlForWakeOnly, !self.screenInput.hasGrant, let display = self.sharedDisplay,
                    self.displayVisible, self.capture?.canAcceptInput == true {
-                    let reason = self.screenInput.initialGrantRejection(for: display)
-                    if Self.waitsForInputTarget(reason) { continue }
-                    if reason == nil { _ = self.screenInput.grant(on: display) }
+                    _ = self.screenInput.grant(on: display)
                 }
                 guard self.screenInput.grantStillValid else {
                     self.remoteControlStatus = L("操作を停止しました。共有中のディスプレイとアクセシビリティの許可を確認してください。")
@@ -1125,7 +1099,6 @@ final class GuestConnectionModel: ObservableObject {
                 self.permitsRemoteControl = true
                 self.controlForWakeOnly = false
                 self.inputRecovery = nil
-                self.didReportCursorMove = false
                 self.remoteControlStatus = nil
                 do {
                     try await self.transport.setGuestControlGrant(freshGrant, screenID: self.registeredScreenID)
@@ -1201,10 +1174,6 @@ final class GuestConnectionModel: ObservableObject {
                 guestControlRequested = false
                 if registeredScreenID == nil { GuestScreenInput.requestAccessibility() }
                 remoteControlStatus = L("システム設定の「プライバシーとセキュリティ」→「アクセシビリティ」で \(JIKABrand.name) を許可してから、もう一度操作を許可してください。")
-                return
-            }
-            if Self.waitsForInputTarget(rejection) {
-                waitForInputTarget(grant: nil)
                 return
             }
             guard screenInput.grant(on: sharedDisplay) else {
@@ -1328,7 +1297,6 @@ final class GuestConnectionModel: ObservableObject {
         guestControlRequested = false
         inputRecovery?.cancel()
         inputRecovery = nil
-        didReportCursorMove = false
         screenInput.revoke()
         #endif
         permitsRemoteControl = false

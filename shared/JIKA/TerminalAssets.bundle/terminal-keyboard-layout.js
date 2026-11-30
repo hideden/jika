@@ -123,9 +123,8 @@
 
     function sidePadding(screen, safeInset) {
         if (!Number.isFinite(safeInset)) return screen.pad.side;
-        // The wide landscape margins in the reference already include the camera.
-        const widthFamily = screen.widthFallback?.family ?? screen.family;
-        const layoutMargin = screen.id === "iphone-landscape" || (screen.orientation === "landscape" && widthFamily === "c16")
+        // The phone and outer Duo landscape reference margins include the camera.
+        const layoutMargin = screen.id === "iphone-landscape" || screen.id === "duo-outer-landscape"
             ? 4 : screen.pad.side;
         return Math.max(layoutMargin, safeInset);
     }
@@ -135,31 +134,30 @@
         const viewportWidth = options.viewportWidth ?? width;
         const orientation = width > height ? "landscape" : "portrait";
         const screens = spec.screens.filter(screen => screen.orientation === orientation);
-        const iphoneLandscape = screens.find(screen => screen.id === "iphone-landscape");
-        // Both Duo displays are squarer than conventional iPhones, even in landscape.
-        // Use the window aspect ratio rather than a list of iPhone widths.
-        const phoneLandscape = orientation === "landscape" && options.isPhone !== false && width >= height * 1.6;
-        const reference = phoneLandscape ? iphoneLandscape : closestScreen(screens, width);
-        const left = sidePadding(reference, safeInsets.left);
-        const right = sidePadding(reference, safeInsets.right);
-        const availableWidth = viewportWidth - left - right;
-        let family = spec.familyByWidth.find(rule => rule.max === undefined || availableWidth <= rule.max).family;
-        let screen = reference;
-        if (phoneLandscape) {
-            // A narrow keyboard can still use the existing width-selected compact arrangement.
-            if (spec.families[family].columns >= spec.families[screen.family].columns) family = screen.family;
+        const ipad = screens.find(screen => screen.id === "ipad-" + orientation);
+        const phoneScreens = screens.filter(screen => screen !== ipad);
+        let screen;
+        if (options.isPad) {
+            screen = ipad;
+        } else if (orientation === "portrait") {
+            screen = closestScreen(phoneScreens, width);
+        } else if (width >= height * 1.6) {
+            // Conventional iPhones have a wider aspect ratio than either Duo display.
+            screen = phoneScreens.find(screen => screen.id === "iphone-landscape");
         } else {
-            const sameFamily = screens.filter(screen => (screen.widthFallback?.family ?? screen.family) === family);
-            screen = sameFamily.length ? closestScreen(sameFamily, width) : reference;
-            if (screen.widthFallback) {
-                // A Duo display has its own layout when both the window dimensions
-                // and the available keyboard width match its reference screen.
-                if (screen !== iphoneLandscape && screen.widthFallback.family === family &&
-                    Math.abs(screen.width - width) <= 1 && Math.abs(screen.height - height) <= 1) {
-                    family = screen.family;
-                } else {
-                    screen = {...screen, ...screen.widthFallback};
-                }
+            screen = closestScreen(phoneScreens.filter(screen => screen.id !== "iphone-landscape"), width);
+        }
+        const left = sidePadding(screen, safeInsets.left);
+        const right = sidePadding(screen, safeInsets.right);
+        const availableWidth = viewportWidth - left - right;
+        let family = screen.family;
+        if (!options.isPad) {
+            const widthFamily = spec.familyByWidth.find(rule => rule.max === undefined || availableWidth <= rule.max).family;
+            if (orientation === "portrait") {
+                family = widthFamily;
+                screen = phoneScreens.find(screen => screen.family === family);
+            } else if (widthFamily !== "c15") {
+                family = widthFamily;
             }
         }
         const bottom = Number.isFinite(safeInsets.bottom) ? Math.max(0, safeInsets.bottom) : screen.pad.bottom;

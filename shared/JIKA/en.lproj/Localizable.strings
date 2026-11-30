@@ -799,6 +799,7 @@
 "送信" = "Send";
 "送信 %@、受信 %@" = "Sent %@, received %@";
 "送信が追いつかず共有を終了しました。" = "Sharing ended because the connection couldn’t keep up.";
+"接続元のターミナルの表示が応答していません。タブを開き直してください。" = "The remote terminal display isn’t responding. Reopen the tab.";
 "送信待ちです。少し待ってから再送してください。" = "Waiting to send. Try sending again in a moment.";
 "送信画質の上限" = "Send quality limit";
 "送信速度" = "Send rate";
@@ -916,3 +917,8 @@
 "接続完了" = "Connected";
 "インターネット経由" = "Over the internet";
 "LAN 内の直接接続" = "Direct LAN connection";
+"接続先のMacは同時接続の上限に達しています。1台切断してからやり直してください。" = "This Mac has reached its simultaneous connection limit. Disconnect one device and try again.";
+"この端末からの接続がMacにすでにあります。その接続を閉じてからやり直してください。" = "This Mac already has a connection from this device. Close that connection and try again.";
+"同じタブを共有するには、接続中の端末すべてでJIKAを更新してください。" = "Update JIKA on all connected devices to share the same tab.";
+"Mac のターミナルに接続できませんでした。もう一度開いてください。" = "Couldn’t connect to the Mac terminal. Open it again.";
+"この端末にサイズを合わせる" = "Fit to This Device";

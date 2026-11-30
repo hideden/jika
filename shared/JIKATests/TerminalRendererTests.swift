@@ -88,6 +88,206 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testOversizedSharedGridKeepsItsFontAndCanPanToTheBottomRight() async throws {
+        try await withBundledTerminal { web, _ in
+            let result = try await web.callAsyncJavaScript(#"""
+                const viewport = document.querySelector('.terminal-viewport');
+                const panel = document.getElementById('terminal');
+                const lines = document.querySelector('.xterm-rows');
+                const nextPaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                peerTerminal.setHost(false, false);
+                peerTerminal.setAppearance(15, '#e3e9e8', '#101416');
+                peerTerminal.setGrid(96, 36, true);
+                await peerTerminal.write(btoa('\x1b[36;86HBOTTOMRIGHT'));
+                await nextPaint();
+                const gridBefore = peerTerminal.serialize();
+                viewport.scrollLeft = viewport.scrollTop = 0;
+                const pan = (x, y) => viewport.dispatchEvent(new WheelEvent('wheel', {deltaX:x, deltaY:y, cancelable:true}));
+                pan(10000, 0);
+                pan(0, 10000);
+                const panned = viewport.scrollLeft > 0 && viewport.scrollTop > 0;
+                const edge = lines.lastElementChild.getBoundingClientRect();
+                const visible = viewport.getBoundingClientRect();
+                const lastRowVisible = edge.bottom <= visible.bottom + 1 && edge.top >= visible.top - 1;
+                const noReflow = gridBefore === peerTerminal.serialize();
+                return {
+                    shared: panel.classList.contains('shared-viewport'), panned, lastRowVisible, noReflow,
+                    font: parseFloat(getComputedStyle(lines).fontSize), rows: lines.childElementCount,
+                    hasLastValue: lines.lastElementChild.textContent.includes('BOTTOMRIGHT')
+                };
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            let state = try XCTUnwrap(result as? [String: Any])
+            for key in ["shared", "panned", "lastRowVisible", "noReflow", "hasLastValue"] {
+                XCTAssertEqual(state[key] as? Bool, true, key)
+            }
+            XCTAssertEqual(state["font"] as? Double, 15)
+            XCTAssertEqual(state["rows"] as? Int, 36)
+        }
+    }
+
+    @MainActor
+    func testTouchTerminalScrollsHistoryInRegularAndSharedViews() async throws {
+        try await withBundledTerminal { web, events in
+            #if os(iOS)
+            web.scrollView.isScrollEnabled = false
+            #endif
+            var unintendedActions = [String]()
+            events.receive = { message in
+                if let type = message["type"] as? String, ["input", "switchTab", "keyboardPreference"].contains(type) {
+                    unintendedActions.append(type)
+                }
+            }
+            let result = try await web.callAsyncJavaScript(#"""
+                const panel = document.getElementById('terminal');
+                const lines = panel.querySelector('.xterm-rows');
+                const nextPaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const firstLine = () => parseInt(lines.firstElementChild.textContent.replace(/^line /, ''), 10);
+                function drag(distance) {
+                    const start = {identifier: 1, clientX: 120, clientY: 180, pageX: 120, pageY: 180};
+                    const end = {...start, clientY: 180 + distance, pageY: 180 + distance};
+                    const time = performance.now();
+                    function touch(type, points, changed, elapsed) {
+                        const event = new Event(type, {bubbles: true, cancelable: true});
+                        const list = values => Object.assign(values, {item: index => values[index]});
+                        Object.defineProperties(event, {
+                            touches: {value: list(points)}, changedTouches: {value: list(changed)},
+                            timeStamp: {value: time + elapsed}
+                        });
+                        panel.dispatchEvent(event);
+                        return event.defaultPrevented;
+                    }
+                    touch('touchstart', [start], [start], 0);
+                    const handled = touch('touchmove', [end], [end], 200);
+                    touch('touchend', [], [end], 320);
+                    return handled;
+                }
+                peerTerminal.setHost(false, true);
+                const results = [];
+                for (const shared of [false, true]) {
+                    peerTerminal.setActive(!shared);
+                    peerTerminal.setGrid(30, 10, shared);
+                    await peerTerminal.write(btoa('\x1b[2J\x1b[H' + Array.from({length: 80}, (_, i) => `line ${i + 1}`).join('\r\n')));
+                    await nextPaint();
+                    const latest = firstLine();
+                    const handledDown = drag(132);
+                    await nextPaint();
+                    const older = firstLine();
+                    const handledUp = drag(-132);
+                    await nextPaint();
+                    results.push({latest, older, returned: firstLine(), handledDown, handledUp});
+                }
+                return results;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            let states = try XCTUnwrap(result as? [[String: Any]])
+            XCTAssertEqual(states.count, 2)
+            for state in states {
+                XCTAssertEqual(state["handledDown"] as? Bool, true)
+                XCTAssertEqual(state["handledUp"] as? Bool, true)
+                XCTAssertLessThan(try XCTUnwrap(state["older"] as? Int), try XCTUnwrap(state["latest"] as? Int))
+                XCTAssertEqual(state["returned"] as? Int, state["latest"] as? Int)
+            }
+            XCTAssertTrue(unintendedActions.isEmpty)
+        }
+    }
+
+    @MainActor
+    func testTouchTerminalInertiaUsesSwipeSpeedAndStopsOnNewTouch() async throws {
+        try await withBundledTerminal { web, events in
+            #if os(iOS)
+            web.scrollView.isScrollEnabled = false
+            #endif
+            let complete = expectation(description: "All inertia touch events crossed the script message bridge")
+            var unintendedActions: [String] = []
+            events.receive = { message in
+                guard let type = message["type"] as? String else { return }
+                if type == "inertiaTestComplete" { complete.fulfill() }
+                if ["input", "switchTab", "keyboardPreference"].contains(type) { unintendedActions.append(type) }
+            }
+            let result = try await web.callAsyncJavaScript(#"""
+                const panel = document.getElementById('terminal');
+                const lines = panel.querySelector('.xterm-rows');
+                const position = () => {
+                    const line = /^line (\d+)/.exec(lines.firstElementChild?.textContent ?? '');
+                    if (!line) throw Error('The fixture has no visible numbered terminal history');
+                    return Number(line[1]);
+                };
+                async function paint(count) {
+                    for (let i = 0; i < count; i++) await new Promise(requestAnimationFrame);
+                }
+                function touch(type, points, changed, time) {
+                    const event = new Event(type, {bubbles: true, cancelable: true});
+                    const list = values => Object.assign(values, {item: index => values[index]});
+                    Object.defineProperties(event, {
+                        touches: {value: list(points)}, changedTouches: {value: list(changed)}, timeStamp: {value: time}
+                    });
+                    panel.dispatchEvent(event);
+                    return event.defaultPrevented;
+                }
+                const start = {identifier: 1, clientX: 120, clientY: 180, pageX: 120, pageY: 180};
+                function touchToBrake() {
+                    const point = {...start, identifier: 2};
+                    touch('touchstart', [point], [point], performance.now());
+                    return type => touch(type, [], [point], performance.now());
+                }
+                async function swipe(interval, stopAfterRelease = false) {
+                    touchToBrake()('touchcancel');
+                    peerTerminal.scrollToBottom();
+                    await paint(2);
+                    const before = position(), time = Math.max(0, performance.now() - 4 * interval);
+                    touch('touchstart', [start], [start], time);
+                    let end;
+                    for (let i = 1; i <= 4; i++) {
+                        end = {...start, clientY: start.clientY + 33 * i, pageY: start.pageY + 33 * i};
+                        touch('touchmove', [end], [end], time + interval * i);
+                    }
+                    await paint(2);
+                    const atRelease = position();
+                    touch('touchend', [], [end], time + 4 * interval + 4);
+                    await paint(5);
+                    const afterRelease = position();
+                    const endBrake = stopAfterRelease ? touchToBrake() : null;
+                    await paint(2);
+                    const afterTouch = position();
+                    await paint(7);
+                    const afterGlide = position();
+                    const releaseConsumed = endBrake?.('touchend');
+                    if (endBrake) panel.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1}));
+                    return {dragLines: before - atRelease, glideLines: atRelease - afterGlide,
+                            movedBeforeTouch: afterRelease < atRelease,
+                            stopped: afterTouch === afterGlide && releaseConsumed};
+                }
+
+                peerTerminal.setHost(false, true);
+                const results = [];
+                for (const shared of [false, true]) {
+                    peerTerminal.setActive(!shared);
+                    peerTerminal.setGrid(30, 10, shared);
+                    const history = Array.from({length: 240}, (_, i) => `line ${i + 1}`).join('\r\n');
+                    await peerTerminal.write(btoa('\x1b[2J\x1b[H' + history));
+                    const slow = await swipe(180);
+                    const fast = await swipe(16);
+                    const interrupted = await swipe(16, true);
+                    results.push({sameDrag: slow.dragLines > 0 && slow.dragLines === fast.dragLines,
+                                  fasterGlide: fast.glideLines > slow.glideLines,
+                                  stopsOnTouch: interrupted.movedBeforeTouch && interrupted.stopped});
+                }
+                window.webkit.messageHandlers.terminalEvents.postMessage({type: 'inertiaTestComplete'});
+                return results;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [complete], timeout: 3)
+            let states = try XCTUnwrap(result as? [[String: Bool]])
+            XCTAssertEqual(states.count, 2)
+            for (index, state) in states.enumerated() {
+                let mode = index == 0 ? "Regular viewport" : "Shared viewport"
+                for key in ["sameDrag", "fasterGlide", "stopsOnTouch"] {
+                    XCTAssertEqual(state[key], true, "\(mode): \(key)")
+                }
+            }
+            XCTAssertTrue(unintendedActions.isEmpty)
+        }
+    }
+
+    @MainActor
     func testTerminalKeyboardSwitchesKeepOneInputEditorAndUseTheSameClosedRow() async throws {
         try await withBundledTerminal { web, events in
             var bytes = Data()
@@ -1509,7 +1709,9 @@ final class TerminalRendererTests: XCTestCase {
             window.jika.sendTerminal = (token, {text}) => {
                 const frame = JSON.parse(text);
                 if (frame.openTab) window.terminalTestOpenFrame = text;
+                if (frame.takeSizeControl) window.terminalTestTakeSizeControl = text;
                 if (frame.resize) {
+                    window.terminalTestResizeCount = (window.terminalTestResizeCount || 0) + 1;
                     // The viewer adopts an acknowledged host grid, just as a live shell does.
                     window.webkit.messageHandlers.peerEvents.postMessage({
                         token, event: 'terminal', value: JSON.stringify({grid: frame.resize})
@@ -1572,7 +1774,7 @@ final class TerminalRendererTests: XCTestCase {
         }
         let sent = try await transportView.evaluateJavaScript("window.terminalTestOpenFrame")
         let frame = try XCTUnwrap(TerminalFrame.decode(try XCTUnwrap(sent as? String)))
-        guard case let .openTab(id, _, _, _) = frame else {
+        guard case let .openTab(id, _, _, _, _, _) = frame else {
             return XCTFail("Opening the tab did not send its attachment ID")
         }
         deliver(.terminal(.opened(id: id)))
@@ -1700,14 +1902,14 @@ final class TerminalRendererTests: XCTestCase {
         }
         // The draft owns this WK keyboard, but xterm still reports its actual
         // available rows to the remote PTY. Hiding it restores the original grid.
-        let resize = model.terminalDisplay.onResize
+        let resize = model.terminalDisplay.onRemoteResize
         var reportedRows: Int?
-        model.terminalDisplay.onResize = { columns, rows in
+        model.terminalDisplay.onRemoteResize = { columns, rows, stableColumns, stableRows in
             reportedRows = rows
-            resize?(columns, rows)
+            resize?(columns, rows, stableColumns, stableRows)
         }
         localField.modeChanged(.custom)
-        defer { model.terminalDisplay.onResize = resize }
+        defer { model.terminalDisplay.onRemoteResize = resize }
         try await waitForWebKit {
             guard let local = localKeyboard(in: reopened.view), local.isReady,
                   let reserved = try? await renderer.evaluateJavaScript("document.getElementById('terminal-keyboard').offsetHeight") as? Int,
@@ -1828,6 +2030,31 @@ final class TerminalRendererTests: XCTestCase {
         model.terminalDisplay.cancelDictationDraft()
         try await waitForSystemKeyboard(in: reopened)
         XCTAssertEqual(afterCancel, confirmed)
+
+        _ = try await renderer.evaluateJavaScript("document.querySelector('#keys [data-key=keyboard]').click()")
+        try await waitForWebKit { (try? await terminalViewport()) == closedViewport }
+        deliver(.terminal(.sizeControl(id: id, canResize: true, shared: true)))
+        deliver(.terminal(.grid(id: id, columns: 96, rows: 45)))
+        try await waitForWebKit { (try? await terminalViewport()[2]) == 45 }
+        let sharedClosedViewport = try await terminalViewport()
+        let sharedStableGrid = try XCTUnwrap(model.terminalDisplay.measuredStableGrid)
+        _ = try await transportView.evaluateJavaScript("window.terminalTestResizeCount = 0")
+        _ = try await renderer.evaluateJavaScript("document.querySelector('#terminal-closed-keys [data-key=OpenSystem]').click()")
+        try await waitForSystemKeyboard(in: reopened)
+        try await waitForWebKit {
+            guard let viewport = try? await terminalViewport() else { return false }
+            return viewport[1] < sharedClosedViewport[1] && viewport[2] == 45
+        }
+        try await Task.sleep(for: .milliseconds(450))
+        let resizeCount = try await transportView.evaluateJavaScript("window.terminalTestResizeCount")
+        XCTAssertEqual(resizeCount as? Int, 0)
+        model.fitTerminalToThisDevice()
+        try await waitForWebKit {
+            (try? await transportView.evaluateJavaScript("typeof window.terminalTestTakeSizeControl === 'string'")) as? Bool == true
+        }
+        let fitFrame = try await transportView.evaluateJavaScript("window.terminalTestTakeSizeControl")
+        XCTAssertEqual(TerminalFrame.decode(try XCTUnwrap(fitFrame as? String)),
+                       .takeSizeControl(id: id, columns: sharedStableGrid.columns, rows: sharedStableGrid.rows))
         await model.reset()
     }
 

@@ -41,6 +41,43 @@ final class ShellHostTests: XCTestCase {
         XCTAssertThrowsError(try host.write(Data([1])))
     }
 
+    func testShellOutputPausesAndResumesWithoutLosingFinalBytes() async throws {
+        let host = ShellHost()
+        defer { host.stop() }
+        let context = try shellContext()
+        var output = Data()
+        var pauseAt: Int?
+        var pauseOnNextFrame = false
+        var exit: ShellHost.ExitCause?
+        host.onOutput = { [weak host] bytes in
+            output.append(bytes)
+            if pauseOnNextFrame, pauseAt == nil {
+                pauseAt = output.count
+                host?.setOutputPaused(true)
+            }
+        }
+        host.onExit = { _, cause in exit = cause }
+        try host.launch(in: context.directory, environment: context.environment)
+        try host.open(columns: 80, rows: 24)
+        try host.write(Data("stty -echo; printf '%s%s\\n' FLOW READY\n".utf8))
+        try await waitFor { String(decoding: output, as: UTF8.self).contains("FLOWREADY") }
+
+        pauseOnNextFrame = true
+        try host.write(Data("/usr/bin/yes FLOWROW | /usr/bin/head -n 24000; printf '%s%s\\n' FLOW DONE; exit\n".utf8))
+        try await waitFor { pauseAt != nil }
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(output.count, try XCTUnwrap(pauseAt))
+        XCTAssertNil(exit)
+        XCTAssertTrue(host.isReady)
+
+        host.setOutputPaused(false)
+        try await waitFor(timeout: 15) { exit != nil }
+        guard case .shellExit? = exit else { return XCTFail("Expected an ordinary shell exit") }
+        let transcript = String(decoding: output, as: UTF8.self)
+        XCTAssertEqual(transcript.components(separatedBy: "FLOWROW\r\n").count - 1, 24_000)
+        XCTAssertTrue(transcript.contains("FLOWDONE"))
+    }
+
     func testStoppingAndRelaunchingWhileOldCallbacksArePending() async throws {
         let context = try shellContext()
         let host = ShellHost()
@@ -70,6 +107,10 @@ final class ShellHostTests: XCTestCase {
 
     func testPhoneJoinsAnExistingLocalTerminalAndDetaches() async throws {
         try await checkRemoteTerminal(initiatorRole: .phone)
+    }
+
+    func testRemoteTerminalWaitsForRenderingDuringLargeOutputAndStaysOpen() async throws {
+        try await checkRemoteTerminal(initiatorRole: .phone, exerciseOutputBurst: true)
     }
 
     func testReceiverServicesPersistAndAreScopedToOneDeviceInTheSamePerson() throws {
@@ -495,6 +536,109 @@ final class ShellHostTests: XCTestCase {
         try await checkRemoteTerminal(initiatorRole: .mac)
     }
 
+    func testLocalTerminalSharedGridHasOneOwnerAndKeepsOtherViewersLive() async throws {
+        let context = try shellContext()
+        let terminal = LocalTerminalSession(directory: context.directory)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 400),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let content = try XCTUnwrap(window.contentView)
+        let pane = NSHostingView(rootView: ShellTerminalPane(terminal: terminal, isSelected: true))
+        pane.frame = content.bounds
+        pane.autoresizingMask = [.width, .height]
+        content.addSubview(pane)
+        window.orderFront(nil)
+        defer { terminal.close(); window.close() }
+
+        struct Viewer {
+            var ownsGrid = false
+            var shared = false
+            var columns = 0
+            var rows = 0
+            var snapshot: String?
+            var output = Data()
+
+            var text: String { String(decoding: output, as: UTF8.self) }
+
+            mutating func receive(_ update: LocalTerminalSession.RemoteUpdate) {
+                switch update {
+                case let .ownership(canResize, shared):
+                    ownsGrid = canResize
+                    self.shared = shared
+                case let .grid(columns, rows):
+                    self.columns = columns
+                    self.rows = rows
+                case .opened(let snapshot):
+                    self.snapshot = String(decoding: snapshot, as: UTF8.self)
+                case .output(let bytes):
+                    output.append(bytes)
+                case .failed(let reason):
+                    XCTFail(reason)
+                }
+            }
+        }
+
+        terminal.start(environment: context.environment)
+        terminal.sendInput(Data("stty -echo; printf '%s%s\\n' BOOT SNAPSHOT\n".utf8))
+        try await waitForScreen(terminal.display, "BOOTSNAPSHOT")
+
+        let firstID = UUID(), secondID = UUID()
+        var first = Viewer(), second = Viewer()
+        XCTAssertTrue(terminal.attachRemote(id: firstID, writable: true, columns: 96, rows: 31, supportsSharedSize: true) {
+            first.receive($0)
+        })
+        try await waitFor { first.snapshot != nil }
+        XCTAssertFalse(terminal.canAttachRemote(supportsSharedSize: false))
+        XCTAssertTrue(terminal.attachRemote(id: secondID, writable: true, columns: 107, rows: 36, supportsSharedSize: true) {
+            second.receive($0)
+        })
+        try await waitFor { second.snapshot != nil }
+        XCTAssertTrue(first.ownsGrid && first.shared)
+        XCTAssertTrue(!second.ownsGrid && second.shared)
+        XCTAssertTrue(second.snapshot?.contains("BOOTSNAPSHOT") == true)
+        XCTAssertEqual(second.columns, 96)
+        XCTAssertEqual(second.rows, 31)
+
+        terminal.resizeForPeer(id: secondID, columns: 109, rows: 38)
+        terminal.sendInput(Data("printf 'FOLLOWER='; stty size\n".utf8), from: secondID)
+        try await waitFor { first.text.contains("FOLLOWER=31 96") && second.text.contains("FOLLOWER=31 96") }
+
+        terminal.claimResize(id: firstID, columns: 101, rows: 33)
+        XCTAssertTrue(first.ownsGrid)
+        XCTAssertEqual(second.columns, 101)
+        XCTAssertEqual(second.rows, 33)
+
+        terminal.claimResize(id: secondID, columns: 107, rows: 36)
+        XCTAssertTrue(!first.ownsGrid && second.ownsGrid)
+        terminal.sendInput(Data("printf 'TAKEOVER='; stty size\n".utf8), from: secondID)
+        try await waitFor { first.text.contains("TAKEOVER=36 107") && second.text.contains("TAKEOVER=36 107") }
+
+        terminal.setRemoteWritable(false, for: secondID)
+        terminal.claimResize(id: secondID, columns: 110, rows: 39)
+        terminal.sendInput(Data("printf '%s%s\\n' BLOCKED INPUT\n".utf8), from: secondID)
+        terminal.sendInput(Data("printf 'READONLY='; stty size\n".utf8), from: firstID)
+        try await waitFor { second.text.contains("READONLY=36 107") }
+        XCTAssertFalse(second.text.contains("BLOCKEDINPUT"))
+        XCTAssertFalse(second.ownsGrid)
+
+        terminal.claimResize(id: firstID, columns: 104, rows: 35)
+        terminal.detachRemote(id: firstID)
+        terminal.sendInput(Data("printf 'AFTERDETACH='; stty size\n".utf8))
+        try await waitFor { second.text.contains("AFTERDETACH=35 104") }
+        XCTAssertTrue(second.shared)
+        XCTAssertEqual(second.columns, 104)
+        XCTAssertEqual(second.rows, 35)
+
+        let oldNaturalGrid = terminal.localGrid
+        window.setContentSize(NSSize(width: 620, height: 340))
+        try await waitFor { terminal.localGrid != oldNaturalGrid }
+        terminal.detachRemote(id: secondID)
+        _ = try await terminal.display.snapshot()
+        let naturalGrid = terminal.localGrid
+        terminal.sendInput(Data("printf 'NATURAL='; stty size\n".utf8))
+        try await waitForScreen(terminal.display, "NATURAL=\(naturalGrid.rows) \(naturalGrid.columns)")
+    }
+
     func testLocalTerminalsKeepIndependentFoldersAndShells() async throws {
         let firstContext = try shellContext(shell: "/bin/zsh"), secondContext = try shellContext(shell: "/bin/zsh")
         let first = LocalTerminalSession(directory: firstContext.directory)
@@ -641,7 +785,7 @@ final class ShellHostTests: XCTestCase {
         XCTAssertNil(workspace.selectedTabID)
     }
 
-    private func checkRemoteTerminal(initiatorRole: SessionModel.Role) async throws {
+    private func checkRemoteTerminal(initiatorRole: SessionModel.Role, exerciseOutputBurst: Bool = false) async throws {
         let macIdentity = try isolatedIdentity(), clientIdentity = try isolatedIdentity()
         let profiles = TerminalProfileStore(defaults: try isolatedPreferences())
         var hostProfile = profiles.profile
@@ -678,7 +822,7 @@ final class ShellHostTests: XCTestCase {
         var currentAttachment: UUID?
         let previousReceiver = mac.transport.onEvent
         mac.transport.onEvent = { event in
-            if case let .terminal(.openTab(id, _, _, _)) = event { currentAttachment = id }
+            if case let .terminal(.openTab(id, _, _, _, _, _)) = event { currentAttachment = id }
             previousReceiver?(event)
         }
         let local = LocalTerminalSession(directory: context.directory)
@@ -744,6 +888,12 @@ final class ShellHostTests: XCTestCase {
         try await waitFor(timeout: 12) { client.terminalState == .active && mac.remoteTerminalAttached }
         XCTAssertEqual(client.selectedRemoteTerminalTabID, local.id)
         XCTAssertEqual(client.remoteTerminalAppearance, hostProfile)
+        if exerciseOutputBurst {
+            try await checkOutputBurst(client: client, local: local, attachment: try XCTUnwrap(currentAttachment))
+            await client.reset()
+            await mac.reset()
+            return
+        }
         hostProfile.selectTheme(.homebrew)
         hostProfile.scrollback = 1234
         profiles.save(hostProfile)
@@ -873,6 +1023,60 @@ final class ShellHostTests: XCTestCase {
     private func isolatedIdentity() throws -> PairingIdentity {
         let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
         return try PairingIdentity(keyMaterial: keys, defaults: isolatedPreferences(), now: Date.init)
+    }
+
+    private func checkOutputBurst(client: SessionModel, local: LocalTerminalSession, attachment: UUID) async throws {
+        try await waitForScreen(client.terminalDisplay, "LOCAL=before")
+        let renderer = try XCTUnwrap(client.terminalDisplay.desktopWebView)
+        _ = try await renderer.evaluateJavaScript("""
+            (() => {
+                const write = peerTerminal.write;
+                let resume = null;
+                peerTerminal.write = bytes => new Promise(resolve => {
+                    resume = () => resolve(write(bytes));
+                });
+                window.resumeBurstRendering = () => {
+                    peerTerminal.write = write;
+                    resume?.();
+                };
+                return true;
+            })()
+            """)
+        var bytes = Data()
+        let receive = client.transport.onEvent
+        client.transport.onEvent = { event in
+            if case let .terminal(.output(id, chunk)) = event, id == attachment { bytes.append(chunk) }
+            receive?(event)
+        }
+        defer { client.transport.onEvent = receive }
+
+        let command = #"/usr/bin/awk 'BEGIN { for (i=1; i<=65000; i++) printf "JIKA-FLOOD-%07d-abcdefghijklmnop\n", i; print "JIKA-BURST-END" }'"#
+        client.sendTerminalInput(Data((command + "\n").utf8))
+        do {
+            try await waitFor(timeout: 10) { bytes.count >= TerminalFrame.outputWindow - TerminalFrame.maxChunk }
+        } catch {
+            XCTFail("Received \(bytes.count) bytes while rendering was paused. Client: \(client.terminalState), shell: \(local.state). First output: \(String(decoding: bytes.prefix(120), as: UTF8.self))")
+            throw error
+        }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertLessThanOrEqual(bytes.count, TerminalFrame.outputWindow)
+        XCTAssertEqual(client.terminalState, .active)
+
+        _ = try await renderer.evaluateJavaScript("window.resumeBurstRendering()")
+        let marker = Data("\r\nJIKA-BURST-END\r\n".utf8)
+        try await waitFor(timeout: 30) { bytes.range(of: marker) != nil }
+        let lines = String(decoding: bytes, as: UTF8.self).split(whereSeparator: \.isNewline)
+            .filter { $0.hasPrefix("JIKA-FLOOD-") }
+        XCTAssertEqual(lines.count, 65_000)
+        XCTAssertTrue(lines.enumerated().allSatisfy { index, line in
+            Int(line.dropFirst("JIKA-FLOOD-".count).prefix(7)) == index + 1
+        })
+        try await waitForScreen(client.terminalDisplay, "JIKA-BURST-END")
+        XCTAssertNil(client.terminalDisplay.renderError)
+        XCTAssertNil(local.display.renderError)
+        XCTAssertEqual(local.state, .active)
+        client.sendTerminalInput(Data("printf 'STILL-RESPONDING\\n'\n".utf8))
+        try await waitForScreen(client.terminalDisplay, "STILL-RESPONDING")
     }
 
     private func waitForScreen(_ display: TerminalDisplay, _ marker: String) async throws {

@@ -57,6 +57,9 @@ body { display: flex; flex-direction: column; }
 
 #terminal.fixed-size { overflow: auto; }
 #terminal.fixed-size .xterm { min-width: max-content; }
+#terminal.shared-viewport .terminal-viewport { overflow: auto; overscroll-behavior: contain; touch-action: none; }
+#terminal.shared-viewport .xterm { min-width: max(100%, var(--terminal-grid-width, 0px)); }
+#terminal.phone-input .terminal-viewport { touch-action: none; }
 
 /* Give WebKit an on-screen input target before xterm lays out its first cursor. */
 #terminal.phone-input .xterm-helper-textarea {

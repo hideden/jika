@@ -81,6 +81,21 @@ final class PairingIdentity {
         var errorDescription: String? { reason.errorDescription }
     }
 
+    enum ConnectionRejectionReason: UInt8, LocalizedError {
+        // Older hosts can still report a simultaneous connection limit.
+        case capacity = 1
+        case alreadyConnected = 2
+
+        var errorDescription: String? {
+            switch self {
+            case .capacity:
+                return L("接続先のMacは同時接続の上限に達しています。1台切断してからやり直してください。")
+            case .alreadyConnected:
+                return L("この端末からの接続がMacにすでにあります。その接続を閉じてからやり直してください。")
+            }
+        }
+    }
+
     private static let context = Data("PeerLink/signaling/v1".utf8)
     private static let ttl: TimeInterval = 300
     private static let maximumPeers = 64
@@ -95,6 +110,8 @@ final class PairingIdentity {
     private let now: () -> Date
     private let supportedProtocolVersions: [Int]
     private var pending: (id: UUID, deadline: Date, peer: Peer, offeredVersions: [Int])?
+    private var isolatesSelection = false
+    private var sessionSelection: String?
     private(set) var verifiedSignalingKeys: ConnectionSignaling?
     private var publicKeys: Data { signing.publicKey.rawRepresentation + decryption.publicKey.rawRepresentation }
 
@@ -127,9 +144,14 @@ final class PairingIdentity {
         self.supportedProtocolVersions = supportedProtocolVersions
     }
 
-    func makeSessionIdentity() -> PairingIdentity {
-        PairingIdentity(signing: signing, decryption: decryption, defaults: defaults, now: now,
-                        supportedProtocolVersions: supportedProtocolVersions)
+    func makeSessionIdentity(isolatingSelection: Bool = false) -> PairingIdentity {
+        let identity = PairingIdentity(signing: signing, decryption: decryption, defaults: defaults, now: now,
+                                       supportedProtocolVersions: supportedProtocolVersions)
+        if isolatingSelection {
+            identity.isolatesSelection = true
+            identity.sessionSelection = peerFingerprint
+        }
+        return identity
     }
 
     var pairingCode: String { "PLK1." + publicKeys.base64EncodedString() }
@@ -143,7 +165,7 @@ final class PairingIdentity {
         try .init(rawRepresentation: decodePairingCode(code).prefix(32))
     }
     var fingerprint: String { ConnectionPublicKeys.fingerprint(of: publicKeys) }
-    var peerFingerprint: String? { registry().selected?.fingerprint }
+    var peerFingerprint: String? { selectedPeer(in: registry())?.fingerprint }
     var registeredPeerFingerprints: [String] { registry().peers.map(\.fingerprint) }
 
     func registeredPushSigningKey(for fingerprint: String) -> String? {
@@ -262,10 +284,19 @@ final class PairingIdentity {
     }
 
     private func select(_ peer: Peer, in registry: Registry) {
+        if isolatesSelection {
+            sessionSelection = peer.fingerprint
+            return
+        }
         guard registry.selection != peer.fingerprint else { return }
         var updated = registry
         updated.selection = peer.fingerprint
         saveRegistry(updated)
+    }
+
+    private func selectedPeer(in registry: Registry) -> Peer? {
+        if isolatesSelection { return registry.peers.first { $0.fingerprint == sessionSelection } }
+        return registry.selected
     }
 
     func selectPeer(fingerprint: String) throws {
@@ -331,7 +362,7 @@ final class PairingIdentity {
         let recipient = if let fingerprint {
             registry.peers.first { $0.fingerprint == fingerprint }
         } else {
-            registry.selected
+            selectedPeer(in: registry)
         }
         guard let peer = recipient else { throw PairingError.missingPeer }
         let id = UUID()
@@ -410,6 +441,13 @@ final class PairingIdentity {
         return try seal(.init(kind: .answer, id: id, issuedAt: now(), sdp: description), to: peer)
     }
 
+    func makeConnectionRejection(id: UUID, deadline: Date, reason: ConnectionRejectionReason) throws -> String {
+        guard let offer = consumedOffers()[id.uuidString], offer.deadline == deadline.timeIntervalSince1970,
+              let registration = offer.registration,
+              let peer = registry().peers.first(where: { $0.registration == registration }) else { throw PairingError.expired }
+        return try seal(.init(kind: .answer, id: id, issuedAt: now(), sdp: "", connectionRejection: reason), to: peer)
+    }
+
     func readAnswer(_ token: String, for id: UUID, updateSelection: Bool = true) throws -> String {
         guard let pending, id == pending.id else { throw PairingError.wrongSession }
         guard pending.deadline > now() else { throw PairingError.expired }
@@ -418,6 +456,7 @@ final class PairingIdentity {
         let (answer, peer) = try open(token, kind: .answer, from: [pending.peer])
         guard answer.id == id else { throw PairingError.wrongSession }
         self.pending = nil
+        if let refusal = answer.connectionRejection { throw refusal }
         if let rejection = answer.rejectionVersions {
             // A rejection from a peer with an overlapping version is malformed.
             _ = try JIKAProtocolVersion.negotiate(rejection, local: pending.offeredVersions)

@@ -20,6 +20,7 @@ enum JIKAApp {
 final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let cloudInvitationInbox = CloudInvitationInbox()
     private var statusItem: NSStatusItem?
+    private var statusConnectionObservation: AnyCancellable?
     private var mainWindow: UnifiedWorkspaceWindow?
     private let navigation = MacWorkspaceNavigation()
     // Minimized or hidden windows still belong in the Dock until the user closes them.
@@ -56,12 +57,18 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         MacDisplayAwakeController.shared.start()
         installMainMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.image = MenuBarIcon.makeImage()
         item.button?.toolTip = JIKABrand.name
         item.button?.setAccessibilityLabel(JIKABrand.name)
 
         item.menu = makeStatusMenu()
         statusItem = item
+        statusConnectionObservation = connections.objectWillChange
+            .merge(with: guestReception.objectWillChange)
+            .receive(on: DispatchQueue.main)
+            .map { [weak self] _ in self?.hasActiveConnection == true }
+            .prepend(hasActiveConnection)
+            .removeDuplicates()
+            .sink { [weak self] connected in self?.statusItem?.button?.image = MenuBarIcon.makeImage(connected: connected) }
         let model = sessionModel()
         GuestDiagnostics.record("push.receiver.started")
         model.pushProgress.recordRegistration(.requestingToken)
@@ -80,8 +87,18 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onPrepareLocalTerminal = { [weak self] in self?.workspace().ensureLocalTerminalForPeer() }
         model.onCreateLocalTerminal = { [weak self] in self?.workspace().createLocalTerminalForPeer() }
         model.onCloseLocalTerminal = { [weak self] id in self?.workspace().closeTab(id) }
+        model.enableConcurrentRegisteredReception()
         model.enableAutomaticCloudListening()
         model.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
+    }
+
+    private var hasActiveConnection: Bool {
+        let registered = connections.registered
+        return registered.setup.phase == .connected ||
+            registered.setup.incomingRegisteredSessions.contains { $0.phase == .connected } ||
+            registered.links.contains { $0.model.phase == .connected } ||
+            !guestReception.connected.isEmpty ||
+            connections.guests.sessions.contains { $0.phase == .connected }
     }
 
     func makeStatusMenu() -> NSMenu {

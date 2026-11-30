@@ -39,11 +39,10 @@ final class UnifiedTerminalPaneTests: XCTestCase {
         let source = try XCTUnwrap(CGEventSource(stateID: .privateState))
         let blockKey = MacScreenSharingPreferences.blockScreenControlOfJIKAKey
         let input = GuestScreenInput(environment: .init(isTrusted: { true }, sessionIsActive: { true },
-            interactionRejection: { nil }, bounds: { _ in bounds },
+            bounds: { _ in bounds },
             keyboardDestination: {
                 GuestScreenInput.keyboardDestination(in: $0, application: .current, keyWindow: window, modalWindow: nil)
             },
-            secureInputEnabled: { false }, verifiedApplication: { _, _ in nil },
             post: { event, destination in
                 switch destination {
                 case .localTerminal(let target): return GuestScreenInput.send(event, toFocusedTerminal: target, source: source)

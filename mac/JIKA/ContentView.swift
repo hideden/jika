@@ -105,6 +105,9 @@ struct MacUnifiedView: View {
         .background(alignment: .bottomTrailing) {
             ZStack {
                 TransportView(transport: model.transport)
+                ForEach(model.incomingRegisteredSessions, id: \.transport) { session in
+                    TransportView(transport: session.transport).id(ObjectIdentifier(session.transport))
+                }
                 MacConnectionTransports(connections: connections)
                 MacReceivingGuestTransports(reception: guestReception)
             }

@@ -131,11 +131,19 @@ private struct PhonePeerDetail: View {
                 VStack(spacing: 16) {
                     DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: displayName, state: .failed)
                     Text("接続できませんでした").font(.title3.bold())
+                    if let reason = model.connectionRejectionReason {
+                        Text(reason.localizedDescription)
+                            .font(.callout)
+                            .multilineTextAlignment(.center)
+                            .accessibilityIdentifier("peer.connection.rejectionReason")
+                    }
                     if model.phase == .idle || model.phase == .ended {
                         Button("もう一度試す") { show(nil); retry() }.buttonStyle(JIKAPrimaryButtonStyle())
                     }
-                    DisclosureGroup("技術的な詳細") {
-                        Text(error).font(.footnote.monospaced()).textSelection(.enabled)
+                    if model.connectionRejectionReason == nil {
+                        DisclosureGroup("技術的な詳細") {
+                            Text(error).font(.footnote.monospaced()).textSelection(.enabled)
+                        }
                     }
                 }
                 .padding(.vertical, 10)

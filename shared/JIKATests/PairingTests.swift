@@ -181,6 +181,43 @@ final class PairingTests: XCTestCase {
     }
 
     @MainActor
+    func testSignedConnectionRefusalTargetsTheAuthenticatedPeerAndAttempt() throws {
+        let host = try identity(), first = try identity(), second = try identity()
+        for viewer in [first, second] {
+            try host.pair(with: viewer.pairingCode)
+            try viewer.pair(with: host.pairingCode)
+        }
+        let firstOffer = try first.makeOffer(sdp: "first")
+        let secondOffer = try second.makeOffer(sdp: "second")
+        let receiver = host.makeSessionIdentity()
+        XCTAssertThrowsError(try receiver.makeConnectionRejection(id: firstOffer.id, deadline: firstOffer.deadline,
+                                                                  reason: .capacity))
+        let verified = try receiver.readOffer(firstOffer.token)
+        XCTAssertThrowsError(try receiver.makeConnectionRejection(id: verified.id,
+                                                                  deadline: verified.deadline.addingTimeInterval(1),
+                                                                  reason: .capacity))
+        _ = try host.readOffer(secondOffer.token)
+        let busy = try receiver.makeConnectionRejection(id: verified.id, deadline: verified.deadline, reason: .capacity)
+        XCTAssertThrowsError(try second.readAnswer(busy, for: secondOffer.id))
+
+        var modified = try XCTUnwrap(Data(base64Encoded: String(busy.dropFirst(5))))
+        modified[modified.index(before: modified.endIndex)] ^= 1
+        XCTAssertThrowsError(try first.readAnswer("PLS1." + modified.base64EncodedString(), for: firstOffer.id))
+        XCTAssertThrowsError(try first.readAnswer(busy, for: firstOffer.id)) {
+            XCTAssertEqual($0 as? PairingIdentity.ConnectionRejectionReason, .capacity)
+        }
+        XCTAssertThrowsError(try first.readAnswer(busy, for: firstOffer.id)) {
+            XCTAssertTrue($0 is PairingError)
+        }
+
+        let duplicate = try host.makeConnectionRejection(id: secondOffer.id, deadline: secondOffer.deadline,
+                                                         reason: .alreadyConnected)
+        XCTAssertThrowsError(try second.readAnswer(duplicate, for: secondOffer.id)) {
+            XCTAssertEqual($0 as? PairingIdentity.ConnectionRejectionReason, .alreadyConnected)
+        }
+    }
+
+    @MainActor
     private func identity() throws -> PairingIdentity {
         try PairingIdentity(keyMaterial: makeKeyMaterial(), defaults: isolatedDefaults(), now: Date.init)
     }

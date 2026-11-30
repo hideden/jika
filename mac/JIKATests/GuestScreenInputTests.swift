@@ -58,7 +58,6 @@ final class GuestScreenInputTests: XCTestCase {
             XCTAssertEqual(location, cursor)
             XCTAssertEqual(post.destination, .desktop)
         }
-        XCTAssertTrue(fixture.cursorMoves.isEmpty)
     }
 
     func testScrollRequiresAMacCursorOnTheSharedDisplayAndAnAllowedTarget() throws {
@@ -76,15 +75,10 @@ final class GuestScreenInputTests: XCTestCase {
         fixture.blocksJIKA = true
         fixture.localPointerTarget = { $0 == cursor }
         XCTAssertEqual(input.handle(scroll), .temporarilyUnavailable(.jikaControlBlocked))
-        fixture.blocksJIKA = false
-        fixture.secureInput = true
-        fixture.verifiedPID = nil
-        XCTAssertEqual(input.handle(scroll), .temporarilyUnavailable(.secureInput))
         XCTAssertTrue(fixture.posts.isEmpty)
-
-        fixture.verifiedPID = Fixture.ordinaryPID
+        fixture.blocksJIKA = false
         XCTAssertEqual(input.handle(scroll), .applied)
-        XCTAssertEqual(fixture.posts.map(\.destination), [.verifiedApplication(Fixture.ordinaryPID)])
+        XCTAssertEqual(fixture.posts.map(\.destination), [.desktop])
     }
 
     func testProgrammingShortcutsReachTheFocusedApplicationWithControl() throws {
@@ -103,58 +97,32 @@ final class GuestScreenInputTests: XCTestCase {
             XCTAssertEqual(letter, shortcut.letter)
             XCTAssertEqual(modifiers, [.control])
             XCTAssertEqual(pid, Fixture.ordinaryPID)
-            XCTAssertEqual(posted.destination, .application(pid))
+            XCTAssertEqual(posted.destination, .sessionKeyboard(focusedPID: pid))
         }
         XCTAssertEqual(fixture.posts.count, ProgrammingAccessory.shortcuts.count)
-        fixture.secureInput = true
-        XCTAssertEqual(input.handle(.key(.c, modifiers: [.control])), .applied)
-        fixture.secureInput = false
         XCTAssertEqual(input.handle(.key(.c, modifiers: [.command])), .applied)
-        XCTAssertEqual(fixture.posts.last?.destination, .application(Fixture.ordinaryPID))
-        XCTAssertEqual(fixture.posts.count, ProgrammingAccessory.shortcuts.count + 2)
+        XCTAssertEqual(fixture.posts.last?.destination, .sessionKeyboard(focusedPID: Fixture.ordinaryPID))
+        XCTAssertEqual(fixture.posts.count, ProgrammingAccessory.shortcuts.count + 1)
     }
 
-    func testProtectedFrontmostSuspendsAndResumesTheExistingGrant() {
+    func testAuthorizedSessionCanRouteWithoutAFrontmostApplicationID() {
         let fixture = Fixture()
+        let destination = GuestScreenInput.Destination.sessionKeyboard(focusedPID: nil)
+        fixture.keyboardTarget = destination
         let input = fixture.makeInput()
+        XCTAssertEqual(input.handle(click), .revoked(.missingGrant))
         XCTAssertTrue(input.grant(on: fixture.display))
-        XCTAssertTrue(input.canResumeInteraction)
-
-        fixture.interaction = .protectedFrontmost
-        XCTAssertEqual(input.handle(click), .temporarilyUnavailable(.protectedFrontmost))
-        XCTAssertEqual(input.handle(.text("sample")), .temporarilyUnavailable(.protectedFrontmost))
-        XCTAssertTrue(input.hasGrant)
-        XCTAssertTrue(input.grantStillValid)
-        XCTAssertFalse(input.canResumeInteraction)
-        XCTAssertTrue(fixture.posts.isEmpty)
-
-        fixture.interaction = nil
         XCTAssertTrue(input.canResumeInteraction)
         XCTAssertEqual(input.handle(click), .applied)
         XCTAssertEqual(input.handle(.text("sample")), .applied)
-        XCTAssertEqual(fixture.posts.map(\.destination), [.desktop, .application(Fixture.ordinaryPID)])
+        XCTAssertEqual(input.handle(.key(.returnKey, modifiers: [])), .applied)
+        XCTAssertEqual(fixture.posts.map(\.destination), [.desktop, destination, destination])
     }
 
-    func testSystemLoginWindowUsesTheSessionAndCannotBeAnApplicationTarget() {
-        let systemURL = URL(fileURLWithPath: "/System/Library/CoreServices/loginwindow.app")
-        XCTAssertEqual(GuestScreenInput.foregroundPolicy(identifier: "com.apple.loginwindow",
-                                                         activation: .prohibited, bundleURL: systemURL), .session)
-        for url in [URL(fileURLWithPath: "/Applications/loginwindow.app"), nil] {
-            XCTAssertEqual(GuestScreenInput.foregroundPolicy(identifier: "com.apple.loginwindow",
-                                                             activation: .regular, bundleURL: url), .unavailable(.protectedFrontmost))
-        }
-        XCTAssertEqual(GuestScreenInput.foregroundPolicy(identifier: "com.apple.SecurityAgent",
-                                                         activation: .regular, bundleURL: nil), .unavailable(.protectedFrontmost))
-        XCTAssertEqual(GuestScreenInput.foregroundPolicy(identifier: "org.example.other",
-                                                         activation: .prohibited, bundleURL: nil), .unavailable(.frontmostUnavailable))
-    }
-
-    func testSessionKeyboardRequiresAnAuthorizedForegroundSessionEvenDuringSecureInput() {
+    func testSessionKeyboardRequiresAnAuthorizedSharedDisplayAndAnActiveSession() {
         let fixture = Fixture()
         let destination = GuestScreenInput.Destination.sessionKeyboard(focusedPID: 700)
         fixture.keyboardTarget = destination
-        // There is no ordinary application under focus for secure-input scoped delivery.
-        fixture.verifiedPID = nil
         let input = fixture.makeInput()
         let key = GuestInputFrame.key(.tab, modifiers: [])
         XCTAssertEqual(input.handle(key), .revoked(.missingGrant))
@@ -163,28 +131,22 @@ final class GuestScreenInputTests: XCTestCase {
         XCTAssertEqual(input.handle(key), .applied)
         XCTAssertEqual(input.handle(.text("sample")), .applied)
         XCTAssertEqual(fixture.posts.map(\.destination), [.desktop, destination, destination])
-        fixture.secureInput = true
-        XCTAssertTrue(input.grant(on: fixture.display))
-        XCTAssertEqual(input.handle(click), .temporarilyUnavailable(.secureInput))
-        XCTAssertEqual(input.handle(key), .applied)
-        XCTAssertEqual(input.handle(.text("sample")), .applied)
-        XCTAssertEqual(fixture.posts.suffix(2).map(\.destination), [destination, destination])
         fixture.keyboardTarget = nil
         XCTAssertEqual(input.handle(key), .temporarilyUnavailable(.focusUnavailable))
-        XCTAssertFalse(input.canResumeInteraction)
+        XCTAssertTrue(input.canResumeInteraction)
         fixture.active = false
         XCTAssertEqual(input.handle(key), .revoked(.inactiveSession))
-        XCTAssertEqual(fixture.posts.count, 5)
+        XCTAssertEqual(fixture.posts.count, 3)
     }
 
-    func testLockedCommandStaysDownDuringTabAndReleasesAtProtectedOrMissingFocus() throws {
+    func testLockedCommandStaysDownDuringTabAndReleasesWhenFocusIsMissing() throws {
         let fixture = Fixture()
         let input = fixture.makeInput()
         XCTAssertTrue(input.grant(on: fixture.display))
         XCTAssertEqual(input.handle(.heldModifiers([.command])), .applied)
         XCTAssertEqual(input.handle(.heldModifiers([.command])), .applied)
         for _ in 0..<2 { XCTAssertEqual(input.handle(.key(.tab, modifiers: [])), .applied) }
-        fixture.interaction = .protectedFrontmost
+        fixture.keyboardTarget = nil
         XCTAssertEqual(input.handle(.heldModifiers([])), .applied)
         input.revoke()
         XCTAssertEqual(fixture.posts.map(\.destination), Array(repeating: .desktop, count: 4))
@@ -208,7 +170,7 @@ final class GuestScreenInputTests: XCTestCase {
         XCTAssertTrue(input.grant(on: fixture.display))
         for key: GuestInputFrame.Key in [.c, .v, .z, .a, .w, .q, .returnKey] {
             XCTAssertEqual(input.handle(.key(key, modifiers: [.command])), .applied)
-            XCTAssertEqual(fixture.posts.last?.destination, .application(Fixture.ordinaryPID))
+            XCTAssertEqual(fixture.posts.last?.destination, .sessionKeyboard(focusedPID: Fixture.ordinaryPID))
             guard case .key(let posted, let flags, _)? = fixture.posts.last?.event else {
                 return XCTFail("Expected a keystroke for the focused application")
             }
@@ -248,7 +210,7 @@ final class GuestScreenInputTests: XCTestCase {
         }
         for modifiers: [GuestInputFrame.Modifier] in [[], [.option], [.control, .shift]] {
             XCTAssertEqual(input.handle(.key(.space, modifiers: modifiers)), .applied)
-            XCTAssertEqual(fixture.posts.last?.destination, .application(Fixture.ordinaryPID))
+            XCTAssertEqual(fixture.posts.last?.destination, .sessionKeyboard(focusedPID: Fixture.ordinaryPID))
         }
     }
 
@@ -269,16 +231,13 @@ final class GuestScreenInputTests: XCTestCase {
         XCTAssertEqual(fixture.posts.map(\.destination), [.desktop, .desktop, .desktop])
         XCTAssertFalse(input.hasHeldModifiers)
         fixture.posts.removeAll()
-        fixture.keyboardTarget = .application(Fixture.ordinaryPID)
+        fixture.keyboardTarget = .sessionKeyboard(focusedPID: Fixture.ordinaryPID)
         XCTAssertEqual(input.handle(.text("external")), .applied)
         XCTAssertEqual(input.handle(.key(.a, modifiers: [.command])), .applied)
-        XCTAssertEqual(fixture.posts.map(\.destination), Array(repeating: .application(Fixture.ordinaryPID), count: 2))
-        fixture.secureInput = true
-        XCTAssertEqual(input.handle(.text("secure")), .applied)
-        fixture.secureInput = false
+        XCTAssertEqual(fixture.posts.map(\.destination), Array(repeating: .sessionKeyboard(focusedPID: Fixture.ordinaryPID), count: 2))
         fixture.trusted = false
         XCTAssertEqual(input.handle(.text("untrusted")), .revoked(.accessibilityDenied))
-        XCTAssertEqual(fixture.posts.count, 3)
+        XCTAssertEqual(fixture.posts.count, 2)
     }
 
     func testJIKAPointerProtectionUsesTheWindowUnderThePointer() throws {
@@ -313,12 +272,9 @@ final class GuestScreenInputTests: XCTestCase {
         XCTAssertFalse(fixture.pointerActions.contains(.drag))
         XCTAssertEqual(input.handle(.endDrag(x: 0.75, y: 0.5)), .applied)
 
-        fixture.secureInput = true
-        fixture.verifiedPID = ProcessInfo.processInfo.processIdentifier
-        XCTAssertEqual(input.handle(.click(x: 0.75, y: 0.5)), .temporarilyUnavailable(.jikaControlBlocked))
-        fixture.verifiedPID = Fixture.ordinaryPID
+        XCTAssertEqual(input.handle(click), .temporarilyUnavailable(.jikaControlBlocked))
         XCTAssertEqual(input.handle(.click(x: 0.75, y: 0.5)), .applied)
-        XCTAssertEqual(fixture.posts.last?.destination, .verifiedApplication(Fixture.ordinaryPID))
+        XCTAssertEqual(fixture.posts.last?.destination, .desktop)
     }
 
     func testMomentaryClickAndDragCarryModifiersThroughMouseUp() throws {
@@ -365,31 +321,6 @@ final class GuestScreenInputTests: XCTestCase {
         a.revoke()
     }
 
-    func testSecureInputKeepsVerifiedKeyboardSeparateFromPointerTarget() {
-        let fixture = Fixture()
-        let input = fixture.makeInput()
-        XCTAssertTrue(input.grant(on: fixture.display))
-        fixture.secureInput = true
-        fixture.verifiedPID = nil
-        XCTAssertEqual(input.handle(click), .temporarilyUnavailable(.secureInput))
-        XCTAssertEqual(input.handle(.key(.returnKey, modifiers: [])), .applied)
-        XCTAssertEqual(input.handle(.heldModifiers([.shift])), .applied)
-        XCTAssertEqual(input.handle(.heldModifiers([])), .applied)
-        XCTAssertEqual(fixture.posts.map(\.destination), [.application(Fixture.ordinaryPID), .desktop, .desktop])
-        XCTAssertTrue(input.grantStillValid)
-        XCTAssertTrue(input.canResumeInteraction)
-
-        fixture.verifiedPID = Fixture.ordinaryPID
-        XCTAssertEqual(input.handle(.text("sample")), .applied)
-        XCTAssertEqual(input.handle(click), .applied)
-        XCTAssertEqual(fixture.posts.last?.destination, .verifiedApplication(Fixture.ordinaryPID))
-
-        fixture.secureInput = false
-        XCTAssertTrue(input.canResumeInteraction)
-        XCTAssertEqual(input.handle(click), .applied)
-        XCTAssertEqual(fixture.posts.last?.destination, .desktop)
-    }
-
     func testSecurityBoundaryChangesRevokeTheGrantUntilExplicitlyGrantedAgain() {
         let invalidations: [(GuestScreenInput.Rejection, (Fixture) -> Void)] = [
             (.accessibilityDenied, { $0.trusted = false }),
@@ -420,60 +351,22 @@ final class GuestScreenInputTests: XCTestCase {
         }
     }
 
-    func testSuspensionDropsAnInterruptedDragAndDoesNotPostItsTrailingFrames() {
+    func testPointerReleaseDropsAnInterruptedDragAndDoesNotPostItsTrailingFrames() {
         let fixture = Fixture()
         let input = fixture.makeInput()
         XCTAssertTrue(input.grant(on: fixture.display))
         XCTAssertEqual(input.handle(.beginDrag(x: 0.2, y: 0.4)), .applied)
         XCTAssertEqual(fixture.pointerActions, [.down])
 
-        fixture.interaction = .frontmostUnavailable
-        XCTAssertEqual(input.handle(.moveDrag(x: 0.3, y: 0.4)), .temporarilyUnavailable(.frontmostUnavailable))
-        XCTAssertTrue(input.grantStillValid)
         input.releasePointer()
-        XCTAssertEqual(fixture.pointerActions, [.down])
-
-        fixture.interaction = nil
-        XCTAssertTrue(input.canResumeInteraction)
+        XCTAssertTrue(input.grantStillValid)
         XCTAssertEqual(input.handle(.moveDrag(x: 0.4, y: 0.4)), .applied)
         XCTAssertEqual(input.handle(.endDrag(x: 0.4, y: 0.4)), .applied)
-        XCTAssertEqual(fixture.pointerActions, [.down])
+        XCTAssertEqual(fixture.pointerActions, [.down, .up])
         XCTAssertEqual(input.handle(.beginDrag(x: 0.5, y: 0.5)), .applied)
         XCTAssertEqual(input.handle(.moveDrag(x: 0.6, y: 0.5)), .applied)
         XCTAssertEqual(input.handle(.endDrag(x: 0.7, y: 0.5)), .applied)
-        XCTAssertEqual(fixture.pointerActions, [.down, .down, .drag, .up])
-    }
-
-    func testUnavailableTapOnlyMovesMockCursorWithAnActiveGrant() {
-        let fixture = Fixture()
-        let input = fixture.makeInput()
-        XCTAssertFalse(input.moveCursorForUnavailableTap(click))
-        XCTAssertTrue(input.grant(on: fixture.display))
-        XCTAssertFalse(input.moveCursorForUnavailableTap(click))
-
-        fixture.interaction = .protectedFrontmost
-        XCTAssertEqual(input.handle(click), .temporarilyUnavailable(.protectedFrontmost))
-        XCTAssertTrue(input.moveCursorForUnavailableTap(click))
-        XCTAssertEqual(fixture.cursorMoves, [CGPoint(x: -900, y: 480)])
-        XCTAssertTrue(fixture.posts.isEmpty)
-
-        XCTAssertFalse(input.moveCursorForUnavailableTap(.doubleClick(x: 0.25, y: 0.5)))
-        XCTAssertFalse(input.moveCursorForUnavailableTap(.key(.returnKey, modifiers: [])))
-        XCTAssertFalse(input.moveCursorForUnavailableTap(.click(x: 1.1, y: 0.5)))
-        fixture.active = false
-        XCTAssertFalse(input.moveCursorForUnavailableTap(click))
-        fixture.active = true
-        fixture.actualBounds = fixture.display.bounds.offsetBy(dx: 1, dy: 0)
-        XCTAssertFalse(input.moveCursorForUnavailableTap(click))
-        fixture.actualBounds = fixture.display.bounds
-        fixture.interaction = .frontmostUnavailable
-        XCTAssertFalse(input.moveCursorForUnavailableTap(click))
-        input.revoke()
-        fixture.interaction = .protectedFrontmost
-        XCTAssertFalse(input.moveCursorForUnavailableTap(click))
-
-        XCTAssertEqual(fixture.cursorMoves, [CGPoint(x: -900, y: 480)])
-        XCTAssertTrue(fixture.posts.isEmpty)
+        XCTAssertEqual(fixture.pointerActions, [.down, .up, .down, .drag, .up])
     }
 
     func testNormalDragCadenceAndLongPauseLandImmediately() {
@@ -526,24 +419,20 @@ final class GuestScreenInputTests: XCTestCase {
         }
     }
 
-    func testSmallOrApplicationScopedDragMovesImmediatelyDespiteDelay() {
-        for secure in [false, true] {
-            let fixture = Fixture()
-            let input = fixture.makeInput()
-            XCTAssertTrue(input.grant(on: fixture.display))
-            fixture.secureInput = secure
-            XCTAssertEqual(input.handle(.beginDrag(x: 0.25, y: 0.5)), .applied)
-            XCTAssertEqual(input.handle(.moveDrag(x: 0.25, y: 0.5)), .applied)
-            fixture.now += 0.067
-            let x = secure ? 0.35 : 0.252
-            XCTAssertEqual(input.handle(.moveDrag(x: x, y: 0.5)), .applied)
-            XCTAssertEqual(fixture.pointerPositions.last, fixture.display.point(x: x, y: 0.5))
-            XCTAssertEqual(fixture.posts.last?.destination, secure ? .verifiedApplication(Fixture.ordinaryPID) : .desktop)
-        }
+    func testSmallDragMovesImmediatelyDespiteDelay() {
+        let fixture = Fixture()
+        let input = fixture.makeInput()
+        XCTAssertTrue(input.grant(on: fixture.display))
+        XCTAssertEqual(input.handle(.beginDrag(x: 0.25, y: 0.5)), .applied)
+        XCTAssertEqual(input.handle(.moveDrag(x: 0.25, y: 0.5)), .applied)
+        fixture.now += 0.067
+        XCTAssertEqual(input.handle(.moveDrag(x: 0.252, y: 0.5)), .applied)
+        XCTAssertEqual(fixture.pointerPositions.last, fixture.display.point(x: 0.252, y: 0.5))
+        XCTAssertEqual(fixture.posts.last?.destination, .desktop)
     }
 
     func testSupersededOrCancelledDragCompletionCannotPostStalePositions() async throws {
-        enum Scenario: CaseIterable { case turn, up, interrupt, revoke, secure, inactive }
+        enum Scenario: CaseIterable { case turn, up, interrupt, revoke, inactive }
         for scenario in Scenario.allCases {
             let fixture = Fixture()
             let input = fixture.makeInput()
@@ -566,7 +455,6 @@ final class GuestScreenInputTests: XCTestCase {
                 input.revoke()
                 expected.append(-840)
                 XCTAssertEqual(fixture.pointerActions.last, .up)
-            case .secure: fixture.secureInput = true
             case .inactive: fixture.active = false
             }
             try await Task.sleep(for: .milliseconds(40))
@@ -589,16 +477,12 @@ final class GuestScreenInputTests: XCTestCase {
         let display = GuestScreenDisplay(id: 91, bounds: CGRect(x: -1200, y: 80, width: 1200, height: 800))
         var trusted = true
         var active = true
-        var interaction: GuestScreenInput.Rejection?
         var actualBounds: CGRect?
-        var secureInput = false
-        var verifiedPID: pid_t? = ordinaryPID
-        var keyboardTarget: GuestScreenInput.Destination? = .application(ordinaryPID)
+        var keyboardTarget: GuestScreenInput.Destination? = .sessionKeyboard(focusedPID: ordinaryPID)
         var blocksJIKA = false
         var localPointerTarget: (CGPoint) -> Bool = { _ in false }
         var postFailure: GuestScreenInput.Rejection?
         var posts: [(event: GuestScreenInput.Event, destination: GuestScreenInput.Destination)] = []
-        var cursorMoves: [CGPoint] = []
         var cursor: CGPoint?
         var now: TimeInterval = 1
         var schedulerDelay: TimeInterval = 0
@@ -628,11 +512,8 @@ final class GuestScreenInputTests: XCTestCase {
             GuestScreenInput(environment: .init(
                 isTrusted: { self.trusted },
                 sessionIsActive: { self.active },
-                interactionRejection: { self.interaction },
                 bounds: { $0 == self.display.id ? self.actualBounds : nil },
                 keyboardDestination: { _ in self.keyboardTarget },
-                secureInputEnabled: { self.secureInput },
-                verifiedApplication: { _, _ in self.verifiedPID },
                 post: { event, destination in
                     if let reason = self.postFailure { return reason }
                     self.posts.append((event, destination))
@@ -642,10 +523,6 @@ final class GuestScreenInputTests: XCTestCase {
                 blocksLocalControl: { self.blocksJIKA },
                 pointerTargetsLocalApplication: { self.localPointerTarget($0) },
                 cursorLocation: { self.cursor },
-                moveCursor: {
-                    self.cursorMoves.append($0)
-                    return true
-                },
                 uptime: { self.now },
                 waitForDragStep: { interval in
                     await Task.yield()

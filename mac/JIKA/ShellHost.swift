@@ -27,6 +27,10 @@ final class ShellHost {
     private var writingBytes = 0
     private var received = Data()
     private var terminalOpen = false
+    private var outputPaused = false
+    private var pumpingOutput = false
+    private var readInFlight = false
+    private var readFailure: String?
 
     // The parent and its child use private pipes for these length-prefixed frames.
     private enum Frame: UInt8 {
@@ -73,7 +77,7 @@ final class ShellHost {
         let reader = Self.channel(for: fromHelper.fileHandleForReading)
         output = reader
         isReady = true
-        read(from: reader)
+        pumpOutput()
     }
 
     static func defaultTitle(environment: [String: String]? = nil) -> String {
@@ -124,6 +128,16 @@ final class ShellHost {
         try send(.resize, payload: sizePayload(columns: columns, rows: rows))
     }
 
+    func setOutputPaused(_ paused: Bool) {
+        guard outputPaused != paused else { return }
+        outputPaused = paused
+        guard !paused, let channel = output else { return }
+        Task { [weak self, weak channel] in
+            guard let self, let channel, self.output === channel else { return }
+            self.pumpOutput()
+        }
+    }
+
     func stop() {
         // Callbacks from a previous shell are ignored even if a new one has opened.
         let child = process
@@ -135,6 +149,9 @@ final class ShellHost {
         pendingInput = Data()
         received = Data()
         writingBytes = 0
+        outputPaused = false
+        readInFlight = false
+        readFailure = nil
         terminalOpen = false
         isReady = false
         if let child, child.isRunning { child.terminate() }
@@ -145,33 +162,52 @@ final class ShellHost {
         onExit?(reason, cause)
     }
 
+    private func pumpOutput() {
+        guard !pumpingOutput else { return }
+        pumpingOutput = true
+        defer { pumpingOutput = false }
+        while let channel = output, !outputPaused {
+            deliverFrames(from: channel)
+            // Delivery callbacks can stop or replace the shell or apply pressure.
+            guard output === channel else { continue }
+            guard !outputPaused, !readInFlight else { return }
+            if let failure = readFailure {
+                finish(failure)
+            } else {
+                read(from: channel)
+                return
+            }
+        }
+    }
+
     private func read(from channel: DispatchIO) {
         let requested = Self.maximumPayload
         var bytesRead = 0
+        readInFlight = true
         channel.read(offset: 0, length: requested, queue: .main) { [weak self, weak channel] done, chunk, error in
             MainActor.assumeIsolated {
                 guard let self, let channel, self.output === channel else { return }
                 if let chunk, !chunk.isEmpty {
                     bytesRead += chunk.count
                     self.received.append(Data(chunk))
-                    self.deliverFrames(from: channel)
                 }
-                guard self.output === channel else { return }
-                if error != 0 {
-                    self.finish(L("ターミナルの出力を読み取れませんでした。"))
-                } else if done {
-                    if bytesRead == requested {
-                        self.read(from: channel)
-                    } else {
-                        self.finish(L("ターミナルヘルパーとの接続が終了しました。"))
+                if done || error != 0 {
+                    self.readInFlight = false
+                    if error != 0 {
+                        self.readFailure = L("ターミナルの出力を読み取れませんでした。")
+                    } else if bytesRead != requested {
+                        self.readFailure = L("ターミナルヘルパーとの接続が終了しました。")
                     }
                 }
+                self.pumpOutput()
             }
         }
     }
 
     private func deliverFrames(from channel: DispatchIO) {
-        while output === channel && received.count >= 5 {
+        // Stop at a frame boundary. At most one small DispatchIO read remains
+        // outstanding and the pipe then propagates pressure to the PTY.
+        while output === channel && !outputPaused && received.count >= 5 {
             let start = received.startIndex
             let body = start + 5
             let length = received[(start + 1)..<body].reduce(0) { ($0 << 8) | Int($1) }

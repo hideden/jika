@@ -17,6 +17,9 @@
     const registeredControlPrefix = "jika-screen-control/";
     const guestControlLabel = "jika-guest-control-v1";
     const maxTerminalFrameBytes = 24 * 1024;
+    const terminalSendBudgetBytes = 128 * 1024;
+    const terminalSendTimeoutMilliseconds = 5000;
+    const terminalSendRetryMilliseconds = 20;
     // Match GuestVideoPacket.maximumPacketBytes.
     const maxGuestVideoPacketBytes = 2 * 1024 * 1024;
     const guestChunkBytes = 12 * 1024;
@@ -125,6 +128,7 @@
         clearTimeout(session.screenOpenTimeout);
         clearTimeout(session.keyframeRequestTimer);
         clearInterval(session.monitor);
+        clearHeldTerminalRetry(session);
         session.cancelGather?.();
         session.displayNames?.close();
         session.lanChannel?.close();
@@ -183,6 +187,7 @@
         guestDiagnostic(session, "peer.route-paused");
         session.routeGeneration++;
         session.route = "";
+        clearHeldTerminalRetry(session);
         session.guestVideoNeedsKeyframe = true;
         if (session.role === "offer" && session.terminalOutbound) {
             discardHeldTerminal(session.terminalOutbound, frame => !terminalLifecycle.includes(frame.kind));
@@ -795,7 +800,7 @@
         flushHeldTerminal(session);
     }
 
-    const terminalLifecycle = ["requestPermission", "requestTabs", "resize", "close"];
+    const terminalLifecycle = ["requestPermission", "requestTabs", "resize", "outputConsumed", "close"];
 
     function discardHeldTerminal(queue, discard) {
         queue.frames = queue.frames.filter(frame => {
@@ -829,15 +834,48 @@
         queue.bytes += size;
     }
 
+    function trySendTerminal(session, channel, text, size) {
+        if (channel.bufferedAmount + size > terminalSendBudgetBytes) return false;
+        try {
+            sendData(session, channel, text, size);
+            return true;
+        } catch (error) {
+            if (error?.name === "OperationError") return false;
+            throw error;
+        }
+    }
+
+    function clearHeldTerminalRetry(session) {
+        const queue = session.terminalOutbound;
+        if (!queue) return;
+        clearTimeout(queue.retryTimer);
+        queue.retryTimer = undefined;
+        queue.sendDeadline = undefined;
+    }
+
     function flushHeldTerminal(session) {
         const channel = session.terminal, queue = session.terminalOutbound;
         if (active !== session || !session.route || channel?.readyState !== "open") return;
-        while (queue.frames.length && channel.bufferedAmount < 128 * 1024) {
-            const frame = queue.frames.shift();
+        while (queue.frames.length) {
+            const frame = queue.frames[0];
+            try {
+                if (!trySendTerminal(session, channel, frame.text, frame.size)) {
+                    const now = Date.now();
+                    queue.sendDeadline ??= now + terminalSendTimeoutMilliseconds;
+                    if (now >= queue.sendDeadline) { channel.close(); return; }
+                    // WebKit can report buffer pressure below the low-water threshold.
+                    queue.retryTimer ??= setTimeout(() => {
+                        queue.retryTimer = undefined;
+                        if (session.terminal === channel) flushHeldTerminal(session);
+                    }, terminalSendRetryMilliseconds);
+                    return;
+                }
+            } catch { channel.close(); return; }
+            queue.frames.shift();
             queue.bytes -= frame.size;
-            try { sendData(session, channel, frame.text, frame.size); }
-            catch { channel.close(); return; }
+            queue.sendDeadline = undefined;
         }
+        clearHeldTerminalRetry(session);
     }
 
     function rejectTerminal(session) {
@@ -877,6 +915,7 @@
         channel.onopen = () => { if (active === session && session.terminal === channel) announceTerminal(session); };
         channel.onclose = () => {
             if (active !== session || session.terminal !== channel || !session.terminalReady) return;
+            clearHeldTerminalRetry(session);
             session.terminalReady = false;
             session.terminalPending.length = 0;
             session.terminalInbound.frames.length = session.terminalInbound.bytes = 0;
@@ -2148,7 +2187,7 @@
             const size = payloadSize(text);
             if (!text || size > maxTerminalFrameBytes) throw Error("端末データが大きすぎます。");
             const generation = session.routeGeneration;
-            const limit = Date.now() + 5000;
+            const limit = Date.now() + terminalSendTimeoutMilliseconds;
             while (session.terminal === channel && session.terminalReady && channel.readyState === "open") {
                 if (current(token) !== session) throw Error("接続が更新されました。");
                 const interrupted = Boolean(session.recovery) || generation !== session.routeGeneration;
@@ -2157,14 +2196,14 @@
                     flushHeldTerminal(session);
                     return result;
                 }
-                if (session.terminal.bufferedAmount < 128 * 1024) break;
+                if (!session.route) break;
+                if (trySendTerminal(session, channel, text, size)) return;
                 if (Date.now() >= limit) return "congested";
-                await new Promise(resolve => setTimeout(resolve, 20));
+                await new Promise(resolve => setTimeout(resolve, terminalSendRetryMilliseconds));
             }
             if (session.terminal !== channel || (session.terminalWasOpen &&
                 (channel?.readyState === "closing" || channel?.readyState === "closed"))) return "discarded";
-            if (!session.route || !session.terminalReady || channel?.readyState !== "open") throw Error("ターミナル用の接続が閉じました。");
-            sendData(session, session.terminal, text, size);
+            throw Error("ターミナル用の接続が閉じました。");
         },
         setGuestControlGrant(token, { grant }) {
             const session = current(token);

@@ -99,7 +99,7 @@ struct TerminalAppearance: Codable, Equatable, Sendable {
     var theme = TerminalTheme.jika
     var fontFamily = TerminalFontFamily.menlo
     var backgroundOpacity = 100
-    var scrollback = 1000
+    var scrollback = 10_000
     var cursorStyle = TerminalCursorStyle.block
     var cursorBlink = true
     var optionAsMeta = false

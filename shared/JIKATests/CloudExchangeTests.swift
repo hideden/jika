@@ -657,6 +657,85 @@ final class CloudExchangeTests: XCTestCase {
         }
     }
 
+    func testCloudReceptionKeepsFourClientsConnectedIndependently() async throws {
+        let cloud = TestCloudMailbox()
+        let (first, host) = try devices(using: cloud)
+        func pairedClient() throws -> SessionModel {
+            let (identity, preferences) = try device()
+            try identity.pair(with: host.ownCode)
+            let client = SessionModel(role: .phone, identityProvider: { identity }, cloudStore: cloud,
+                                      cloudPollInterval: .milliseconds(25), cloudPreferences: preferences,
+                                      pushRouteStore: TestPushRoutes())
+            try host.savePairingCode(client.ownCode)
+            return client
+        }
+        let second = try pairedClient()
+        let third = try pairedClient()
+        let fourth = try pairedClient()
+        host.setReceiverTerminalEnabled(true, for: first.ownFingerprint)
+        host.setReceiverTerminalInputAllowed(false, for: first.ownFingerprint)
+        host.setReceiverScreenDisplay(CGMainDisplayID(), for: second.ownFingerprint)
+        host.enableConcurrentRegisteredReception()
+
+        try await withLoopbackDevices([host, first, second, third, fourth]) {
+            let container = try XCTUnwrap(host.transport.webView.superview)
+            @MainActor func connected(_ client: SessionModel) -> Bool {
+                // Production mounts incoming TransportViews as soon as reservation is published.
+                for incoming in host.incomingRegisteredSessions where incoming.transport.webView.superview == nil {
+                    incoming.transport.webView.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
+                    container.addSubview(incoming.transport.webView)
+                }
+                return client.phase == .connected && host.incomingRegisteredSessions.contains {
+                    $0.peerFingerprint == client.ownFingerprint && $0.phase == .connected
+                }
+            }
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+
+            first.connectUsingCloud()
+            try await waitUntil({ connected(first) }, timeout: .seconds(25))
+            second.connectUsingCloud()
+            try await waitUntil({ connected(second) }, timeout: .seconds(25))
+            third.connectUsingCloud()
+            try await waitUntil({ connected(third) }, timeout: .seconds(25))
+            fourth.connectUsingCloud()
+            try await waitUntil({ connected(fourth) }, timeout: .seconds(25))
+            XCTAssertTrue(connected(first))
+            XCTAssertTrue(connected(second))
+            XCTAssertTrue(connected(third))
+            XCTAssertNil(fourth.error)
+            try await waitUntil { first.remoteTerminalAllowed && second.remoteScreenAvailable }
+            XCTAssertFalse(first.remoteScreenAvailable)
+            XCTAssertFalse(first.remoteTerminalInputAllowed)
+            XCTAssertFalse(second.remoteTerminalAllowed)
+            host.setReceiverTerminalInputAllowed(true, for: first.ownFingerprint)
+            try await waitUntil { first.remoteTerminalInputAllowed }
+            XCTAssertFalse(second.remoteTerminalAllowed)
+            XCTAssertEqual(host.incomingRegisteredSessions.count, 4)
+            XCTAssertEqual(host.phase, .idle)
+            XCTAssertTrue(host.cloudListening)
+
+            await host.disconnectRegisteredDevice(first.ownFingerprint)
+            try await waitUntil { first.phase == .ended && host.incomingRegisteredSessions.count == 3 }
+            XCTAssertTrue(connected(second))
+            XCTAssertTrue(connected(third))
+            XCTAssertTrue(connected(fourth))
+            XCTAssertTrue(second.remoteScreenAvailable)
+
+            await first.reset()
+            first.connectUsingCloud()
+            try await waitUntil({ connected(first) }, timeout: .seconds(25))
+            XCTAssertTrue(connected(second))
+            XCTAssertTrue(connected(third))
+            XCTAssertTrue(connected(fourth))
+            await first.reset()
+            await second.reset()
+            await third.reset()
+            await fourth.reset()
+            await host.reset()
+        }
+    }
+
     func testConfiguredReceiverServicesAreAdvertisedAfterAuthenticationAndAcrossReconnects() async throws {
         let (phone, mac) = try devices(using: TestCloudMailbox())
         try await withLoopbackDevices([phone, mac], hideMacWindow: true) {
@@ -739,16 +818,12 @@ final class CloudExchangeTests: XCTestCase {
             var wakes = 0
             var postedInputs = 0
             var postedKeys: [GuestInputFrame.Key] = []
-            var protectedTarget = true
-            var secureInput = false
             let bounds = CGRect(x: 0, y: 0, width: 64, height: 32)
             let displayID = CGMainDisplayID()
             let screenInput = GuestScreenInput(environment: .init(
                 isTrusted: { true }, sessionIsActive: { true },
-                interactionRejection: { protectedTarget ? .protectedFrontmost : nil },
                 bounds: { $0 == displayID ? bounds : nil },
-                keyboardDestination: { _ in .sessionKeyboard(focusedPID: 100) },
-                secureInputEnabled: { secureInput }, verifiedApplication: { _, _ in nil },
+                keyboardDestination: { _ in .sessionKeyboard(focusedPID: nil) },
                 post: { event, _ in
                     postedInputs += 1
                     if case .key(let key, _, _) = event { postedKeys.append(key) }
@@ -821,43 +896,32 @@ final class CloudExchangeTests: XCTestCase {
             try recording?.emitFrame(1)
             try await waitUntil { !viewer.isRemoteDisplayAsleep }
             let click = GuestInputFrame.click(x: 0.5, y: 0.5)
-            deliver(wakeOnly, click)
-            XCTAssertFalse(screenInput.hasGrant)
-            XCTAssertEqual(postedInputs, 0)
-            protectedTarget = false
             try await waitUntil { renewedGrant != nil }
-            XCTAssertNotEqual(renewedGrant, wakeOnly)
+            let desktopGrant = try XCTUnwrap(renewedGrant)
+            XCTAssertNotEqual(desktopGrant, wakeOnly)
             deliver(wakeOnly, click)
             XCTAssertEqual(postedInputs, 0, "A wake token never turns into a desktop input token")
             viewer.enqueueRemoteControl(click)
             try await waitUntil { postedInputs > 0 }
 
-            secureInput = true
-            let lastPostedCount = postedInputs
-            viewer.enqueueRemoteControl(click)
-            try await waitUntil { host.remoteControlStatus != nil }
-            XCTAssertEqual(postedInputs, lastPostedCount)
             viewer.enqueueRemoteControl(.key(.tab, modifiers: []))
             try await waitUntil { postedKeys == [.tab] }
             XCTAssertTrue(viewer.canSendRemoteControl)
             XCTAssertNil(host.remoteControlStatus)
 
-            // A fresh request made while the foreground is temporarily protected
-            // stays pending only while the host continues to authorize the share.
             host.setRegisteredControlPolicy(false)
             try await waitUntil { !viewer.canSendRemoteControl }
-            protectedTarget = true
+            let revokedInputCount = postedInputs
+            deliver(desktopGrant, click)
+            XCTAssertEqual(postedInputs, revokedInputCount)
+
             host.setRegisteredControlPolicy(true)
-            try await waitUntil { host.remoteControlStatus != nil }
-            host.setRegisteredControlPolicy(false)
-            protectedTarget = false
-            try await Task.sleep(for: .milliseconds(600))
-            XCTAssertFalse(viewer.canSendRemoteControl)
-            protectedTarget = true
-            host.setRegisteredControlPolicy(true)
-            try await waitUntil { host.remoteControlStatus != nil }
-            protectedTarget = false
             try await waitUntil { viewer.canSendRemoteControl }
+            XCTAssertNotEqual(renewedGrant, desktopGrant)
+            deliver(desktopGrant, click)
+            XCTAssertEqual(postedInputs, revokedInputCount)
+            viewer.enqueueRemoteControl(click)
+            try await waitUntil { postedInputs == revokedInputCount + 1 }
         }
     }
 
@@ -1199,8 +1263,9 @@ extension CloudExchangeTests {
     }
 
     private func registerBilateral(_ client: PairingIdentity, with host: PairingIdentity,
-                                   clientRoutes: TestPushRoutes, hostRoutes: TestPushRoutes) throws {
-        let local = (token: String(repeating: "01", count: 32), environment: "sandbox")
+                                   clientRoutes: TestPushRoutes, hostRoutes: TestPushRoutes,
+                                   clientToken: Data = Data(repeating: 1, count: 32)) throws {
+        let local = (token: APNSGateway.hexToken(clientToken), environment: "sandbox")
         let token = String(repeating: "02", count: 32)
         let invite = try KeyExchangeBridge.makeInvite(identity: host, token: token, environment: "sandbox",
                                                       gatewayURL: "https://jika.example", mode: .registration)
@@ -1699,6 +1764,88 @@ extension CloudExchangeTests {
             await connections.disconnect(macKey.fingerprint)
         }
     }
+
+    #if os(macOS)
+    func testPushReceptionKeepsFourDistinctClientsConnectedAcrossReconnect() async throws {
+        let (macKey, macPreferences) = try device()
+        let macRoutes = TestPushRoutes()
+        let cloud = TestCloudMailbox()
+        cloud.check = { XCTFail("APNs signaling must work without a CloudKit account") }
+        var viewers: [String: SessionModel] = [:]
+        let mac = SessionModel(role: .mac, identityProvider: { macKey }, cloudStore: cloud,
+                               cloudPreferences: macPreferences, pushRouteStore: macRoutes,
+                               sendAnswer: { signal, session, expires, route, identity in
+            _ = try APNSGateway.bilateralReplyRequest(signal, session: session, expires: expires, route: route, identity: identity)
+            let viewer = try XCTUnwrap(viewers[route.peerFingerprint])
+            let handled = await viewer.receivePushAnswer(signal, session: session)
+            XCTAssertTrue(handled)
+        })
+        mac.updatePushDeviceToken(Data(repeating: 2, count: 32))
+        mac.enableConcurrentRegisteredReception()
+
+        func makeViewer(tokenByte: UInt8) throws -> SessionModel {
+            let (key, preferences) = try device()
+            let routes = TestPushRoutes()
+            let token = Data(repeating: tokenByte, count: 32)
+            try registerBilateral(key, with: macKey, clientRoutes: routes, hostRoutes: macRoutes, clientToken: token)
+            let viewer = SessionModel(role: .phone, identityProvider: { key }, cloudStore: cloud,
+                                      cloudPreferences: preferences, pushRouteStore: routes,
+                                      sendPush: { [weak mac] signal, expires, route, identity in
+                _ = try APNSGateway.pushRequest(signal, expires: expires, route: route, identity: identity)
+                // APNs acceptance is independent from the Mac's decision to open a session.
+                _ = await mac?.receivePushSignal(signal)
+            })
+            viewer.updatePushDeviceToken(token)
+            viewers[key.fingerprint] = viewer
+            return viewer
+        }
+        let first = try makeViewer(tokenByte: 1)
+        let second = try makeViewer(tokenByte: 3)
+        let third = try makeViewer(tokenByte: 4)
+        let fourth = try makeViewer(tokenByte: 5)
+
+        try await withLoopbackDevices([mac, first, second, third, fourth]) {
+            let container = try XCTUnwrap(mac.transport.webView.superview)
+            @MainActor
+            func connected(_ viewer: SessionModel) -> Bool {
+                viewer.phase == .connected && mac.incomingRegisteredSession(for: viewer.ownFingerprint)?.phase == .connected
+            }
+
+            @MainActor
+            func connect(_ viewer: SessionModel) async throws {
+                let request = Task { await viewer.connectUsingPush(to: mac.ownFingerprint) }
+                defer { request.cancel() }
+                try await waitUntil({
+                    for incoming in mac.incomingRegisteredSessions where incoming.transport.webView.superview == nil {
+                        incoming.transport.webView.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
+                        container.addSubview(incoming.transport.webView)
+                    }
+                    return connected(viewer)
+                }, timeout: .seconds(25))
+                await request.value
+            }
+
+            let clients = [first, second, third, fourth]
+            for viewer in clients { try await connect(viewer) }
+            XCTAssertEqual(mac.incomingRegisteredSessions.count, 4)
+            for viewer in clients {
+                XCTAssertTrue(connected(viewer))
+                XCTAssertNil(viewer.connectionRejectionReason)
+            }
+
+            await mac.disconnectRegisteredDevice(first.ownFingerprint)
+            try await waitUntil { first.phase == .ended && mac.incomingRegisteredSessions.count == 3 }
+            XCTAssertNil(mac.incomingRegisteredSession(for: first.ownFingerprint))
+            for survivor in clients.dropFirst() { XCTAssertTrue(connected(survivor)) }
+
+            try await connect(first)
+            XCTAssertEqual(mac.incomingRegisteredSessions.count, 4)
+            for viewer in clients { XCTAssertTrue(connected(viewer)) }
+            for viewer in clients { await viewer.reset() }
+            await mac.reset()
+        }
+    }
+    #endif
 
     func testQRPairedDevicesExchangePushWithoutCloudAndMeasureVerifiedAnswer() async throws {
         let (phoneKey, phonePrefs) = try device()

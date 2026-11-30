@@ -12,8 +12,8 @@ final class GuestScreenInput {
     enum Event {
         case pointer(PointerAction, CGPoint, modifiers: [GuestInputFrame.Modifier])
         case scroll(CGPoint, horizontal: Int32, vertical: Int32, modifiers: [GuestInputFrame.Modifier])
-        case text(String, pid_t)
-        case key(GuestInputFrame.Key, [GuestInputFrame.Modifier], pid_t)
+        case text(String, pid_t?)
+        case key(GuestInputFrame.Key, [GuestInputFrame.Modifier], pid_t?)
         case modifier(GuestInputFrame.Modifier, down: Bool, flags: [GuestInputFrame.Modifier])
     }
 
@@ -21,9 +21,6 @@ final class GuestScreenInput {
         case missingGrant = "grant-missing"
         case accessibilityDenied = "accessibility-denied"
         case inactiveSession = "session-inactive"
-        case secureInput = "secure-input"
-        case frontmostUnavailable = "frontmost-unavailable"
-        case protectedFrontmost = "frontmost-protected"
         case displayGeometry = "display-geometry"
         case invalidFrame = "invalid-frame"
         case invalidGestureState = "invalid-gesture-state"
@@ -40,23 +37,16 @@ final class GuestScreenInput {
         case revoked(Rejection)
     }
 
-    enum ForegroundPolicy: Equatable {
-        case application, session
-        case unavailable(Rejection)
-    }
-
     enum Destination: Equatable {
         case desktop
-        case application(pid_t)
         // The PID identifies the observed focus. Quartz delivers these events to the session.
-        case sessionKeyboard(focusedPID: pid_t)
+        case sessionKeyboard(focusedPID: pid_t?)
         case localTerminal(WKWebView)
         case localWindow(NSWindow)
-        case verifiedApplication(pid_t)
 
         var keyboardPID: pid_t? {
             switch self {
-            case .application(let pid), .sessionKeyboard(let pid): return pid
+            case .sessionKeyboard(let pid): return pid
             case .localTerminal, .localWindow: return ProcessInfo.processInfo.processIdentifier
             default: return nil
             }
@@ -66,23 +56,18 @@ final class GuestScreenInput {
     struct Environment {
         let isTrusted: () -> Bool
         let sessionIsActive: () -> Bool
-        let interactionRejection: () -> Rejection?
         let bounds: (CGDirectDisplayID) -> CGRect?
         let keyboardDestination: (CGRect) -> Destination?
-        let secureInputEnabled: () -> Bool
-        let verifiedApplication: (CGRect, CGPoint?) -> pid_t?
         let post: (Event, Destination) -> Rejection?
         var blocksLocalControl: () -> Bool = { false }
         var pointerTargetsLocalApplication: (CGPoint) -> Bool = { _ in false }
         var cursorLocation: () -> CGPoint? = { CGEvent(source: nil)?.location }
-        var moveCursor: (CGPoint) -> Bool = { _ in false }
         var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
         var waitForDragStep: @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
     }
 
     private struct Drag {
         var position: CGPoint
-        let destination: Destination
         let modifiers: [GuestInputFrame.Modifier]
         let startedInLocalApplication: Bool
         var lastMoveTime: TimeInterval?
@@ -93,7 +78,6 @@ final class GuestScreenInput {
     private var drag: Drag?
     private var dragCompletion: Task<Void, Never>?
     private var lastHandlingResult: HandlingResult?
-    private var lastSubmissionWasScoped: Bool?
     // All screen shares control the same mouse buttons and hardware modifiers.
     private static weak var heldInputOwner: GuestScreenInput?
     private var heldModifiers = Set<GuestInputFrame.Modifier>()
@@ -109,12 +93,7 @@ final class GuestScreenInput {
         return grantRejection(for: display) == nil
     }
 
-    var canResumeInteraction: Bool {
-        guard let display, grantStillValid, !anotherPeerHoldsInput,
-              environment.interactionRejection() == nil else { return false }
-        return !environment.secureInputEnabled() || environment.keyboardDestination(display.bounds) != nil ||
-            environment.verifiedApplication(display.bounds, nil) != nil
-    }
+    var canResumeInteraction: Bool { grantStillValid && !anotherPeerHoldsInput }
 
     static var isTrusted: Bool { AXIsProcessTrusted() }
 
@@ -128,18 +107,14 @@ final class GuestScreenInput {
         self.init(environment: Environment(
             isTrusted: { GuestScreenInput.isTrusted },
             sessionIsActive: { GuestScreenSystemSession.isActive },
-            interactionRejection: Self.interactionRejection,
             bounds: GuestScreenDisplay.activeBounds(for:),
             keyboardDestination: {
                 Self.keyboardDestination(in: $0, application: NSWorkspace.shared.frontmostApplication,
                                          keyWindow: NSApp.keyWindow, modalWindow: NSApp.modalWindow)
             },
-            secureInputEnabled: IsSecureEventInputEnabled,
-            verifiedApplication: Self.verifiedApplication(in:at:),
             post: { Self.post($0, to: $1, source: source) },
             blocksLocalControl: { UserDefaults.standard.bool(forKey: MacScreenSharingPreferences.blockScreenControlOfJIKAKey) },
-            pointerTargetsLocalApplication: Self.pointerTargetsLocalApplication(at:),
-            moveCursor: { CGWarpMouseCursorPosition($0) == .success }
+            pointerTargetsLocalApplication: Self.pointerTargetsLocalApplication(at:)
         ))
     }
 
@@ -148,7 +123,7 @@ final class GuestScreenInput {
     }
 
     func initialGrantRejection(for display: GuestScreenDisplay) -> Rejection? {
-        grantRejection(for: display) ?? environment.interactionRejection()
+        grantRejection(for: display)
     }
 
     func grant(on display: GuestScreenDisplay) -> Bool {
@@ -159,7 +134,6 @@ final class GuestScreenInput {
         }
         self.display = display
         lastHandlingResult = nil
-        lastSubmissionWasScoped = nil
         return true
     }
 
@@ -168,9 +142,8 @@ final class GuestScreenInput {
         guard let drag else { return }
         self.drag = nil
         releaseOwnershipIfIdle()
-        guard let display, grantRejection(for: display) == nil, environment.interactionRejection() == nil,
-              pointerDestination(in: display.bounds, at: drag.position) == drag.destination else { return }
-        _ = environment.post(.pointer(.up, drag.position, modifiers: flags(with: drag.modifiers)), drag.destination)
+        guard let display, grantRejection(for: display) == nil else { return }
+        _ = environment.post(.pointer(.up, drag.position, modifiers: flags(with: drag.modifiers)), .desktop)
     }
 
     func releaseAllInput() {
@@ -214,13 +187,6 @@ final class GuestScreenInput {
         return nil
     }
 
-    func moveCursorForUnavailableTap(_ frame: GuestInputFrame) -> Bool {
-        guard case .click(let x, let y) = frame, let display, drag == nil, grantStillValid, !anotherPeerHoldsInput,
-              environment.secureInputEnabled() || environment.interactionRejection() == .protectedFrontmost,
-              let point = display.point(x: x, y: y) else { return false }
-        return environment.moveCursor(point)
-    }
-
     @discardableResult
     func handle(_ frame: GuestInputFrame) -> HandlingResult {
         guard let display else { return .revoked(.missingGrant) }
@@ -229,9 +195,7 @@ final class GuestScreenInput {
             releaseModifiers(except: Set(requested))
             return .applied
         }
-        if let reason = grantRejection(for: display) ?? environment.interactionRejection() {
-            return reject(reason)
-        }
+        if let reason = grantRejection(for: display) { return reject(reason) }
         if anotherPeerHoldsInput { return reject(.inputInUse) }
 
         switch frame {
@@ -252,7 +216,6 @@ final class GuestScreenInput {
                 return reject(.invalidGestureState)
             }
             guard let point = display.point(x: x, y: y) else { return reject(.displayGeometry) }
-            guard let destination = pointerDestination(in: display.bounds, at: point) else { return reject(.secureInput) }
             let action: PointerAction
             switch frame {
             case .movePointer: action = .move
@@ -262,7 +225,7 @@ final class GuestScreenInput {
             }
             var modifiers = flags(with: [])
             if case .modifiedPointer(_, _, _, let momentary) = frame { modifiers = flags(with: momentary) }
-            return dispatch(.pointer(action, point, modifiers: modifiers), to: destination)
+            return dispatch(.pointer(action, point, modifiers: modifiers), to: .desktop)
         case .beginDrag(let x, let y): return handleDrag(.down, x: x, y: y, display: display)
         case .moveDrag(let x, let y): return handleDrag(.drag, x: x, y: y, display: display)
         case .endDrag(let x, let y): return handleDrag(.up, x: x, y: y, display: display)
@@ -275,28 +238,24 @@ final class GuestScreenInput {
             let horizontal = Int32(deltaX.rounded())
             let vertical = Int32(deltaY.rounded())
             guard horizontal != 0 || vertical != 0 else { return reject(.invalidFrame) }
-            guard let destination = pointerDestination(in: display.bounds, at: point) else { return reject(.secureInput) }
-            return dispatch(.scroll(point, horizontal: horizontal, vertical: vertical, modifiers: flags(with: [])), to: destination)
+            return dispatch(.scroll(point, horizontal: horizontal, vertical: vertical, modifiers: flags(with: [])), to: .desktop)
         case .text(let text):
             guard drag == nil else { return reject(.invalidGestureState) }
-            guard let destination = environment.keyboardDestination(display.bounds),
-                  let pid = destination.keyboardPID else { return reject(.focusUnavailable) }
+            guard let destination = environment.keyboardDestination(display.bounds) else { return reject(.focusUnavailable) }
             if blocksKeyboard(to: destination) { return reject(.jikaControlBlocked) }
-            return dispatch(.text(text, pid), to: destination)
+            return dispatch(.text(text, destination.keyboardPID), to: destination)
         case .key(let key, let modifiers):
             guard drag == nil else { return reject(.invalidGestureState) }
-            guard let destination = environment.keyboardDestination(display.bounds),
-                  let application = destination.keyboardPID else { return reject(.focusUnavailable) }
+            guard let destination = environment.keyboardDestination(display.bounds) else { return reject(.focusUnavailable) }
             let effective = flags(with: modifiers)
             if Self.isSystemShortcut(key, modifiers: effective) {
                 let previous = heldModifiers
                 if let reason = applyHeldModifiers(Set(effective)) { return reject(reason) }
                 defer { releaseModifiers(except: previous) }
-                let shortcutTarget: Destination = destination == .sessionKeyboard(focusedPID: application) ? destination : .desktop
-                return dispatch(.key(key, effective, application), to: shortcutTarget)
+                return dispatch(.key(key, effective, destination.keyboardPID), to: .desktop)
             }
             if blocksKeyboard(to: destination) { return reject(.jikaControlBlocked) }
-            return dispatch(.key(key, effective, application), to: destination)
+            return dispatch(.key(key, effective, destination.keyboardPID), to: destination)
         }
     }
 
@@ -305,9 +264,6 @@ final class GuestScreenInput {
         if action != .down && drag == nil { return .applied }
         if action == .down && drag != nil { return reject(.invalidGestureState) }
         guard let point = display.point(x: x, y: y) else { return reject(.displayGeometry) }
-        guard let destination = pointerDestination(in: display.bounds, at: point),
-              drag.map({ $0.destination == destination }) != false else { return reject(.secureInput) }
-        if action == .drag, blocksPointer(at: point, destination: destination) { return reject(.jikaControlBlocked) }
 
         let wasInterpolating = dragCompletion != nil
         let currentFlags = flags(with: drag?.modifiers ?? modifiers)
@@ -318,7 +274,7 @@ final class GuestScreenInput {
             // Spread a late reported move over a few refreshes. Never extrapolate
             // past the received position or interpolate across a longer pause.
             let steps: Int
-            if destination != .desktop || hypot(point.x - drag.position.x, point.y - drag.position.y) < 4 {
+            if hypot(point.x - drag.position.x, point.y - drag.position.y) < 4 {
                 steps = 1
             } else {
                 switch gap {
@@ -328,7 +284,7 @@ final class GuestScreenInput {
                 }
             }
             let position = Self.dragPosition(from: drag.position, to: point, step: 1, of: steps)
-            let result = dispatch(.pointer(.drag, position, modifiers: currentFlags), to: destination)
+            let result = dispatch(.pointer(.drag, position, modifiers: currentFlags), to: .desktop)
             guard result == .applied else { return result }
             self.drag?.position = position
             self.drag?.lastMoveTime = now
@@ -337,12 +293,12 @@ final class GuestScreenInput {
         }
 
         if action == .up, wasInterpolating, drag?.position != point {
-            let result = dispatch(.pointer(.drag, point, modifiers: currentFlags), to: destination)
+            let result = dispatch(.pointer(.drag, point, modifiers: currentFlags), to: .desktop)
             guard result == .applied else { return result }
         }
-        let result = dispatch(.pointer(action, point, modifiers: currentFlags), to: destination)
+        let result = dispatch(.pointer(action, point, modifiers: currentFlags), to: .desktop)
         if result == .applied {
-            drag = action == .up ? nil : Drag(position: point, destination: destination, modifiers: modifiers,
+            drag = action == .up ? nil : Drag(position: point, modifiers: modifiers,
                                               startedInLocalApplication: environment.pointerTargetsLocalApplication(point))
             if drag != nil { Self.heldInputOwner = self } else { releaseOwnershipIfIdle() }
         }
@@ -376,13 +332,12 @@ final class GuestScreenInput {
     }
 
     private func postDragStep(at point: CGPoint) -> Bool {
-        guard let display, drag?.destination == .desktop else { return false }
+        guard let display, drag != nil else { return false }
         guard !anotherPeerHoldsInput else { _ = reject(.inputInUse); return false }
-        if let reason = grantRejection(for: display) ?? environment.interactionRejection() {
+        if let reason = grantRejection(for: display) {
             _ = reject(reason)
             return false
         }
-        guard !environment.secureInputEnabled() else { _ = reject(.secureInput); return false }
         guard dispatch(.pointer(.drag, point, modifiers: flags(with: drag?.modifiers ?? [])), to: .desktop) == .applied else { return false }
         drag?.position = point
         return true
@@ -393,18 +348,12 @@ final class GuestScreenInput {
         dragCompletion = nil
     }
 
-    private func pointerDestination(in bounds: CGRect, at point: CGPoint) -> Destination? {
-        guard environment.secureInputEnabled() else { return .desktop }
-        return environment.verifiedApplication(bounds, point).map(Destination.verifiedApplication)
-    }
-
     private func blocksKeyboard(to destination: Destination) -> Bool {
         environment.blocksLocalControl() && destination.keyboardPID == ProcessInfo.processInfo.processIdentifier
     }
 
-    private func blocksPointer(at point: CGPoint, destination: Destination) -> Bool {
+    private func blocksPointer(at point: CGPoint) -> Bool {
         environment.blocksLocalControl() && (drag?.startedInLocalApplication == true ||
-            destination == .verifiedApplication(ProcessInfo.processInfo.processIdentifier) ||
             environment.pointerTargetsLocalApplication(point))
     }
 
@@ -418,16 +367,11 @@ final class GuestScreenInput {
     private func dispatch(_ event: Event, to destination: Destination) -> HandlingResult {
         switch event {
         case .pointer(_, let point, _), .scroll(let point, _, _, _):
-            if blocksPointer(at: point, destination: destination) { return reject(.jikaControlBlocked) }
+            if blocksPointer(at: point) { return reject(.jikaControlBlocked) }
         default: break
         }
         if let reason = environment.post(event, destination) { return reject(reason) }
-        let scoped: Bool
-        if case .verifiedApplication = destination { scoped = true } else { scoped = false }
-        if lastHandlingResult != .applied || lastSubmissionWasScoped != scoped {
-            GuestDiagnostics.record(scoped ? "host.input.submitted.verified-application" : "host.input.submitted")
-        }
-        lastSubmissionWasScoped = scoped
+        if lastHandlingResult != .applied { GuestDiagnostics.record("host.input.submitted") }
         lastHandlingResult = .applied
         return .applied
     }
@@ -462,36 +406,33 @@ final class GuestScreenInput {
 
     static func keyboardDestination(in bounds: CGRect, application: NSRunningApplication?,
                                     keyWindow: NSWindow?, modalWindow: NSWindow?) -> Destination? {
-        guard let application, !application.isTerminated else { return nil }
-        let pid = application.processIdentifier
-        if pid == ProcessInfo.processInfo.processIdentifier {
-            guard var window = modalWindow ?? keyWindow else { return nil }
+        let pid = application.flatMap { $0.isTerminated ? nil : $0.processIdentifier }
+        let screens = NSScreen.screens
+        let sharesOnlyScreen = screens.count == 1 && screens.first.map { screen in
+            guard let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID else { return false }
+            return CGDisplayBounds(id) == bounds
+        } == true
+        if pid == ProcessInfo.processInfo.processIdentifier, var window = modalWindow ?? keyWindow {
             while let sheet = window.attachedSheet { window = sheet }
-            guard window.isOnSharedDisplay(bounds) else { return nil }
-            if let workspace = window as? UnifiedWorkspaceWindow, let web = workspace.focusedLocalTerminal(in: bounds) {
-                return .localTerminal(web)
+            if window.isOnSharedDisplay(bounds) {
+                if let workspace = window as? UnifiedWorkspaceWindow, let web = workspace.focusedLocalTerminal(in: bounds) {
+                    return .localTerminal(web)
+                }
+                return .localWindow(window)
             }
-            return .localWindow(window)
         }
-        let policy = foregroundPolicy(for: application)
-        if case .unavailable = policy { return nil }
+        // With a single shared screen, macOS can route keys even for system UI
+        // that does not expose a focused window through Accessibility.
+        if sharesOnlyScreen { return .sessionKeyboard(focusedPID: pid) }
+        guard let pid else { return nil }
         let element = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(element, 0.15)
-        guard let window = accessibilityElement(kAXFocusedWindowAttribute, from: element),
-              let frame = windowFrame(window), bounds.contains(frame),
+        let focused = accessibilityElement(kAXFocusedWindowAttribute, from: element) ??
+            accessibilityElement(kAXFocusedUIElementAttribute, from: element)
+        guard let focused, elementPID(focused) == pid,
+              let frame = windowFrame(focused), bounds.intersects(frame),
               NSWorkspace.shared.frontmostApplication?.processIdentifier == pid else { return nil }
-        if policy == .session {
-            guard let focus = accessibilityElement(kAXFocusedUIElementAttribute, from: element),
-                  elementPID(focus) == pid else { return nil }
-            if let subrole = attribute(kAXSubroleAttribute, from: focus) as? String,
-               dialogSubroles.contains(subrole) { return nil }
-            if !CFEqual(focus, window) {
-                guard let top = accessibilityElement(kAXTopLevelUIElementAttribute, from: focus),
-                      CFEqual(top, window) else { return nil }
-            }
-            return .sessionKeyboard(focusedPID: pid)
-        }
-        return .application(pid)
+        return .sessionKeyboard(focusedPID: pid)
     }
 
     static func pointerTargetsLocalApplication(at point: CGPoint) -> Bool {
@@ -530,55 +471,6 @@ final class GuestScreenInput {
         return inMenuBar && localFrontmost
     }
 
-    private static func verifiedApplication(in bounds: CGRect, at point: CGPoint?) -> pid_t? {
-        guard let application = ordinaryFrontmostApplication() else { return nil }
-        let pid = application.processIdentifier
-        // The system AX hit test observes window z-order, including windows from other applications.
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.05)
-        guard let focused = accessibilityElement(kAXFocusedApplicationAttribute, from: system),
-              elementPID(focused) == pid,
-              let window = accessibilityElement(kAXFocusedWindowAttribute, from: focused), elementPID(window) == pid,
-              attribute(kAXRoleAttribute, from: window) as? String == kAXWindowRole,
-              attribute(kAXSubroleAttribute, from: window) as? String == kAXStandardWindowSubrole,
-              attribute(kAXModalAttribute, from: window) as? Bool == false,
-              let frame = windowFrame(window), bounds.contains(frame),
-              let focus = accessibilityElement(kAXFocusedUIElementAttribute, from: system) else { return nil }
-        let secure = IsSecureEventInputEnabled()
-        guard isOrdinaryElement(focus, in: window, pid: pid, secure: secure) else { return nil }
-        let hitPoint = point ?? CGPoint(x: frame.midX, y: frame.midY)
-        guard frame.contains(hitPoint) else { return nil }
-        var hit: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(system, Float(hitPoint.x), Float(hitPoint.y), &hit) == .success,
-              let hit, isOrdinaryElement(hit, in: window, pid: pid, secure: secure),
-              ordinaryFrontmostApplication()?.processIdentifier == pid else { return nil }
-        return pid
-    }
-
-    private static func isOrdinaryElement(_ element: AXUIElement, in window: AXUIElement, pid: pid_t, secure: Bool) -> Bool {
-        guard elementPID(element) == pid else { return false }
-        if CFEqual(element, window) { return true }
-        guard let role = attribute(kAXRoleAttribute, from: element) as? String, ordinaryRoles.contains(role),
-              !secure || role != kAXTextFieldRole else { return false }
-        if let subrole = attribute(kAXSubroleAttribute, from: element) as? String,
-           subrole == kAXSecureTextFieldSubrole || dialogSubroles.contains(subrole) {
-            return false
-        }
-        guard let top = accessibilityElement(kAXTopLevelUIElementAttribute, from: element) else { return false }
-        return CFEqual(top, window)
-    }
-
-    private static let ordinaryRoles: Set<String> = [
-        kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole, kAXStaticTextRole, kAXTextAreaRole, kAXTextFieldRole,
-        kAXImageRole, kAXGroupRole, kAXScrollAreaRole, kAXSliderRole, kAXTableRole, kAXOutlineRole, kAXRowRole,
-        kAXCellRole, kAXSplitGroupRole, kAXTabGroupRole, kAXToolbarRole
-    ]
-
-    private static let dialogSubroles: Set<String> = [
-        kAXDialogSubrole, kAXSystemDialogSubrole,
-        kAXApplicationDialogSubrole, kAXApplicationAlertDialogSubrole
-    ]
-
     private static func windowFrame(_ window: AXUIElement) -> CGRect? {
         var origin = CGPoint.zero
         var size = CGSize.zero
@@ -590,39 +482,6 @@ final class GuestScreenInput {
               size.width > 0, size.height > 0 else { return nil }
         return CGRect(origin: origin, size: size)
     }
-
-    private static func interactionRejection() -> Rejection? {
-        if case .unavailable(let reason) = foregroundPolicy(for: NSWorkspace.shared.frontmostApplication) { return reason }
-        return nil
-    }
-
-    private static func foregroundPolicy(for application: NSRunningApplication?) -> ForegroundPolicy {
-        guard let application, !application.isTerminated else { return .unavailable(.frontmostUnavailable) }
-        return foregroundPolicy(identifier: application.bundleIdentifier, activation: application.activationPolicy,
-                                bundleURL: application.bundleURL)
-    }
-
-    static func foregroundPolicy(identifier: String?, activation: NSApplication.ActivationPolicy,
-                                 bundleURL: @autoclosure () -> URL?) -> ForegroundPolicy {
-        guard let identifier else { return .unavailable(.frontmostUnavailable) }
-        if identifier == "com.apple.loginwindow" {
-            return bundleURL()?.standardizedFileURL.path == "/System/Library/CoreServices/loginwindow.app"
-                ? .session : .unavailable(.protectedFrontmost)
-        }
-        if blockedApplications.contains(identifier) { return .unavailable(.protectedFrontmost) }
-        return activation == .regular ? .application : .unavailable(.frontmostUnavailable)
-    }
-
-    private static func ordinaryFrontmostApplication() -> NSRunningApplication? {
-        guard let application = NSWorkspace.shared.frontmostApplication,
-              foregroundPolicy(for: application) == .application else { return nil }
-        return application
-    }
-
-    private static let blockedApplications: Set<String> = [
-        "com.apple.systempreferences", "com.apple.SecurityAgent",
-        "com.apple.dock", "com.apple.controlcenter", "com.apple.systemuiserver"
-    ]
 
     private static func accessibilityValue(_ attribute: String, from element: AXUIElement) -> AXValue? {
         guard let value = Self.attribute(attribute, from: element), CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
@@ -648,63 +507,44 @@ final class GuestScreenInput {
     private static func post(_ event: Event, to destination: Destination, source: CGEventSource?) -> Rejection? {
         guard let source else { return .eventSourceUnavailable }
         guard AXIsProcessTrusted() else { return .accessibilityDenied }
-        // A held key must also be released if the switcher or a protected window
-        // has taken focus. This branch can only release our own recorded downs.
+        // Release only keys this connection held, even if the session is changing.
         if case .modifier(let modifier, false, let remaining) = event {
             return postModifier(modifier, down: false, flags: remaining, source: source) ? nil : .eventCreationFailed
         }
         guard GuestScreenSystemSession.isActive else { return .inactiveSession }
-        let frontmost = NSWorkspace.shared.frontmostApplication
-        let policy = foregroundPolicy(for: frontmost)
-        if case .unavailable(let reason) = policy { return reason }
-        // Use the system event queue while Secure Event Input is active so macOS
-        // decides delivery. Never use direct app or responder dispatch in that mode.
-        let usesSessionKeyboard = IsSecureEventInputEnabled()
-        let target: pid_t?
+        // Only JIKA's own editor needs its local input adapter. External input
+        // goes through Quartz so macOS decides where and whether to deliver it.
         switch destination {
         case .localWindow(let window):
-            guard policy == .application, frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier else { return .focusUnavailable }
-            if !usesSessionKeyboard { return send(event, toLocalWindow: window, source: source) }
-            target = nil
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            else { return .focusUnavailable }
+            if !IsSecureEventInputEnabled() { return send(event, toLocalWindow: window, source: source) }
         case .localTerminal(let web):
-            guard policy == .application, frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier else { return .focusUnavailable }
-            if !usesSessionKeyboard { return send(event, toFocusedTerminal: web, source: source) }
-            target = nil
-        case .desktop:
-            target = nil
-        case .sessionKeyboard(let pid):
-            guard policy == .session, frontmost?.processIdentifier == pid else { return .focusUnavailable }
-            target = nil
-        case .application(let pid):
-            guard policy == .application, frontmost?.processIdentifier == pid else { return .focusUnavailable }
-            target = pid
-        case .verifiedApplication(let pid):
-            guard ordinaryFrontmostApplication()?.processIdentifier == pid else { return .focusUnavailable }
-            target = pid
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            else { return .focusUnavailable }
+            if !IsSecureEventInputEnabled() { return send(event, toFocusedTerminal: web, source: source) }
+        case .desktop, .sessionKeyboard:
+            break
         }
         switch event {
         case .pointer(let action, let point, let modifiers):
             guard let events = pointerEvents(for: action, at: point, source: source, flags: modifierFlags(modifiers)) else {
                 return .eventCreationFailed
             }
-            for event in events {
-                guard submitPointer(event, to: target) else { return .secureInput }
-            }
+            for event in events { event.post(tap: .cghidEventTap) }
         case .scroll(let point, let horizontal, let vertical, let modifiers):
             guard let scroll = CGEvent(scrollWheelEvent2Source: source, units: .pixel, wheelCount: 2,
                                        wheel1: vertical, wheel2: horizontal, wheel3: 0) else { return .eventCreationFailed }
             scroll.location = point
             scroll.flags = modifierFlags(modifiers)
-            guard submitPointer(scroll, to: target) else { return .secureInput }
+            scroll.post(tap: .cghidEventTap)
         case .text(let text, let pid):
-            guard destination.keyboardPID == pid else { return .focusUnavailable }
-            return postText(text, to: target, focusedPID: pid, source: source) ? nil : .eventCreationFailed
+            guard destination != .desktop, destination.keyboardPID == pid else { return .focusUnavailable }
+            return postText(text, focusedPID: pid, source: source)
         case .key(let key, let modifiers, let pid):
-            let systemShortcut = destination == .desktop && isSystemShortcut(key, modifiers: modifiers)
-                && ordinaryFrontmostApplication()?.processIdentifier == pid
-            guard destination.keyboardPID == pid || systemShortcut else { return .focusUnavailable }
-            return postKey(key.virtualCode, flags: modifierFlags(modifiers), to: target, focusedPID: pid,
-                           source: source) ? nil : .eventCreationFailed
+            guard destination == .desktop ? isSystemShortcut(key, modifiers: modifiers) : destination.keyboardPID == pid
+            else { return .focusUnavailable }
+            return postKey(key.virtualCode, flags: modifierFlags(modifiers), focusedPID: pid, source: source)
         case .modifier(let modifier, let down, let flags):
             guard destination == .desktop else { return .focusUnavailable }
             return postModifier(modifier, down: down, flags: flags, source: source) ? nil : .eventCreationFailed
@@ -768,20 +608,6 @@ final class GuestScreenInput {
         return nil
     }
 
-    private static func submitPointer(_ event: CGEvent, to application: pid_t?) -> Bool {
-        guard application != nil || !IsSecureEventInputEnabled() else { return false }
-        submit(event, to: application)
-        return true
-    }
-
-    private static func submit(_ event: CGEvent, to application: pid_t?) {
-        if let application {
-            event.postToPid(application)
-        } else {
-            event.post(tap: .cghidEventTap)
-        }
-    }
-
     static func pointerEvents(for action: PointerAction, at point: CGPoint, source: CGEventSource,
                               flags: CGEventFlags = []) -> [CGEvent]? {
         let sequence: [(type: CGEventType, clickCount: Int64)]
@@ -819,7 +645,7 @@ final class GuestScreenInput {
         return events.count == sequence.count ? events : nil
     }
 
-    private static func postText(_ text: String, to pid: pid_t?, focusedPID: pid_t, source: CGEventSource) -> Bool {
+    private static func postText(_ text: String, focusedPID: pid_t?, source: CGEventSource) -> Rejection? {
         // Use short Unicode events and keep surrogate pairs intact.
         let units = Array(text.utf16)
         var offset = 0
@@ -827,30 +653,29 @@ final class GuestScreenInput {
             var end = min(offset + 20, units.count)
             if end < units.count, (0xD800...0xDBFF).contains(units[end - 1]) { end -= 1 }
             let chunk = Array(units[offset..<end])
-            guard postKey(0, flags: [], to: pid, focusedPID: focusedPID, source: source, text: chunk) else { return false }
+            if let rejection = postKey(0, flags: [], focusedPID: focusedPID, source: source, text: chunk) {
+                return rejection
+            }
             offset = end
         }
-        return true
+        return nil
     }
 
-    private static func postKey(_ code: CGKeyCode, flags: CGEventFlags, to pid: pid_t?, focusedPID: pid_t, source: CGEventSource,
-                                text: [UniChar] = []) -> Bool {
-        let target = IsSecureEventInputEnabled() ? nil : pid
-        // A Unicode paste can span several event pairs. Check the session focus
-        // for each pair and keep the down and up events on the same route.
-        if target == nil, !GuestScreenSystemSession.isActive || NSWorkspace.shared.frontmostApplication?.processIdentifier != focusedPID {
-            return false
-        }
+    private static func postKey(_ code: CGKeyCode, flags: CGEventFlags, focusedPID: pid_t?, source: CGEventSource,
+                                text: [UniChar] = []) -> Rejection? {
+        // A Unicode paste can span several event pairs. Stop if focus changes.
+        guard GuestScreenSystemSession.isActive else { return .inactiveSession }
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == focusedPID else { return .focusUnavailable }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return false }
+              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return .eventCreationFailed }
         for event in [down, up] {
             event.flags = flags
             if !text.isEmpty {
                 event.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
             }
-            submit(event, to: target)
+            event.post(tap: .cghidEventTap)
         }
-        return true
+        return nil
     }
 
     static func modifierEvent(_ modifier: GuestInputFrame.Modifier, down: Bool, flags: [GuestInputFrame.Modifier],
@@ -916,10 +741,10 @@ extension GuestScreenInput.Environment {
     init(isTrusted: @escaping () -> Bool, permitsInteraction: @escaping () -> Bool,
          bounds: @escaping (CGDirectDisplayID) -> CGRect?, focusedApplication: @escaping (CGRect) -> pid_t?,
          post: @escaping (GuestScreenInput.Event) -> Bool) {
-        self.init(isTrusted: isTrusted, sessionIsActive: permitsInteraction, interactionRejection: { nil },
-                  bounds: bounds, keyboardDestination: { focusedApplication($0).map(GuestScreenInput.Destination.application) },
-                  secureInputEnabled: { false },
-                  verifiedApplication: { bounds, _ in focusedApplication(bounds) },
+        self.init(isTrusted: isTrusted, sessionIsActive: permitsInteraction,
+                  bounds: bounds, keyboardDestination: {
+                      focusedApplication($0).map { .sessionKeyboard(focusedPID: $0) }
+                  },
                   post: { event, _ in post(event) ? nil : .eventCreationFailed })
     }
 }

@@ -2,6 +2,10 @@ import XCTest
 @testable import JIKA
 
 final class TerminalFrameTests: XCTestCase {
+    private enum LegacyTerminalFrame: Codable, Equatable {
+        case openTab(id: UUID, tabID: UUID, columns: Int, rows: Int)
+    }
+
     func testLimitsAreEnforcedOnTheReceivingSide() throws {
         let id = UUID()
         let good = TerminalFrame.output(id: id, bytes: Data(repeating: 0xff, count: TerminalFrame.maxChunk))
@@ -59,5 +63,59 @@ final class TerminalFrameTests: XCTestCase {
         XCTAssertEqual(TerminalFrame.decode(#"{"tabs":{"_0":[],"more":false,"allowsCreation":false}}"#),
                        .tabs([], allowsCreation: false))
         XCTAssertNil(TerminalFrame.decode(#"{"tabs":{"_0":[],"more":false,"allowsCreation":1}}"#))
+    }
+
+    func testOptInKeepsOpenTabCompatibleWithLegacyPeers() throws {
+        let id = UUID()
+        let tabID = UUID()
+        let legacy = LegacyTerminalFrame.openTab(id: id, tabID: tabID, columns: 80, rows: 24)
+        let legacyData = try JSONEncoder().encode(legacy)
+        let compatible = TerminalFrame.openTab(id: id, tabID: tabID, columns: 80, rows: 24)
+        XCTAssertEqual(TerminalFrame.decode(String(decoding: legacyData, as: UTF8.self)), compatible)
+        let compatibleData = try JSONEncoder().encode(compatible)
+        let compatibleJSON = String(decoding: compatibleData, as: UTF8.self)
+        XCTAssertFalse(compatibleJSON.contains("supportsSharedSize"))
+        XCTAssertFalse(compatibleJSON.contains("supportsOutputFlow"))
+
+        let optIn = TerminalFrame.openTab(id: id, tabID: tabID, columns: 80, rows: 24,
+                                         supportsSharedSize: true, supportsOutputFlow: true)
+        let optInData = try JSONEncoder().encode(optIn)
+        XCTAssertEqual(try JSONDecoder().decode(LegacyTerminalFrame.self, from: optInData), legacy)
+        XCTAssertEqual(TerminalFrame.decode(String(decoding: optInData, as: UTF8.self)), optIn)
+    }
+
+    func testSharedSizeControlFramesAreScopedAndValidateViewport() throws {
+        let id = UUID()
+        let frames: [TerminalFrame] = [
+            .sizeControl(id: id, canResize: true, shared: false),
+            .sizeControl(id: id, canResize: false, shared: true),
+            .takeSizeControl(id: id, columns: 110, rows: 48),
+        ]
+        for frame in frames {
+            let text = String(decoding: try JSONEncoder().encode(frame), as: UTF8.self)
+            XCTAssertEqual(TerminalFrame.decode(text), frame)
+        }
+
+        let invalidViewport = TerminalFrame.takeSizeControl(id: id, columns: 501, rows: 30)
+        XCTAssertNil(TerminalFrame.decode(String(decoding: try JSONEncoder().encode(invalidViewport), as: UTF8.self)))
+        XCTAssertNil(TerminalFrame.decode(#"{"sizeControl":{"id":"invalid","canResize":true,"shared":true}}"#))
+        XCTAssertNil(TerminalFrame.decode(#"{"sizeControl":{"id":"\#(id)","canResize":true}}"#))
+    }
+
+    func testOutputFlowFramesAreScopedAndValidateConsumedBytes() throws {
+        let id = UUID()
+        func decode(_ frame: TerminalFrame) throws -> TerminalFrame? {
+            TerminalFrame.decode(String(decoding: try JSONEncoder().encode(frame), as: UTF8.self))
+        }
+        XCTAssertEqual(try decode(.outputFlow(id: id)), .outputFlow(id: id))
+        for count in [1, TerminalFrame.outputWindow] {
+            let frame = TerminalFrame.outputConsumed(id: id, bytes: count)
+            XCTAssertEqual(try decode(frame), frame)
+        }
+        for count in [-1, 0, TerminalFrame.outputWindow + 1] {
+            XCTAssertNil(try decode(.outputConsumed(id: id, bytes: count)))
+        }
+        XCTAssertNil(TerminalFrame.decode(#"{"outputFlow":{"id":"invalid"}}"#))
+        XCTAssertNil(TerminalFrame.decode(#"{"outputConsumed":{"id":"\#(id)"}}"#))
     }
 }

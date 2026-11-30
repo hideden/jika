@@ -10,6 +10,7 @@ struct RegisteredSignalDescription {
     private static let answerFlag: UInt8 = 0x01
     private static let compressedFlag: UInt8 = 0x02
     private static let rejectionFlag: UInt8 = 0x04
+    private static let connectionRejectionFlag: UInt8 = 0x08
     private static let headerBytes = 1 + 16 + 8
 
     let kind: Kind
@@ -17,13 +18,18 @@ struct RegisteredSignalDescription {
     let issuedAt: Date
     let sdp: String
     var rejectionVersions: [Int]? = nil
+    var connectionRejection: PairingIdentity.ConnectionRejectionReason? = nil
 
     func encodedPayload() -> Data? {
         let timestamp = issuedAt.timeIntervalSinceReferenceDate
         guard timestamp.isFinite else { return nil }
         var flags = Self.version | (kind == .answer ? Self.answerFlag : 0)
         let body: Data
-        if let rejectionVersions {
+        if let connectionRejection {
+            guard kind == .answer, sdp.isEmpty, rejectionVersions == nil else { return nil }
+            flags |= Self.connectionRejectionFlag
+            body = Data([connectionRejection.rawValue])
+        } else if let rejectionVersions {
             guard kind == .answer, sdp.isEmpty, JIKAProtocolVersion.valid(rejectionVersions),
                   let versions = try? JSONEncoder().encode(rejectionVersions),
                   versions.count <= JIKAProtocolSDP.maximumAttributeBytes else { return nil }
@@ -47,7 +53,8 @@ struct RegisteredSignalDescription {
     }
 
     static func decodePayload(_ payload: Data) -> Self? {
-        guard let flags = payload.first, flags & ~(answerFlag | compressedFlag | rejectionFlag) == version,
+        guard let flags = payload.first,
+              flags & ~(answerFlag | compressedFlag | rejectionFlag | connectionRejectionFlag) == version,
               payload.count > headerBytes, payload.count <= headerBytes + maximumWireBytes else { return nil }
         let (uuid, timestamp) = payload.withUnsafeBytes { bytes in
             let uuid = bytes.loadUnaligned(fromByteOffset: 1, as: uuid_t.self)
@@ -59,6 +66,11 @@ struct RegisteredSignalDescription {
         let body = payload.dropFirst(headerBytes)
         let issuedAt = Date(timeIntervalSinceReferenceDate: timestamp)
         let id = UUID(uuid: uuid)
+        if flags & connectionRejectionFlag != 0 {
+            guard flags == version | answerFlag | connectionRejectionFlag, body.count == 1, let byte = body.first,
+                  let reason = PairingIdentity.ConnectionRejectionReason(rawValue: byte) else { return nil }
+            return Self(kind: .answer, id: id, issuedAt: issuedAt, sdp: "", connectionRejection: reason)
+        }
         if flags & rejectionFlag != 0 {
             guard flags == version | answerFlag | rejectionFlag, body.count <= JIKAProtocolSDP.maximumAttributeBytes,
                   let versions = try? JSONDecoder().decode([Int].self, from: body),
