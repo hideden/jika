@@ -733,6 +733,134 @@ final class CloudExchangeTests: XCTestCase {
         }
     }
 
+    func testRegisteredViewerCanWakeAnAlreadySleepingDisplayOnlyWhileAuthorized() async throws {
+        let (phone, mac) = try devices(using: TestCloudMailbox())
+        try await withLoopbackDevices([phone, mac], hideMacWindow: true) {
+            var wakes = 0
+            var postedInputs = 0
+            var postedKeys: [GuestInputFrame.Key] = []
+            var protectedTarget = true
+            var secureInput = false
+            let bounds = CGRect(x: 0, y: 0, width: 64, height: 32)
+            let displayID = CGMainDisplayID()
+            let screenInput = GuestScreenInput(environment: .init(
+                isTrusted: { true }, sessionIsActive: { true },
+                interactionRejection: { protectedTarget ? .protectedFrontmost : nil },
+                bounds: { $0 == displayID ? bounds : nil },
+                keyboardDestination: { _ in .sessionKeyboard(focusedPID: 100) },
+                secureInputEnabled: { secureInput }, verifiedApplication: { _, _ in nil },
+                post: { event, _ in
+                    postedInputs += 1
+                    if case .key(let key, _, _) = event { postedKeys.append(key) }
+                    return nil
+                }))
+            var displayState = GuestScreenCapture.DisplayState.asleep
+            var recording: GuestDisplaySleepTests.Recording?
+            var captureEnvironment = GuestScreenCapture.Environment()
+            captureEnvironment.sessionActive = { true }
+            captureEnvironment.hasAccess = { true }
+            captureEnvironment.hasAccessibilityAccess = { true }
+            captureEnvironment.center = NotificationCenter()
+            captureEnvironment.displayState = { _ in displayState }
+            captureEnvironment.inputBounds = { _ in bounds }
+            captureEnvironment.makeRecorder = { _, _, _, onStop in
+                let next = GuestDisplaySleepTests.Recording(onStop: onStop)
+                recording = next
+                return next
+            }
+            captureEnvironment.requestDisplayWake = { wakes += 1; return true }
+            mac.enableAutomaticCloudListening()
+            defer { mac.stopCloudListening() }
+            phone.connectUsingCloud()
+            try await waitUntil({ phone.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
+            mac.setRegisteredScreenDisplay(displayID, startCapture: { host, display in
+                await host.startSharing(displayID: display, environment: captureEnvironment, input: screenInput)
+            })
+            try await waitUntil { phone.remoteScreenAvailable }
+            let viewer = try await phone.openRegisteredScreen()
+            try await waitUntil { viewer.isRemoteDisplayAsleep }
+            let host = try XCTUnwrap(mac.registeredScreen)
+            XCTAssertNil(viewer.receivedImage)
+            XCTAssertNil(host.sharedDisplay, "No frame or desktop geometry has been acquired")
+            XCTAssertFalse(viewer.canSendRemoteControl)
+            host.setRegisteredControlPolicy(true)
+            try await waitUntil { viewer.canSendRemoteControl }
+            let deliver = try XCTUnwrap(mac.transport.onGuestInput)
+            var usedGrant: UUID?
+            mac.transport.onGuestInput = { grant, frame in
+                usedGrant = grant
+                deliver(grant, frame)
+            }
+            viewer.requestRemoteDisplayWake()
+            try await waitUntil { wakes == 1 }
+            let grant = try XCTUnwrap(usedGrant)
+            deliver(grant, .wakeDisplay)
+            XCTAssertEqual(wakes, 1, "Rapid requests coalesce during wake")
+            host.setRegisteredControlPolicy(false)
+            try await waitUntil { !viewer.canSendRemoteControl }
+            try await Task.sleep(for: .milliseconds(1_050))
+            deliver(grant, .wakeDisplay)
+            XCTAssertEqual(wakes, 1, "Withdrawn wake tokens cannot wake the host")
+            XCTAssertTrue(viewer.isRemoteDisplayAsleep)
+            XCTAssertNil(viewer.receivedImage)
+
+            host.setRegisteredControlPolicy(true)
+            try await waitUntil { viewer.canSendRemoteControl }
+            viewer.requestRemoteDisplayWake()
+            try await waitUntil { wakes == 2 }
+            let wakeOnly = try XCTUnwrap(usedGrant)
+            var renewedGrant: UUID?
+            let notifyViewer = try XCTUnwrap(phone.transport.onGuestControlGrant)
+            phone.transport.onGuestControlGrant = { grant in
+                renewedGrant = grant
+                notifyViewer(grant)
+            }
+            displayState = .awake(bounds)
+            captureEnvironment.center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+            try await waitUntil { recording != nil }
+            try recording?.emitFrame(1)
+            try await waitUntil { !viewer.isRemoteDisplayAsleep }
+            let click = GuestInputFrame.click(x: 0.5, y: 0.5)
+            deliver(wakeOnly, click)
+            XCTAssertFalse(screenInput.hasGrant)
+            XCTAssertEqual(postedInputs, 0)
+            protectedTarget = false
+            try await waitUntil { renewedGrant != nil }
+            XCTAssertNotEqual(renewedGrant, wakeOnly)
+            deliver(wakeOnly, click)
+            XCTAssertEqual(postedInputs, 0, "A wake token never turns into a desktop input token")
+            viewer.enqueueRemoteControl(click)
+            try await waitUntil { postedInputs > 0 }
+
+            secureInput = true
+            let lastPostedCount = postedInputs
+            viewer.enqueueRemoteControl(click)
+            try await waitUntil { host.remoteControlStatus != nil }
+            XCTAssertEqual(postedInputs, lastPostedCount)
+            viewer.enqueueRemoteControl(.key(.tab, modifiers: []))
+            try await waitUntil { postedKeys == [.tab] }
+            XCTAssertTrue(viewer.canSendRemoteControl)
+            XCTAssertNil(host.remoteControlStatus)
+
+            // A fresh request made while the foreground is temporarily protected
+            // stays pending only while the host continues to authorize the share.
+            host.setRegisteredControlPolicy(false)
+            try await waitUntil { !viewer.canSendRemoteControl }
+            protectedTarget = true
+            host.setRegisteredControlPolicy(true)
+            try await waitUntil { host.remoteControlStatus != nil }
+            host.setRegisteredControlPolicy(false)
+            protectedTarget = false
+            try await Task.sleep(for: .milliseconds(600))
+            XCTAssertFalse(viewer.canSendRemoteControl)
+            protectedTarget = true
+            host.setRegisteredControlPolicy(true)
+            try await waitUntil { host.remoteControlStatus != nil }
+            protectedTarget = false
+            try await waitUntil { viewer.canSendRemoteControl }
+        }
+    }
+
     func testRegisteredPeerReceivesIndependentToolGrantsAndLiveRevocations() async throws {
         let (phone, mac) = try devices(using: TestCloudMailbox(), receiveQuality: .low, minimumFPS: 2.5)
         try await withLoopbackDevices([phone, mac], hideMacWindow: true) {

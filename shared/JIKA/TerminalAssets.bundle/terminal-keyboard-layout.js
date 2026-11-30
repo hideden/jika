@@ -125,7 +125,7 @@
         if (!Number.isFinite(safeInset)) return screen.pad.side;
         // The wide landscape margins in the reference already include the camera.
         const widthFamily = screen.widthFallback?.family ?? screen.family;
-        const layoutMargin = screen.orientation === "landscape" && widthFamily === "c16"
+        const layoutMargin = screen.id === "iphone-landscape" || (screen.orientation === "landscape" && widthFamily === "c16")
             ? 4 : screen.pad.side;
         return Math.max(layoutMargin, safeInset);
     }
@@ -135,21 +135,31 @@
         const viewportWidth = options.viewportWidth ?? width;
         const orientation = width > height ? "landscape" : "portrait";
         const screens = spec.screens.filter(screen => screen.orientation === orientation);
-        const reference = closestScreen(screens, width);
+        const iphoneLandscape = screens.find(screen => screen.id === "iphone-landscape");
+        // Both Duo displays are squarer than conventional iPhones, even in landscape.
+        // Use the window aspect ratio rather than a list of iPhone widths.
+        const phoneLandscape = orientation === "landscape" && options.isPhone !== false && width >= height * 1.6;
+        const reference = phoneLandscape ? iphoneLandscape : closestScreen(screens, width);
         const left = sidePadding(reference, safeInsets.left);
         const right = sidePadding(reference, safeInsets.right);
         const availableWidth = viewportWidth - left - right;
         let family = spec.familyByWidth.find(rule => rule.max === undefined || availableWidth <= rule.max).family;
-        const sameFamily = screens.filter(screen => (screen.widthFallback?.family ?? screen.family) === family);
-        let screen = sameFamily.length ? closestScreen(sameFamily, width) : reference;
-        if (screen.widthFallback) {
-            // A Duo display has its own layout when both the window dimensions
-            // and the available keyboard width match its reference screen.
-            if (screen.widthFallback.family === family &&
-                Math.abs(screen.width - width) <= 1 && Math.abs(screen.height - height) <= 1) {
-                family = screen.family;
-            } else {
-                screen = {...screen, ...screen.widthFallback};
+        let screen = reference;
+        if (phoneLandscape) {
+            // A narrow keyboard can still use the existing width-selected compact arrangement.
+            if (spec.families[family].columns >= spec.families[screen.family].columns) family = screen.family;
+        } else {
+            const sameFamily = screens.filter(screen => (screen.widthFallback?.family ?? screen.family) === family);
+            screen = sameFamily.length ? closestScreen(sameFamily, width) : reference;
+            if (screen.widthFallback) {
+                // A Duo display has its own layout when both the window dimensions
+                // and the available keyboard width match its reference screen.
+                if (screen !== iphoneLandscape && screen.widthFallback.family === family &&
+                    Math.abs(screen.width - width) <= 1 && Math.abs(screen.height - height) <= 1) {
+                    family = screen.family;
+                } else {
+                    screen = {...screen, ...screen.widthFallback};
+                }
             }
         }
         const bottom = Number.isFinite(safeInsets.bottom) ? Math.max(0, safeInsets.bottom) : screen.pad.bottom;

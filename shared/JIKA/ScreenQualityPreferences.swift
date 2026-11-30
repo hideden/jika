@@ -1,4 +1,36 @@
+import CoreGraphics
 import Foundation
+
+struct ScreenVideoViewport: Equatable, Sendable {
+    private static let maximumDimension = 8192
+    let width: Int
+    let height: Int
+
+    init?(width: Int, height: Int) {
+        guard (2...Self.maximumDimension).contains(width), (2...Self.maximumDimension).contains(height) else { return nil }
+        self.width = width
+        self.height = height
+    }
+
+    init?(points: CGSize, displayScale: CGFloat, zoom: CGFloat = 1) {
+        guard displayScale > 0, zoom >= 1 else { return nil }
+        let width = (points.width * displayScale * zoom).rounded(.up)
+        let height = (points.height * displayScale * zoom).rounded(.up)
+        guard width.isFinite, height.isFinite, width >= 2, height >= 2 else { return nil }
+        let limit = CGFloat(Self.maximumDimension)
+        self.init(width: Int(min(width, limit)), height: Int(min(height, limit)))
+    }
+
+    init?(wireValue: String) {
+        guard wireValue.utf8.count <= 9 else { return nil }
+        let parts = wireValue.split(separator: "x")
+        guard parts.count == 2, let width = Int(parts[0]), let height = Int(parts[1]),
+              wireValue == "\(width)x\(height)" else { return nil }
+        self.init(width: width, height: height)
+    }
+
+    var wireValue: String { "\(width)x\(height)" }
+}
 
 struct ScreenVideoPreference: Equatable, Sendable {
     let quality: GuestVideoQuality

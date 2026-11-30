@@ -296,7 +296,7 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     private var portraitFull = TerminalKeyboardPreferences.portraitFull
     private var landscapeFull = TerminalKeyboardPreferences.landscapeFull
     private var repeatDelayMilliseconds = TerminalKeyboardPreferences.repeatDelayMilliseconds(for: .terminal)
-    private var keyboardGeometry: [CGFloat] = []
+    private var keyboardGeometry: (dimensions: [CGFloat], isPhone: Bool)?
     private var accessoryObservation: AnyCancellable?
     #else
     private var profileObservation: AnyCancellable?
@@ -597,10 +597,11 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         let keyboard = CGRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height)
         let safe = TerminalKeyboardInsets.inWindow(window, keyboard: webView.convert(keyboard, to: window))
         let values = [window.bounds.width, window.bounds.height, safe.left, safe.right, safe.bottom]
-        guard keyboardGeometry != values else { return }
-        keyboardGeometry = values
-        webView.callAsyncJavaScript("peerTerminal.setKeyboardGeometry(...dimensions)",
-                                    arguments: ["dimensions": values.map { Double($0) }],
+        let isPhone = window.traitCollection.userInterfaceIdiom == .phone
+        if let geometry = keyboardGeometry, geometry.dimensions == values, geometry.isPhone == isPhone { return }
+        keyboardGeometry = (values, isPhone)
+        webView.callAsyncJavaScript("peerTerminal.setKeyboardGeometry(...dimensions, isPhone)",
+                                    arguments: ["dimensions": values.map { Double($0) }, "isPhone": isPhone],
                                     in: nil, in: .page, completionHandler: nil)
     }
 

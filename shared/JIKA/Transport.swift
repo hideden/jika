@@ -50,8 +50,16 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var onRegisteredScreenGrant: ((UUID?) -> Void)?
     var onRegisteredScreenClosed: ((UUID) -> Void)?
     var registeredScreenID: UUID? {
-        didSet { if oldValue != registeredScreenID { guestVideoViewerPaused = false } }
+        didSet {
+            if oldValue != registeredScreenID {
+                guestVideoViewerPaused = false
+                requestedVideoCodec = .h264
+                requestedVideoViewport = nil
+            }
+        }
     }
+    private(set) var requestedVideoCodec = GuestVideoCodec.h264
+    var onGuestVideoCodecRequested: ((GuestVideoCodec) -> Void)?
     private(set) var guestVideoViewerPaused = false
     var onGuestVideoViewerPaused: ((Bool) -> Void)?
     var onGuestVideoPacket: ((Data) -> Void)?
@@ -61,6 +69,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var onGuestDisplayAsleep: ((Bool) -> Void)?
     var onGuestVideoKeyframeRequested: (() -> Void)?
     var onGuestVideoQualityRequested: ((ScreenVideoPreference) -> Void)?
+    private(set) var requestedVideoViewport: ScreenVideoViewport?
+    var onGuestVideoViewportRequested: ((ScreenVideoViewport) -> Void)?
     var onGuestCursorEmbeddingRequested: ((Bool) -> Void)?
     var onGuestCursorPosition: ((CGPoint?) -> Void)?
     var onGuestControlAvailable: ((Bool) -> Void)?
@@ -81,6 +91,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             connectionWasEstablished = false
             connectionWasInterrupted = false
             guestVideoViewerPaused = false
+            requestedVideoCodec = .h264
+            requestedVideoViewport = nil
             statisticsSessionID = UUID()
             interfaceSample = nil
             routeSample = nil
@@ -199,6 +211,10 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                 onGuestVideoPacket(data)
             }
         case "guestVideoReset": onGuestVideoReset?()
+        case "guestVideoCodecRequested":
+            guard let codec = GuestVideoCodec(rawValue: value) else { return }
+            requestedVideoCodec = codec
+            onGuestVideoCodecRequested?(codec)
         case "guestVideoViewerPaused":
             guard value == "0" || value == "1" else { return }
             guestVideoViewerPaused = value == "1"
@@ -211,6 +227,10 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         case "guestVideoKeyframeRequested": onGuestVideoKeyframeRequested?()
         case "guestVideoQualityRequested":
             if let preference = ScreenVideoPreference(wireValue: value) { onGuestVideoQualityRequested?(preference) }
+        case "guestVideoViewportRequested":
+            guard let viewport = ScreenVideoViewport(wireValue: value) else { return }
+            requestedVideoViewport = viewport
+            onGuestVideoViewportRequested?(viewport)
         case "guestCursorModeRequested":
             if value == "embedded" || value == "local" { onGuestCursorEmbeddingRequested?(value == "embedded") }
         case "guestCursorPosition":
@@ -277,7 +297,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func createGuestOffer(stunURL: String?, preference: ScreenVideoPreference = ScreenVideoPreference()) async throws -> String {
         generation += 1
-        return try await call("createOffer", ["stunURL": stunURL ?? "", "mode": "guestScreen", "quality": preference.wireValue])
+        return try await call("createOffer", ["stunURL": stunURL ?? "", "mode": "guestScreen", "quality": preference.wireValue,
+                                              "codec": preferredReceiveCodec.rawValue])
     }
 
     func createGuestAnswer(sdp: String, stunURL: String?, deferRemoteCandidates: Bool = false) async throws -> String {
@@ -296,8 +317,15 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func openRegisteredScreen(_ id: UUID, hosting: Bool, grant: UUID,
                               preference: ScreenVideoPreference = ScreenVideoPreference()) async throws {
-        _ = try await call(hosting ? "acceptRegisteredScreen" : "openRegisteredScreen",
-                           ["id": id.uuidString, "grant": grant.uuidString, "quality": preference.wireValue])
+        var options = ["id": id.uuidString, "grant": grant.uuidString, "quality": preference.wireValue]
+        if !hosting { options["codec"] = preferredReceiveCodec.rawValue }
+        _ = try await call(hosting ? "acceptRegisteredScreen" : "openRegisteredScreen", options)
+    }
+
+    private var preferredReceiveCodec: GuestVideoCodec { GuestVideoCodec.canDecodeHEVC ? .hevc : .h264 }
+
+    func setGuestVideoCodec(_ codec: GuestVideoCodec, screenID: UUID?) async throws {
+        _ = try await call("setGuestVideoCodec", ["codec": codec.rawValue], screenScope: screenID?.uuidString ?? "")
     }
 
     func closeRegisteredScreen(_ id: UUID) async {
@@ -346,6 +374,10 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         _ = try await call("requestVideoQuality", ["quality": preference.wireValue], screenScope: screenID?.uuidString ?? "")
     }
 
+    func requestVideoViewport(_ viewport: ScreenVideoViewport, screenID: UUID? = nil) async throws {
+        _ = try await call("requestVideoViewport", ["viewport": viewport.wireValue], screenScope: screenID?.uuidString ?? "")
+    }
+
     func requestGuestCursorEmbedded(_ embedded: Bool, screenID: UUID? = nil) async throws {
         _ = try await call("requestGuestCursorMode", ["mode": embedded ? "embedded" : "local"],
                            screenScope: screenID?.uuidString ?? "")
@@ -372,16 +404,25 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         _ = try await call("setGuestControlGrant", ["grant": grant?.uuidString ?? ""], screenScope: screenID?.uuidString ?? "")
     }
 
-    func sendGuestInput(_ frame: GuestInputFrame, grant: UUID, screenID: UUID? = nil) async throws {
+    /// A busy channel hasn't accepted the input yet. Stale grants have already been discarded.
+    @discardableResult
+    func sendGuestInput(_ frame: GuestInputFrame, grant: UUID, screenID: UUID? = nil) async throws -> Bool {
         guard frame.isValid else { throw TransportError(message: L("操作の内容を確認してください。")) }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= GuestInputFrame.maximumBytes else { throw TransportError(message: L("入力が長すぎます。")) }
-        _ = try await call("sendGuestInput", ["grant": grant.uuidString, "input": String(decoding: data, as: UTF8.self)],
-                           screenScope: screenID?.uuidString ?? "")
+        return try await call("sendGuestInput", ["grant": grant.uuidString, "input": String(decoding: data, as: UTF8.self)],
+                              screenScope: screenID?.uuidString ?? "") != "busy"
     }
 
-    func closeGuestControlChannel(screenID: UUID? = nil) async {
-        if ready { _ = try? await call("closeGuestControlChannel", [:], screenScope: screenID?.uuidString ?? "") }
+    func cancelGuestInput(grant: UUID, screenID: UUID?) async throws -> Bool {
+        try await call("cancelGuestInput", ["grant": grant.uuidString], screenScope: screenID?.uuidString ?? "") != "busy"
+    }
+
+    func closeGuestControlChannel(grant: UUID? = nil, screenID: UUID? = nil) async {
+        if ready {
+            let options = grant.map { ["grant": $0.uuidString] } ?? [:]
+            _ = try? await call("closeGuestControlChannel", options, screenScope: screenID?.uuidString ?? "")
+        }
     }
 
     func acceptAnswer(sdp: String) async throws {
@@ -511,6 +552,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             try await Task.sleep(nanoseconds: 40_000_000)
         }
         guard generation == token else { throw CancellationError() }
+        try Task.checkCancellation()
         let result = try await webView.callAsyncJavaScript("""
             try {
                 if (screenScope !== null) window.jika.checkScreenScope(token, screenScope);

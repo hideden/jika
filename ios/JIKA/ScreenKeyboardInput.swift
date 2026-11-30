@@ -44,6 +44,7 @@ struct ScreenKeyboardInput: UIViewRepresentable {
     var prefersLetterRepeat = false
     let isEnabled: Bool
     let send: (GuestInputFrame) -> Void
+    var wakeOnInput = false
     var onKeyboardVisibilityChange: (Bool) -> Void = { _ in }
     var onSoftwareKeyboardDismissed: () -> Void = {}
     var inlineKeyboard: ScreenInlineKeyboardBridge?
@@ -54,6 +55,7 @@ struct ScreenKeyboardInput: UIViewRepresentable {
 
     func updateUIView(_ view: ScreenKeyboardResponder, context: Context) {
         view.send = send
+        view.wakeOnInput = wakeOnInput
         view.onKeyboardVisibilityChange = onKeyboardVisibilityChange
         view.onSoftwareKeyboardDismissed = onSoftwareKeyboardDismissed
         view.inlineKeyboard = inlineKeyboard
@@ -72,6 +74,7 @@ struct ScreenKeyboardInput: UIViewRepresentable {
 
 @MainActor
 final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
+    var wakeOnInput = false
     static let pasteInterval = Duration.milliseconds(34)
     weak var inlineKeyboard: ScreenInlineKeyboardBridge?
     var send: (GuestInputFrame) -> Void = { _ in }
@@ -210,6 +213,10 @@ final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
     }
 
     override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        if wakeOnInput {
+            if inputEnabled, let markedText, !markedText.isEmpty { send(.wakeDisplay) }
+            return
+        }
         updatingComposition = true
         super.setMarkedText(markedText, selectedRange: selectedRange)
         updatingComposition = false
@@ -250,6 +257,7 @@ final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
             return
         }
         let committed = buffer.hasPrefix(Self.deletionContext) ? String(buffer.dropFirst()) : buffer
+        if wakeOnInput { send(.wakeDisplay); return }
         deliver(Self.frames(forCommittedText: committed))
     }
 
@@ -285,6 +293,7 @@ final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
 
     private func deliver(_ frames: [GuestInputFrame]) {
         guard !frames.isEmpty else { return }
+        if wakeOnInput { send(.wakeDisplay); return }
         if pasteSender == nil, frames.count <= 3 {
             frames.forEach(send)
             return

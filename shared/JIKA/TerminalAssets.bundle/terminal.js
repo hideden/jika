@@ -531,22 +531,23 @@
         if (keyboardRoot.hidden) return;
         const width = keyboardGeometry?.width ?? window.innerWidth;
         const height = keyboardGeometry?.height ?? window.innerHeight;
+        const isPhone = keyboardGeometry?.isPhone;
         const viewportWidth = document.documentElement.clientWidth;
         const safeInsets = keyboardGeometry?.safeInsets ?? {left: 0, right: 0, bottom: 0};
         const full = width > height ? landscapeFull : portraitFull;
-        const signature = [width, height, viewportWidth, safeInsets.left, safeInsets.right, safeInsets.bottom,
+        const signature = [width, height, isPhone, viewportWidth, safeInsets.left, safeInsets.right, safeInsets.bottom,
             full, numberRowOverride?.family, numberRowOverride?.orientation, numberRowOverride?.full].join("/");
         if (keyboardLayoutSignature === signature) return;
         cancelTerminalKeyTouches();
         if (!shortcutList.hidden && keyboardRoot.contains(paletteOpener)) showShortcuts(false);
-        window.TerminalKeyboardLayout.render(customRows, closedRow, {width, height, viewportWidth, safeInsets, full, numberRowOverride});
+        window.TerminalKeyboardLayout.render(customRows, closedRow, {width, height, isPhone, viewportWidth, safeInsets, full, numberRowOverride});
         keyboardLayoutSignature = signature;
         for (const button of keyboardRoot.querySelectorAll("button")) button.disabled = !active;
         paintTerminalKeyModifiers();
     }
 
-    function setKeyboardGeometry(width, height, left, right, bottom) {
-        keyboardGeometry = {width, height, safeInsets: {left, right, bottom}};
+    function setKeyboardGeometry(width, height, left, right, bottom, isPhone) {
+        keyboardGeometry = {width, height, isPhone, safeInsets: {left, right, bottom}};
         renderKeyboardRows();
     }
     function setCustomKeyboardPreferences(vertical, horizontal, delayMs = repeatDelayMs) {

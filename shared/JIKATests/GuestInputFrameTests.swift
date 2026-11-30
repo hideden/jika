@@ -51,14 +51,24 @@ final class GuestInputFrameTests: XCTestCase {
     func testFreeMovementCoalescesOnlyAdjacentFreePositions() {
         let move = GuestInputFrame.movePointer(x: 0.5, y: 0.5)
         let drag = GuestInputFrame.moveDrag(x: 0.25, y: 0.75)
-        XCTAssertTrue(move.canReplaceQueuedPosition(.movePointer(x: 0, y: 1)))
-        XCTAssertTrue(drag.canReplaceQueuedPosition(drag))
+        XCTAssertEqual(move.coalesced(after: .movePointer(x: 0, y: 1)), move)
+        XCTAssertEqual(drag.coalesced(after: drag), drag)
         for barrier: GuestInputFrame in [.click(x: 0, y: 1), .beginDrag(x: 0, y: 1), .endDrag(x: 0, y: 1), .wakeDisplay] {
-            XCTAssertFalse(move.canReplaceQueuedPosition(barrier))
-            XCTAssertFalse(barrier.canReplaceQueuedPosition(move))
+            XCTAssertNil(move.coalesced(after: barrier))
+            XCTAssertNil(barrier.coalesced(after: move))
         }
-        XCTAssertFalse(move.canReplaceQueuedPosition(drag))
-        XCTAssertFalse(drag.canReplaceQueuedPosition(move))
+        XCTAssertNil(move.coalesced(after: drag))
+        XCTAssertNil(drag.coalesced(after: move))
+    }
+
+    func testAdjacentScrollAccumulatesOnlyWithinTheSameTargetDirectionAndPacketBound() {
+        let first = GuestInputFrame.scroll(x: 0.1, y: 0.3, deltaX: 1, deltaY: 50)
+        let next = GuestInputFrame.scroll(x: 0.1, y: 0.3, deltaX: 2, deltaY: 70)
+        XCTAssertEqual(next.coalesced(after: first), .scroll(x: 0.1, y: 0.3, deltaX: 3, deltaY: 120))
+        XCTAssertNil(next.coalesced(after: next))
+        XCTAssertNil(next.coalesced(after: .scroll(x: 0.2, y: 0.3, deltaX: 1, deltaY: 1)))
+        XCTAssertNil(next.coalesced(after: .scroll(x: 0.1, y: 0.3, deltaX: 0, deltaY: -1)))
+        XCTAssertNil(next.coalesced(after: .click(x: 0.1, y: 0.3)))
     }
 
     func testRejectsInvalidTextKeysAndOversizedMessages() throws {

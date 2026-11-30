@@ -94,7 +94,8 @@ struct MacRemoteControlSurface: NSViewRepresentable {
             guard controlEnabled, window?.isKeyWindow == true, pinchAnchor == nil, !updates.isDragging,
                   NSEvent.pressedMouseButtons == 0,
                   let location = point(convert(event.locationInWindow, from: nil)) else { return }
-            send(.movePointer(x: location.x, y: location.y))
+            updates.movePointer(to: location)
+            flushUpdates()
         }
 
         private func updateGeometry() {
@@ -134,6 +135,7 @@ struct MacRemoteControlSurface: NSViewRepresentable {
         @objc private func clicked(_ recognizer: NSClickGestureRecognizer) {
             guard controlEnabled, pinchAnchor == nil, recognizer.state == .ended,
                   let point = point(recognizer.location(in: self)) else { return }
+            updates.discardPointer()
             if let scroll = updates.finishScroll() { send(scroll) }
             if recognizer === secondary { send(.secondaryClick(x: point.x, y: point.y)) }
             else if recognizer === doubleClick { send(.doubleClick(x: point.x, y: point.y)) }
@@ -175,10 +177,12 @@ struct MacRemoteControlSurface: NSViewRepresentable {
         }
 
         private func flushUpdates() {
-            if let frame = updates.takeUpdate(at: ProcessInfo.processInfo.systemUptime) { send(frame) }
+            let now = ProcessInfo.processInfo.systemUptime
+            if let frame = updates.takeUpdate(at: now) { send(frame) }
             guard updates.hasPendingUpdate, timer == nil else { return }
+            let delay = updates.delayUntilNextUpdate(at: now)
             timer = Task { [weak self] in
-                do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                do { try await Task.sleep(for: delay) } catch { return }
                 self?.timer = nil
                 self?.flushUpdates()
             }
@@ -187,6 +191,7 @@ struct MacRemoteControlSurface: NSViewRepresentable {
         func finishInteraction() {
             timer?.cancel()
             timer = nil
+            updates.discardPointer()
             updates.discardScroll()
             for frame in updates.finishDrag() { send(frame) }
         }

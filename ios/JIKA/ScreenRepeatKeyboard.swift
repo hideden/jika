@@ -280,6 +280,7 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         ]
         var values: [String: Any] = [
             "width": window.bounds.width, "height": window.bounds.height, "viewportWidth": bounds.width,
+            "isPhone": window.traitCollection.userInterfaceIdiom == .phone,
             "safeInsets": insets, "enabled": canAct, "session": session,
             "portraitFull": TerminalKeyboardPreferences.portraitFull,
             "landscapeFull": TerminalKeyboardPreferences.landscapeFull,

@@ -83,6 +83,8 @@ final class GuestScreenCapture {
         var sessionActive = { GuestScreenSystemSession.isActive }
         var hasAccess = { CGPreflightScreenCaptureAccess() }
         var requestAccess = { CGRequestScreenCaptureAccess() }
+        var hasAccessibilityAccess: @MainActor () -> Bool = { GuestScreenInput.isTrusted }
+        var requestDisplayWake: @MainActor () -> Bool = { GuestDisplayWake.request() }
         var displayState: (CGDirectDisplayID) -> DisplayState = { id in
             guard id != kCGNullDirectDisplay, CGDisplayIsOnline(id) != 0 else { return .offline }
             if CGDisplayIsAsleep(id) != 0 { return .asleep }
@@ -101,7 +103,7 @@ final class GuestScreenCapture {
     private let displayAwakeController: MacDisplayAwakeController
     // Use one session queue across wake cycles: the old AV session stops before its successor starts.
     private let sessionQueue = DispatchQueue(label: "dev.hideden.jika.guest-capture-session")
-    private var requestedDisplayID: CGDirectDisplayID?
+    private(set) var requestedDisplayID: CGDirectDisplayID?
     private var selectedDisplay: GuestScreenDisplay?
     private var recorder: (any GuestDisplayRecording)?
     private var recorderID: UUID?
@@ -137,12 +139,17 @@ final class GuestScreenCapture {
     }
 
     var canWakeSelectedDisplay: Bool {
-        guard isSuspendedForDisplaySleep, let requestedDisplayID, environment.sessionActive(), environment.hasAccess() else { return false }
+        guard isSuspendedForDisplaySleep, let requestedDisplayID, environment.sessionActive(),
+              environment.hasAccess(), environment.hasAccessibilityAccess() else { return false }
         switch environment.displayState(requestedDisplayID) {
         case .asleep, .inactive: return true
         case .awake(let bounds): return selectedDisplay == nil || bounds == selectedDisplay?.bounds
         case .offline: return false
         }
+    }
+
+    func wakeSelectedDisplay() -> Bool {
+        canWakeSelectedDisplay && environment.requestDisplayWake()
     }
 
     var isReconfiguringCursor: Bool { publishedStart && !suspended && startupTimeout != nil }
@@ -368,7 +375,9 @@ final class GuestScreenCapture {
             waitForQuartzSleepUntil = nil
             pauseForDisplaySleep()
         case .inactive where suspended || selectedDisplay == nil:
-            pauseForDisplaySleep()
+            // Quartz may be configuring an online display. Only a sleep indication
+            // should publish the display-off state or enable a remote wake request.
+            return nil
         case .inactive:
             finish(reason: Self.displayUnavailable, diagnostic: "host.capture.stop.display-inactive")
         case .awake(let bounds):
@@ -383,10 +392,7 @@ final class GuestScreenCapture {
                 }
                 return selectedDisplay
             }
-            guard Self.hasUsableBounds(bounds) else {
-                pauseForDisplaySleep()
-                return nil
-            }
+            guard Self.hasUsableBounds(bounds) else { return nil }
             let display = GuestScreenDisplay(id: requestedDisplayID, bounds: bounds)
             selectedDisplay = display
             return display
@@ -503,6 +509,42 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
         }
     }
 
+    struct FrameChanges {
+        private var previous: CVPixelBuffer?
+
+        mutating func shouldDeliver(_ pixels: CVPixelBuffer) -> Bool {
+            if let previous, Self.samePixels(previous, pixels) { return false }
+            // AVFoundation cannot recycle this capture buffer while we retain it.
+            previous = pixels
+            return true
+        }
+
+        // Frame accepts only packed BGRA. Padding after the last pixel of each row
+        // can vary between otherwise identical capture buffers.
+        private static func samePixels(_ previous: CVPixelBuffer, _ current: CVPixelBuffer) -> Bool {
+            let width = CVPixelBufferGetWidth(current)
+            let height = CVPixelBufferGetHeight(current)
+            guard CVPixelBufferGetWidth(previous) == width, CVPixelBufferGetHeight(previous) == height else { return false }
+            if previous === current { return true }
+            guard CVPixelBufferLockBaseAddress(previous, .readOnly) == kCVReturnSuccess else { return false }
+            defer { CVPixelBufferUnlockBaseAddress(previous, .readOnly) }
+            guard CVPixelBufferLockBaseAddress(current, .readOnly) == kCVReturnSuccess else { return false }
+            defer { CVPixelBufferUnlockBaseAddress(current, .readOnly) }
+            guard let oldBase = CVPixelBufferGetBaseAddress(previous),
+                  let newBase = CVPixelBufferGetBaseAddress(current) else { return false }
+            let oldStride = CVPixelBufferGetBytesPerRow(previous)
+            let newStride = CVPixelBufferGetBytesPerRow(current)
+            let visibleBytes = width * 4
+            if oldStride == visibleBytes && newStride == visibleBytes {
+                return memcmp(oldBase, newBase, visibleBytes * height) == 0
+            }
+            for row in 0..<height {
+                if memcmp(oldBase + row * oldStride, newBase + row * newStride, visibleBytes) != 0 { return false }
+            }
+            return true
+        }
+    }
+
     private struct State {
         var stopped = false
         var visible = false
@@ -525,6 +567,8 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
     // AVFoundation start/stop/configuration can block and must run in order.
     private let sessionQueue: DispatchQueue
     private let sampleQueue = DispatchQueue(label: "dev.hideden.jika.guest-capture-samples")
+    // Used only on sampleQueue. A new recorder always publishes its first picture.
+    private var frameChanges = FrameChanges()
     private let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
     private var notices: [any NSObjectProtocol] = []
@@ -662,8 +706,7 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
             state.visible = true
             return true
         }) else { return }
-        // Keep the most recent sample, including cursor-only updates.
-        writer.yield(frame)
+        if frameChanges.shouldDeliver(frame.pixels) { writer.yield(frame) }
     }
 
     private func reportSampleOnce(_ diagnostic: String, flag: WritableKeyPath<State, Bool>) {

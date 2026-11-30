@@ -51,6 +51,7 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
     case beginDrag(x: Double, y: Double)
     case moveDrag(x: Double, y: Double)
     case endDrag(x: Double, y: Double)
+    /// x/y are a routing hint for older hosts. The Mac scrolls at its current cursor position.
     case scroll(x: Double, y: Double, deltaX: Double, deltaY: Double)
     case text(String)
     case key(Key, modifiers: [Modifier])
@@ -83,11 +84,15 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
         }
     }
 
-    /// Only adjacent samples of the same kind can replace one another in the send queue.
-    func canReplaceQueuedPosition(_ previous: Self?) -> Bool {
+    /// Merge adjacent motion without crossing a click, a direction change, or another scroll target.
+    func coalesced(after previous: Self) -> Self? {
         switch (self, previous) {
-        case (.movePointer, .movePointer?), (.moveDrag, .moveDrag?): return true
-        default: return false
+        case (.movePointer, .movePointer), (.moveDrag, .moveDrag): return self
+        case let (.scroll(x, y, dx, dy), .scroll(px, py, pdx, pdy)):
+            guard x == px, y == py, dx * pdx >= 0, dy * pdy >= 0 else { return nil }
+            let combined = Self.scroll(x: x, y: y, deltaX: dx + pdx, deltaY: dy + pdy)
+            return combined.isValid ? combined : nil
+        default: return nil
         }
     }
 

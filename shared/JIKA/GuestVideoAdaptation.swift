@@ -81,7 +81,7 @@ struct GuestVideoAdaptation {
         case .low: lowerResolutions = []
         }
         // Desktop text keeps its original detail until even the lowest cadence is congested.
-        let rates = [30.0, 20, 15, 10, 5, 2.5, 1, 0.5].filter { $0 > floor } + [floor]
+        let rates = [Double(quality.framesPerSecond), 30, 20, 15, 10, 5, 2.5, 1].filter { $0 > floor } + [floor]
         profiles = rates.map { GuestVideoProfile(quality: quality, framesPerSecond: $0) }
             + lowerResolutions.map { GuestVideoProfile(quality: $0, framesPerSecond: floor) }
     }

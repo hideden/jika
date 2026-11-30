@@ -43,6 +43,7 @@ final class GuestConnectionModel: ObservableObject {
     @Published private(set) var remoteScreenAvailable = false
     @Published private(set) var isRemoteDisplayAsleep = false
     @Published private(set) var receivedImage: CGImage?
+    private(set) var receivedVideoCodec: GuestVideoCodec?
     @Published private(set) var activeCursorMode: GuestCursorMode = .embedded
     @Published private(set) var remoteCursorPosition: CGPoint?
     @Published private(set) var videoPreference = ScreenVideoPreference()
@@ -72,8 +73,13 @@ final class GuestConnectionModel: ObservableObject {
     private static let answerReceived = "guest-answer-received-v1"
     private var inputChannelAvailable = false
     private var controlGrant: UUID?
-    private var inputQueue: [GuestInputFrame] = []
+    private enum QueuedInput: Equatable {
+        case frame(GuestInputFrame)
+        case cancel
+    }
+    private var inputQueue: [QueuedInput] = []
     private var inputSender: Task<Void, Never>?
+    private var inputDisplayRevision = 0
     private var video: GuestVideoSession?
     var receivedVideoCounters: GuestVideoSession.ReceiveCounters? { video?.receiveCounters }
     private let qualityPreferences: UserDefaults
@@ -87,17 +93,24 @@ final class GuestConnectionModel: ObservableObject {
     private(set) lazy var accessoryInput = ScreenAccessoryInput { [weak self] in self?.enqueueRemoteControl($0) }
     private var cursorSettings: AnyCancellable?
     private var cursorRequest: Task<Void, Never>?
+    private var viewerViewport: ScreenVideoViewport?
+    private var sentViewerViewport: ScreenVideoViewport?
+    private var viewportRequest: Task<Void, Never>?
     #endif
     #if os(macOS)
     private var guestWorkspace: TerminalWorkspace?
     private var capture: GuestScreenCapture?
     private var cursorUpdates: Task<Void, Never>?
     private(set) var sharedDisplay: GuestScreenDisplay?
+    // The host can select a sleeping display before Quartz supplies its input geometry.
+    var sharingDisplayID: CGDirectDisplayID? { isSharing ? capture?.requestedDisplayID ?? sharedDisplay?.id : nil }
     private(set) var registeredCaptureFailure: String?
     private var displayVisible = false
     private var lastWakeRequest: TimeInterval?
+    private var controlForWakeOnly = false
     private var registeredControlRequested = false
-    private let screenInput = GuestScreenInput()
+    @Published private(set) var guestControlRequested = false
+    private var screenInput = GuestScreenInput()
     private var inputRecovery: Task<Void, Never>?
     private var didReportCursorMove = false
     #endif
@@ -424,12 +437,15 @@ final class GuestConnectionModel: ObservableObject {
         }
         transport.onGuestScreenAvailable = { [weak self] available in
             guard let self, self.generation == attempt, !self.isHost else { return }
+            let becameAvailable = available && !self.remoteScreenAvailable
             self.remoteScreenAvailable = available
+            if becameAvailable { self.requestMissingGuestImage() }
             if !available {
                 #if os(iOS)
                 self.clearViewerThumbnail()
                 #endif
                 self.receivedImage = nil
+                self.receivedVideoCodec = nil
                 self.remoteCursorPosition = nil
                 self.activeCursorMode = .embedded
                 self.isRemoteDisplayAsleep = false
@@ -520,9 +536,23 @@ final class GuestConnectionModel: ObservableObject {
         startGuestTerminal()
         if terminalChannelReady { terminalSession?.receiveGuestTerminalEvent(.terminalReady) }
         phase = .connected
+        requestMissingGuestImage()
         followVideoQualitySettings()
         transport.startDisplayNameExchange()
         GuestDiagnostics.record(isHost ? "host.session.connected" : "viewer.session.connected")
+    }
+
+    // A still desktop may already have sent its only picture before the viewer
+    // finished activating. Give an in-flight first frame time to reach the display.
+    private func requestMissingGuestImage() {
+        guard !isHost, phase == .connected, remoteScreenAvailable, receivedImage == nil else { return }
+        let attempt = generation
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let self, self.generation == attempt, self.phase == .connected,
+                  self.remoteScreenAvailable, !self.isRemoteDisplayAsleep, self.receivedImage == nil else { return }
+            try? await self.transport.requestGuestVideoKeyframe(screenID: self.registeredScreenID)
+        }
     }
 
     private func bindMedia(attempt: Int) {
@@ -531,7 +561,8 @@ final class GuestConnectionModel: ObservableObject {
                   self.isRemoteDisplayAsleep != asleep else { return }
             // A view can already have released its modifiers in response to the
             // video reset. Finish sending that key-up on the current grant.
-            self.inputQueue.removeAll { $0 != .heldModifiers([]) }
+            self.inputDisplayRevision += 1
+            self.inputQueue.removeAll { $0 != .frame(.heldModifiers([])) && $0 != .cancel }
             self.isRemoteDisplayAsleep = asleep
             #if os(iOS)
             if asleep { self.accessoryInput.releaseAll() }
@@ -541,6 +572,7 @@ final class GuestConnectionModel: ObservableObject {
                 self.clearViewerThumbnail()
                 #endif
                 self.receivedImage = nil
+                self.receivedVideoCodec = nil
                 self.remoteCursorPosition = nil
                 self.activeCursorMode = .embedded
             } else {
@@ -570,7 +602,20 @@ final class GuestConnectionModel: ObservableObject {
             GuestDiagnostics.record(self.isHost ? "host.video.failed" : "viewer.video.failed")
             self.finish(message)
         })
-        if isHost { video?.setPreference(videoPreference) }
+        if !isHost {
+            video?.onDecodedCodec = { [weak self] codec in
+                guard let self, self.generation == attempt else { return }
+                self.receivedVideoCodec = codec
+            }
+        }
+        if isHost {
+            video?.setPreference(videoPreference)
+            video?.setViewerViewport(transport.requestedVideoViewport)
+            transport.onGuestVideoViewportRequested = { [weak self] viewport in
+                guard let self, self.generation == attempt else { return }
+                self.video?.setViewerViewport(viewport)
+            }
+        }
         #if os(iOS)
         video?.onRemoteVideoReset = { [weak self] in self?.clearViewerThumbnail() }
         #endif
@@ -621,6 +666,37 @@ final class GuestConnectionModel: ObservableObject {
         thumbnailNeedsUpdate = false
         screenThumbnail.clear()
     }
+
+    func setViewerViewport(_ viewport: ScreenVideoViewport) {
+        guard !isHost, phase != .ended else { return }
+        viewerViewport = viewport
+        reportViewerViewport()
+    }
+
+    private func reportViewerViewport() {
+        guard phase == .connected, viewportRequest == nil,
+              let viewerViewport, viewerViewport != sentViewerViewport else { return }
+        let attempt = generation
+        viewportRequest = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.generation == attempt { self.viewportRequest = nil } }
+            while self.generation == attempt, !Task.isCancelled,
+                  let viewport = self.viewerViewport, self.sentViewerViewport != viewport {
+                if self.sentViewerViewport != nil {
+                    // Let keyboard animations and pinch gestures settle before reconfiguring the encoder.
+                    do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+                    guard self.generation == attempt, !Task.isCancelled else { return }
+                    if self.viewerViewport != viewport { continue }
+                }
+                do {
+                    try await self.transport.requestVideoViewport(viewport, screenID: self.registeredScreenID)
+                } catch {
+                    return
+                }
+                if self.generation == attempt { self.sentViewerViewport = viewport }
+            }
+        }
+    }
     #endif
 
     private func setUpVideoQuality(_ preference: ScreenVideoPreference) {
@@ -654,6 +730,7 @@ final class GuestConnectionModel: ObservableObject {
         refreshVideoQuality()
         #if os(iOS)
         if !isHost {
+            reportViewerViewport()
             cursorSettings = NotificationCenter.default.publisher(for: ScreenCursorPreferences.didChange)
                 .receive(on: DispatchQueue.main)
                 .sink { [weak self] _ in self?.refreshCursorPreference() }
@@ -733,8 +810,10 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     #if os(macOS)
-    func startSharing(displayID: CGDirectDisplayID) async {
+    func startSharing(displayID: CGDirectDisplayID, environment: GuestScreenCapture.Environment = .init(),
+                      input: GuestScreenInput? = nil) async {
         guard isHost, phase == .connected, capture == nil else { return }
+        if let input { screenInput = input }
         let attempt = generation
         errorMessage = nil
         isSelectingScreen = true
@@ -767,8 +846,13 @@ final class GuestConnectionModel: ObservableObject {
             }
         }, onVisibility: { [weak self] visible in
             guard let self, self.generation == attempt else { return }
+            if !visible, !self.isSharing, self.capture?.isSuspendedForDisplaySleep == true {
+                self.isSelectingScreen = false
+                self.isSharing = true
+                if self.registeredScreenID == nil { self.publishGuestScreenAvailability() }
+            }
             self.captureVisibilityChanged(visible)
-        })
+        }, environment: environment)
         self.capture = capture
         capture.setCursorEmbedded(requestedCursorMode == .embedded)
         capture.start(displayID: displayID)
@@ -782,6 +866,7 @@ final class GuestConnectionModel: ObservableObject {
             while !Task.isCancelled {
                 guard let self, let capture, self.capture === capture, self.isSharing,
                       self.displayVisible, self.requestedCursorMode == .local else { return }
+                let nextSample = ContinuousClock.now + .seconds(GuestGestureUpdates.interval)
                 let position = capture.cursorPosition
                 if !sentInitialPosition || lastPosition != position {
                     do {
@@ -794,7 +879,7 @@ final class GuestConnectionModel: ObservableObject {
                         do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
                     }
                 }
-                do { try await Task.sleep(for: .milliseconds(33)) } catch { return }
+                do { try await Task.sleep(until: nextSample, clock: .continuous) } catch { return }
             }
         }
     }
@@ -821,8 +906,13 @@ final class GuestConnectionModel: ObservableObject {
             remoteControlStatus = nil
             // The wake button can use the existing grant immediately. On resume, queued clicks
             // from before sleep must never land on the newly visible desktop.
-            let nextGrant = !asleep && permitsRemoteControl ? UUID() : nil
+            let nextGrant = !asleep && permitsRemoteControl && !controlForWakeOnly ? UUID() : nil
             if let nextGrant { controlGrant = nextGrant }
+            // A connection opened during display sleep has only a wake token. Its
+            // input grant must be acquired against the first visible desktop.
+            if !asleep, visible, controlForWakeOnly, let wakeGrant = controlGrant {
+                waitForInputTarget(grant: wakeGrant)
+            }
             let attempt = generation
             Task { [weak self] in
                 guard let self, self.generation == attempt, self.isRemoteDisplayAsleep == asleep else { return }
@@ -865,12 +955,13 @@ final class GuestConnectionModel: ObservableObject {
 
     func captureDidStart(_ display: GuestScreenDisplay?) {
         guard isHost, phase == .connected else { return }
+        let alreadySharing = isSharing
         isSelectingScreen = false
         isSharing = true
         GuestDiagnostics.record("host.capture.started")
         sharedDisplay = display
         updateHostControlAvailability()
-        if registeredScreenID == nil { publishGuestScreenAvailability() }
+        if registeredScreenID == nil && !alreadySharing { publishGuestScreenAvailability() }
     }
 
     private func publishGuestScreenAvailability() {
@@ -925,19 +1016,19 @@ final class GuestConnectionModel: ObservableObject {
             guard let self, self.generation == attempt, self.phase == .connected, self.isHost,
                   self.isSharing, self.canOfferRemoteControl, self.permitsRemoteControl,
                   self.controlGrant == grant else { return }
-            if case .heldModifiers([]) = frame {
-                _ = self.screenInput.handle(frame)
-                return
-            }
             if frame == .wakeDisplay {
-                guard self.isRemoteDisplayAsleep, self.capture?.canWakeSelectedDisplay == true,
-                      self.screenInput.hasGrant, GuestScreenInput.isTrusted else { return }
+                guard self.isRemoteDisplayAsleep, let capture = self.capture, capture.canWakeSelectedDisplay else { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 if let last = self.lastWakeRequest, now - last < 1 { return }
                 self.lastWakeRequest = now
-                if !GuestDisplayWake.request() {
+                if !capture.wakeSelectedDisplay() {
                     self.remoteControlStatus = L("macOS にディスプレイの点灯を要求できませんでした。")
                 }
+                return
+            }
+            guard !self.controlForWakeOnly, self.screenInput.hasGrant else { return }
+            if case .heldModifiers([]) = frame {
+                _ = self.screenInput.handle(frame)
                 return
             }
             guard !self.isRemoteDisplayAsleep, self.capture?.isSuspendedForDisplaySleep != true else { return }
@@ -967,10 +1058,12 @@ final class GuestConnectionModel: ObservableObject {
                     self.remoteControlStatus = L("別の接続相手が操作中です。")
                 case .secureInput, .protectedFrontmost, .frontmostUnavailable:
                     self.tryCursorMove(frame)
-                    if self.screenInput.canResumeInteraction && !heldBeforeInput && !Self.requestsModifierLock(frame) {
-                        self.remoteControlStatus = L("操作の許可はオンです。この入力は送信されませんでした。")
-                    } else {
+                    // Pointer hit-testing can fail while a verified keyboard destination is available.
+                    if heldBeforeInput || Self.requestsModifierLock(frame) ||
+                        (reason != .secureInput && !self.screenInput.canResumeInteraction) {
                         self.waitForInputTarget(grant: grant)
+                    } else {
+                        self.remoteControlStatus = L("操作の許可はオンです。この入力は送信されませんでした。")
                     }
                 default:
                     if heldBeforeInput || Self.requestsModifierLock(frame) {
@@ -999,15 +1092,27 @@ final class GuestConnectionModel: ObservableObject {
         GuestDiagnostics.record("host.cursor.position-request.accepted")
     }
 
-    private func waitForInputTarget(grant: UUID) {
+    private static func waitsForInputTarget(_ reason: GuestScreenInput.Rejection?) -> Bool {
+        reason == .frontmostUnavailable || reason == .protectedFrontmost
+    }
+
+    private func waitForInputTarget(grant: UUID?) {
+        guard inputRecovery == nil else { return }
         GuestDiagnostics.record("host.control.held")
         remoteControlStatus = L("操作の許可はオンです。操作できるウインドウに戻ると再開します。")
         inputRecovery = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(400)) }
                 catch { return }
-                guard let self, self.controlGrant == grant else { return }
+                guard let self, self.controlGrant == grant,
+                      self.registeredControlRequested || self.guestControlRequested else { return }
                 if self.capture?.isSuspendedForDisplaySleep == true { continue }
+                if (grant == nil || self.controlForWakeOnly), !self.screenInput.hasGrant, let display = self.sharedDisplay,
+                   self.displayVisible, self.capture?.canAcceptInput == true {
+                    let reason = self.screenInput.initialGrantRejection(for: display)
+                    if Self.waitsForInputTarget(reason) { continue }
+                    if reason == nil { _ = self.screenInput.grant(on: display) }
+                }
                 guard self.screenInput.grantStillValid else {
                     self.remoteControlStatus = L("操作を停止しました。共有中のディスプレイとアクセシビリティの許可を確認してください。")
                     self.revokeHostControl()
@@ -1017,6 +1122,8 @@ final class GuestConnectionModel: ObservableObject {
                 // Inputs still in transit from the previous window must never reach the new one.
                 let freshGrant = UUID()
                 self.controlGrant = freshGrant
+                self.permitsRemoteControl = true
+                self.controlForWakeOnly = false
                 self.inputRecovery = nil
                 self.didReportCursorMove = false
                 self.remoteControlStatus = nil
@@ -1035,11 +1142,12 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     private func updateHostControlAvailability() {
-        canOfferRemoteControl = isHost && phase == .connected && isSharing &&
-            (displayVisible || (isRemoteDisplayAsleep && permitsRemoteControl)) &&
-            sharedDisplay != nil && inputChannelAvailable
-        if registeredControlRequested && canOfferRemoteControl && !permitsRemoteControl { grantConfiguredControl() }
-        if isSharing && sharedDisplay == nil {
+        canOfferRemoteControl = isHost && phase == .connected && isSharing && inputChannelAvailable &&
+            ((displayVisible && sharedDisplay != nil) || (isRemoteDisplayAsleep && capture?.canWakeSelectedDisplay == true))
+        if (registeredControlRequested || guestControlRequested) && canOfferRemoteControl && !permitsRemoteControl {
+            grantConfiguredControl()
+        }
+        if isSharing && sharedDisplay == nil && !isRemoteDisplayAsleep {
             remoteControlStatus = L("操作するディスプレイを特定できないため、閲覧のみで共有しています。")
         }
     }
@@ -1058,7 +1166,7 @@ final class GuestConnectionModel: ObservableObject {
 
     private func grantConfiguredControl() {
         Task { [weak self] in
-            guard let self, self.phase == .connected, self.registeredControlRequested else { return }
+            guard let self, self.phase == .connected, self.registeredControlRequested || self.guestControlRequested else { return }
             await self.setRemoteControlAllowed(true)
         }
     }
@@ -1069,20 +1177,45 @@ final class GuestConnectionModel: ObservableObject {
             remoteControlStatus = nil
             return
         }
-        guard (registeredScreenID == nil || registeredControlRequested),
-              canOfferRemoteControl, capture?.canAcceptInput == true,
-              !permitsRemoteControl, let sharedDisplay else { return }
-        guard GuestScreenInput.isTrusted else {
-            if registeredScreenID == nil { GuestScreenInput.requestAccessibility() }
-            remoteControlStatus = L("システム設定の「プライバシーとセキュリティ」→「アクセシビリティ」で \(JIKABrand.name) を許可してから、もう一度操作を許可してください。")
+        guard isHost, phase == .connected, isSharing, let capture, !permitsRemoteControl,
+              registeredScreenID == nil || registeredControlRequested else { return }
+        if registeredScreenID == nil { guestControlRequested = true }
+        guard inputChannelAvailable else { return }
+        guard canOfferRemoteControl else {
+            guestControlRequested = false
             return
         }
-        guard screenInput.grant(on: sharedDisplay) else {
-            remoteControlStatus = L("共有中のディスプレイを確認できません。")
-            return
+        guard inputRecovery == nil else { return }
+        if isRemoteDisplayAsleep {
+            guard capture.canWakeSelectedDisplay else {
+                guestControlRequested = false
+                return
+            }
+        } else {
+            guard capture.canAcceptInput, let sharedDisplay else {
+                guestControlRequested = false
+                return
+            }
+            let rejection = screenInput.initialGrantRejection(for: sharedDisplay)
+            if rejection == .accessibilityDenied {
+                guestControlRequested = false
+                if registeredScreenID == nil { GuestScreenInput.requestAccessibility() }
+                remoteControlStatus = L("システム設定の「プライバシーとセキュリティ」→「アクセシビリティ」で \(JIKABrand.name) を許可してから、もう一度操作を許可してください。")
+                return
+            }
+            if Self.waitsForInputTarget(rejection) {
+                waitForInputTarget(grant: nil)
+                return
+            }
+            guard screenInput.grant(on: sharedDisplay) else {
+                guestControlRequested = false
+                remoteControlStatus = L("共有中のディスプレイを確認できません。")
+                return
+            }
         }
         let grant = UUID()
         controlGrant = grant
+        controlForWakeOnly = isRemoteDisplayAsleep
         permitsRemoteControl = true
         remoteControlStatus = nil
         do { try await transport.setGuestControlGrant(grant, screenID: registeredScreenID) }
@@ -1094,6 +1227,9 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     private func revokeHostControl() {
+        guestControlRequested = false
+        inputRecovery?.cancel()
+        inputRecovery = nil
         guard controlGrant != nil, isHost else { return }
         GuestDiagnostics.record("host.control.revoked")
         clearControl()
@@ -1118,16 +1254,21 @@ final class GuestConnectionModel: ObservableObject {
     #endif
 
     func enqueueRemoteControl(_ frame: GuestInputFrame) {
-        guard !isHost, phase == .connected, canSendRemoteControl, frame.isValid,
+        guard !isHost, phase == .connected, canSendRemoteControl, frame.isValid, inputQueue.first != .cancel,
               isRemoteDisplayAsleep == (frame == .wakeDisplay) || frame == .heldModifiers([]), let grant = controlGrant else { return }
-        if frame.canReplaceQueuedPosition(inputQueue.last) {
-            inputQueue[inputQueue.count - 1] = frame
+        if case let .frame(previous)? = inputQueue.last, let combined = frame.coalesced(after: previous) {
+            inputQueue[inputQueue.count - 1] = .frame(combined)
+        } else if inputQueue.count >= 64 {
+            // Discard the interrupted sequence. Release keys and drags at the host before
+            // the next input, including when a key-up was the frame that exceeded the bound.
+            discardPendingInput()
+            inputQueue = [.cancel]
+            #if os(iOS)
+            accessoryInput.grantEnded()
+            #endif
+            GuestDiagnostics.record("viewer.control.queue-overflow")
         } else {
-            guard inputQueue.count < 64 else {
-                stopViewerControl(L("入力が混み合ったため、操作を停止しました。"))
-                return
-            }
-            inputQueue.append(frame)
+            inputQueue.append(.frame(frame))
         }
         guard inputSender == nil else { return }
         inputSender = Task { [weak self] in await self?.drainInput(grant: grant) }
@@ -1135,23 +1276,47 @@ final class GuestConnectionModel: ObservableObject {
 
     private func drainInput(grant: UUID) async {
         while controlGrant == grant, !Task.isCancelled, !inputQueue.isEmpty {
-            let frame = inputQueue.removeFirst()
+            let input = inputQueue[0]
+            // A cancellation stays at the head so the rest of an overflowing burst
+            // cannot queue behind it and unexpectedly replay just its tail.
+            if input != .cancel { inputQueue.removeFirst() }
+            let displayRevision = inputDisplayRevision
             do {
-                try await transport.sendGuestInput(frame, grant: grant, screenID: registeredScreenID)
+                sendAttempt: while controlGrant == grant, !Task.isCancelled {
+                    let handled: Bool
+                    switch input {
+                    case .cancel:
+                        handled = try await transport.cancelGuestInput(grant: grant, screenID: registeredScreenID)
+                        if handled, controlGrant == grant, !Task.isCancelled {
+                            inputQueue.removeFirst()
+                            #if os(iOS)
+                            accessoryInput.grantEnded()
+                            #endif
+                        }
+                    case .frame(let frame):
+                        if frame != .heldModifiers([]),
+                           displayRevision != inputDisplayRevision || isRemoteDisplayAsleep != (frame == .wakeDisplay) {
+                            break sendAttempt
+                        }
+                        handled = try await transport.sendGuestInput(frame, grant: grant, screenID: registeredScreenID)
+                    }
+                    if handled { break }
+                    try await Task.sleep(for: .milliseconds(16))
+                }
             } catch {
-                if controlGrant == grant, !Task.isCancelled { stopViewerControl(error.localizedDescription) }
+                if controlGrant == grant, !Task.isCancelled { stopViewerControl(error.localizedDescription, grant: grant) }
                 return
             }
         }
         if controlGrant == grant, !Task.isCancelled { inputSender = nil }
     }
 
-    private func stopViewerControl(_ message: String) {
+    private func stopViewerControl(_ message: String, grant: UUID) {
         GuestDiagnostics.record("viewer.control.input-send-stopped")
         clearControl()
         remoteControlStatus = message
         let session = transport
-        Task { [registeredScreenID] in await session.closeGuestControlChannel(screenID: registeredScreenID) }
+        Task { [registeredScreenID] in await session.closeGuestControlChannel(grant: grant, screenID: registeredScreenID) }
     }
 
     private func clearControl() {
@@ -1159,6 +1324,8 @@ final class GuestConnectionModel: ObservableObject {
         accessoryInput.grantEnded()
         #endif
         #if os(macOS)
+        controlForWakeOnly = false
+        guestControlRequested = false
         inputRecovery?.cancel()
         inputRecovery = nil
         didReportCursorMove = false
@@ -1224,8 +1391,13 @@ final class GuestConnectionModel: ObservableObject {
         cursorSettings = nil
         cursorRequest?.cancel()
         cursorRequest = nil
+        viewportRequest?.cancel()
+        viewportRequest = nil
+        viewerViewport = nil
+        sentViewerViewport = nil
         #endif
         transport.onGuestVideoQualityRequested = nil
+        transport.onGuestVideoViewportRequested = nil
         clearControl()
         canOfferRemoteControl = false
         inputChannelAvailable = false
@@ -1242,6 +1414,7 @@ final class GuestConnectionModel: ObservableObject {
         capture = nil
         #endif
         receivedImage = nil
+        receivedVideoCodec = nil
         remoteScreenAvailable = false
         isRemoteDisplayAsleep = false
         isSharing = false

@@ -22,7 +22,8 @@
 "%lld分%lld秒" = "%lld min %lld sec";
 "0行にするとスクロールバックを無効にします。最大100,000行まで保持できます。" = "Set to 0 to disable scrollback. You can keep up to 100,000 lines.";
 "1 タブ" = "1 tab";
-"1本指でなぞってカーソルを移動します。タップでクリック、長押ししたまま動かすとドラッグできます。" = "Slide one finger to move the pointer. Tap to click, or touch and hold, then move to drag.";
+"1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとMacをスクロールし、指の間隔を変えると表示を拡大・縮小します。" = "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll the Mac, or pinch to zoom.";
+"2本指の間隔を変えて表示を拡大・縮小します。拡大中は2本指でなぞって表示範囲を移動できます。" = "Pinch to zoom. When zoomed in, slide two fingers to move around the shared screen.";
 "ANSIカラー16色の見本" = "16 ANSI color swatches";
 "APNs の端末登録が完了していません。" = "This device hasn’t finished registering with APNs.";
 "APNs の端末登録に失敗しました。%@" = "APNs registration failed. %@";
@@ -252,6 +253,7 @@
 "キーボードを表示" = "Show Keyboard";
 "キーボードを隠す" = "Hide Keyboard";
 "クリックして点灯" = "Click to wake";
+"クリックまたはキー入力で点灯" = "Click or press a key to wake the display";
 "ゲスト" = "Guest";
 "ゲスト %lld" = "Guest %lld";
 "ゲスト · %@" = "Guest · %@";
@@ -318,6 +320,7 @@
 "スペース" = "Space";
 "ズーム" = "Zoom";
 "タップして点灯" = "Tap to wake";
+"タップまたはキー入力で点灯" = "Tap or press a key to wake the display";
 "タップして開きます。ドラッグで位置を変えられます。" = "Tap to open. Drag to reposition.";
 "タップでショートカット一覧、ダブルタップでロック" = "Tap for shortcuts. Double-tap to lock.";
 "タップで次の1キーに適用し、ダブルタップでロックします。" = "Tap to apply to the next key. Double-tap to lock.";
@@ -619,6 +622,7 @@
 "新しい招待コードを発行" = "Create New Invitation Code";
 "方向" = "Direction";
 "映像の受信帯域" = "Incoming video bitrate";
+"映像コーデック" = "Video codec";
 "暗号スイート" = "Cipher suite";
 "暗号化" = "Encryption";
 "最低フレームレート" = "Minimum frame rate";

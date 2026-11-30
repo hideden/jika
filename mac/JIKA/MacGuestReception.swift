@@ -32,7 +32,7 @@ final class MacGuestReception: ObservableObject {
                 pendingScreen = Task {
                     guard !Task.isCancelled, guest.phase == .connected else { return }
                     await guest.startSharingAndWaitForDisplay(displayID: displayID)
-                    if allowControl, !Task.isCancelled, guest.sharedDisplay?.id == displayID { await guest.setRemoteControlAllowed(true) }
+                    if allowControl, !Task.isCancelled, guest.sharingDisplayID == displayID { await guest.setRemoteControlAllowed(true) }
                 }
             }
         }

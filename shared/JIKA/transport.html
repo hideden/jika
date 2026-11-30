@@ -32,7 +32,9 @@
     const guestDisplayAwake = "display-awake-v1";
     const guestVideoKeyframeRequest = "keyframe";
     const viewerActivityPrefix = "jika-viewer-activity/";
+    const videoCodecProtocol = "jika-screen-codec-v1";
     const videoQualityPrefix = "jika-quality/";
+    const videoViewportPrefix = "jika-viewer-viewport/";
     const cursorModePrefix = "cursor-mode/";
     const cursorPositionPrefix = "cursor-position/";
     // Match GuestInputFrame.maximumBytes. The envelope can escape the input a second time.
@@ -41,6 +43,7 @@
     const maxGuestControlBufferedBytes = 32 * 1024;
     const guestInputBurst = 48;
     const guestInputsPerSecond = 72; // 60 Hz motion plus immediate press, release, and other discrete inputs.
+    const guestInputAckInterval = 8, maxUnacknowledgedGuestInputs = 24;
     const maxMessageBytes = 2048;
     const textEncoder = new TextEncoder();
     const directTypes = ["host", "srflx", "prflx"];
@@ -72,7 +75,9 @@
     }
 
     function guestDiagnostic(session, category, snapshot = {}, token = session?.token) {
-        if (active !== session || session?.mode !== "guestScreen") return;
+        if (active !== session || !session) return;
+        const registeredControl = session.mode === "registered" && session.registeredScreenID && category.startsWith("control.");
+        if (session.mode !== "guestScreen" && !registeredControl) return;
         const { iceConnectionState, connectionState } = session.pc;
         const role = session.role === "answer" ? "host" : "viewer";
         const ice = iceStates.includes(iceConnectionState) ? iceConnectionState : "unknown";
@@ -118,6 +123,7 @@
         finishRouteRecovery(session);
         clearTimeout(session.expiry);
         clearTimeout(session.screenOpenTimeout);
+        clearTimeout(session.keyframeRequestTimer);
         clearInterval(session.monitor);
         session.cancelGather?.();
         session.displayNames?.close();
@@ -125,6 +131,7 @@
         session.terminal?.close();
         session.guestScreen?.close();
         session.viewerActivity?.close();
+        session.videoViewport?.close();
         session.guestControl?.close();
         session.channel?.close();
         session.pc.close();
@@ -208,7 +215,9 @@
             payloadBytes: { bytesSent: 0, bytesReceived: 0 },
             channel: null, route: "", pending: [], checking: false, routeGeneration: 0, recovery: null,
             guestVideoSequence: 0, guestVideoNeedsKeyframe: true,
-            guestControlGrant: "", guestAdvertisedGrant: "", guestInputSequence: 0
+            guestControlGrant: "", guestAdvertisedGrant: "", guestInputSequence: 0,
+            takeInputCredit: packetBudget(guestInputBurst, guestInputsPerSecond),
+            takeOutputCredit: packetBudget(8, 60)
         };
         active = session;
         pc.onicecandidate = ({candidate}) => {
@@ -252,6 +261,13 @@
                 if (role === "offer" && session.guestScreen && !session.viewerActivity &&
                     channel.label === viewerActivityPrefix + (session.registeredScreenID || "guest")) {
                     attachViewerActivity(session, channel);
+                } else channel.close();
+                return;
+            }
+            if (channel.label.startsWith(videoViewportPrefix)) {
+                if (role === "offer" && session.guestScreen && !session.videoViewport &&
+                    channel.label === videoViewportPrefix + (session.registeredScreenID || "guest")) {
+                    attachVideoViewport(session, channel);
                 } else channel.close();
                 return;
             }
@@ -698,20 +714,6 @@
                 session.route = route;
                 finishRouteRecovery(session);
                 clearTimeout(session.expiry);
-                if (session.cancelInputGrant) {
-                    const grant = session.cancelInputGrant;
-                    session.cancelInputGrant = "";
-                    if (grant === session.guestControlGrant && session.guestControl?.readyState === "open") {
-                        // The host can have uninterrupted connectivity while the viewer loses its route.
-                        // Cancel an interrupted drag before a fresh gesture reaches the ordered channel.
-                        try { sendGuestControlPacket(session, { type: "cancel", grant }); }
-                        catch {
-                            if (session.guestControl.readyState === "open") {
-                                closeGuestChannel(session, session.guestControl, "control.cancel-failed");
-                            }
-                        }
-                    }
-                }
                 guestDiagnostic(session, "peer.connected");
                 emit(session, "connected", route);
                 if (session.mode === "registered" && session.role === "offer" && session.remoteScreenGrant !== undefined) {
@@ -736,7 +738,10 @@
                 }
                 announceRegisteredScreen(session);
                 publishVideoQuality(session);
+                publishVideoViewport(session);
                 publishViewerActivity(session);
+                publishVideoCodec(session);
+                publishHostKeyframeRequest(session);
                 announceGuestControl(session);
                 publishCursorMode(session, recovered && session.cursor?.mode === "local");
                 if (recovered && session.cursor) {
@@ -751,6 +756,7 @@
                     emit(session, "guestScreenAvailable", session.pendingScreenAvailable);
                     session.pendingScreenAvailable = undefined;
                 }
+                publishViewerDisplayPower(session);
                 if (recovered && session.role === "offer" && session.guestControlAvailable) {
                     emit(session, "guestControlGrant", session.guestControlGrant);
                 }
@@ -764,6 +770,9 @@
                     requestGuestVideoKeyframe(session);
                 }
             }
+            if (session.role === "answer" && session.guestAdvertisedGrant !== session.guestControlGrant) announceGuestControl(session);
+            if (session.pendingGuestAck) publishGuestInputAck(session);
+            if (session.cancelInputGrant) flushInterruptedGuestInput(session);
         } catch (error) {
             guestDiagnostic(session, "peer.route-error", rtcErrorSnapshot(error));
             fail(session, error.message);
@@ -1251,6 +1260,48 @@
         }
     }
 
+    // The optional data channel keeps the main video protocol compatible with older peers.
+    function validVideoViewport(value) {
+        if (typeof value !== "string" || value.length > 9 || !/^\d{1,4}x\d{1,4}$/.test(value)) return false;
+        const [width, height] = value.split("x").map(Number);
+        return width >= 2 && height >= 2 && width <= 8192 && height <= 8192 && value === width + "x" + height;
+    }
+
+    function publishVideoViewport(session) {
+        const channel = session.videoViewport, viewport = session.requestedVideoViewport;
+        if (!session.route || channel?.readyState !== "open" || session.guestScreen?.readyState !== "open" ||
+            !viewport || viewport === session.announcedVideoViewport) return;
+        if (session.role === "offer") {
+            try { sendData(session, channel, viewport); }
+            catch { channel.close(); return; }
+        } else {
+            if (session.mode === "registered" && !session.guestControl) return;
+            emit(session, "guestVideoViewportRequested", viewport);
+        }
+        session.announcedVideoViewport = viewport;
+    }
+
+    function attachVideoViewport(session, channel) {
+        session.videoViewport = channel;
+        channel.onopen = () => {
+            if (active === session && session.videoViewport === channel) publishVideoViewport(session);
+        };
+        channel.onmessage = ({data}) => {
+            if (active !== session || session.videoViewport !== channel || session.role !== "answer" ||
+                !validVideoViewport(data)) return;
+            countReceived(session, data);
+            session.requestedVideoViewport = data;
+            publishVideoViewport(session);
+        };
+        channel.onclose = () => {
+            if (active !== session || session.videoViewport !== channel) return;
+            session.videoViewport = null;
+            session.announcedVideoViewport = undefined;
+        };
+        channel.onerror = () => channel.close();
+        if (channel.readyState === "open") publishVideoViewport(session);
+    }
+
     function validCursorPosition(value) {
         if (value === "hidden") return true;
         if (typeof value !== "string" || value.length > 11 || !/^\d{1,5},\d{1,5}$/.test(value)) return false;
@@ -1307,14 +1358,47 @@
         session.announcedViewerPause = session.viewerPaused;
     }
 
-    // This optional, per-screen channel can close independently on peers that don't support it.
-    // Its only effect on the host is whether the existing screen subscription needs video.
+    function validVideoCodec(codec) {
+        return codec === "h264" || codec === "hevc";
+    }
+
+    function publishVideoCodec(session) {
+        const codec = session.videoCodec;
+        if (!codec || !session.route || codec.requested === codec.published) return;
+        if (session.role === "offer") {
+            const channel = session.viewerActivity;
+            // Only a new host advertises this protocol. Old hosts reject unknown messages.
+            if (channel?.protocol !== videoCodecProtocol || channel.readyState !== "open") return;
+            try { sendData(session, channel, codec.requested); }
+            catch { channel.close(); return; }
+        } else {
+            if (session.mode === "registered" && !session.guestControl) return;
+            emit(session, "guestVideoCodecRequested", codec.requested);
+        }
+        codec.published = codec.requested;
+    }
+
+    // Old viewers only send viewing/paused on this optional channel and continue to receive H.264.
     function attachViewerActivity(session, channel) {
         session.viewerActivity = channel;
-        channel.onopen = () => { if (session.viewerActivity === channel) publishViewerActivity(session); };
+        channel.onopen = () => {
+            if (active !== session || session.viewerActivity !== channel) return;
+            publishViewerActivity(session);
+            publishVideoCodec(session);
+        };
         channel.onmessage = ({data}) => {
             if (active !== session || session.viewerActivity !== channel) return;
-            if (session.role !== "answer" || (data !== "viewing" && data !== "paused")) { channel.close(); return; }
+            if (session.role !== "answer") { channel.close(); return; }
+            if (channel.protocol === videoCodecProtocol && validVideoCodec(data)) {
+                countReceived(session, data);
+                // A decoder that has rejected HEVC stays on H.264 for this screen subscription.
+                const codec = session.videoCodec;
+                if (codec.requested === "hevc" && data === "h264") codec.fellBack = true;
+                if (!codec.fellBack || data === "h264") codec.requested = data;
+                publishVideoCodec(session);
+                return;
+            }
+            if (data !== "viewing" && data !== "paused") { channel.close(); return; }
             countReceived(session, data);
             session.viewerPaused = data === "paused";
             if (session.viewerPaused) session.guestVideoNeedsKeyframe = true;
@@ -1329,24 +1413,40 @@
                 publishViewerActivity(session);
             }
             session.viewerActivity = null;
+            if (session.role === "answer") {
+                session.videoCodec.requested = "h264";
+                publishVideoCodec(session);
+            }
         };
         publishViewerActivity(session);
+        publishVideoCodec(session);
     }
 
-    function attachGuestScreen(session, channel) {
+    function attachGuestScreen(session, channel, codec = "h264") {
         session.guestScreen = channel;
         session.cursor = {mode: "embedded", announcedMode: "embedded"};
+        session.videoCodec = {requested: codec, published: "h264"};
+        session.localKeyframePending = session.remoteKeyframePending = false;
         session.viewerPaused = session.announcedViewerPause = false;
         if (session.role === "answer") {
             try {
-                attachViewerActivity(session, session.pc.createDataChannel(viewerActivityPrefix + (session.registeredScreenID || "guest")));
+                attachViewerActivity(session, session.pc.createDataChannel(
+                    viewerActivityPrefix + (session.registeredScreenID || "guest"), {protocol: videoCodecProtocol}));
             } catch {
                 // The stream also works with peers lacking this optional channel.
+            }
+            try {
+                attachVideoViewport(session, session.pc.createDataChannel(
+                    videoViewportPrefix + (session.registeredScreenID || "guest")));
+            } catch {
+                // The stream falls back to the existing quality ceiling.
             }
         }
         channel.bufferedAmountLowThreshold = guestVideoResumeBytes;
         channel.onbufferedamountlow = () => {
-            if (active === session && session.guestScreen === channel) publishCursorPosition(session);
+            if (active !== session || session.guestScreen !== channel) return;
+            publishCursorPosition(session);
+            publishViewerKeyframeRequest(session);
         };
         // DCEP delivers the initial preference together with this channel, before the host captures a frame.
         session.requestedVideoQuality = videoQuality(channel.protocol) || "high";
@@ -1365,7 +1465,10 @@
                 (data === guestScreenStarted || data === guestScreenStopped)) {
                 const available = data === guestScreenStarted ? "1" : "0";
                 session.screenAvailable = available === "1";
-                if (!session.screenAvailable) discardCursorPosition(session);
+                if (!session.screenAvailable) {
+                    session.displayAsleep = session.announcedDisplayAsleep = undefined;
+                    discardCursorPosition(session);
+                }
                 if (session.route || available === "0") {
                     session.pendingScreenAvailable = undefined;
                     emit(session, "guestScreenAvailable", available);
@@ -1378,8 +1481,11 @@
                 }
             } else if (session.role === "offer" && (data === guestDisplayAsleep || data === guestDisplayAwake)) {
                 session.displayAsleep = data === guestDisplayAsleep;
-                if (session.displayAsleep) discardCursorPosition(session);
-                emit(session, "guestDisplayAsleep", data === guestDisplayAsleep ? "1" : "0");
+                if (session.displayAsleep) {
+                    discardCursorPosition(session);
+                    session.guestVideoNeedsKeyframe = true;
+                }
+                publishViewerDisplayPower(session);
             } else if (session.role === "answer" && typeof data === "string" && data.startsWith(cursorModePrefix)) {
                 const mode = data.slice(cursorModePrefix.length);
                 if (mode !== "embedded" && mode !== "local") return;
@@ -1401,12 +1507,8 @@
                     }
                 }
             } else if (session.role === "answer" && data === guestVideoKeyframeRequest) {
-                if (!session.route || session.viewerPaused) return;
-                const now = performance.now();
-                if (now - (session.guestVideoLastRemoteRequest ?? -Infinity) < 250) return;
-                session.guestVideoLastRemoteRequest = now;
-                session.guestVideoNeedsKeyframe = true;
-                emit(session, "guestVideoKeyframeRequested");
+                session.remoteKeyframePending = true;
+                publishHostKeyframeRequest(session);
             } else if (session.role === "offer" && data === guestVideoReset) {
                 if (session.guestVideoPacket) {
                     closeGuestChannel(session, channel, "video.invalid-order");
@@ -1422,6 +1524,16 @@
         };
     }
 
+    // A peer can announce a sleeping display before the viewer has verified its ICE route.
+    // Native screen handlers consume this state after the connected event, even without a first frame.
+    function publishViewerDisplayPower(session) {
+        if (session.role !== "offer" || !session.guestScreen || session.displayAsleep === undefined ||
+            session.announcedDisplayAsleep === session.displayAsleep) return;
+        if (!session.route && !(session.recovery && session.displayAsleep)) return;
+        session.announcedDisplayAsleep = session.displayAsleep;
+        emit(session, "guestDisplayAsleep", session.displayAsleep ? "1" : "0");
+    }
+
     function announceRegisteredScreen(session) {
         if (session.mode !== "registered" || session.role !== "answer" || !session.route ||
             !session.registeredScreenID || session.screenAnnounced || session.guestScreen?.readyState !== "open") return;
@@ -1430,11 +1542,11 @@
             session.registeredScreenID + "/" + session.subscriptionGrant + "/" + session.requestedVideoQuality);
     }
 
-    function attachRegisteredScreen(session, channel, id, grant) {
+    function attachRegisteredScreen(session, channel, id, grant, codec = "h264") {
         session.registeredScreenID = id;
         session.subscriptionGrant = grant;
         session.screenAnnounced = false;
-        session.displayAsleep = undefined;
+        session.displayAsleep = session.announcedDisplayAsleep = undefined;
         session.guestVideoPacket = null;
         session.guestVideoSequence = 0;
         session.guestVideoNeedsKeyframe = true;
@@ -1445,11 +1557,12 @@
         session.guestControlAvailable = false;
         session.guestUsedGrants = undefined;
         session.guestInputSequence = 0;
-        attachGuestScreen(session, channel);
+        attachGuestScreen(session, channel, codec);
         channel.onopen = () => {
             if (active !== session || session.guestScreen !== channel) return;
             announceRegisteredScreen(session);
             publishVideoQuality(session);
+            publishVideoViewport(session);
             publishCursorMode(session);
         };
         channel.onclose = () => closeRegisteredScreen(session, id);
@@ -1460,9 +1573,15 @@
     function closeRegisteredScreen(session, id) {
         if (active !== session || session.registeredScreenID !== id) return;
         clearTimeout(session.screenOpenTimeout);
+        clearTimeout(session.keyframeRequestTimer);
+        session.keyframeRequestTimer = null;
+        session.remoteKeyframePending = session.localKeyframePending = false;
         const video = session.guestScreen, control = session.guestControl, activity = session.viewerActivity;
-        session.guestScreen = session.guestControl = session.viewerActivity = null;
+        const viewport = session.videoViewport;
+        session.guestScreen = session.guestControl = session.viewerActivity = session.videoViewport = null;
+        session.requestedVideoViewport = session.announcedVideoViewport = undefined;
         session.cursor = undefined;
+        session.videoCodec = undefined;
         session.guestVideoPacket = null;
         session.registeredScreenID = "";
         session.subscriptionGrant = "";
@@ -1471,6 +1590,7 @@
         video?.close();
         control?.close();
         activity?.close();
+        viewport?.close();
         emit(session, "registeredScreenClosed", id);
     }
 
@@ -1484,33 +1604,84 @@
             textEncoder.encode(input).length <= maxGuestInputBytes;
     }
 
-    function takeGuestInputCredit(session) {
-        const now = performance.now();
-        const elapsed = now - (session.guestInputTime ?? now);
-        session.guestInputTime = now;
-        const credits = Math.min(guestInputBurst, (session.guestInputCredits ?? guestInputBurst) +
-            elapsed * guestInputsPerSecond / 1000);
-        if (credits < 1) return false;
-        session.guestInputCredits = credits - 1;
-        return true;
+    function packetBudget(burst, perSecond) {
+        let credits = burst, last = performance.now();
+        return () => {
+            const now = performance.now();
+            credits = Math.min(burst, credits + (now - last) * perSecond / 1000);
+            last = now;
+            if (credits < 1) return false;
+            credits--;
+            return true;
+        };
     }
 
     function sendGuestControlPacket(session, payload) {
         const channel = session.guestControl;
         const sequence = session.guestInputSequence + 1;
-        const packet = JSON.stringify({ ...payload, sequence });
+        if (!Number.isSafeInteger(sequence)) throw Error("操作の許可を更新してください。");
+        if (session.guestInputAcks && sequence - session.acknowledgedGuestInput > maxUnacknowledgedGuestInputs) return "busy";
+        // Negotiate acknowledgements per grant. Older peers use the existing packet format.
+        const requestAck = session.guestInputAcks && sequence % guestInputAckInterval === 0;
+        const packet = JSON.stringify(requestAck ? { ...payload, sequence, requestAck: true } : { ...payload, sequence });
         const size = payloadSize(packet);
-        if (!Number.isSafeInteger(sequence) || channel.bufferedAmount + size > maxGuestControlBufferedBytes) {
-            closeGuestChannel(session, channel, "control.local-backpressure");
-            throw Error("操作の送信が遅れています。");
-        }
+        if (channel.bufferedAmount + size > maxGuestControlBufferedBytes || !session.takeOutputCredit()) return "busy";
         try {
             sendData(session, channel, packet, size);
         } catch (error) {
+            if (error?.name === "OperationError") return "busy";
             guestDiagnostic(session, "control.local-send-error", rtcErrorSnapshot(error));
             throw error;
         }
         session.guestInputSequence = sequence;
+        return "sent";
+    }
+
+    function flushInterruptedGuestInput(session) {
+        const grant = session.cancelInputGrant;
+        if (grant !== session.guestControlGrant || session.guestControl?.readyState !== "open") {
+            session.cancelInputGrant = "";
+            return "discarded";
+        }
+        // The host can still hold a button when only the viewer's ICE route was interrupted.
+        try {
+            const result = sendGuestControlPacket(session, { type: "cancel", grant });
+            if (result === "sent") session.cancelInputGrant = "";
+            return result;
+        } catch {
+            closeGuestChannel(session, session.guestControl, "control.cancel-failed");
+            return "discarded";
+        }
+    }
+
+    function sendViewerControl(session, payload) {
+        if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "offer" ||
+            !validGuestGrant(payload.grant)) throw Error("操作は許可されていません。");
+        // Native callbacks can trail a revoke, channel close or grant replacement in WebKit.
+        if (payload.grant !== session.guestControlGrant || !session.route || session.recovery ||
+            session.guestControl?.readyState !== "open") return "discarded";
+        if (session.cancelInputGrant) {
+            const result = flushInterruptedGuestInput(session);
+            if (result === "busy" || session.guestControl?.readyState !== "open") return result;
+        }
+        return sendGuestControlPacket(session, payload);
+    }
+
+    function publishGuestInputAck(session) {
+        const ack = session.pendingGuestAck;
+        if (!ack) return;
+        const channel = session.guestControl;
+        if (ack.grant !== session.guestControlGrant || channel?.readyState !== "open") {
+            session.pendingGuestAck = null;
+            return;
+        }
+        if (!session.route || channel.bufferedAmount > maxGuestControlBufferedBytes) return;
+        try {
+            sendData(session, channel, JSON.stringify(ack));
+            session.pendingGuestAck = null;
+        } catch (error) {
+            if (error?.name !== "OperationError") closeGuestChannel(session, channel, "control.local-send-error", rtcErrorSnapshot(error));
+        }
     }
 
     function announceGuestControl(session) {
@@ -1525,15 +1696,12 @@
             }
         }
         if (session.role !== "answer" || session.guestAdvertisedGrant === session.guestControlGrant) return;
-        if (channel.bufferedAmount > maxGuestControlBufferedBytes) {
-            closeGuestChannel(session, channel, "control.local-backpressure");
-            return;
-        }
+        if (channel.bufferedAmount > maxGuestControlBufferedBytes) return;
         try {
-            sendData(session, channel, JSON.stringify({ type: "grant", grant: session.guestControlGrant }));
+            sendData(session, channel, JSON.stringify({ type: "grant", grant: session.guestControlGrant, inputAcks: true }));
             session.guestAdvertisedGrant = session.guestControlGrant;
         } catch (error) {
-            closeGuestChannel(session, channel, "control.local-send-error", rtcErrorSnapshot(error));
+            if (error?.name !== "OperationError") closeGuestChannel(session, channel, "control.local-send-error", rtcErrorSnapshot(error));
         }
     }
 
@@ -1554,10 +1722,13 @@
         };
         channel.onmessage = ({ data }) => {
             if (active !== session || session.guestControl !== channel || channel.readyState !== "open") return;
-            if (!takeGuestInputCredit(session) ||
-                typeof data !== "string" || data.length > maxGuestControlPacketBytes ||
+            if (typeof data !== "string" || data.length > maxGuestControlPacketBytes ||
                 countReceived(session, data) > maxGuestControlPacketBytes) {
-                closeGuestChannel(session, channel, "control.invalid-or-rate-limited");
+                closeGuestChannel(session, channel, "control.invalid-message");
+                return;
+            }
+            if (!session.takeInputCredit()) {
+                closeGuestChannel(session, channel, "control.rate-limited");
                 return;
             }
             let packet;
@@ -1567,6 +1738,16 @@
                 return;
             }
             if (session.role === "offer") {
+                if (packet?.type === "ack" && session.guestInputAcks && validGuestGrant(packet.grant) &&
+                    Number.isSafeInteger(packet.sequence) && packet.sequence > 0) {
+                    if (packet.grant !== session.guestControlGrant) return;
+                    if (packet.sequence > session.guestInputSequence) {
+                        closeGuestChannel(session, channel, "control.invalid-message");
+                        return;
+                    }
+                    session.acknowledgedGuestInput = Math.max(session.acknowledgedGuestInput, packet.sequence);
+                    return;
+                }
                 if (packet?.type !== "grant" || (packet.grant !== "" && !validGuestGrant(packet.grant))) {
                     closeGuestChannel(session, channel, "control.invalid-message");
                     return;
@@ -1574,6 +1755,8 @@
                 if (packet.grant !== session.guestControlGrant) {
                     session.guestControlGrant = packet.grant;
                     session.guestInputSequence = 0;
+                    session.acknowledgedGuestInput = 0;
+                    session.guestInputAcks = packet.inputAcks === true;
                     guestDiagnostic(session, packet.grant ? "control.granted" : "control.revoked");
                     // A grant can arrive before this peer has verified its UDP route.
                     if (session.guestControlAvailable && (session.route || !packet.grant)) emit(session, "guestControlGrant", packet.grant);
@@ -1587,6 +1770,10 @@
             }
             if (packet.grant !== session.guestControlGrant || packet.sequence <= session.guestInputSequence) return;
             session.guestInputSequence = packet.sequence;
+            if (packet.requestAck === true && packet.sequence % guestInputAckInterval === 0) {
+                session.pendingGuestAck = { type: "ack", grant: packet.grant, sequence: packet.sequence };
+                publishGuestInputAck(session);
+            }
             if (!session.route) return;
             if (packet.type === "cancel") emit(session, "guestInputInterrupted", packet.grant);
             else emit(session, "guestInput", JSON.stringify({ grant: packet.grant, input: packet.input }));
@@ -1617,7 +1804,7 @@
             return;
         }
         if (index === 0 && !session.guestVideoPacket) {
-            session.guestVideoPacket = { length, keyFrame, bytes: session.viewerPaused ? null : new Uint8Array(length), nextIndex: 0 };
+            session.guestVideoPacket = { length, keyFrame, bytes: session.viewerPaused || session.displayAsleep ? null : new Uint8Array(length), nextIndex: 0 };
         }
         const packet = session.guestVideoPacket;
         if (!packet || packet.length !== length || packet.keyFrame !== keyFrame || packet.nextIndex !== index) {
@@ -1629,13 +1816,14 @@
         if (offset + chunkLength !== length) return;
         session.guestVideoPacket = null;
         session.guestVideoSequence = id;
-        if (session.viewerPaused || !packet.bytes) { session.guestVideoNeedsKeyframe = true; return; }
+        if (session.viewerPaused || session.displayAsleep || !packet.bytes) { session.guestVideoNeedsKeyframe = true; return; }
         if (!session.route) {
             session.guestVideoResyncAfterRoute = true;
             return;
         }
         if (session.guestVideoNeedsKeyframe && !keyFrame) return;
         session.guestVideoNeedsKeyframe = false;
+        if (keyFrame) session.localKeyframePending = false;
 
         const characters = [];
         for (let index = 0; index < packet.bytes.length; index += 8192) {
@@ -1661,21 +1849,53 @@
         sendData(session, guestVideoChannel(session, "answer"), guestVideoReset);
     }
 
+    function publishHostKeyframeRequest(session) {
+        if (!session.remoteKeyframePending || !session.route || session.keyframeRequestTimer ||
+            (session.mode === "registered" && !session.guestControl)) return;
+        if (session.displayAsleep || session.viewerPaused) { session.remoteKeyframePending = false; return; }
+        const now = performance.now();
+        const wait = 250 - (now - (session.guestVideoLastRemoteRequest ?? -Infinity));
+        if (wait > 0) {
+            // A request inside the throttle window can be the last event on a still desktop.
+            const channel = session.guestScreen;
+            session.keyframeRequestTimer = setTimeout(() => {
+                if (active !== session || session.guestScreen !== channel) return;
+                session.keyframeRequestTimer = null;
+                publishHostKeyframeRequest(session);
+            }, wait);
+            return;
+        }
+        session.remoteKeyframePending = false;
+        session.guestVideoLastRemoteRequest = now;
+        session.guestVideoNeedsKeyframe = true;
+        emit(session, "guestVideoKeyframeRequested");
+    }
+
+    function publishViewerKeyframeRequest(session) {
+        const channel = session.guestScreen;
+        if (!session.localKeyframePending || !session.route || session.viewerPaused || session.displayAsleep ||
+            channel?.readyState !== "open" || channel.bufferedAmount > guestVideoResumeBytes) return;
+        sendData(session, channel, guestVideoKeyframeRequest);
+        session.localKeyframePending = false;
+    }
+
     function requestGuestVideoKeyframe(session) {
-        if (session.viewerPaused) return;
+        if (session.viewerPaused || session.displayAsleep) return;
         if (session.recovery && session.role === "offer" && session.guestScreen?.readyState === "open") {
             session.guestVideoResyncAfterRoute = true;
             return;
         }
-        const channel = guestVideoChannel(session, "offer");
+        guestVideoChannel(session, "offer");
         session.guestVideoNeedsKeyframe = true;
-        if (channel.bufferedAmount < guestVideoResumeBytes) sendData(session, channel, guestVideoKeyframeRequest);
+        session.localKeyframePending = true;
+        publishViewerKeyframeRequest(session);
     }
 
-    async function describe(token, { sdp, stunURL, mode = "registered", quality = "high", waitForAllCandidates = false,
+    async function describe(token, { sdp, stunURL, mode = "registered", quality = "high", codec = "h264", waitForAllCandidates = false,
                                      deferRemoteCandidates = "0" }, role) {
         if (!["registered", "guestScreen", "keyExchange"].includes(mode)) throw Error("接続方式を確認してください。");
         if (mode === "guestScreen" && !validVideoQuality(quality)) throw Error("画面共有の画質を確認してください。");
+        if (mode === "guestScreen" && !validVideoCodec(codec)) throw Error("画面共有の映像形式を確認してください。");
         const session = openSession(token, stunURL, mode, role);
         const pc = session.pc;
         try {
@@ -1684,7 +1904,7 @@
                     attachExchange(session, pc.createDataChannel("jika-exchange-v1", { ordered: true }));
                 } else if (mode === "guestScreen") {
                     attachGuestScreen(session, pc.createDataChannel(guestScreenLabel,
-                        { ordered: true, protocol: videoQualityPrefix + quality }));
+                        { ordered: true, protocol: videoQualityPrefix + quality }), codec);
                     attachGuestControl(session, pc.createDataChannel(guestControlLabel, { ordered: true }));
                     attachTerminal(session, pc.createDataChannel(terminalLabel, { ordered: true }));
                 } else {
@@ -1795,15 +2015,15 @@
             }
             if (session.route) sendData(session, session.channel, textEncoder.encode(screenGrantPrefix + grant));
         },
-        openRegisteredScreen(token, { id, grant, quality = "high" }) {
+        openRegisteredScreen(token, { id, grant, quality = "high", codec = "h264" }) {
             const session = current(token);
             if (session.mode !== "registered" || session.role !== "offer" || !session.route || !validVideoQuality(quality) || !validGuestGrant(id) ||
-                !validGuestGrant(grant) || session.remoteScreenGrant !== grant) {
+                !validVideoCodec(codec) || !validGuestGrant(grant) || session.remoteScreenGrant !== grant) {
                 throw Error("接続先の画面共有を開けません。");
             }
             if (session.registeredScreenID) closeRegisteredScreen(session, session.registeredScreenID);
             attachRegisteredScreen(session, session.pc.createDataChannel(registeredScreenPrefix + grant + "/" + id,
-                { ordered: true, protocol: videoQualityPrefix + quality }), id, grant);
+                { ordered: true, protocol: videoQualityPrefix + quality }), id, grant, codec);
             session.screenOpenTimeout = setTimeout(() => closeRegisteredScreen(session, id), 15000);
         },
         acceptRegisteredScreen(token, { id, grant }) {
@@ -1814,6 +2034,9 @@
             attachGuestControl(session, session.pc.createDataChannel(registeredControlPrefix + id));
             publishCursorMode(session);
             publishViewerActivity(session);
+            publishVideoCodec(session);
+            publishVideoViewport(session);
+            publishHostKeyframeRequest(session);
         },
         closeRegisteredScreen(token, { id }) {
             closeRegisteredScreen(current(token), id);
@@ -1827,6 +2050,24 @@
             }
             session.requestedVideoQuality = quality;
             publishVideoQuality(session);
+        },
+        requestVideoViewport(token, { viewport }) {
+            const session = current(token);
+            const channel = session.guestScreen;
+            if (!validVideoViewport(viewport) || session.role !== "offer" ||
+                !channel || !["open", "connecting"].includes(channel.readyState)) {
+                throw Error("画面共有の画質を変更できません。");
+            }
+            session.requestedVideoViewport = viewport;
+            publishVideoViewport(session);
+        },
+        setGuestVideoCodec(token, {codec}) {
+            const session = current(token);
+            if (!validVideoCodec(codec) || session.role !== "offer" || !session.videoCodec) {
+                throw Error("画面共有の映像形式を変更できません。");
+            }
+            session.videoCodec.requested = codec;
+            publishVideoCodec(session);
         },
         requestGuestCursorMode(token, { mode }) {
             const session = current(token);
@@ -1945,23 +2186,20 @@
             announceGuestControl(session);
         },
         sendGuestInput(token, { grant, input }) {
-            const session = current(token);
-            const channel = session.guestControl;
-            if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "offer" || (!session.route && !session.recovery) ||
-                channel?.readyState !== "open" || !validGuestGrant(grant) ||
-                !session.guestControlGrant || !validGuestInput(input)) {
-                throw Error("操作は許可されていません。");
-            }
-            // A refreshed grant can reach WebKit before its callback reaches the native input queue.
-            if (grant !== session.guestControlGrant || session.recovery) return;
-            sendGuestControlPacket(session, { type: "input", grant, input });
+            if (!validGuestInput(input)) throw Error("操作は許可されていません。");
+            return sendViewerControl(current(token), { type: "input", grant, input });
         },
-        closeGuestControlChannel(token) {
+        cancelGuestInput(token, { grant }) {
+            return sendViewerControl(current(token), { type: "cancel", grant });
+        },
+        closeGuestControlChannel(token, { grant } = {}) {
             const session = current(token);
             if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "offer") {
                 throw Error("ゲストの操作用接続を確認してください。");
             }
-            if (session.guestControl) closeGuestChannel(session, session.guestControl, "control.local-close");
+            if ((!grant || grant === session.guestControlGrant) && session.guestControl) {
+                closeGuestChannel(session, session.guestControl, "control.local-close");
+            }
         },
         sendGuestVideoPacket(token, { packet, keyFrame }) {
             const session = current(token);
@@ -2012,6 +2250,7 @@
             }
             session.guestVideoSequence = id;
             session.guestVideoNeedsKeyframe = false;
+            if (isKeyFrame) session.remoteKeyframePending = false;
             return "delivered";
         },
         resetGuestVideo(token) {

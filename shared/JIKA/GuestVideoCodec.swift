@@ -4,10 +4,22 @@ import CoreVideo
 import Foundation
 import VideoToolbox
 
+enum GuestVideoCodec: String, Sendable {
+    case h264, hevc
+
+    static var canDecodeHEVC: Bool { VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC) }
+
+    fileprivate var mediaType: CMVideoCodecType {
+        self == .hevc ? kCMVideoCodecType_HEVC : kCMVideoCodecType_H264
+    }
+
+    fileprivate var packetMagic: UInt32 { self == .hevc ? 0x4a485632 : 0x4a485631 } // JHV2 / JHV1
+}
+
 enum GuestVideoQuality: String, CaseIterable, Sendable {
     case high, medium, low
 
-    var framesPerSecond: Int32 { 30 }
+    var framesPerSecond: Int32 { 60 }
 
     var maximumSize: (long: Int, short: Int) {
         switch self {
@@ -36,12 +48,12 @@ struct GuestVideoPacket {
     static let maximumPacketBytes = 2 * 1024 * 1024
     private static let headerBytes = 32
     private static let maximumParameterBytes = 1024
-    private static let magic: UInt32 = 0x4a485631 // JHV1
-
+    let codec: GuestVideoCodec
     let streamID: UInt64
     let sequence: UInt32
     let width: Int
     let height: Int
+    let vps: Data
     let sps: Data
     let pps: Data
     let accessUnit: Data
@@ -58,59 +70,82 @@ struct GuestVideoPacket {
                 magic: read(bytes, at: 0, as: UInt32.self), flags: bytes[4], cursor: bytes[5],
                 width: Int(read(bytes, at: 6, as: UInt16.self)), height: Int(read(bytes, at: 8, as: UInt16.self)),
                 sps: Int(read(bytes, at: 10, as: UInt16.self)), pps: Int(read(bytes, at: 12, as: UInt16.self)),
-                padding: read(bytes, at: 14, as: UInt16.self), stream: read(bytes, at: 16, as: UInt64.self),
+                vps: Int(read(bytes, at: 14, as: UInt16.self)), stream: read(bytes, at: 16, as: UInt64.self),
                 sequence: read(bytes, at: 24, as: UInt32.self), sample: Int(read(bytes, at: 28, as: UInt32.self))
             )
         }
-        guard header.magic == magic, header.flags <= 1, header.cursor <= 1, header.padding == 0,
+        let codec: GuestVideoCodec
+        switch header.magic {
+        case GuestVideoCodec.h264.packetMagic: codec = .h264
+        case GuestVideoCodec.hevc.packetMagic: codec = .hevc
+        default: return nil
+        }
+        let key = header.flags == 1
+        guard header.flags <= 1, header.cursor <= 1,
               header.stream != 0, header.sequence != 0, validSize(width: header.width, height: header.height),
               header.sps <= maximumParameterBytes, header.pps <= maximumParameterBytes,
-              headerBytes + header.sps + header.pps + header.sample == data.count,
-              header.flags == 1 ? (header.sps >= 4 && header.pps >= 2) : (header.sps == 0 && header.pps == 0)
+              header.vps <= maximumParameterBytes,
+              codec == .hevc && key ? header.vps >= 3 : header.vps == 0,
+              headerBytes + header.vps + header.sps + header.pps + header.sample == data.count,
+              key ? (header.sps >= 4 && header.pps >= 2) : (header.sps == 0 && header.pps == 0)
         else { return nil }
-        let start = data.startIndex + headerBytes
-        let ppsStart = start + header.sps
+        let vpsStart = data.startIndex + headerBytes
+        let spsStart = vpsStart + header.vps
+        let ppsStart = spsStart + header.sps
         let sampleStart = ppsStart + header.pps
-        let sps = data[start..<ppsStart]
+        let vps = data[vpsStart..<spsStart]
+        let sps = data[spsStart..<ppsStart]
         let pps = data[ppsStart..<sampleStart]
         let accessUnit = data[sampleStart..<data.endIndex]
-        guard header.flags == 0 || (sps.first.map { $0 & 0x9f } == 7 && pps.first.map { $0 & 0x9f } == 8),
-              validAccessUnit(accessUnit, keyFrame: header.flags == 1) else { return nil }
-        return Self(streamID: header.stream, sequence: header.sequence, width: header.width, height: header.height,
-                    sps: sps, pps: pps, accessUnit: accessUnit, cursorMode: header.cursor == 0 ? .embedded : .local)
+        if key {
+            switch codec {
+            case .h264:
+                guard sps.first.map({ $0 & 0x9f }) == 7, pps.first.map({ $0 & 0x9f }) == 8 else { return nil }
+            case .hevc:
+                guard validHEVCParameter(vps, type: 32), validHEVCParameter(sps, type: 33),
+                      validHEVCParameter(pps, type: 34) else { return nil }
+            }
+        }
+        guard validAccessUnit(accessUnit, codec: codec, keyFrame: key) else { return nil }
+        return Self(codec: codec, streamID: header.stream, sequence: header.sequence, width: header.width, height: header.height,
+                    vps: vps, sps: sps, pps: pps, accessUnit: accessUnit, cursorMode: header.cursor == 0 ? .embedded : .local)
     }
 
     fileprivate func makeData() -> Data? {
-        let size = Self.headerBytes + sps.count + pps.count + accessUnit.count
-        guard size <= Self.maximumPacketBytes, sps.count <= Self.maximumParameterBytes,
+        let size = Self.headerBytes + vps.count + sps.count + pps.count + accessUnit.count
+        guard size <= Self.maximumPacketBytes, vps.count <= Self.maximumParameterBytes, sps.count <= Self.maximumParameterBytes,
               pps.count <= Self.maximumParameterBytes, Self.validSize(width: width, height: height) else { return nil }
         var data = Data(capacity: size)
-        Self.append(Self.magic, to: &data)
+        Self.append(codec.packetMagic, to: &data)
         data.append(isKeyFrame ? 1 : 0)
         data.append(cursorMode == .embedded ? 0 : 1)
         Self.append(UInt16(width), to: &data)
         Self.append(UInt16(height), to: &data)
         Self.append(UInt16(sps.count), to: &data)
         Self.append(UInt16(pps.count), to: &data)
-        Self.append(UInt16(0), to: &data)
+        Self.append(UInt16(vps.count), to: &data)
         Self.append(streamID, to: &data)
         Self.append(sequence, to: &data)
         Self.append(UInt32(accessUnit.count), to: &data)
+        data.append(vps)
         data.append(sps)
         data.append(pps)
         data.append(accessUnit)
         return Self.parse(data) == nil ? nil : data
     }
 
-    static func fit(width: Int, height: Int,
-                    quality: GuestVideoQuality) -> (width: Int, height: Int)? {
+    static func fit(width: Int, height: Int, quality: GuestVideoQuality,
+                    viewport: ScreenVideoViewport? = nil) -> (width: Int, height: Int)? {
         guard width >= 2, height >= 2 else { return nil }
         let limits = quality.maximumSize
-        let scale = min(1, Double(limits.long) / Double(max(width, height)),
+        var scale = min(1, Double(limits.long) / Double(max(width, height)),
                         Double(limits.short) / Double(min(width, height)))
-        // H.264 4:2:0 requires even dimensions.
-        let adjustedWidth = Int(Double(width) * scale) & ~1
-        let adjustedHeight = Int(Double(height) * scale) & ~1
+        if let viewport {
+            scale = min(scale, Double(viewport.width) / Double(width), Double(viewport.height) / Double(height))
+        }
+        // Both negotiated 4:2:0 profiles use even dimensions.
+        let adjustedWidth = max(2, Int(Double(width) * scale) & ~1)
+        let adjustedHeight = max(2, Int(Double(height) * scale) & ~1)
         guard validSize(width: adjustedWidth, height: adjustedHeight) else { return nil }
         return (adjustedWidth, adjustedHeight)
     }
@@ -121,9 +156,13 @@ struct GuestVideoPacket {
             min(width, height) <= GuestVideoQuality.high.maximumSize.short
     }
 
-    // Samples use four-byte AVCC lengths. Parameter sets appear only in the
+    private static func validHEVCParameter(_ data: Data, type: UInt8) -> Bool {
+        data.count >= 3 && data[data.startIndex] == type << 1 && data[data.startIndex + 1] == 1
+    }
+
+    // Samples use four-byte NAL lengths. Parameter sets appear only in the
     // bounded keyframe header, where the decoder checks their format and size.
-    private static func validAccessUnit(_ data: Data, keyFrame: Bool) -> Bool {
+    private static func validAccessUnit(_ data: Data, codec: GuestVideoCodec, keyFrame: Bool) -> Bool {
         data.withUnsafeBytes { bytes in
             var offset = 0
             var count = 0
@@ -133,10 +172,21 @@ struct GuestVideoPacket {
                 let length = Int(read(bytes, at: offset, as: UInt32.self))
                 offset += 4
                 guard length > 0, length <= bytes.count - offset, bytes[offset] & 0x80 == 0 else { return false }
-                switch bytes[offset] & 0x1f {
-                case 5 where keyFrame, 1 where !keyFrame: hasPicture = true
-                case 6, 9, 12: break
-                default: return false
+                switch codec {
+                case .h264:
+                    switch bytes[offset] & 0x1f {
+                    case 5 where keyFrame, 1 where !keyFrame: hasPicture = true
+                    case 6, 9, 12: break
+                    default: return false
+                    }
+                case .hevc:
+                    // Main profile, base layer, nonzero temporal_id_plus1.
+                    guard length >= 3, bytes[offset] & 1 == 0, (1...7).contains(bytes[offset + 1]) else { return false }
+                    switch bytes[offset] >> 1 {
+                    case 16...21 where keyFrame, 0...9 where !keyFrame: hasPicture = true
+                    case 35, 38...40: break // delimiter, filler, SEI
+                    default: return false
+                    }
                 }
                 offset += length
                 count += 1
@@ -156,6 +206,7 @@ struct GuestVideoPacket {
 
 /// Accepts retained BGRA buffers from capture. VideoToolbox and callbacks run off the main actor.
 final class GuestVideoEncoder: @unchecked Sendable {
+    private static let keyFrameInterval: TimeInterval = 3600
     private struct RawFrame: @unchecked Sendable {
         let buffer: CVPixelBuffer
         let time: CMTime
@@ -175,6 +226,7 @@ final class GuestVideoEncoder: @unchecked Sendable {
     private let intake = NSLock()
     private var pendingFrame: RawFrame?
     private let onPacket: @Sendable (Data) -> Void
+    private let codec: GuestVideoCodec
     private let cursorMode: GuestCursorMode
     private let onError: @Sendable (Error) -> Void
 
@@ -186,18 +238,22 @@ final class GuestVideoEncoder: @unchecked Sendable {
     private var nextSequence: UInt32 = 0
     private var epoch: UInt64 = 0
     private var framesInFlight = 0
-    private var profile = GuestVideoProfile(quality: .high, framesPerSecond: 30)
+    private var profile = GuestVideoProfile(quality: .high, framesPerSecond: 60)
+    private var viewerViewport: ScreenVideoViewport?
     private var lastSourceFrame: RawFrame?
     private var lastInputTime: CMTime?
     private var nextInputTime: Double?
     private var trailingRefresh: DispatchWorkItem?
+    private var pendingDrain: DispatchWorkItem?
     private var lastKeyRequestTime: Double?
     private var needsKeyFrame = true
     private var replayRequested = false
+    private var retryingDroppedFrame = false
     private var failed = false
 
-    init(cursorMode: GuestCursorMode = .embedded, onPacket: @escaping @Sendable (Data) -> Void,
+    init(codec: GuestVideoCodec = .h264, cursorMode: GuestCursorMode = .embedded, onPacket: @escaping @Sendable (Data) -> Void,
          onError: @escaping @Sendable (Error) -> Void = { _ in }) {
+        self.codec = codec
         self.onPacket = onPacket
         self.cursorMode = cursorMode
         self.onError = onError
@@ -264,6 +320,24 @@ final class GuestVideoEncoder: @unchecked Sendable {
         }
     }
 
+    func setViewerViewport(_ viewport: ScreenVideoViewport?) {
+        queue.async {
+            guard self.viewerViewport != viewport else { return }
+            self.viewerViewport = viewport
+            guard let frame = self.lastSourceFrame, let size = self.fittedSize(for: frame.buffer),
+                  size.width != self.width || size.height != self.height else { return }
+            // Resize the cached source even when the desktop is still. The new
+            // dimensions cause encodeFrame to start a new stream with a keyframe.
+            self.failed = false
+            self.encodeFrame(frame)
+        }
+    }
+
+    private func fittedSize(for source: CVPixelBuffer) -> (width: Int, height: Int)? {
+        GuestVideoPacket.fit(width: CVPixelBufferGetWidth(source), height: CVPixelBufferGetHeight(source),
+                             quality: profile.quality, viewport: viewerViewport)
+    }
+
     func finish() {
         queue.async {
             self.lastSourceFrame = nil
@@ -277,9 +351,7 @@ final class GuestVideoEncoder: @unchecked Sendable {
               CVPixelBufferGetPixelFormatType(frame.buffer) == kCVPixelFormatType_32BGRA else { return }
         let timestamp = frame.time.seconds
         guard timestamp.isFinite else { return }
-        let sourceWidth = CVPixelBufferGetWidth(frame.buffer)
-        let sourceHeight = CVPixelBufferGetHeight(frame.buffer)
-        guard let size = GuestVideoPacket.fit(width: sourceWidth, height: sourceHeight, quality: profile.quality) else { return }
+        guard let size = fittedSize(for: frame.buffer) else { return }
         lastSourceFrame = frame
         let last = lastInputTime?.seconds ?? -.infinity
         if size.width != width || size.height != height || (!replay && timestamp < last - 0.5) || nextSequence == UInt32.max {
@@ -316,7 +388,7 @@ final class GuestVideoEncoder: @unchecked Sendable {
             nextInputTime = (timestamp >= due + interval ? timestamp : due) + interval
         }
         lastInputTime = presentationTime
-        let force = needsKeyFrame || timestamp - (lastKeyRequestTime ?? -.infinity) >= 1
+        let force = needsKeyFrame || timestamp - (lastKeyRequestTime ?? -.infinity) >= Self.keyFrameInterval
         let properties = force ? [kVTEncodeFrameOptionKey_ForceKeyFrame: true] as CFDictionary : nil
         if force { lastKeyRequestTime = timestamp }
         needsKeyFrame = false
@@ -336,7 +408,22 @@ final class GuestVideoEncoder: @unchecked Sendable {
         if status != noErr {
             framesInFlight -= 1
             fail()
+        } else {
+            scheduleDrain()
         }
+    }
+
+    // Some encoders wait for another input even with B frames disabled. Flush
+    // already-submitted work after a quiet spell so the last change reaches the viewer.
+    private func scheduleDrain() {
+        pendingDrain?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.framesInFlight > 0, let session = self.session else { return }
+            self.pendingDrain = nil
+            if VTCompressionSessionCompleteFrames(session, untilPresentationTimeStamp: .invalid) != noErr { self.fail() }
+        }
+        pendingDrain = work
+        queue.asyncAfter(deadline: .now() + .milliseconds(80), execute: work)
     }
 
     private func scheduleTrailingRefresh(after delay: TimeInterval) {
@@ -361,16 +448,32 @@ final class GuestVideoEncoder: @unchecked Sendable {
     private func complete(_ frame: EncodedFrame, sequence: UInt32, epoch: UInt64) {
         guard self.epoch == epoch else { return }
         framesInFlight -= 1
+        if framesInFlight == 0 {
+            pendingDrain?.cancel()
+            pendingDrain = nil
+        }
         defer { replayIfRequested() }
         guard frame.status == noErr else {
             fail()
             return
         }
-        guard let sample = frame.sample, let payload = packet(sample, sequence: sequence)?.makeData() else {
-            needsKeyFrame = true
+        guard let sample = frame.sample else {
+            recoverDroppedFrame()
             return
         }
+        guard let payload = packet(sample, sequence: sequence)?.makeData() else {
+            if codec == .hevc { fail() } else { recoverDroppedFrame() }
+            return
+        }
+        retryingDroppedFrame = false
         onPacket(payload)
+    }
+
+    private func recoverDroppedFrame() {
+        guard !retryingDroppedFrame, lastSourceFrame != nil else { fail(); return }
+        retryingDroppedFrame = true
+        needsKeyFrame = true
+        replayRequested = true
     }
 
     private func createSession(width: Int, height: Int) -> Bool {
@@ -380,10 +483,15 @@ final class GuestVideoEncoder: @unchecked Sendable {
             kCVPixelBufferPixelFormatTypeKey: kCVPixelFormatType_32BGRA,
             kCVPixelBufferIOSurfacePropertiesKey: [:]
         ] as CFDictionary
+        var specification: CFDictionary?
+        if codec == .hevc {
+            guard #available(iOS 17.4, *) else { return false }
+            specification = [kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: true] as CFDictionary
+        }
         var created: VTCompressionSession?
         let status = VTCompressionSessionCreate(
-            allocator: kCFAllocatorDefault, width: Int32(width), height: Int32(height), codecType: kCMVideoCodecType_H264,
-            encoderSpecification: nil, imageBufferAttributes: attributes,
+            allocator: kCFAllocatorDefault, width: Int32(width), height: Int32(height), codecType: codec.mediaType,
+            encoderSpecification: specification, imageBufferAttributes: attributes,
             compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &created
         )
         guard status == noErr, let created else { return false }
@@ -391,7 +499,7 @@ final class GuestVideoEncoder: @unchecked Sendable {
             kVTCompressionPropertyKey_RealTime: true,
             kVTCompressionPropertyKey_AllowFrameReordering: false,
             kVTCompressionPropertyKey_ProfileLevel: realtimeProfile(for: created),
-            kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: 1
+            kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: Self.keyFrameInterval
         ] as CFDictionary
         guard VTSessionSetProperties(created, propertyDictionary: properties) == noErr,
               VTSessionSetProperties(created, propertyDictionary: rateProperties(width: width, height: height)) == noErr else {
@@ -411,18 +519,19 @@ final class GuestVideoEncoder: @unchecked Sendable {
     }
 
     private func rateProperties(width: Int, height: Int) -> CFDictionary {
-        // Retain the desktop detail budget at 30 fps; at lower rates, fewer pictures
-        // consume proportionally less bandwidth at the same target bits per picture.
+        // Keep the original 30 fps bandwidth budget through 60 fps. Adapted
+        // rates below 30 still reduce the target in proportion to the frame rate.
         let fullRate = min(profile.quality.maximumBitRate, max(240_000, width * height * 10))
-        let bitrate = Int((Double(fullRate) * profile.framesPerSecond / Double(profile.quality.framesPerSecond)).rounded())
+        let bitrate = Int((Double(fullRate) * min(1, profile.framesPerSecond / 30)).rounded())
         return [
             kVTCompressionPropertyKey_ExpectedFrameRate: profile.framesPerSecond,
             kVTCompressionPropertyKey_AverageBitRate: bitrate,
-            kVTCompressionPropertyKey_MaxKeyFrameInterval: max(1, Int(profile.framesPerSecond.rounded(.up)))
+            kVTCompressionPropertyKey_MaxKeyFrameInterval: Int((Self.keyFrameInterval * profile.framesPerSecond).rounded(.up))
         ] as CFDictionary
     }
 
     private func realtimeProfile(for session: VTCompressionSession) -> CFString {
+        if codec == .hevc { return kVTProfileLevel_HEVC_Main_AutoLevel }
         // High-profile software encoders may wait for more source frames than
         // our two-frame latency budget, even with frame reordering disabled.
         guard #available(iOS 17.4, *) else { return kVTProfileLevel_H264_Baseline_AutoLevel }
@@ -464,18 +573,23 @@ final class GuestVideoEncoder: @unchecked Sendable {
         guard status == noErr else { return nil }
         let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[CFString: Any]]
         let isKey = attachments?.first?[kCMSampleAttachmentKey_NotSync] as? Bool != true
+        var vps = Data()
         var sps = Data()
         var pps = Data()
         if isKey {
-            guard let format = CMSampleBufferGetFormatDescription(sample),
-                  let first = parameterSet(0, from: format), let second = parameterSet(1, from: format) else {
-                return nil
+            guard let format = CMSampleBufferGetFormatDescription(sample) else { return nil }
+            let spsIndex = codec == .hevc ? 1 : 0
+            if codec == .hevc {
+                guard let parameter = parameterSet(0, from: format) else { return nil }
+                vps = parameter
             }
-            sps = first
-            pps = second
+            guard let sequenceSet = parameterSet(spsIndex, from: format),
+                  let pictureSet = parameterSet(spsIndex + 1, from: format) else { return nil }
+            sps = sequenceSet
+            pps = pictureSet
         }
-        return GuestVideoPacket(streamID: streamID, sequence: sequence, width: width, height: height,
-                                sps: sps, pps: pps, accessUnit: bytes, cursorMode: cursorMode)
+        return GuestVideoPacket(codec: codec, streamID: streamID, sequence: sequence, width: width, height: height,
+                                vps: vps, sps: sps, pps: pps, accessUnit: bytes, cursorMode: cursorMode)
     }
 
     private func parameterSet(_ index: Int, from format: CMVideoFormatDescription) -> Data? {
@@ -483,11 +597,10 @@ final class GuestVideoEncoder: @unchecked Sendable {
         var count = 0
         var parameters = 0
         var header: Int32 = 0
-        let status = CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
-            format, parameterSetIndex: index, parameterSetPointerOut: &bytes, parameterSetSizeOut: &count,
-            parameterSetCountOut: &parameters, nalUnitHeaderLengthOut: &header
-        )
-        guard status == noErr, parameters == 2, header == 4, let bytes, (1...1024).contains(count) else { return nil }
+        let getParameter = codec == .hevc ? CMVideoFormatDescriptionGetHEVCParameterSetAtIndex : CMVideoFormatDescriptionGetH264ParameterSetAtIndex
+        let status = getParameter(format, index, &bytes, &count, &parameters, &header)
+        guard status == noErr, parameters == (codec == .hevc ? 3 : 2), header == 4,
+              let bytes, (1...1024).contains(count) else { return nil }
         return Data(bytes: bytes, count: count)
     }
 
@@ -500,6 +613,8 @@ final class GuestVideoEncoder: @unchecked Sendable {
     private func invalidate() {
         epoch &+= 1
         cancelTrailingRefresh()
+        pendingDrain?.cancel()
+        pendingDrain = nil
         if let session { VTCompressionSessionInvalidate(session) }
         if let scaler { VTPixelTransferSessionInvalidate(scaler) }
         session = nil
@@ -513,23 +628,27 @@ final class GuestVideoEncoder: @unchecked Sendable {
         lastKeyRequestTime = nil
         needsKeyFrame = true
         replayRequested = false
+        retryingDroppedFrame = false
     }
 }
 
-/// Decodes ordered H.264 packets off-main with a bounded queue. Only verified
+/// Decodes ordered screen packets off-main with a bounded queue. Only verified
 /// keyframes can open or re-open a decompression session.
 final class GuestVideoDecoder: @unchecked Sendable {
     private final class DecodedFrame: @unchecked Sendable {
         private let lock = NSLock()
         private var buffer: CVPixelBuffer?
+        private var status: OSStatus = noErr
 
-        func set(_ value: CVPixelBuffer?) { lock.withLock { buffer = value } }
-        var pixelBuffer: CVPixelBuffer? { lock.withLock { buffer } }
+        func set(_ value: CVPixelBuffer?, status: OSStatus) { lock.withLock { buffer = value; self.status = status } }
+        var result: (OSStatus, CVPixelBuffer?) { lock.withLock { (status, buffer) } }
     }
 
     private struct Format {
+        let codec: GuestVideoCodec
         let width: Int
         let height: Int
+        let vps: Data
         let sps: Data
         let pps: Data
         let description: CMVideoFormatDescription
@@ -541,19 +660,23 @@ final class GuestVideoDecoder: @unchecked Sendable {
     private var pending = 0
     private var generation: UInt64 = 0
     private var overflowQueued = false
-    private let onImage: @Sendable (CGImage, GuestCursorMode) -> Void
+    private let onImage: @Sendable (CGImage, GuestCursorMode, GuestVideoCodec) -> Void
     private let onNeedsKeyFrame: @Sendable () -> Void
+    private let onHEVCUnavailable: @Sendable () -> Void
 
     private var format: Format?
     private var streamID: UInt64?
     private var retiredStreams: [UInt64] = []
     private var lastSequence: UInt32 = 0
-    private var lastRequest: ContinuousClock.Instant?
+    private var lastRequest: TimeInterval?
+    private var trailingRequest: DispatchWorkItem?
 
-    init(onImage: @escaping @Sendable (CGImage, GuestCursorMode) -> Void,
-         onNeedsKeyFrame: @escaping @Sendable () -> Void = {}) {
+    init(onImage: @escaping @Sendable (CGImage, GuestCursorMode, GuestVideoCodec) -> Void,
+         onNeedsKeyFrame: @escaping @Sendable () -> Void = {},
+         onHEVCUnavailable: @escaping @Sendable () -> Void = {}) {
         self.onImage = onImage
         self.onNeedsKeyFrame = onNeedsKeyFrame
+        self.onHEVCUnavailable = onHEVCUnavailable
     }
 
     deinit {
@@ -598,6 +721,8 @@ final class GuestVideoDecoder: @unchecked Sendable {
                 self.retiredStreams.removeAll(keepingCapacity: true)
                 self.lastSequence = 0
                 self.lastRequest = nil
+                self.trailingRequest?.cancel()
+                self.trailingRequest = nil
             }
         }
     }
@@ -629,37 +754,51 @@ final class GuestVideoDecoder: @unchecked Sendable {
         guard packet.sequence > lastSequence else { return }
         if lastSequence != 0, packet.sequence - lastSequence != 1 { discardReferences() }
         lastSequence = packet.sequence
-        if packet.isKeyFrame, !configure(for: packet) {
+        if packet.isKeyFrame, !configure(for: packet, attempt: attempt) {
             discardReferences()
             requestKeyFrame(for: attempt)
             return
         }
-        guard let format, format.width == packet.width, format.height == packet.height,
-              let sample = sampleBuffer(for: packet, format: format.description),
-              let image = image(from: sample, format: format) else {
+        guard let format, format.codec == packet.codec, format.width == packet.width, format.height == packet.height,
+              let sample = sampleBuffer(for: packet, format: format.description) else {
             discardReferences()
             requestKeyFrame(for: attempt)
             return
         }
-        if isCurrent(attempt) { onImage(image, packet.cursorMode) }
+        guard let image = image(from: sample, format: format, attempt: attempt) else {
+            discardReferences()
+            requestKeyFrame(for: attempt)
+            return
+        }
+        if isCurrent(attempt) {
+            trailingRequest?.cancel()
+            trailingRequest = nil
+            onImage(image, packet.cursorMode, format.codec)
+        }
     }
 
-    private func configure(for packet: GuestVideoPacket) -> Bool {
-        if let format, format.width == packet.width, format.height == packet.height,
-           format.sps == packet.sps, format.pps == packet.pps { return true }
+    private func configure(for packet: GuestVideoPacket, attempt: UInt64) -> Bool {
+        if let format, format.codec == packet.codec, format.width == packet.width, format.height == packet.height,
+           format.vps == packet.vps, format.sps == packet.sps, format.pps == packet.pps { return true }
         discardReferences()
         var description: CMFormatDescription?
-        let status = packet.sps.withUnsafeBytes { sps in
-            packet.pps.withUnsafeBytes { pps in
-                let pointers = [sps.bindMemory(to: UInt8.self).baseAddress!,
-                                pps.bindMemory(to: UInt8.self).baseAddress!]
-                let sizes = [sps.count, pps.count]
-                return CMVideoFormatDescriptionCreateFromH264ParameterSets(
-                    allocator: kCFAllocatorDefault, parameterSetCount: pointers.count,
-                    parameterSetPointers: pointers, parameterSetSizes: sizes, nalUnitHeaderLength: 4,
-                    formatDescriptionOut: &description
+        let parameters = packet.vps + packet.sps + packet.pps
+        let status = parameters.withUnsafeBytes { bytes in
+            let first = bytes.bindMemory(to: UInt8.self).baseAddress!
+            let sps = first.advanced(by: packet.vps.count)
+            let pps = sps.advanced(by: packet.sps.count)
+            if packet.codec == .hevc {
+                return CMVideoFormatDescriptionCreateFromHEVCParameterSets(
+                    allocator: kCFAllocatorDefault, parameterSetCount: 3,
+                    parameterSetPointers: [first, sps, pps], parameterSetSizes: [packet.vps.count, packet.sps.count, packet.pps.count],
+                    nalUnitHeaderLength: 4, extensions: nil, formatDescriptionOut: &description
                 )
             }
+            return CMVideoFormatDescriptionCreateFromH264ParameterSets(
+                allocator: kCFAllocatorDefault, parameterSetCount: 2,
+                parameterSetPointers: [sps, pps], parameterSetSizes: [packet.sps.count, packet.pps.count],
+                nalUnitHeaderLength: 4, formatDescriptionOut: &description
+            )
         }
         guard status == noErr, let description, verifiedDescription(description, matches: packet) else { return false }
         let attributes = [
@@ -667,12 +806,17 @@ final class GuestVideoDecoder: @unchecked Sendable {
             kCVPixelBufferIOSurfacePropertiesKey: [:]
         ] as CFDictionary
         var session: VTDecompressionSession?
-        guard VTDecompressionSessionCreate(
-            allocator: kCFAllocatorDefault, formatDescription: description, decoderSpecification: nil,
+        let specification = packet.codec == .hevc ? [kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: true] as CFDictionary : nil
+        let createStatus = VTDecompressionSessionCreate(
+            allocator: kCFAllocatorDefault, formatDescription: description, decoderSpecification: specification,
             imageBufferAttributes: attributes, outputCallback: nil, decompressionSessionOut: &session
-        ) == noErr, let session else { return false }
+        )
+        guard createStatus == noErr, let session else {
+            reportDecoderUnavailable(createStatus, codec: packet.codec, attempt: attempt)
+            return false
+        }
         VTSessionSetProperty(session, key: kVTDecompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        format = Format(width: packet.width, height: packet.height, sps: packet.sps, pps: packet.pps,
+        format = Format(codec: packet.codec, width: packet.width, height: packet.height, vps: packet.vps, sps: packet.sps, pps: packet.pps,
                         description: description, session: session)
         return true
     }
@@ -685,8 +829,9 @@ final class GuestVideoDecoder: @unchecked Sendable {
         // A codec may pad to macroblock dimensions. CoreMedia verifies the
         // cropped display size before VideoToolbox allocates decoded frames.
         let aperture = CMVideoFormatDescriptionGetCleanAperture(description, originIsAtTopLeft: true)
-        return (packet.width...((packet.width + 15) & ~15)).contains(width) &&
-            (packet.height...((packet.height + 15) & ~15)).contains(height) &&
+        let padding = packet.codec == .hevc ? 63 : 15
+        return (packet.width...((packet.width + padding) & ~padding)).contains(width) &&
+            (packet.height...((packet.height + padding) & ~padding)).contains(height) &&
             aperture.width == CGFloat(packet.width) && aperture.height == CGFloat(packet.height) &&
             CGRect(x: 0, y: 0, width: width, height: height).contains(aperture)
     }
@@ -716,16 +861,20 @@ final class GuestVideoDecoder: @unchecked Sendable {
         return status == noErr ? sample : nil
     }
 
-    private func image(from sample: CMSampleBuffer, format: Format) -> CGImage? {
+    private func image(from sample: CMSampleBuffer, format: Format, attempt: UInt64) -> CGImage? {
         let decoded = DecodedFrame()
         // Synchronous decode on the private worker bounds the pixel buffers
         // in flight, and delivers the callback before the call returns.
         let status = VTDecompressionSessionDecodeFrame(
             format.session, sampleBuffer: sample, flags: [], infoFlagsOut: nil
         ) { status, _, buffer, _, _ in
-            if status == noErr { decoded.set(buffer) }
+            decoded.set(buffer, status: status)
         }
-        guard status == noErr, let output = decoded.pixelBuffer else { return nil }
+        let (callbackStatus, output) = decoded.result
+        guard status == noErr, callbackStatus == noErr, let output else {
+            reportDecoderUnavailable(status == noErr ? callbackStatus : status, codec: format.codec, attempt: attempt)
+            return nil
+        }
         var image: CGImage?
         guard VTCreateCGImageFromCVPixelBuffer(output, options: nil, imageOut: &image) == noErr,
               let image else { return nil }
@@ -741,10 +890,31 @@ final class GuestVideoDecoder: @unchecked Sendable {
         format = nil
     }
 
+    private func reportDecoderUnavailable(_ status: OSStatus, codec: GuestVideoCodec, attempt: UInt64) {
+        guard codec == .hevc, isCurrent(attempt) else { return }
+        switch status {
+        case kVTCouldNotFindVideoDecoderErr, kVTCouldNotCreateInstanceErr, kVTVideoDecoderUnsupportedDataFormatErr,
+             kVTVideoDecoderNotAvailableNowErr, kVTVideoDecoderMalfunctionErr, kVTVideoDecoderRemovedErr,
+             kVTAllocationFailedErr, kVTVideoDecoderAuthorizationErr:
+            onHEVCUnavailable()
+        default: break
+        }
+    }
+
     private func requestKeyFrame(for attempt: UInt64) {
         guard isCurrent(attempt) else { return }
-        let now = ContinuousClock.now
-        if let lastRequest, now - lastRequest < .milliseconds(500) { return }
+        guard trailingRequest == nil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if let lastRequest, now - lastRequest < 0.5 {
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.trailingRequest = nil
+                self.requestKeyFrame(for: attempt)
+            }
+            trailingRequest = work
+            queue.asyncAfter(deadline: .now() + 0.5 - (now - lastRequest), execute: work)
+            return
+        }
         lastRequest = now
         onNeedsKeyFrame()
     }

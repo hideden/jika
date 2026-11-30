@@ -27,8 +27,12 @@ final class GuestVideoSession {
     private var generation = 0
     private var encoder: GuestVideoEncoder?
     private var encoderPressure: OSAllocatedUnfairLock<GuestVideoQueuePressure>?
+    private var encodingCodec: GuestVideoCodec = .h264
+    private var hevcEncodingFailed = false
+    private var requestedH264Fallback = false
     private var encodingCursorMode: GuestCursorMode = .embedded
     private var viewerPaused = false
+    private var viewerViewport: ScreenVideoViewport?
     private var latestSource: (pixels: CVPixelBuffer, time: CMTime, cursorMode: GuestCursorMode)?
     private var decoder: GuestVideoDecoder?
     private var delivery: Task<Void, Never>?
@@ -38,6 +42,7 @@ final class GuestVideoSession {
     private var lastKeyframeRequest: TimeInterval?
     private var pendingKeyframeRequest: Task<Void, Never>?
     private var decoderSuspended = false
+    var onDecodedCodec: ((GuestVideoCodec?) -> Void)?
     #if os(iOS)
     var onRemoteVideoReset: (() -> Void)?
     private var viewerLifecycle = Set<AnyCancellable>()
@@ -55,6 +60,8 @@ final class GuestVideoSession {
         self.viewerCanReceiveScreen = viewerCanReceiveScreen
         if isHost {
             viewerPaused = transport.guestVideoViewerPaused
+            encodingCodec = transport.requestedVideoCodec
+            transport.onGuestVideoCodecRequested = { [weak self] codec in self?.selectEncodingCodec(codec) }
             transport.onGuestVideoViewerPaused = { [weak self] paused in self?.setViewerPaused(paused) }
             transport.onGuestVideoKeyframeRequested = { [weak self] in self?.requestKeyframe() }
         } else {
@@ -69,6 +76,7 @@ final class GuestVideoSession {
                 #endif
                 self.invalidateCodec()
                 self.onImage(nil, .embedded)
+                self.onDecodedCodec?(nil)
                 if !self.decoderSuspended { self.startDecoder() }
             }
         }
@@ -93,6 +101,7 @@ final class GuestVideoSession {
         transport.onGuestVideoPacket = nil
         invalidateCodec()
         onImage(nil, .embedded)
+        onDecodedCodec?(nil)
     }
 
     private func resumeViewer() {
@@ -162,6 +171,21 @@ final class GuestVideoSession {
         applyEncoderProfile()
     }
 
+    func setViewerViewport(_ viewport: ScreenVideoViewport?) {
+        guard active, viewerViewport != viewport else { return }
+        viewerViewport = viewport
+        encoder?.setViewerViewport(viewport)
+    }
+
+    private func selectEncodingCodec(_ requested: GuestVideoCodec) {
+        let codec = hevcEncodingFailed ? .h264 : requested
+        guard active, codec != encodingCodec else { return }
+        encodingCodec = codec
+        invalidateCodec()
+        // A fresh stream starts with an independently decodable picture, even on an idle desktop.
+        if let frame = latestSource { encode(frame.pixels, at: frame.time, cursorMode: frame.cursorMode) }
+    }
+
     private func applyEncoderProfile() {
         let profile = adaptation.profile
         encoderPressure?.withLock { $0 = GuestVideoQueuePressure(window: profile.pressureWindow) }
@@ -187,17 +211,24 @@ final class GuestVideoSession {
         let (packets, writer) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingNewest(3))
         let queuePressure = OSAllocatedUnfairLock(initialState: GuestVideoQueuePressure(window: adaptation.profile.pressureWindow))
         encoderPressure = queuePressure
-        encoder = GuestVideoEncoder(cursorMode: encodingCursorMode, onPacket: { packet in
+        let codec = encodingCodec
+        encoder = GuestVideoEncoder(codec: codec, cursorMode: encodingCursorMode, onPacket: { packet in
             if case .dropped = writer.yield(packet) {
                 queuePressure.withLock { $0.recordDrop(at: ProcessInfo.processInfo.systemUptime) }
             }
         }, onError: { [weak self] error in
             Task { @MainActor in
                 guard let self, self.active, self.generation == attempt else { return }
-                self.onFailure(error.localizedDescription)
+                if codec == .hevc {
+                    self.hevcEncodingFailed = true
+                    self.selectEncodingCodec(.h264)
+                } else {
+                    self.onFailure(error.localizedDescription)
+                }
             }
         })
         encoder?.setProfile(adaptation.profile)
+        encoder?.setViewerViewport(viewerViewport)
         let pendingReset = reset
         delivery = Task { [weak self] in
             await pendingReset?.value
@@ -245,11 +276,18 @@ final class GuestVideoSession {
 
     private func startDecoder() {
         let attempt = generation
-        let (images, writer) = AsyncStream<(CGImage, GuestCursorMode)>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        decoder = GuestVideoDecoder(onImage: { writer.yield(($0, $1)) }, onNeedsKeyFrame: { [weak self] in
+        let (images, writer) = AsyncStream<(CGImage, GuestCursorMode, GuestVideoCodec)>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        decoder = GuestVideoDecoder(onImage: { writer.yield(($0, $1, $2)) }, onNeedsKeyFrame: { [weak self] in
             Task { @MainActor in
                 guard let self, self.active, self.generation == attempt, self.viewerCanReceiveScreen() else { return }
                 try? await self.transport.requestGuestVideoKeyframe(screenID: self.screenID)
+            }
+        }, onHEVCUnavailable: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.active, self.generation == attempt, !self.requestedH264Fallback else { return }
+                self.requestedH264Fallback = true
+                do { try await self.transport.setGuestVideoCodec(.h264, screenID: self.screenID) }
+                catch { if self.active && !Task.isCancelled { self.onFailure(error.localizedDescription) } }
             }
         })
         transport.onGuestVideoPacket = { [weak self] packet in
@@ -258,14 +296,16 @@ final class GuestVideoSession {
             self.decoder?.decode(packet)
         }
         delivery = Task { [weak self] in
-            for await (image, cursorMode) in images {
+            for await (image, cursorMode, codec) in images {
                 guard let self, self.active, self.generation == attempt, !Task.isCancelled else { return }
+                guard self.viewerCanReceiveScreen() else { continue }
                 #if os(iOS)
                 self.foregroundRefresh?.cancel()
                 self.foregroundRefresh = nil
                 #endif
-                if self.viewerCanReceiveScreen() { self.receiveCounters.presentedFrames += 1 }
+                self.receiveCounters.presentedFrames += 1
                 self.onImage(image, cursorMode)
+                self.onDecodedCodec?(codec)
             }
         }
     }
@@ -297,11 +337,13 @@ final class GuestVideoSession {
         viewerLifecycle.removeAll()
         #endif
         invalidateCodec()
+        onDecodedCodec?(nil)
         reset?.cancel()
         reset = nil
         transport.onGuestVideoPacket = nil
         transport.onGuestVideoReset = nil
         transport.onGuestVideoKeyframeRequested = nil
+        transport.onGuestVideoCodecRequested = nil
         transport.onGuestVideoViewerPaused = nil
     }
 }

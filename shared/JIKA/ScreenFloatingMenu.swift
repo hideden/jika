@@ -22,7 +22,7 @@ struct ScreenFloatingMenu: View {
     var menu: some View {
         ViewerMenuPanel(title: page == .settings ? "画面共有設定" : "画面共有",
                         backLabel: "画面共有メニューに戻る", backID: "screen.controls.settings.back",
-                        closeID: "screen.floating.menu.close", height: page == .settings ? 460 : 236,
+                        closeID: "screen.floating.menu.close", height: page == .settings ? 460 : 258,
                         back: page == .settings ? { page = .main } : nil, close: { page = nil }) {
             if page == .settings {
                 ScreenViewerSettings(receivedSize: receivedSize)

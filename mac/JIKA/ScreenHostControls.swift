@@ -127,8 +127,8 @@ struct MacGuestServices: View {
         VStack(alignment: .leading, spacing: 10) {
             if let terminal = guest.terminalSession { GuestTerminalControls(model: terminal, willChange: { invitation?.cancelPendingTerminal() }) }
             LabeledContent("画面共有") {
-                ReceiverScreenControls(enabled: guest.isSharing, displayID: guest.sharedDisplay?.id,
-                                       allowsControl: guest.permitsRemoteControl, showsDisplayPicker: showsDisplayPicker,
+                ReceiverScreenControls(enabled: guest.isSharing, displayID: guest.sharingDisplayID,
+                                       allowsControl: guest.guestControlRequested, showsDisplayPicker: showsDisplayPicker,
                                        preparing: guest.isSelectingScreen,
                                        allowsDisplayChangeWhileSharing: false,
                                        willChange: { invitation?.cancelPendingScreen() },
@@ -310,7 +310,7 @@ extension GuestConnectionModel {
     @MainActor
     func startSharingAndWaitForDisplay(displayID: CGDirectDisplayID) async {
         await startSharing(displayID: displayID)
-        // Do not carry a pending control grant across a long display sleep.
+        // Selection completes on the first frame or when the selected display reports sleep.
         let deadline = ContinuousClock.now + .seconds(6)
         while isSelectingScreen && phase == .connected && ContinuousClock.now < deadline {
             do { try await Task.sleep(for: .milliseconds(30)) } catch { return }

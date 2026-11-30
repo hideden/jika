@@ -9,12 +9,14 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
     var cursorMode: GuestCursorMode = .embedded
     var remoteCursor: CGPoint?
     let didPresentImage: (CGImage) -> Void
+    let didChangeZoom: (CGFloat) -> Void
     let send: (GuestInputFrame) -> Void
 
     func makeUIView(context: Context) -> TouchView { TouchView(frame: .zero) }
 
     func updateUIView(_ view: TouchView, context: Context) {
         view.send = send
+        view.didChangeZoom = didChangeZoom
         view.update(image: image, controlEnabled: controlEnabled, cursorMode: cursorMode, remoteCursor: remoteCursor)
         didPresentImage(image)
     }
@@ -23,10 +25,12 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         view.endInteraction()
         view.invalidateDisplayLink()
         view.send = { _ in }
+        view.didChangeZoom = { _ in }
     }
 
     final class TouchView: UIView, UIGestureRecognizerDelegate {
         var send: (GuestInputFrame) -> Void = { _ in }
+        var didChangeZoom: (CGFloat) -> Void = { _ in }
         private let imageLayer = CALayer()
         private let cursorLayer = CAShapeLayer()
         private var cursorMode: GuestCursorMode = .embedded
@@ -57,7 +61,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
                     link.invalidate()
                     return
                 }
-                view.displayStep(at: link.timestamp)
+                view.displayStep(at: CACurrentMediaTime())
             }
         }
 
@@ -89,7 +93,6 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             isAccessibilityElement = true
             accessibilityTraits = .image
             accessibilityLabel = L("Mac の共有画面")
-            accessibilityHint = L("1本指でなぞってカーソルを移動します。タップでクリック、長押ししたまま動かすとドラッグできます。")
             accessibilityIdentifier = "screen.image"
 
             let click = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
@@ -135,6 +138,11 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
 
         func update(image: CGImage, controlEnabled: Bool, cursorMode: GuestCursorMode = .embedded, remoteCursor: CGPoint? = nil) {
             if self.controlEnabled && !controlEnabled { endInteraction() }
+            if self.controlEnabled != controlEnabled || accessibilityHint == nil {
+                accessibilityHint = controlEnabled
+                    ? L("1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとMacをスクロールし、指の間隔を変えると表示を拡大・縮小します。")
+                    : L("2本指の間隔を変えて表示を拡大・縮小します。拡大中は2本指でなぞって表示範囲を移動できます。")
+            }
             if self.cursorMode != cursorMode || !controlEnabled { predictedCursor = nil }
             self.controlEnabled = controlEnabled
             self.cursorMode = cursorMode
@@ -198,9 +206,21 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
                 predictedCursor = point
                 predictionDeadline = CACurrentMediaTime() + 0.2
                 displayCursor()
-                refreshDisplayLink()
             }
-            send(frame)
+            switch frame {
+            case .movePointer: updates.movePointer(to: point)
+            case .moveDrag: updates.moveDrag(to: point)
+            default:
+                // Buttons carry their own position. A queued hover must not move the pointer after a click.
+                updates.discardPointer()
+                send(frame)
+                refreshDisplayLink()
+                return
+            }
+            // Send an eligible sample in this touch callback. The display link drains the last
+            // coalesced position even when no additional touch or video frame arrives.
+            sendPendingUpdate(at: CACurrentMediaTime())
+            refreshDisplayLink()
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -250,9 +270,13 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
                     self.lastPointerPoint = point
                     sendPointer(.movePointer(x: point.x, y: point.y), at: point)
                 }
-                if pan.state == .ended { lastPointerPoint = nil }
+                if pan.state == .ended {
+                    lastPointerPoint = nil
+                    if let final = updates.takePointerUpdate() { send(final) }
+                }
             case .cancelled, .failed:
                 lastPointerPoint = nil
+                updates.discardPointer()
             default: break
             }
         }
@@ -280,10 +304,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
 
         private func sendDragPosition(_ location: CGPoint) {
             guard updates.isDragging, let point = viewport.normalized(location) else { return }
-            updates.moveDrag(to: point)
-            // UIKit already delivers a fresh position. Waiting for the next video refresh
-            // adds latency and loses intermediate samples when the viewer draws slowly.
-            if let frame = updates.takeDragUpdate() { sendPointer(frame, at: point) }
+            sendPointer(.moveDrag(x: point.x, y: point.y), at: point)
         }
 
         private func finishDrag() {
@@ -296,6 +317,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
 
         func endInteraction() {
             lastPointerPoint = nil
+            updates.discardPointer()
             finishDrag()
             gestureAnchor = nil
             lastCentroid = nil
@@ -305,28 +327,41 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         }
 
         @objc private func twoFingersMoved(_ gesture: ScreenTwoFingerGesture) {
-            switch gesture.state {
+            updateTwoFingerGesture(gesture.state, pinching: gesture.motion == .pinch, start: gesture.startCentroid,
+                                   centroid: gesture.centroid, scale: gesture.scale)
+        }
+
+        func updateTwoFingerGesture(_ state: UIGestureRecognizer.State, pinching: Bool, start: CGPoint,
+                                    centroid: CGPoint, scale: CGFloat) {
+            switch state {
             case .began:
                 gestureZoom = viewport.zoom
-                gestureAnchor = viewport.normalized(gesture.startCentroid)
-                lastCentroid = gesture.startCentroid
-                scrollsRemote = gesture.motion == .pan && viewport.zoom == 1 && controlEnabled
+                gestureAnchor = viewport.normalized(start)
+                lastCentroid = start
+                scrollsRemote = !pinching && controlEnabled
+                // Older hosts route wheel events using the viewer's coordinate.
+                // Prefer the known pointer and keep that coordinate fixed for the swipe.
+                if scrollsRemote, gestureAnchor != nil, let cursor = predictedCursor ?? remoteCursor {
+                    gestureAnchor = cursor
+                }
                 fallthrough
             case .changed, .ended:
                 guard let anchor = gestureAnchor, let previous = lastCentroid else { return }
-                let centroid = gesture.centroid
                 let delta = CGPoint(x: centroid.x - previous.x, y: centroid.y - previous.y)
                 lastCentroid = centroid
-                if gesture.motion == .pinch {
-                    viewport.magnify(to: gestureZoom * gesture.scale, keeping: anchor, at: centroid)
+                if pinching {
+                    let previousZoom = viewport.zoom
+                    viewport.magnify(to: gestureZoom * scale, keeping: anchor, at: centroid)
                     displayViewport()
-                } else if scrollsRemote && controlEnabled, let point = viewport.normalized(centroid) {
-                    updates.accumulateScroll(at: point, delta: delta)
+                    if viewport.zoom != previousZoom { didChangeZoom(viewport.zoom) }
+                } else if scrollsRemote && controlEnabled {
+                    updates.accumulateScroll(at: anchor, delta: delta)
+                    sendPendingUpdate(at: CACurrentMediaTime())
                 } else if viewport.zoom > 1 {
                     viewport.pan(by: delta)
                     displayViewport()
                 }
-                if gesture.state == .ended {
+                if state == .ended {
                     // Let the display link deliver the final bounded scroll deltas after lift.
                     gestureAnchor = nil
                     lastCentroid = nil
@@ -345,8 +380,12 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
                 predictedCursor = nil
                 displayCursor()
             }
-            if let frame = updates.takeUpdate(at: timestamp) { send(frame) }
+            sendPendingUpdate(at: timestamp)
             refreshDisplayLink()
+        }
+
+        private func sendPendingUpdate(at timestamp: TimeInterval) {
+            if let frame = updates.takeUpdate(at: timestamp) { send(frame) }
         }
 
         private func refreshDisplayLink() {
@@ -374,20 +413,42 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
 // Decide from the same two touches whether the user is changing their span or moving them
 // in parallel. Competing UIKit pan and pinch recognizers can otherwise scroll the Mac
 // before the pinch wins, particularly when one finger stays in place.
-private final class ScreenTwoFingerGesture: UIGestureRecognizer {
-    enum Motion { case pinch, pan }
-    private(set) var motion: Motion?
+struct ScreenTwoFingerMotion {
+    enum Kind { case pinch, pan }
+
+    private var possiblePinchSince: TimeInterval?
+
+    mutating func classify(travel: CGFloat, spread: CGFloat, at time: TimeInterval) -> Kind? {
+        if travel >= 10, travel > spread { return .pan }
+        guard spread >= 6, spread >= travel else {
+            possiblePinchSince = nil
+            return nil
+        }
+        // When both fingers spread apart, the midpoint hardly moves. When just
+        // one leads, give the other several touch samples to catch up and scroll.
+        if travel <= spread * 0.25 { return .pinch }
+        let start = possiblePinchSince ?? time
+        possiblePinchSince = start
+        return time - start >= 0.075 ? .pinch : nil
+    }
+}
+
+final class ScreenTwoFingerGesture: UIGestureRecognizer {
+    private var classifier = ScreenTwoFingerMotion()
+    private(set) var motion: ScreenTwoFingerMotion.Kind?
     private(set) var startCentroid = CGPoint.zero
     private(set) var centroid = CGPoint.zero
     private(set) var scale: CGFloat = 1
     var onSecondTouch: (() -> Void)?
-    var hasTwoTouches: Bool { fingers.count == 2 }
+    var hasTwoTouches: Bool { fingers.count >= 2 || waitingForLift }
 
     private var fingers = Set<UITouch>()
+    private var waitingForLift = false
     private var startSpan: CGFloat = 0
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         fingers.formUnion(touches)
+        guard !waitingForLift else { return }
         guard fingers.count <= 2 else {
             state = state == .possible ? .failed : .cancelled
             return
@@ -401,20 +462,14 @@ private final class ScreenTwoFingerGesture: UIGestureRecognizer {
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let pair = measurement, startSpan > 0 else { return }
+        guard !waitingForLift, let pair = measurement, startSpan > 0 else { return }
         centroid = pair.center
         scale = pair.span / startSpan
         if state == .possible {
             let travel = hypot(centroid.x - startCentroid.x, centroid.y - startCentroid.y)
             let spread = abs(pair.span - startSpan)
-            // A pinch with one stationary finger changes the span faster than the midpoint.
-            if spread >= 6 && spread >= travel {
-                motion = .pinch
-            } else if travel >= 10 && travel > spread {
-                motion = .pan
-            } else {
-                return
-            }
+            guard let decision = classifier.classify(travel: travel, spread: spread, at: event.timestamp) else { return }
+            motion = decision
             state = .began
         } else if state == .began || state == .changed {
             state = .changed
@@ -429,9 +484,17 @@ private final class ScreenTwoFingerGesture: UIGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
-        if let pair = measurement, startSpan > 0 {
+        if !waitingForLift, let pair = measurement, startSpan > 0 {
             centroid = pair.center
             scale = pair.span / startSpan
+        }
+        fingers.subtract(touches)
+        // Fingers rarely lift together. Deliver the final paired sample and keep the
+        // remaining finger out of the pointer/drag recognizers until it also lifts.
+        if !fingers.isEmpty {
+            waitingForLift = true
+            if state == .began || state == .changed { state = .changed }
+            return
         }
         state = state == .possible ? .failed : .ended
     }
@@ -443,8 +506,10 @@ private final class ScreenTwoFingerGesture: UIGestureRecognizer {
     override func reset() {
         super.reset()
         fingers.removeAll()
+        waitingForLift = false
         startSpan = 0
         scale = 1
         motion = nil
+        classifier = ScreenTwoFingerMotion()
     }
 }

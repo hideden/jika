@@ -7,18 +7,21 @@ struct ScreenStreamLiveStats: View {
     @State private var resolution: String?
     @State private var bandwidth: String?
     @State private var frameRate: String?
+    @State private var codec: String?
 
     var body: some View {
         VStack(spacing: 6) {
             metric("映像の受信帯域", bandwidth, id: "bandwidth")
             metric("表示フレームレート", frameRate, id: "fps")
             metric("受信解像度", resolution, id: "resolution")
+            metric("映像コーデック", codec, id: "codec")
         }
         .font(.footnote)
         .task(id: screen.map(ObjectIdentifier.init)) {
             resolution = nil
             bandwidth = nil
             frameRate = nil
+            codec = nil
             guard let screen else { return }
             var previous = screen.receivedVideoCounters
             var sampledAt = ProcessInfo.processInfo.systemUptime
@@ -26,6 +29,7 @@ struct ScreenStreamLiveStats: View {
             if let previous { frameSamples.append((sampledAt, previous.presentedFrames)) }
             while !Task.isCancelled {
                 resolution = screen.receivedImage.map { "\($0.width) × \($0.height) px" }
+                codec = screen.receivedVideoCodec.map { $0 == .hevc ? "HEVC" : "H.264" }
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 let now = ProcessInfo.processInfo.systemUptime
                 let elapsed = now - sampledAt

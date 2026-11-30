@@ -1,6 +1,6 @@
 # JIKA
 
-JIKA は、許可した iPhone・iPad または Mac から、別の Mac のターミナルと画面を操作するアプリです。このリポジトリには macOS 版 0.8.0（ビルド 114）、iOS 版 0.8.0（ビルド 138）のアプリ実装と、APNs 通知を中継する Cloudflare Worker を収録しています。両アプリは [shared/](shared/) の同じ通信実装をビルドします。
+JIKA は、許可した iPhone・iPad または Mac から、別の Mac のターミナルと画面を操作するアプリです。このリポジトリには macOS 版 0.8.0（ビルド 115）、iOS 版 0.8.0（ビルド 140）のアプリ実装と、APNs 通知を中継する Cloudflare Worker を収録しています。両アプリは [shared/](shared/) の同じ通信実装をビルドします。
 
 ## 接続をコードで追う
 

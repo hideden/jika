@@ -7,8 +7,35 @@ import Combine
 struct ScreenStreamView: View {
     @ObservedObject var model: GuestConnectionModel
     var onReturn: (() -> Void)? = nil
+    #if os(macOS)
+    @FocusState private var wakeButtonFocused: Bool
+    #elseif os(iOS)
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var viewportSize: CGSize = .zero
+    @State private var zoom: (screen: ObjectIdentifier, factor: CGFloat)?
+
+    private struct ViewportReport: Equatable {
+        let screen: ObjectIdentifier
+        let viewport: ScreenVideoViewport
+    }
+
+    private var showsImage: Bool { !model.isRemoteDisplayAsleep && model.receivedImage != nil }
+
+    private var viewportReport: ViewportReport? {
+        guard scenePhase == .active, model.phase != .ended else { return nil }
+        let screen = ObjectIdentifier(model)
+        let factor = showsImage && zoom?.screen == screen ? zoom?.factor ?? 1 : 1
+        guard let viewport = ScreenVideoViewport(points: viewportSize, displayScale: displayScale, zoom: factor) else { return nil }
+        return ViewportReport(screen: screen, viewport: viewport)
+    }
+    #endif
 
     var body: some View {
+        #if os(iOS)
+        let report = viewportReport
+        let screen = ObjectIdentifier(model)
+        #endif
         VStack(spacing: 0) {
             #if os(macOS)
             GuestRemoteControlBar(screen: model, onReturn: onReturn)
@@ -25,6 +52,17 @@ struct ScreenStreamView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("消灯中のMacのディスプレイを点灯")
                         .accessibilityIdentifier("screen.wake")
+                        #if os(macOS)
+                        .focused($wakeButtonFocused)
+                        .onAppear { wakeButtonFocused = true }
+                        .onKeyPress(phases: .down) { press in
+                            guard !press.modifiers.contains(.command), press.key != .tab, press.key != .escape else {
+                                return .ignored
+                            }
+                            model.requestRemoteDisplayWake()
+                            return .handled
+                        }
+                        #endif
                     } else {
                         sleepingDisplay
                             .accessibilityElement(children: .combine)
@@ -35,9 +73,11 @@ struct ScreenStreamView: View {
                     GuestRemoteTouchSurface(image: image, controlEnabled: model.canSendRemoteControl,
                                             cursorMode: model.activeCursorMode, remoteCursor: model.remoteCursorPosition,
                                             didPresentImage: model.didPresentScreenImage,
+                                            didChangeZoom: { zoom = (screen, $0) },
                                             send: model.accessoryInput.send)
                         .accessibilityLabel("Mac の共有画面")
                         .accessibilityIdentifier("screen.image")
+                        .id(screen)
                     #else
                     MacRemoteControlSurface(image: image, controlEnabled: model.canSendRemoteControl,
                                             send: model.enqueueRemoteControl)
@@ -55,13 +95,28 @@ struct ScreenStreamView: View {
             .clipped()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("screen.viewport")
+            #if os(iOS)
+            // Measure the video area even before the first frame. This excludes
+            // the controls and keyboard without depending on the decoded size.
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { viewportSize = $0 }
+            #endif
             if let message = model.errorMessage {
                 Text(message).font(.callout).foregroundStyle(JIKAStyle.danger).padding()
             }
         }
         .onAppear { GuestDiagnostics.record("viewer.screen.visible") }
         #if os(iOS)
-        .onDisappear { model.endScreenPresentation() }
+        .task(id: report) {
+            guard !Task.isCancelled, let report else { return }
+            model.setViewerViewport(report.viewport)
+        }
+        .onChange(of: showsImage) { _, visible in
+            if !visible { zoom = nil }
+        }
+        .onDisappear {
+            zoom = nil
+            model.endScreenPresentation()
+        }
         #endif
     }
 
@@ -74,9 +129,9 @@ struct ScreenStreamView: View {
                 .font(.headline)
             if model.canSendRemoteControl {
                 #if os(iOS)
-                Text("タップして点灯").font(.subheadline)
+                Text("タップまたはキー入力で点灯").font(.subheadline)
                 #else
-                Text("クリックして点灯").font(.subheadline)
+                Text("クリックまたはキー入力で点灯").font(.subheadline)
                 #endif
             } else {
                 Text("点灯すると映像が再開します").font(.subheadline)
@@ -160,6 +215,10 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                     // The draft's local controls overlay the viewer. Reserve their space
                     // in the video layout so its image and touch coordinates resize together.
                     .frame(height: draft?.controlsHeight, alignment: .bottom)
+            } else if stream.displayIsAsleep && stream.hasControlGrant, let screen {
+                ScreenWakeKeyboard(enabled: menuPage == nil && scenePhase == .active,
+                                   wake: screen.requestRemoteDisplayWake)
+                    .id(ObjectIdentifier(screen))
             }
         }
         // Leave the keyboard region intact: presenting the software keyboard resizes the
@@ -197,6 +256,46 @@ struct PhoneScreenViewerLayout<Content: View>: View {
         .onDisappear { screen?.accessoryInput.releaseAll() }
     }
 
+}
+
+/// A separate responder keeps composition, held keys and queued paste from
+/// crossing into the remote input session when the first desktop frame arrives.
+@MainActor
+struct ScreenWakeKeyboard: View {
+    let enabled: Bool
+    let wake: () -> Void
+    @State private var keyboardRequest: UUID?
+
+    var body: some View {
+        let showing = keyboardRequest != nil
+        HStack(spacing: 0) {
+            Button {
+                keyboardRequest = showing ? nil : UUID()
+            } label: {
+                Label(showing ? L("画面キーボードを隠す") : L("標準キーボードを開く"), systemImage: "keyboard")
+                    .font(.callout)
+                    .padding(.horizontal, 10)
+            }
+            .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
+            .accessibilityIdentifier("screen.wake.keyboard")
+            .disabled(!enabled)
+            Spacer()
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 2)
+        .background(JIKAStyle.canvas)
+        .background {
+            ScreenKeyboardInput(softwareKeyboardVisible: showing, presentationRequest: keyboardRequest,
+                                isEnabled: enabled, send: { _ in wake() }, wakeOnInput: true,
+                                onSoftwareKeyboardDismissed: { keyboardRequest = nil })
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .onChange(of: enabled) { _, enabled in
+            if !enabled { keyboardRequest = nil }
+        }
+    }
 }
 
 extension View {
