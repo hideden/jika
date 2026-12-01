@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>JIKA — Your Mac in your bag. Your terminal in your hand.</title>
-  <meta name="description" content="Keep working in your Mac’s AI terminal from your iPhone or iPad on the train. Connect locally on your home LAN or directly over the internet. Free to use, with public source code.">
+  <meta name="description" content="Keep working with your Mac’s desktop or CLI coding agent from your iPhone or iPad on the train. Connect locally on your home LAN or directly over the internet. Free to use, with public source code.">
   <link rel="canonical" href="https://jika.hideden.dev/en/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/">
@@ -14,7 +14,7 @@
   <meta property="og:locale" content="en_US">
   <meta property="og:locale:alternate" content="ja_JP">
   <meta property="og:title" content="JIKA — Your Mac in your bag. Your terminal in your hand.">
-  <meta property="og:description" content="Keep working in your Mac’s AI terminal from your iPhone or iPad on the train. Connect locally on your home LAN or directly over the internet. Free to use, with public source code.">
+  <meta property="og:description" content="Keep working with your Mac’s desktop or CLI coding agent from your iPhone or iPad on the train. Connect locally on your home LAN or directly over the internet. Free to use, with public source code.">
   <meta property="og:url" content="https://jika.hideden.dev/en/">
   <meta property="og:image" content="https://jika.hideden.dev/assets/commute.webp">
   <meta property="og:image:width" content="1400">
@@ -40,7 +40,7 @@
       <div class="wrap hero-inner"><div class="hero-copy">
         <p class="platform">Remote access for iPhone, iPad, and Mac</p>
         <h1 id="hero-title">Mac in your bag.<br><em>Terminal in hand.</em></h1>
-        <p class="hero-lead">One more prompt on the train. Tether your MacBook to your iPhone, close the lid, and pick up the AI session you started on your Mac.</p>
+        <p class="hero-lead">One more prompt on the train. Tether your MacBook to your iPhone and close the lid. Use screen sharing for your desktop coding agent, or the terminal for its CLI.</p>
         <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-0.8.0-build122-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
               <a class="button ios-action" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg>Try on iPhone or iPad</a></div>
       </div></div>
@@ -51,10 +51,10 @@
       <a href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg><span>Free, with public source code</span></a>
     </div></nav>
     <section id="commute" class="commute"><div class="wrap">
-      <div class="chapter"><span>On your commute</span><h2>Take your terminal on the train.</h2></div>
+      <div class="chapter"><span>On your commute</span><h2>Pick up where you left off on the train.</h2></div>
       <div class="commute-grid">
         <figure class="product-shot"><a href="/assets/jika-workspace.jpg" aria-label="Enlarge the Mac and iPhone example"><img src="/assets/jika-workspace.jpg" width="1840" height="1210" loading="lazy" alt="Codex and a terminal on Mac, with the build results visible on iPhone"></a><figcaption>The build runs on the Mac. The result appears on the iPhone.</figcaption></figure>
-        <div class="instructions"><ol><li><h3>Start the session on your Mac</h3><p>Open an AI tool such as Codex in JIKA’s Mac terminal. Pair your iPhone and give it permission to type in the terminal.</p></li><li><h3>Join your hotspot and close the lid</h3><p>Connect the Mac to your iPhone’s Personal Hotspot. In JIKA on the Mac, turn on “Prevent Automatic Screen Lock,” choose “While JIKA is running,” and enable “Keep Mac awake with the lid closed.”</p></li><li><h3>Open the same tab on iPhone</h3><p>Select your Mac and open the terminal tab you left running. Read the AI’s reply and send the next instruction. Your process and working files stay on the Mac.</p></li></ol><p class="setup-note">On first use, allow JIKA to run in the background in macOS System Settings. Keep the MacBook ventilated while it’s running.</p></div>
+        <div class="instructions"><ol><li><h3>Open your coding agent on the Mac</h3><p>Open your usual desktop app, or start a CLI agent in JIKA’s Mac terminal. Pair your iPhone and allow screen control or terminal input on the Mac, depending on which you use.</p></li><li><h3>Join your hotspot and close the lid</h3><p>Connect the Mac to your iPhone’s Personal Hotspot. In JIKA on the Mac, turn on “Prevent Automatic Screen Lock,” choose “While JIKA is running,” and enable “Keep Mac awake with the lid closed.”</p></li><li><h3>Send the next prompt from your iPhone</h3><p>Select your Mac. Open Screen Sharing to return to the desktop app’s window, or choose Terminal and open the tab where your CLI is running. Your conversation is right where you left it.</p></li></ol><p class="setup-note">On first use, allow JIKA to run in the background in macOS System Settings. Keep the MacBook ventilated while it’s running.</p></div>
       </div>
     </div></section>
     <section id="connection" class="connections"><div class="wrap">
@@ -91,6 +91,10 @@
               <p>In the Receive tab on your Mac, set screen sharing and terminal permissions for each device. For the terminal, View only lets someone read the output. Input lets them run commands with your Mac user account’s permissions. Force Disconnect ends the current session. Unpair removes the device’s saved keys and permissions.</p>
             </details>
             <details>
+              <summary>Can I return to a running shell without SSH?</summary>
+              <p>Yes. On a paired iPhone or iPad, open the same JIKA tab you were using on your Mac. Any command running there keeps going, even with Remote Login turned off on the Mac. You can also use tmux. For example, <code>tmux attach -t work</code> reattaches to an existing session named <code>work</code>.</p>
+            </details>
+            <details>
               <summary>Which terminal tabs can a one-time guest see?</summary>
               <p>Guests get their own shell when you allow terminal access, and that shell closes on disconnect. Each guest session uses fresh keys and requires both sides to compare and approve a verification code. Your regular tabs, shared with a paired iPhone, keep running on the Mac after the iPhone disconnects.</p>
             </details>
@@ -102,7 +106,7 @@
         <div class="feature-copy">
           <h2 class="section-title">Explore JIKA on iPhone and iPad</h2>
           <div class="feature-choices" aria-label="Choose a feature to preview">
-            <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>Terminal</strong><small>Start a build in JIKA on your Mac, then open the same tab on your iPhone to follow its progress. Enable Input to type into that same shell from either device.</small></span></a>
+            <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>Terminal</strong><small>Your iPhone or iPad shares the input and output of a terminal tab open in JIKA on your Mac. No SSH login is needed. Follow a running CLI’s output live and, with input permission, send your next instruction to that same CLI.</small></span></a>
             <a class="feature-choice" id="choose-screen" href="#screen"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg><span><strong>Screen sharing</strong><small>See your desktop, click inside a Mac app, and use Command shortcuts to copy and paste.</small></span></a>
             <a class="feature-choice" id="choose-files" href="#files"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg><span><strong>File transfer</strong><small>Choose a folder to share on your Mac, then download its files to your iPhone. If you allow uploads on the Mac, you can also pick a file in the iPhone’s Files app and send it to that folder.</small></span></a>
             <a class="feature-choice" id="choose-browser" href="#browser"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span><strong>Browser</strong><small>Open <code>http://localhost:3000</code> in JIKA on your iPhone to connect to <code>localhost:3000</code> on your Mac. If a coding agent starts a development site there, you can view it on your iPhone.</small></span></a>
