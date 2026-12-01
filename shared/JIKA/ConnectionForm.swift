@@ -78,9 +78,12 @@ struct PairingResetSection: View {
 @MainActor
 struct RegisteredConnectionSettings: View {
     @ObservedObject var model: SessionModel
+    @AppStorage(HotspotDirectConnectionPreference.key) private var connectOverHotspot = true
 
     var body: some View {
         Section {
+            Toggle("connection.hotspot.enabled", isOn: $connectOverHotspot)
+                .accessibilityIdentifier("settings.connection.hotspotDirect")
             Picker("connection.method.preferred", selection: $model.prefersAPNsOverICloud) {
                 Text(verbatim: "iCloud").tag(false)
                 Text("connection.method.push").tag(true)
@@ -92,6 +95,7 @@ struct RegisteredConnectionSettings: View {
         } footer: {
             Text("connection.method.fallback.hint")
         }
+        LANConnectionSettings()
     }
 }
 

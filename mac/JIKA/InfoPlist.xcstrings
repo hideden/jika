@@ -35,6 +35,23 @@
         }
       }
     },
+    "NSLocationUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA uses location permission to read the Wi-Fi name (SSID) and connect directly on the networks you allow."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可したネットワークで直結するため、位置情報の権限を使って接続中のWi-Fi名（SSID）を取得します。"
+          }
+        }
+      }
+    },
     "NSScreenCaptureUsageDescription": {
       "extractionState": "manual",
       "localizations": {

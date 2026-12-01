@@ -290,6 +290,13 @@ struct MacReceiveTab: View {
         }
         let icon = known.map { $0.kind == .mac ? "laptopcomputer" : "iphone" } ?? "display.2"
         let reception = incomingSession ?? model
+        let hotspotStage: ConnectionProgress.Stage? = if incomingSession?.usesLocalSignaling == true {
+            switch incomingSession?.phase {
+            case .preparingAnswer: .gathering
+            case .connecting: .connecting
+            default: nil
+            }
+        } else { nil }
         let pushIssue = !incoming && reception.usesPushSignaling && reception.error != nil &&
             reception.incomingPushExchange?.peerFingerprint == device.id
             ? reception.incomingPushExchange?.answer.failureMessage : nil
@@ -303,7 +310,8 @@ struct MacReceiveTab: View {
                     Circle().fill(issue != nil ? JIKAStyle.danger : incoming || outgoing ? JIKAStyle.accent : JIKAStyle.muted.opacity(0.5))
                         .frame(width: 6, height: 6)
                     Text(issue != nil ? L("connection.failed.status") : incoming && outgoing ? L("connection.bidirectional") :
-                            incoming ? L("connection.incoming.mac.title") : outgoing ? L("connection.outgoing.mac.title") : L("connection.state.disconnected"))
+                            incoming ? L("connection.incoming.mac.title") : outgoing ? L("connection.outgoing.mac.title") :
+                            hotspotStage != nil ? L("connection.state.connecting") : L("connection.state.disconnected"))
                 }
                 .font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
                 if let subtitle { Text(verbatim: subtitle).font(.caption2).foregroundStyle(JIKAStyle.muted) }
@@ -361,6 +369,10 @@ struct MacReceiveTab: View {
             } else {
                 HStack { identity; Spacer(minLength: 0); menu }
                 controls
+            }
+            if let hotspotStage, let route = incomingSession?.localDirectRoute {
+                ConnectionProgressDiagram(progress: .init(method: .local(route), usesSTUN: false, stage: hotspotStage),
+                                          peerName: displayName, peerSymbol: route == .hotspot ? "iphone" : icon)
             }
             if let issue { Text(issue).font(.caption).foregroundStyle(JIKAStyle.danger) }
             if incoming, let issue = incomingSession?.registeredScreenError {

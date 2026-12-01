@@ -33,7 +33,7 @@ struct VoiceDraftEditor: View {
     @State private var insertFailed = false
     @State private var hasOpened = false
     @State private var showsEditingCommands = false
-    @ScaledMetric(relativeTo: .callout) private var twoLines: CGFloat = 43
+    private var panelSize = DraftPanelSize()
     @Environment(\.voiceDraftAutoStartsRecording) private var autoStart
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
@@ -54,7 +54,7 @@ struct VoiceDraftEditor: View {
                             showCommands: { showsEditingCommands = true }, heightChanged: { keyboardHeight = $0 })
                             .frame(height: min(keyboardHeight, geometry.size.height * 0.75))
                     } else {
-                        VoiceDraftControlsRow(scope: keyboardScope, input: input.input, keyboardMode: keyboard,
+                        VoiceDraftControlsRow(scope: keyboardScope, input: input.input, keyboardMode: keyboard, paste: input.paste,
                                               setKeyboard: edit(using:),
                                               openDictation: toggleRecording, showCommands: { showsEditingCommands = true })
                             .fixedSize(horizontal: false, vertical: true)
@@ -122,8 +122,7 @@ struct VoiceDraftEditor: View {
             let margin: CGFloat = 8
             // Six tenths of the 466 pt Duo cover display, including on its inner display.
             let width = max(0, min(size.width - 2 * margin, 280))
-            let baseHeight = max(44, twoLines) + 8
-            let naturalHeight = max(baseHeight, measuredPanelHeight)
+            let naturalHeight = max(panelSize.baseHeight, measuredPanelHeight)
             let maximumHeight = max(0, size.height - 2 * margin)
             let height = min(naturalHeight, maximumHeight)
             let travel = CGSize(width: max(0, size.width - width - 2 * margin),
@@ -136,7 +135,7 @@ struct VoiceDraftEditor: View {
             .scrollDisabled(naturalHeight <= maximumHeight)
             .scrollDismissesKeyboard(.never)
             .frame(width: width, height: height)
-            .modifier(VoiceDraftGlass())
+            .modifier(DraftPanelGlass())
             .offset(x: margin + position.x * travel.width, y: margin + position.y * travel.height)
         }
     }
@@ -167,7 +166,7 @@ struct VoiceDraftEditor: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: twoLines)
+                .frame(height: panelSize.fieldHeight)
                 .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
 
                 Button(action: toggleRecording) {
@@ -188,7 +187,7 @@ struct VoiceDraftEditor: View {
                 .accessibilityIdentifier(identifierPrefix + ".microphone")
                 .disabled(speech.phase == .preparing || speech.phase == .finishing)
 
-                VoiceDraftInsertButton(identifier: identifierPrefix + ".insert") {
+                DraftSubmitButton(identifier: identifierPrefix + ".insert", title: L("dictation.draft.insert")) {
                     guard !inserting, !speech.text.isEmpty || speech.phase == .listening else { return }
                     input.commitComposition()
                     input.editor?.isSubmitting = true
@@ -216,7 +215,7 @@ struct VoiceDraftEditor: View {
             }
         }
         .padding(.horizontal, 6)
-        .padding(.vertical, 4)
+        .padding(.vertical, panelSize.verticalInset)
         .buttonStyle(.plain)
         .disabled(inserting)
     }
@@ -271,9 +270,10 @@ struct VoiceDraftEditor: View {
     }
 }
 
-private struct VoiceDraftInsertButton: UIViewRepresentable {
+struct DraftSubmitButton: UIViewRepresentable {
     let identifier: String
-    let insert: () -> Void
+    let title: String
+    let action: () -> Void
 
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
@@ -283,26 +283,32 @@ private struct VoiceDraftInsertButton: UIViewRepresentable {
         configuration.baseForegroundColor = UIColor(JIKAStyle.accentText)
         configuration.contentInsets = .zero
         button.configuration = configuration
-        button.accessibilityLabel = L("dictation.draft.insert")
+        button.accessibilityLabel = title
         button.accessibilityIdentifier = identifier
-        button.addAction(UIAction { [coordinator = context.coordinator] _ in coordinator.insert() }, for: .touchUpInside)
+        button.addAction(UIAction { [coordinator = context.coordinator] _ in coordinator.action() }, for: .touchUpInside)
         return button
     }
 
     func updateUIView(_ button: UIButton, context: Context) {
-        context.coordinator.insert = insert
+        context.coordinator.action = action
         button.isEnabled = context.environment.isEnabled
     }
 
-    func makeCoordinator() -> Coordinator { Coordinator(insert: insert) }
+    func makeCoordinator() -> Coordinator { Coordinator(action) }
 
     final class Coordinator {
-        var insert: () -> Void
-        init(insert: @escaping () -> Void) { self.insert = insert }
+        var action: () -> Void
+        init(_ action: @escaping () -> Void) { self.action = action }
     }
 }
 
-private struct VoiceDraftGlass: ViewModifier {
+struct DraftPanelSize: DynamicProperty {
+    @ScaledMetric(relativeTo: .callout) var fieldHeight: CGFloat = 43
+    let verticalInset: CGFloat = 4
+    var baseHeight: CGFloat { max(44, fieldHeight) + 2 * verticalInset }
+}
+
+struct DraftPanelGlass: ViewModifier {
     @Environment(\.colorScheme) private var appearance
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 

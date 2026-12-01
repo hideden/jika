@@ -37,6 +37,12 @@ protocol PersonalDeviceDirectoryStore: AnyObject {
     func cancel(_ exchange: PersonalDeviceExchange, by fingerprint: String) async throws
 }
 
+@MainActor
+protocol PersonalDeviceDirectoryManaging: AnyObject {
+    func devices() async throws -> [PersonalDevice]
+    func removeDevice(fingerprint: String) async throws -> [PersonalDevice]
+}
+
 enum PersonalDeviceDirectoryError: LocalizedError {
     case invalidDevice, invalidExchange, busy, expired, replaced
 
@@ -52,7 +58,7 @@ enum PersonalDeviceDirectoryError: LocalizedError {
 }
 
 @MainActor
-final class CloudPersonalDeviceDirectory: PersonalDeviceDirectoryStore {
+final class CloudPersonalDeviceDirectory: PersonalDeviceDirectoryStore, PersonalDeviceDirectoryManaging {
     private static let directoryType = "JikaDeviceDirectory"
     private static let inboxType = "JikaDeviceRegistration"
     private static let directoryID = CKRecord.ID(recordName: "jika-device-directory-v1")
@@ -128,6 +134,34 @@ final class CloudPersonalDeviceDirectory: PersonalDeviceDirectoryStore {
         try await withDatabase { database in
             try await readDevices(load(Self.directoryID, ofType: Self.directoryType, in: database))
         }
+    }
+
+    func removeDevice(fingerprint: String) async throws -> [PersonalDevice] {
+        guard Self.isFingerprint(fingerprint) else { throw PersonalDeviceDirectoryError.invalidDevice }
+        return try await withDatabase { database in
+            guard let record = try await load(Self.directoryID, ofType: Self.directoryType, in: database) else {
+                return []
+            }
+            let result = try removeDevice(fingerprint: fingerprint, from: record)
+            if result.changed { try await save(record, in: database) }
+            return result.devices
+        }
+    }
+
+    func removeDevice(fingerprint: String, from record: CKRecord) throws -> (devices: [PersonalDevice], changed: Bool) {
+        var devices = try readDevices(record)
+        guard let index = devices.firstIndex(where: { $0.id == fingerprint }) else { return (devices, false) }
+        // Retain fields from newer clients on every other entry in the shared roster.
+        guard let data = record["payload"] as? Data,
+              var entries = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw PersonalDeviceDirectoryError.invalidDevice
+        }
+        entries.remove(at: index)
+        let payload = try JSONSerialization.data(withJSONObject: entries, options: [.withoutEscapingSlashes])
+        guard payload.count <= Self.rosterLimit else { throw CloudSignalStoreError.storage }
+        record["payload"] = payload
+        devices.remove(at: index)
+        return (devices, true)
     }
 
     func beginExchange(source: String, target: String, sourceCode: String) async throws -> PersonalDeviceExchange {

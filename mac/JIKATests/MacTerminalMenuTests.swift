@@ -19,6 +19,7 @@ final class MacTerminalMenuTests: XCTestCase {
             defaults.set(legacy, forKey: MacScreenSharingPreferences.displayAwakeModeKey)
             MacScreenSharingPreferences.migrateDisplayAwakePreference(in: defaults)
             let wasEnabled = legacy == "whileSharing" || legacy == "whileRunning"
+            XCTAssertFalse(defaults.bool(forKey: MacScreenSharingPreferences.keepAwakeWithLidClosedKey))
             XCTAssertTrue(delegate.validateMenuItem(item))
             XCTAssertEqual(item.state, wasEnabled ? .on : .off)
             XCTAssertEqual(MacScreenSharingPreferences.displayAwakeMode(in: defaults),
@@ -27,6 +28,7 @@ final class MacTerminalMenuTests: XCTestCase {
 
         MacScreenSharingPreferences.setDisplayAwakeEnabled(false, in: defaults)
         MacScreenSharingPreferences.saveDisplayAwakeMode(.whileSharing, in: defaults)
+        MacScreenSharingPreferences.setKeepAwakeWithLidClosed(true, in: defaults)
         XCTAssertTrue(delegate.validateMenuItem(item))
         XCTAssertEqual(item.state, .off)
         XCTAssertTrue(NSApp.sendAction(action, to: item.target, from: item))
@@ -35,7 +37,44 @@ final class MacTerminalMenuTests: XCTestCase {
         XCTAssertEqual(item.state, .off)
         MacScreenSharingPreferences.migrateDisplayAwakePreference(in: defaults)
         XCTAssertFalse(delegate.isScreenLockPreventionEnabled)
+        XCTAssertTrue(defaults.bool(forKey: MacScreenSharingPreferences.keepAwakeWithLidClosedKey))
         XCTAssertEqual(MacScreenSharingPreferences.displayAwakeMode(in: defaults), .whileSharing)
+    }
+
+    func testStatusMenuClosedLidOptionFollowsParentAndSavedPreference() throws {
+        let suite = "JIKA.LidMenu." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let delegate = JIKAAppDelegate(preferences: defaults)
+        let title = L("screen.lock.closed.lid")
+        XCTAssertNil(delegate.makeStatusMenu(hasLid: false).item(withTitle: title))
+
+        let menu = delegate.makeStatusMenu(hasLid: true)
+        let parent = try XCTUnwrap(menu.item(withTitle: L("screen.lock.prevent")))
+        let child = try XCTUnwrap(menu.item(withTitle: title))
+        let action = try XCTUnwrap(child.action)
+        XCTAssertEqual(menu.index(of: child), menu.index(of: parent) + 1)
+        XCTAssertEqual(child.indentationLevel, parent.indentationLevel + 1)
+        XCTAssertFalse(child.isHidden)
+        XCTAssertFalse(delegate.validateMenuItem(child))
+
+        MacScreenSharingPreferences.setDisplayAwakeEnabled(true, in: defaults)
+        XCTAssertTrue(delegate.validateMenuItem(child))
+        XCTAssertEqual(child.state, .off)
+        XCTAssertTrue(NSApp.sendAction(action, to: child.target, from: child))
+        XCTAssertTrue(defaults.bool(forKey: MacScreenSharingPreferences.keepAwakeWithLidClosedKey))
+        XCTAssertTrue(delegate.validateMenuItem(child))
+        XCTAssertEqual(child.state, .on)
+
+        MacScreenSharingPreferences.setDisplayAwakeEnabled(false, in: defaults)
+        XCTAssertFalse(delegate.validateMenuItem(child))
+        XCTAssertEqual(child.state, .off)
+        XCTAssertTrue(defaults.bool(forKey: MacScreenSharingPreferences.keepAwakeWithLidClosedKey))
+        MacScreenSharingPreferences.setDisplayAwakeEnabled(true, in: defaults)
+        XCTAssertTrue(delegate.validateMenuItem(child))
+        XCTAssertEqual(child.state, .on)
+        XCTAssertTrue(NSApp.sendAction(action, to: child.target, from: child))
+        XCTAssertFalse(defaults.bool(forKey: MacScreenSharingPreferences.keepAwakeWithLidClosedKey))
     }
 
     func testMenusSwitchPagesInOneWindowAndPreserveTheSelectedSettingsPane() async throws {

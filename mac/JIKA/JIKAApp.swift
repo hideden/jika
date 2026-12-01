@@ -21,6 +21,8 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let cloudInvitationInbox = CloudInvitationInbox()
     private var statusItem: NSStatusItem?
     private var statusConnectionObservation: AnyCancellable?
+    private let hotspotAdvertiser = HotspotSignaling.Advertiser()
+    private var hotspotObservation: AnyCancellable?
     private var mainWindow: UnifiedWorkspaceWindow?
     private let navigation = MacWorkspaceNavigation()
     // Minimized or hidden windows still belong in the Dock until the user closes them.
@@ -88,8 +90,32 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model.onCreateLocalTerminal = { [weak self] in self?.workspace().createLocalTerminalForPeer() }
         model.onCloseLocalTerminal = { [weak self] id in self?.workspace().closeTab(id) }
         model.enableConcurrentRegisteredReception()
+        observeHotspotReception(model)
         model.enableAutomaticCloudListening()
         model.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
+    }
+
+    private func observeHotspotReception(_ model: SessionModel) {
+        let preferenceChanges = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: preferences)
+            .map { _ in () }
+            .prepend(())
+        hotspotObservation = model.$ownFingerprint.combineLatest(preferenceChanges)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] (state: (String, Void)) in
+                self?.updateLocalReception(fingerprint: state.0, model: model)
+            }
+    }
+
+    private func updateLocalReception(fingerprint: String, model: SessionModel) {
+        guard !fingerprint.isEmpty else {
+            hotspotAdvertiser.stop()
+            return
+        }
+        let enabled = { [preferences] in HotspotDirectConnectionPreference.isEnabled(in: preferences) }
+        hotspotAdvertiser.start(fingerprint: fingerprint, hotspotEnabled: enabled,
+                                onUndeliveredAnswer: model.discardUndeliveredLocalAnswer(for:)) { offer, addresses, route in
+            try await model.answerLocalOffer(offer, addresses: addresses, route: route)
+        }
     }
 
     private var hasActiveConnection: Bool {
@@ -101,7 +127,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             connections.guests.sessions.contains { $0.phase == .connected }
     }
 
-    func makeStatusMenu() -> NSMenu {
+    func makeStatusMenu(hasLid: Bool = MacDisplayAwakeController.hasLid) -> NSMenu {
         let menu = NSMenu()
         let open = NSMenuItem(title: L(.menuOpenApp(JIKABrand.name)), action: #selector(openMainWindow), keyEquivalent: "")
         open.target = self
@@ -113,6 +139,12 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let preventLock = NSMenuItem(title: L("screen.lock.prevent"), action: #selector(toggleScreenLockPrevention(_:)), keyEquivalent: "")
         preventLock.target = self
         menu.addItem(preventLock)
+        if hasLid {
+            let closedLid = NSMenuItem(title: L("screen.lock.closed.lid"), action: #selector(toggleKeepAwakeWithLidClosed(_:)), keyEquivalent: "")
+            closedLid.target = self
+            closedLid.indentationLevel = 1
+            menu.addItem(closedLid)
+        }
         let settings = NSMenuItem(title: L("menu.settings"), action: #selector(openPreferences), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
@@ -130,6 +162,16 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func toggleScreenLockPrevention(_ sender: NSMenuItem) {
         MacScreenSharingPreferences.setDisplayAwakeEnabled(!isScreenLockPreventionEnabled, in: preferences)
         sender.state = isScreenLockPreventionEnabled ? .on : .off
+    }
+
+    var isKeepAwakeWithLidClosedEnabled: Bool {
+        isScreenLockPreventionEnabled && preferences.bool(forKey: MacScreenSharingPreferences.keepAwakeWithLidClosedKey)
+    }
+
+    @objc func toggleKeepAwakeWithLidClosed(_ sender: NSMenuItem) {
+        guard isScreenLockPreventionEnabled else { return }
+        MacScreenSharingPreferences.setKeepAwakeWithLidClosed(!isKeepAwakeWithLidClosedEnabled, in: preferences)
+        sender.state = isKeepAwakeWithLidClosedEnabled ? .on : .off
     }
 
     func statusItemContains(_ screenPoint: NSPoint) -> Bool {
@@ -283,6 +325,8 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        hotspotObservation?.cancel()
+        hotspotAdvertiser.stop()
         MacDisplayAwakeController.shared.stop()
         GuestScreenInput.releaseHeldInput()
         model?.stopPersonalDiscovery()

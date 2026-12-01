@@ -86,6 +86,9 @@ extension JIKAAppDelegate: NSMenuItemValidation {
         case #selector(toggleScreenLockPrevention(_:)):
             item.state = isScreenLockPreventionEnabled ? .on : .off
             return true
+        case #selector(toggleKeepAwakeWithLidClosed(_:)):
+            item.state = isKeepAwakeWithLidClosedEnabled ? .on : .off
+            return isScreenLockPreventionEnabled
         case #selector(newTerminalTab):
             item.title = browser == nil ? L("terminal.tab.new.terminal") : L("browser.tab.new")
             if let browser { return browser.attachedSheet == nil }
@@ -102,7 +105,9 @@ extension JIKAAppDelegate: NSMenuItemValidation {
         case #selector(copyFromSelection(_:)):
             return focusedTerminal?.hasTextSelection ?? hasTarget(for: #selector(NSText.copy(_:)), sender: item)
         case #selector(pasteIntoSelection(_:)):
-            if focusedTerminal != nil { return NSPasteboard.general.availableType(from: [.string]) != nil }
+            if let terminal = focusedTerminal {
+                return terminal.canPaste && NSPasteboard.general.availableType(from: [.string]) != nil
+            }
             return hasTarget(for: #selector(NSText.paste(_:)), sender: item)
         case #selector(selectAllText(_:)):
             return focusedTerminal != nil || hasTarget(for: #selector(NSText.selectAll(_:)), sender: item)
@@ -186,9 +191,7 @@ extension JIKAAppDelegate: NSMenuItemValidation {
 extension WKWebView {
     func copyTerminalSelection() {
         evaluateJavaScript("peerTerminal.selectedText()") { value, _ in
-            guard let value = value as? String, !value.isEmpty else { return }
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(value, forType: .string)
+            if let value = value as? String { _ = CopyButton.copyToClipboard(value) }
         }
     }
 

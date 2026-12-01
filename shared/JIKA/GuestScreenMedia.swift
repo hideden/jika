@@ -3,6 +3,7 @@ import AppKit
 import CoreGraphics
 import AVFoundation
 import CoreMedia
+import CoreMediaIO.CMIOSampleBuffer
 import CoreVideo
 import IOKit.pwr_mgt
 import os
@@ -134,8 +135,11 @@ final class GuestScreenCapture {
     var isSuspendedForDisplaySleep: Bool {
         guard let requestedDisplayID else { return false }
         if suspended { return true }
-        if case .asleep = environment.displayState(requestedDisplayID) { return true }
-        return false
+        switch environment.displayState(requestedDisplayID) {
+        case .asleep: return true
+        case .inactive: return selectedDisplay != nil
+        case .offline, .awake: return false
+        }
     }
 
     var canWakeSelectedDisplay: Bool {
@@ -371,21 +375,21 @@ final class GuestScreenCapture {
         switch environment.displayState(requestedDisplayID) {
         case .offline:
             finish(reason: Self.displayUnavailable, diagnostic: "host.capture.stop.display-disconnected")
-        case .asleep:
+        case .inactive where selectedDisplay == nil:
+            // An unconfigured display has never supplied a usable capture target.
+            return nil
+        case .inactive, .asleep:
+            // On lid close the selected panel can go inactive before any sleep notice.
+            // Keep the share and its display ID until Quartz reports it awake or disconnected.
             waitForQuartzSleepUntil = nil
             pauseForDisplaySleep()
-        case .inactive where suspended || selectedDisplay == nil:
-            // Quartz may be configuring an online display. Only a sleep indication
-            // should publish the display-off state or enable a remote wake request.
-            return nil
-        case .inactive:
-            finish(reason: Self.displayUnavailable, diagnostic: "host.capture.stop.display-inactive")
         case .awake(let bounds):
             if let deadline = waitForQuartzSleepUntil {
                 guard ContinuousClock.now >= deadline else { return nil }
                 waitForQuartzSleepUntil = nil
             }
             if let selectedDisplay {
+                if suspended && !Self.hasUsableBounds(bounds) { return nil }
                 guard bounds == selectedDisplay.bounds else {
                     finish(reason: Self.displayUnavailable, diagnostic: "host.capture.stop.display-geometry-changed")
                     return nil
@@ -569,6 +573,7 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
     private let sampleQueue = DispatchQueue(label: "dev.hideden.jika.guest-capture-samples")
     // Used only on sampleQueue. A new recorder always publishes its first picture.
     private var frameChanges = FrameChanges()
+    private var lastCursorVisible: Bool?
     private let session = AVCaptureSession()
     private let output = AVCaptureVideoDataOutput()
     private var notices: [any NSObjectProtocol] = []
@@ -685,7 +690,7 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
         receive(sampleBuffer)
     }
 
-    private func receive(_ sampleBuffer: CMSampleBuffer) {
+    func receive(_ sampleBuffer: CMSampleBuffer) {
         guard acceptsFrames else { return }
         guard let frame = Frame(sampleBuffer) else {
             if hasVisibleContent {
@@ -706,7 +711,18 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
             state.visible = true
             return true
         }) else { return }
+        if capturesCursor { recordCursorVisibility(in: sampleBuffer) }
         if frameChanges.shouldDeliver(frame.pixels) { writer.yield(frame) }
+    }
+
+    private func recordCursorVisibility(in sample: CMSampleBuffer) {
+        guard let metadataKey = kCMIOSampleBufferAttachmentKey_MouseAndKeyboardModifiers?.takeUnretainedValue(),
+              let cursorKey = kCMIOSampleBufferAttachment_MouseAndKeyboardModifiersKey_CursorIsVisible?.takeUnretainedValue(),
+              let metadata = CMGetAttachment(sample, key: metadataKey, attachmentModeOut: nil) as? NSDictionary,
+              let visible = metadata[cursorKey] as? NSNumber,
+              CFGetTypeID(visible) == CFBooleanGetTypeID(), visible.boolValue != lastCursorVisible else { return }
+        lastCursorVisible = visible.boolValue
+        GuestDiagnostics.record(visible.boolValue ? "host.capture.cursor.visible" : "host.capture.cursor.hidden")
     }
 
     private func reportSampleOnce(_ diagnostic: String, flag: WritableKeyPath<State, Bool>) {

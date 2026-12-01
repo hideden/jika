@@ -7,7 +7,7 @@ struct ExchangePasteButton: View {
 
     var body: some View {
         #if os(iOS)
-        PhoneExchangePasteButton(identifier: identifier, onPaste: onPaste)
+        PhonePasteButton(identifier: identifier, onPaste: onPaste)
             .frame(maxWidth: .infinity)
             .frame(height: 52)
         #else
@@ -21,23 +21,36 @@ struct ExchangePasteButton: View {
 }
 
 #if os(iOS)
-private struct PhoneExchangePasteButton: UIViewRepresentable {
+struct ViewerMenuPasteButton: View {
     let identifier: String
+    let onPaste: (String) -> Void
+
+    var body: some View {
+        PhonePasteButton(identifier: identifier, menuStyle: true, onPaste: onPaste)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
+            .padding(.horizontal, 12)
+    }
+}
+
+private struct PhonePasteButton: UIViewRepresentable {
+    let identifier: String
+    var menuStyle = false
     let onPaste: (String) -> Void
 
     final class PasteTarget: UIView {
         let control: UIPasteControl
         var onPaste: ((String) -> Void)?
 
-        override init(frame: CGRect) {
+        init(menuStyle: Bool) {
             let configuration = UIPasteControl.Configuration()
             configuration.displayMode = .iconAndLabel
             configuration.cornerStyle = .fixed
             configuration.cornerRadius = JIKAStyle.buttonRadius
-            configuration.baseForegroundColor = UIColor(JIKAStyle.primaryButtonInk)
-            configuration.baseBackgroundColor = UIColor(JIKAStyle.primaryButtonFill)
+            configuration.baseForegroundColor = menuStyle ? .label : UIColor(JIKAStyle.primaryButtonInk)
+            configuration.baseBackgroundColor = menuStyle ? .secondarySystemFill : UIColor(JIKAStyle.primaryButtonFill)
             control = UIPasteControl(configuration: configuration)
-            super.init(frame: frame)
+            super.init(frame: .zero)
             pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
             control.target = self
             control.layer.cornerRadius = JIKAStyle.buttonRadius
@@ -55,23 +68,23 @@ private struct PhoneExchangePasteButton: UIViewRepresentable {
         }
 
         override func paste(itemProviders: [NSItemProvider]) {
-            guard let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
+            guard let onPaste, let provider = itemProviders.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
             _ = provider.loadObject(ofClass: NSString.self) { [weak self] object, _ in
                 guard let text = object as? String else { return }
                 Task { @MainActor in
                     guard let self, self.window != nil, self.isUserInteractionEnabled else { return }
-                    self.onPaste?(text)
+                    onPaste(text)
                 }
             }
         }
     }
 
-    func makeUIView(context: Context) -> PasteTarget { PasteTarget(frame: .zero) }
+    func makeUIView(context: Context) -> PasteTarget { PasteTarget(menuStyle: menuStyle) }
 
     func updateUIView(_ view: PasteTarget, context: Context) {
         let light = context.environment.colorScheme == .light
         view.overrideUserInterfaceStyle = light ? .light : .dark
-        view.control.layer.borderWidth = light ? 1 : 0
+        view.control.layer.borderWidth = light && !menuStyle ? 1 : 0
         view.onPaste = onPaste
         view.control.accessibilityIdentifier = identifier
         view.isUserInteractionEnabled = context.environment.isEnabled

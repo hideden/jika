@@ -4,6 +4,19 @@
 <dict>
     <key>CKSharingSupported</key>
     <true/>
+    <key>JIKACloudKitContainerIdentifier</key>
+    <string>$(JIKA_CLOUDKIT_CONTAINER)</string>
+    <key>NSLocationWhenInUseUsageDescription</key>
+    <string>JIKA needs Precise Location to read the Wi-Fi name (SSID) and connect directly on the networks you allow.</string>
+    <key>NSLocationTemporaryUsageDescriptionDictionary</key>
+    <dict>
+        <key>WiFiNetworkName</key>
+        <string>JIKA needs Precise Location to check whether the current Wi-Fi name (SSID) is on your list.</string>
+    </dict>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_jika._tcp</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <!-- The embedded browser displays HTTP sites entered by the user. -->

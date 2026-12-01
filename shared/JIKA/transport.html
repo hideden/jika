@@ -65,9 +65,11 @@
 
     function emit(session, event, value = "", networkInterrupted = false) {
         if (active === session) {
-            window.webkit.messageHandlers.peerEvents.postMessage({
+            const message = {
                 token: session.token, event, value, screenID: session.registeredScreenID || "", networkInterrupted
-            });
+            };
+            if (event === "guestControlGrant") message.directTrackpad = !!value && session.guestDirectTrackpad === true;
+            window.webkit.messageHandlers.peerEvents.postMessage(message);
         }
     }
 
@@ -227,6 +229,7 @@
             channel: null, route: "", pending: [], checking: false, routeGeneration: 0, recovery: null,
             guestVideoSequence: 0, guestVideoNeedsKeyframe: true,
             guestControlGrant: "", guestAdvertisedGrant: "", guestInputSequence: 0,
+            guestDirectTrackpad: false, advertisedDirectTrackpad: false,
             takeInputCredit: packetBudget(guestInputBurst, guestInputsPerSecond),
             takeOutputCredit: packetBudget(8, 60)
         };
@@ -415,6 +418,81 @@
             pc.addEventListener("icecandidate", candidate);
             candidate();
             changed();
+        });
+    }
+
+    // An Offer is sent only once. Hand each new snapshot to native code as host
+    // candidates arrive. It checks the signaling socket's IP, including mDNS
+    // aliases, so a faster candidate on an unrelated interface cannot win.
+    function gatherScopedDescription(session) {
+        const pc = session.pc, started = performance.now();
+        return new Promise((resolve, reject) => {
+            let checked, checkedComplete = false, checking = false, finished = false;
+            // Some WebKit builds dispatch a candidate event before serializing
+            // it into localDescription. Retain only events for this ICE username.
+            const emitted = new Set();
+            const snapshot = () => {
+                const sdp = pc.localDescription?.sdp || "";
+                if (!emitted.size) return sdp;
+                const lines = sdp.trimEnd().split(/\r?\n/);
+                const end = lines.indexOf("a=end-of-candidates");
+                lines.splice(end < 0 ? lines.length : end, 0, ...[...emitted].filter(line => !lines.includes(line)));
+                return lines.join("\r\n") + "\r\n";
+            };
+            const candidate = ({candidate} = {}) => {
+                if (candidate?.candidate?.length <= 2048 && emitted.size < 64 &&
+                    candidate.usernameFragment && candidate.usernameFragment === iceUsername(pc.localDescription?.sdp) &&
+                    /^candidate:\S+ 1 udp [^\r\n]+ typ host(?: |$)/i.test(candidate.candidate)) {
+                    emitted.add("a=" + candidate.candidate);
+                }
+                inspect();
+            };
+            const finish = (description, reason) => {
+                if (finished) return;
+                finished = true;
+                clearTimeout(timer);
+                pc.removeEventListener("icecandidate", candidate);
+                pc.removeEventListener("icegatheringstatechange", inspect);
+                session.cancelGather = null;
+                const hosts = readSignaledCandidates(snapshot())?.candidates.filter(c => c.type === "host") || [];
+                emit(session, "localICE", "direct.ice." + (description ? "matched" : reason) +
+                     " role=" + session.role + " host=" + hosts.length + " mdns=" + hosts.filter(c => c.address?.endsWith(".local")).length +
+                     " ms=" + Math.round(performance.now() - started));
+                if (description) resolve(description);
+                else reject(Error(reason === "cancelled" ? "transport.connection.ended" : "transport.udp.candidates.unavailable"));
+            };
+            const inspect = async () => {
+                if (checking || finished) return;
+                const sdp = snapshot();
+                const complete = pc.iceGatheringState === "complete";
+                if ((sdp !== checked || complete !== checkedComplete) && /^a=candidate:.*? 1 udp .*? typ host\b/im.test(sdp)) {
+                    checked = sdp;
+                    checkedComplete = complete;
+                    checking = true;
+                    try {
+                        const description = await window.webkit.messageHandlers.scopedICE.postMessage({
+                            token: session.token, sdp: directSDP(sdp, true), complete
+                        });
+                        if (description && !finished && active === session &&
+                            iceUsername(description) === iceUsername(pc.localDescription?.sdp)) {
+                            finish(description);
+                            return;
+                        }
+                    } catch {
+                        finish(null, "unavailable");
+                        return;
+                    } finally { checking = false; }
+                    // A candidate or gathering-complete event may have arrived during the lookup.
+                    inspect();
+                } else if (pc.iceGatheringState === "complete") {
+                    finish(null, "unmatched");
+                }
+            };
+            const timer = setTimeout(() => finish(null, "timeout"), 8000);
+            session.cancelGather = () => finish(null, "cancelled");
+            pc.addEventListener("icecandidate", candidate);
+            pc.addEventListener("icegatheringstatechange", inspect);
+            inspect();
         });
     }
 
@@ -791,7 +869,7 @@
                     requestGuestVideoKeyframe(session);
                 }
             }
-            if (session.role === "answer" && session.guestAdvertisedGrant !== session.guestControlGrant) announceGuestControl(session);
+            if (session.role === "answer") announceGuestControl(session);
             if (session.pendingGuestAck) publishGuestInputAck(session);
             if (session.cancelInputGrant) flushInterruptedGuestInput(session);
         } catch (error) {
@@ -1674,6 +1752,7 @@
         session.guestVideoLastRemoteRequest = undefined;
         session.guestControlGrant = "";
         session.guestAdvertisedGrant = "";
+        session.guestDirectTrackpad = session.advertisedDirectTrackpad = false;
         session.guestControlAvailable = false;
         session.guestUsedGrants = undefined;
         session.guestInputSequence = 0;
@@ -1815,11 +1894,14 @@
                 emit(session, "guestControlGrant", session.guestControlGrant);
             }
         }
-        if (session.role !== "answer" || session.guestAdvertisedGrant === session.guestControlGrant) return;
+        if (session.role !== "answer" || (session.guestAdvertisedGrant === session.guestControlGrant &&
+            session.advertisedDirectTrackpad === session.guestDirectTrackpad)) return;
         if (channel.bufferedAmount > maxGuestControlBufferedBytes) return;
         try {
-            sendData(session, channel, JSON.stringify({ type: "grant", grant: session.guestControlGrant, inputAcks: true }));
+            sendData(session, channel, JSON.stringify({ type: "grant", grant: session.guestControlGrant, inputAcks: true,
+                systemActions: true, directTrackpad: session.guestDirectTrackpad === true }));
             session.guestAdvertisedGrant = session.guestControlGrant;
+            session.advertisedDirectTrackpad = session.guestDirectTrackpad;
         } catch (error) {
             if (error?.name !== "OperationError") closeGuestChannel(session, channel, "control.local-send-error", rtcErrorSnapshot(error));
         }
@@ -1872,11 +1954,18 @@
                     closeGuestChannel(session, channel, "control.invalid-message");
                     return;
                 }
-                if (packet.grant !== session.guestControlGrant) {
+                if (packet.grant === session.guestControlGrant) {
+                    if (packet.grant && session.guestDirectTrackpad && packet.directTrackpad !== true) {
+                        session.guestDirectTrackpad = false;
+                        if (session.guestControlAvailable && session.route) emit(session, "guestControlGrant", packet.grant);
+                    }
+                } else {
                     session.guestControlGrant = packet.grant;
                     session.guestInputSequence = 0;
                     session.acknowledgedGuestInput = 0;
                     session.guestInputAcks = packet.inputAcks === true;
+                    session.guestSystemActions = packet.systemActions === true;
+                    session.guestDirectTrackpad = !!packet.grant && packet.directTrackpad === true;
                     guestDiagnostic(session, packet.grant ? "control.granted" : "control.revoked");
                     // A grant can arrive before this peer has verified its UDP route.
                     if (session.guestControlAvailable && (session.route || !packet.grant)) emit(session, "guestControlGrant", packet.grant);
@@ -2012,11 +2101,15 @@
     }
 
     async function describe(token, { sdp, stunURL, mode = "registered", quality = "high", codec = "h264", waitForAllCandidates = false,
-                                     deferRemoteCandidates = "0" }, role) {
+                                     deferRemoteCandidates = "0", hotspotPeer }, role) {
         if (!["registered", "guestScreen", "keyExchange"].includes(mode)) throw Error("transport.connection.method.invalid");
         if (mode === "guestScreen" && !validVideoQuality(quality)) throw Error("transport.screen.quality.invalid");
         if (mode === "guestScreen" && !validVideoCodec(codec)) throw Error("transport.screen.codec.invalid");
+        if (hotspotPeer !== undefined && (mode !== "registered" || stunURL || !unicastAddress(hotspotPeer))) {
+            throw Error("transport.address.lookup.invalid");
+        }
         const session = openSession(token, stunURL, mode, role);
+        session.hotspotPeer = hotspotPeer;
         const pc = session.pc;
         try {
             if (role === "offer") {
@@ -2047,9 +2140,14 @@
             const local = role === "offer" ? await pc.createOffer() : await pc.createAnswer();
             await pc.setLocalDescription(local);
             observeGuestDTLSErrors(session);
-            await gather(session, waitForAllCandidates);
+            let result;
+            if (hotspotPeer) {
+                result = await gatherScopedDescription(session);
+            } else {
+                await gather(session, waitForAllCandidates);
+                result = directSDP(pc.localDescription.sdp, true);
+            }
             if (active !== session) throw Error("transport.connection.ended");
-            const result = directSDP(pc.localDescription.sdp, true);
             session.localCandidates = readSignaledCandidates(result);
             if (!session.route && connectionChannel(session)?.readyState !== "open") {
                 deadline(session, 300000, "transport.exchange.timeout");
@@ -2098,7 +2196,7 @@
                 // Older peers cap the whole diagnostic frame at 768 bytes.
                 if (payloadSize(JSON.stringify(frame)) > 768) delete frame.selected;
             }
-            if (local.observed) {
+            if (local.observed && (!session.hotspotPeer || local.observed.ip === session.hotspotPeer)) {
                 frame.observed = local.observed;
                 if (payloadSize(JSON.stringify(frame)) > 768) delete frame.observed;
             }
@@ -2320,14 +2418,20 @@
                 (channel?.readyState === "closing" || channel?.readyState === "closed"))) return "discarded";
             throw Error("transport.terminal.channel.closed");
         },
-        setGuestControlGrant(token, { grant }) {
+        setGuestControlGrant(token, { grant, directTrackpad }) {
             const session = current(token);
             if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "answer" ||
                 (grant !== "" && (!validGuestGrant(grant) || (!session.route && !(session.recovery && session.guestControlGrant)) ||
                     ["closing", "closed"].includes(session.guestControl?.readyState)))) {
                 throw Error("transport.control.connection.missing");
             }
-            if (grant === session.guestControlGrant) return;
+            if (grant === session.guestControlGrant) {
+                if (grant && session.guestDirectTrackpad && directTrackpad !== "1") {
+                    session.guestDirectTrackpad = false;
+                    announceGuestControl(session);
+                }
+                return;
+            }
             if (grant) {
                 session.guestUsedGrants ??= new Set();
                 const identifier = grant.toUpperCase();
@@ -2335,13 +2439,16 @@
                 session.guestUsedGrants.add(identifier);
             }
             session.guestControlGrant = grant;
+            session.guestDirectTrackpad = !!grant && directTrackpad === "1";
             session.guestInputSequence = 0;
             guestDiagnostic(session, grant ? "control.granted" : "control.revoked");
             announceGuestControl(session);
         },
-        sendGuestInput(token, { grant, input }) {
-            if (!validGuestInput(input)) throw Error("transport.control.permission.denied");
-            return sendViewerControl(current(token), { type: "input", grant, input });
+        sendGuestInput(token, { grant, input, legacyInput }) {
+            const session = current(token);
+            const selected = !session.guestSystemActions && legacyInput !== undefined ? legacyInput : input;
+            if (!validGuestInput(selected)) throw Error("transport.control.permission.denied");
+            return sendViewerControl(session, { type: "input", grant, input: selected });
         },
         cancelGuestInput(token, { grant }) {
             return sendViewerControl(current(token), { type: "cancel", grant });

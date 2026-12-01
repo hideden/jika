@@ -1,9 +1,64 @@
+import Combine
 import CryptoKit
 import XCTest
 @testable import JIKA
 
 @MainActor
 final class OutgoingConnectionsTests: XCTestCase {
+    func testHotspotPreferenceDefaultsOnForEachDeviceAndKeepsAnExplicitOptOut() throws {
+        let (_, first) = try device()
+        let (_, second) = try device()
+        XCTAssertTrue(HotspotDirectConnectionPreference.isEnabled(in: first))
+        first.set(false, forKey: HotspotDirectConnectionPreference.key)
+        XCTAssertFalse(HotspotDirectConnectionPreference.isEnabled(in: first))
+        XCTAssertTrue(HotspotDirectConnectionPreference.isEnabled(in: second))
+    }
+
+    func testRegisteredPeerWithOnlyAHotspotRouteIsAvailableUntilBridgeDisappears() async throws {
+        let (phone, preferences) = try device()
+        let (mac, _) = try device()
+        try phone.pair(with: mac.pairingCode)
+        let setup = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: preferences, pushRouteStore: TestPushRoutes())
+        var bridgeAvailable = true
+        let discoveryError = URLError(.cannotFindHost)
+        let home = OutgoingConnections(setup: setup, localDiscovery: .init(availableRoutes: { bridgeAvailable ? [.hotspot] : [] },
+                                                                    connect: { _, _ in throw discoveryError }))
+        XCTAssertEqual(home.visibleTargets.map(\.id), [mac.fingerprint])
+        let link = try XCTUnwrap(home.connect(to: mac.fingerprint))
+        let ended = expectation(description: "The failed discovery leaves a retryable local-only link")
+        let subscription = link.model.$phase.sink { if $0 == .ended { ended.fulfill() } }
+        await fulfillment(of: [ended], timeout: 2)
+        subscription.cancel()
+        XCTAssertEqual(link.model.error, discoveryError.localizedDescription)
+        bridgeAvailable = false
+        XCTAssertTrue(home.visibleTargets.isEmpty)
+        XCTAssertNil(home.connect(to: mac.fingerprint))
+        await home.disconnect(mac.fingerprint)
+    }
+
+    func testOriginalContainerSharesAndLocalPairingAfterUpgrade() throws {
+        let (identity, preferences) = try device()
+        let (mac, _) = try device()
+        try identity.pair(with: mac.pairingCode)
+        let originalKey = "cloudConnection.v1.phone"
+        let share: [String: Any] = ["ownerFingerprint": mac.fingerprint, "isOwner": false, "ownerKind": "mac",
+                                    "zoneOwnerName": "fixture-owner", "accountName": "fixture-account"]
+        preferences.set(try JSONSerialization.data(withJSONObject: share), forKey: originalKey)
+        preferences.set(try JSONSerialization.data(withJSONObject: [share]), forKey: originalKey + ".knownShares")
+        preferences.set("Studio Mac", forKey: originalKey + ".deviceName." + mac.fingerprint)
+
+        let setup = SessionModel(role: .phone, identityProvider: { identity }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: preferences, pushRouteStore: TestPushRoutes())
+        let isDev = try XCTUnwrap(Bundle.main.bundleIdentifier).hasSuffix(".dev")
+        XCTAssertEqual(CloudConnectionSharing.containerIdentifier, isDev ? "iCloud.dev.hideden.jika.dev" : "iCloud.dev.hideden.jika")
+        XCTAssertEqual(setup.hasSharedCloudConnection, !isDev)
+        let target = try XCTUnwrap(OutgoingConnections(setup: setup).targets.first { $0.id == mac.fingerprint })
+        XCTAssertTrue(target.registered)
+        XCTAssertEqual(target.name, "Studio Mac")
+        XCTAssertEqual(target.canConnectUsingCloud, !isDev)
+    }
+
     func testCloudEligibilityDoesNotTreatAnUnknownRegisteredDeviceAsPersonal() async throws {
         let (phone, preferences) = try device()
         let (unknown, _) = try device()
@@ -14,12 +69,12 @@ final class OutgoingConnectionsTests: XCTestCase {
         for host in [unknown, shared, previousShare, personal] { try phone.pair(with: host.pairingCode) }
         let location: [String: Any] = ["ownerFingerprint": shared.fingerprint, "isOwner": false,
                                        "zoneOwnerName": "fixture-owner", "accountName": "fixture-account"]
-        preferences.set(try JSONSerialization.data(withJSONObject: location), forKey: "cloudConnection.v1.\(SessionModel.Role.current == .mac ? "mac" : "phone")")
+        preferences.set(try JSONSerialization.data(withJSONObject: location), forKey: SessionModel.Role.current.cloudLocationKey)
         var priorLocation = location
         priorLocation["ownerFingerprint"] = previousShare.fingerprint
         priorLocation["zoneOwnerName"] = "fixture-previous-owner"
         priorLocation["ownerKind"] = "mac"
-        let knownSharesKey = "cloudConnection.v1.\(SessionModel.Role.current == .mac ? "mac" : "phone").knownShares"
+        let knownSharesKey = SessionModel.Role.current.cloudLocationKey + ".knownShares"
         var phoneLocation = priorLocation
         phoneLocation["ownerKind"] = "phone"
         phoneLocation["ownerFingerprint"] = sharedPhone.fingerprint
@@ -36,7 +91,7 @@ final class OutgoingConnectionsTests: XCTestCase {
         let setup = SessionModel(role: .current, identityProvider: { phone }, cloudPreferences: preferences,
                                  pushRouteStore: routes)
         setup.personalDevices = [PersonalDevice(id: personal.fingerprint, name: "My Mac", kind: .mac)]
-        let home = OutgoingConnections(setup: setup)
+        let home = OutgoingConnections(setup: setup, localDiscovery: nil)
 
         XCTAssertEqual(Set(home.targets.filter(\.canConnectUsingCloud).map(\.id)),
                        [shared.fingerprint, previousShare.fingerprint, personal.fingerprint])
@@ -69,7 +124,7 @@ final class OutgoingConnectionsTests: XCTestCase {
                                  cloudPreferences: preferences, pushRouteStore: routes)
         setup.personalDevices = [PersonalDevice(id: mac.fingerprint, name: "Mac", kind: .mac)]
         setup.useSTUN = false
-        let home = OutgoingConnections(setup: setup)
+        let home = OutgoingConnections(setup: setup, localDiscovery: nil)
         let link = try XCTUnwrap(home.connect(to: mac.fingerprint))
         XCTAssertTrue(link.model.cloudBusy)
         XCTAssertFalse(link.model.usesPushSignaling)
@@ -93,7 +148,7 @@ final class OutgoingConnectionsTests: XCTestCase {
             PersonalDevice(id: secondMac.fingerprint, name: "Second Mac", kind: .mac)
         ]
         setup.useSTUN = false
-        let home = OutgoingConnections(setup: setup)
+        let home = OutgoingConnections(setup: setup, localDiscovery: nil)
         let first = try XCTUnwrap(home.connect(to: firstMac.fingerprint))
         let second = try XCTUnwrap(home.connect(to: secondMac.fingerprint))
         XCTAssertEqual(first.model.peerFingerprint, firstMac.fingerprint)
@@ -111,14 +166,14 @@ final class OutgoingConnectionsTests: XCTestCase {
         let (connectedMac, _) = try device()
         let (inviter, _) = try device()
         try identity.pair(with: connectedMac.pairingCode)
-        let key = "cloudConnection.v1.\(SessionModel.Role.current == .mac ? "mac" : "phone").knownShares"
+        let key = SessionModel.Role.current.cloudLocationKey + ".knownShares"
         let invite: [String: Any] = ["ownerFingerprint": inviter.fingerprint, "isOwner": false, "ownerKind": "mac",
                                      "zoneOwnerName": "prior-inviter", "accountName": "fixture-account"]
         preferences.set(try JSONSerialization.data(withJSONObject: [invite]), forKey: key)
         let mailbox = TestCloudMailbox()
         mailbox.check = { throw CloudSignalStoreError.account }
         let setup = SessionModel(identityProvider: { identity }, cloudStore: mailbox, cloudPreferences: preferences)
-        let home = OutgoingConnections(setup: setup)
+        let home = OutgoingConnections(setup: setup, localDiscovery: nil)
         setup.connectUsingCloud()
         let deadline = ContinuousClock.now + .seconds(3)
         while setup.phase != .ended && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }

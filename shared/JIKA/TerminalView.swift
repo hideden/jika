@@ -13,7 +13,11 @@ private enum TerminalPhoneKeyboardMode: String { case closed, custom, system }
 private struct TerminalDraftRequest: Identifiable {
     let id = UUID()
     let revision: UUID
-    let openWithSystemKeyboard: Bool
+    enum Kind {
+        case dictation(systemKeyboard: Bool)
+        case password
+    }
+    let kind: Kind
 }
 #endif
 
@@ -130,35 +134,59 @@ final class TerminalDisplay: ObservableObject {
     fileprivate func beginKeyboardPresentation(_ id: UUID) {
         guard keyboardPresentationID != id else { return }
         keyboardPresentationID = id
-        if dictationDraft != nil { dictationDraft = nil }
+        if inputDraft != nil { inputDraft = nil }
         phoneKeyboardMode = .closed
         storedSurface?.closePhoneKeyboard()
     }
     @Published fileprivate var menuRequests = 0
     @Published fileprivate var keyboardControlsHeight: CGFloat = 57
+    @Published fileprivate var pasteKeyFrame: CGRect?
     fileprivate func dismissShortcuts() {
         storedSurface?.webView.evaluateJavaScript("window.peerTerminal?.dismissShortcuts()")
     }
-    @Published fileprivate var dictationDraft: TerminalDraftRequest?
+    @Published fileprivate var inputDraft: TerminalDraftRequest?
+
+    func dismissInputDraft() {
+        inputDraft = nil
+    }
 
     func cancelDictationDraft() {
-        dictationDraft = nil
+        if case .dictation = inputDraft?.kind { dismissInputDraft() }
     }
 
     fileprivate func resumeKeyboardAfterDraft() {
         storedSurface?.closeDraftEditor()
     }
 
+    @discardableResult
+    func paste(_ text: String, into expectedRevision: UUID) -> Bool {
+        guard revision == expectedRevision, inputDraft == nil, !text.isEmpty,
+              let surface = storedSurface, surface.acceptsPaste else { return false }
+        surface.webView.callAsyncJavaScript("peerTerminal.paste(text)", arguments: ["text": text],
+                                           in: nil, in: .page, completionHandler: nil)
+        return true
+    }
+
+    func pasteFromDoubleTap(using pasteboard: UIPasteboard, history: RemotePasteHistory) {
+        guard let surface = storedSurface, surface.acceptsDoubleTapPaste,
+              pasteboard.hasStrings else { return }
+        let targetRevision = revision
+        loadRemotePasteText(from: pasteboard.itemProviders) { [weak self, weak surface] text in
+            guard let self, surface?.acceptsDoubleTapPaste == true else { return }
+            history.send(text, recording: true) { self.paste($0, into: targetRevision) }
+        }
+    }
+
     fileprivate func setDraftKeyboardLayout(_ mode: VoiceDraftKeyboardMode, height: CGFloat, request: TerminalDraftRequest) {
-        guard dictationDraft?.id == request.id, let storedSurface else { return }
+        guard inputDraft?.id == request.id, let storedSurface else { return }
         storedSurface.webView.callAsyncJavaScript("peerTerminal.setDraftKeyboardLayout(mode, height)",
             arguments: ["mode": mode.rawValue, "height": Double(height)], in: nil, in: .page, completionHandler: nil)
     }
 
     fileprivate func prepareDictationInput(_ text: String, request: TerminalDraftRequest) async -> Data? {
-        guard dictationDraft?.id == request.id, revision == request.revision, let storedSurface else { return nil }
+        guard inputDraft?.id == request.id, revision == request.revision, let storedSurface else { return nil }
         let bytes = await storedSurface.prepareDraftPaste(text)
-        guard !Task.isCancelled, dictationDraft?.id == request.id, revision == request.revision else { return nil }
+        guard !Task.isCancelled, inputDraft?.id == request.id, revision == request.revision else { return nil }
         return bytes
     }
     #endif
@@ -166,6 +194,7 @@ final class TerminalDisplay: ObservableObject {
     fileprivate private(set) var isHostRunning = false
     fileprivate(set) var hasTextSelection = false
     var desktopWebView: WKWebView? { storedSurface?.webView }
+    var canPaste: Bool { storedSurface?.acceptsPaste == true }
 
     func setHostRunning(_ running: Bool) {
         guard isHost, isHostRunning != running else { return }
@@ -234,7 +263,8 @@ final class TerminalDisplay: ObservableObject {
 
     func reset() {
         #if os(iOS)
-        dictationDraft = nil
+        cancelDictationDraft()
+        pasteKeyFrame = nil
         #endif
         #if os(macOS)
         hasTextSelection = false
@@ -315,7 +345,7 @@ enum TerminalKeyboardLocalization {
             "keyboard.escape", "keyboard.hide", "keyboard.left", "keyboard.menu",
             "keyboard.modifier.hint", "keyboard.modifier.locked.suffix",
             "keyboard.modifier.once.suffix", "keyboard.number.row", "keyboard.page.pad",
-            "keyboard.return", "keyboard.right", "keyboard.shift.tab", "keyboard.shortcuts",
+            "keyboard.password.input.hold", "keyboard.return", "keyboard.right", "keyboard.shift.tab", "keyboard.shortcuts",
             "keyboard.shortcuts.hold", "keyboard.show", "keyboard.space", "keyboard.system.open",
             "keyboard.tab", "keyboard.terminal.keys", "keyboard.up", "terminal.mac.title"
         ]
@@ -357,6 +387,22 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     private var pendingHostViewport: CGSize?
     #endif
     private var valid = true
+    var acceptsPaste: Bool {
+        #if os(iOS)
+        valid && ready && enabled && pageVisible && !isHost && webView.window != nil
+        #else
+        valid && ready && enabled
+        #endif
+    }
+
+    #if os(iOS)
+    var acceptsDoubleTapPaste: Bool {
+        guard acceptsPaste, let display, display.inputDraft == nil,
+              let state = webView.window?.windowScene?.activationState else { return false }
+        // The system paste confirmation may briefly make the current scene inactive.
+        return state == .foregroundActive || state == .foregroundInactive
+    }
+    #endif
 
     init(display: TerminalDisplay) {
         self.display = display
@@ -454,19 +500,40 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             drain()
         case "input", "reply":
             #if os(iOS)
-            if type == "input", display?.dictationDraft != nil { return }
+            if type == "input", display?.inputDraft != nil { return }
             #endif
             guard type == "input" ? enabled : backgroundReplies,
                   let base64 = message["value"] as? String, base64.utf8.count <= 1368,
                   let bytes = Data(base64Encoded: base64), !bytes.isEmpty, bytes.count <= 1024 else { return }
             display?.onInput?(bytes)
+        case "copySelection":
+            guard ready, webView.window != nil, let text = message["text"] as? String else { return }
+            #if os(iOS)
+            guard pageVisible, display?.inputDraft == nil else { return }
+            #else
+            guard selected, webView.window?.isVisible == true else { return }
+            #endif
+            _ = CopyButton.copyToClipboard(text)
         #if os(iOS)
+        case "pasteKeyFrame":
+            guard ready, !isHost, let display,
+                  let x = message["x"] as? CGFloat, let y = message["y"] as? CGFloat,
+                  let width = message["width"] as? CGFloat, let height = message["height"] as? CGFloat,
+                  [x, y, width, height].allSatisfy(\.isFinite) else { return }
+            let frame = width > 0 && height > 0 ? CGRect(x: x, y: y, width: width, height: height) : nil
+            if display.pasteKeyFrame != frame { display.pasteKeyFrame = frame }
+        case "systemPaste":
+            guard acceptsPaste, display?.inputDraft == nil, let text = message["text"] as? String,
+                  !text.isEmpty else { return }
+            RemotePasteHistory.shared.record(text)
+        case "doubleTapPaste":
+            display?.pasteFromDoubleTap(using: .general, history: .shared)
         case "switchTab":
-            guard enabled, pageVisible, !isHost, display?.dictationDraft == nil,
+            guard enabled, pageVisible, !isHost, display?.inputDraft == nil,
                   let forward = message["forward"] as? Bool else { return }
             display?.onSwitchTab?(forward)
         case "keyboardPreference":
-            guard enabled, pageVisible, display?.dictationDraft == nil, let name = message["mode"] as? String,
+            guard enabled, pageVisible, display?.inputDraft == nil, let name = message["mode"] as? String,
                   let mode = TerminalPhoneKeyboardMode(rawValue: name) else { return }
             display?.phoneKeyboardMode = mode
             // Focusing an HTML textarea can leave DOM focus in place while UIKit's
@@ -475,11 +542,12 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
                 webView.becomeFirstResponder()
                 webView.evaluateJavaScript("peerTerminal.showKeyboard('system')")
             }
-        case "dictationDraft":
+        case "dictationDraft", "passwordInput":
             guard let systemKeyboard = message["systemKeyboard"] as? Bool else { return }
-            openDictationDraft(systemKeyboard: systemKeyboard)
+            openInputDraft(type == "passwordInput" ? .password :
+                           .dictation(systemKeyboard: systemKeyboard), systemKeyboard: systemKeyboard)
         case "terminalMenu":
-            guard enabled, pageVisible, display?.dictationDraft == nil else { return }
+            guard enabled, pageVisible, display?.inputDraft == nil else { return }
             display?.menuRequests += 1
         case "keyboardControlsHeight":
             guard let height = message["height"] as? CGFloat, height.isFinite,
@@ -531,7 +599,11 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     private func applyInputMode() {
         var script = "peerTerminal.setActive(\(enabled), \(backgroundReplies))"
         #if os(iOS)
-        if enabled && pageVisible && display?.dictationDraft == nil { script += "; " + phoneKeyboardPresentationScript() }
+        if display?.inputDraft != nil {
+            script += "; peerTerminal.setDraftOpen(true)"
+        } else if enabled && pageVisible {
+            script += "; " + phoneKeyboardPresentationScript()
+        }
         #else
         if !enabled { script += "; peerTerminal.hideKeyboard()" }
         #endif
@@ -699,20 +771,20 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     }
 
     func restoreVisiblePhoneKeyboard() {
-        guard valid, ready, enabled, pageVisible, display?.dictationDraft == nil, webView.window != nil else { return }
+        guard valid, ready, enabled, pageVisible, display?.inputDraft == nil, webView.window != nil else { return }
         webView.evaluateJavaScript(phoneKeyboardPresentationScript(resuming: true))
     }
 
-    private func openDictationDraft(systemKeyboard: Bool) {
+    private func openInputDraft(_ kind: TerminalDraftRequest.Kind, systemKeyboard: Bool) {
         guard valid, ready, enabled, pageVisible, !isHost, webView.window != nil,
-              let display, display.dictationDraft == nil else { return }
+              let display, display.inputDraft == nil else { return }
         if !systemKeyboard && display.phoneKeyboardMode == .system { display.phoneKeyboardMode = .closed }
-        display.dictationDraft = TerminalDraftRequest(revision: display.revision, openWithSystemKeyboard: systemKeyboard)
+        display.inputDraft = TerminalDraftRequest(revision: display.revision, kind: kind)
         webView.evaluateJavaScript("peerTerminal.setDraftOpen(true)")
     }
 
     func closeDraftEditor() {
-        guard valid, ready, display?.dictationDraft == nil else { return }
+        guard valid, ready, display?.inputDraft == nil else { return }
         var script = "peerTerminal.setDraftOpen(false)"
         if enabled, pageVisible, webView.window != nil { script += "; " + phoneKeyboardPresentationScript(resuming: true) }
         webView.evaluateJavaScript(script)
@@ -1060,6 +1132,10 @@ struct TerminalLaunchButton: View {
 #if os(iOS)
 @MainActor
 struct TerminalPage: View {
+    private enum MenuPage: Equatable {
+        case main, settings, pasteHistory(UUID)
+    }
+
     @ObservedObject var model: SessionModel
     @ObservedObject var display: TerminalDisplay
     var peerName: String? = nil
@@ -1068,9 +1144,10 @@ struct TerminalPage: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.terminalCameraEdge) private var cameraEdge
     @State private var showsMenu = false
+    @State private var menuPresentationID = UUID()
     @State private var keyboardPresentationID = UUID()
     @State private var showsAccessorySettings = false
-    @State private var showsSettings = false
+    @State private var menuPage: MenuPage = .main
     @State private var tabError: String?
     @ObservedObject private var profiles = TerminalProfileStore.shared
     @AppStorage("terminal.appearance.followHostColors") private var followHostColors = true
@@ -1092,7 +1169,18 @@ struct TerminalPage: View {
                             inputEnabled: model.terminalState == .active && model.remoteTerminalInputAllowed,
                             appearance: appearance, keyboardPresentationID: keyboardPresentationID)
                 .id(display.revision)
-                .allowsHitTesting(display.dictationDraft == nil)
+                .allowsHitTesting(display.inputDraft == nil)
+                .overlay(alignment: .topLeading) {
+                    if canPaste, let frame = display.pasteKeyFrame {
+                        RemotePasteKey(width: frame.width, height: frame.height, id: "terminal.accessory.paste") {
+                            [revision = display.revision] text in
+                            guard canPaste, !showsMenu else { return false }
+                            return display.paste(text, into: revision)
+                        }
+                        .id(display.revision)
+                        .offset(x: frame.minX, y: frame.minY)
+                    }
+                }
                 .overlay { terminalStatus.environment(\.colorScheme, .dark) }
                 .overlay {
                     MovableViewerMenuButton(label: "keyboard.menu", identifier: "terminal.tabs.menu",
@@ -1111,30 +1199,26 @@ struct TerminalPage: View {
         .preferredColorScheme(appAppearance.colorScheme)
         .immersiveScreenPresentation()
         .onAppear { GuestDiagnostics.record("viewer.terminal.visible") }
+        .accessibilityHidden(display.inputDraft != nil)
         .overlay {
-            if let request = display.dictationDraft {
-                VoiceDraftEditor(identifierPrefix: "terminal.dictation", openWithSystemKeyboard: request.openWithSystemKeyboard,
-                                 onControlsHeightChange: { mode, height in
-                                     display.setDraftKeyboardLayout(mode, height: height, request: request)
-                                 },
-                                 onCancel: display.cancelDictationDraft,
-                                 onInsert: { text in
-                                     guard let bytes = await display.prepareDictationInput(text, request: request),
-                                           model.terminalState == .active, model.remoteTerminalInputAllowed,
-                                           model.terminalChannelReady, let send = display.onInput else { return false }
-                                     send(bytes)
-                                     return model.terminalState == .active && model.terminalChannelReady
-                                 })
-                .id(request.id)
+            if let request = display.inputDraft {
+                inputEditor(request).id(request.id)
             }
         }
-        .onChange(of: display.dictationDraft?.id) { _, id in
+        .onChange(of: display.inputDraft?.id) { _, id in
             if id == nil { display.resumeKeyboardAfterDraft() }
         }
-        .onDisappear { display.cancelDictationDraft() }
-        .onChange(of: model.selectedRemoteTerminalTabID) { _, _ in display.dictationDraft = nil }
+        .onDisappear {
+            showsMenu = false
+            display.dismissInputDraft()
+        }
+        .onChange(of: display.revision) { _, _ in showsMenu = false }
+        .onChange(of: model.selectedRemoteTerminalTabID) { _, _ in display.cancelDictationDraft() }
         .onChange(of: model.terminalState == .active && model.remoteTerminalInputAllowed) { _, allowed in
-            if !allowed { display.dictationDraft = nil }
+            if !allowed {
+                display.cancelDictationDraft()
+                if case .pasteHistory = menuPage { showsMenu = false }
+            }
         }
         .onChange(of: display.menuRequests) { _, _ in openMenu() }
         .onChange(of: model.remoteTabCreationError) { _, error in
@@ -1152,19 +1236,68 @@ struct TerminalPage: View {
         }
     }
 
+    @ViewBuilder
+    private func inputEditor(_ request: TerminalDraftRequest) -> some View {
+        switch request.kind {
+        case .dictation(let systemKeyboard):
+            VoiceDraftEditor(identifierPrefix: "terminal.dictation", openWithSystemKeyboard: systemKeyboard,
+                             onControlsHeightChange: { mode, height in
+                                 display.setDraftKeyboardLayout(mode, height: height, request: request)
+                             },
+                             onCancel: display.dismissInputDraft,
+                             onInsert: { text in
+                                 guard let bytes = await display.prepareDictationInput(text, request: request),
+                                       model.terminalState == .active, model.remoteTerminalInputAllowed,
+                                       model.terminalChannelReady, let send = display.onInput else { return false }
+                                 send(bytes)
+                                 return model.terminalState == .active && model.terminalChannelReady
+                             })
+        case .password:
+            PasswordInputEditor(onCancel: display.dismissInputDraft) { text in
+                guard display.inputDraft?.id == request.id,
+                      model.sendTerminalCredential(text, into: request.revision) else { return false }
+                display.dismissInputDraft()
+                return true
+            }
+        }
+    }
+
+    private var destinationName: String {
+        model.peerDisplayName ?? peerName ?? model.peerFingerprint.flatMap(model.rememberedDisplayName(for:)) ?? "Mac"
+    }
+
     private func openMenu() {
         display.dismissShortcuts()
-        showsSettings = false
+        menuPresentationID = UUID()
+        menuPage = .main
         showsMenu = true
     }
 
+    private var canPaste: Bool {
+        model.terminalState == .active && model.remoteTerminalInputAllowed &&
+            model.terminalChannelReady && display.inputDraft == nil
+    }
+
     var menu: some View {
-        ViewerMenuPanel(title: showsSettings ? "terminal.settings.title" : "terminal.title",
-                        backLabel: "terminal.menu.back", backID: "terminal.settings.back",
-                        closeID: "terminal.menu.close", height: showsSettings ? 460 : (model.canFitTerminalToThisDevice ? 268 : 224),
-                        back: showsSettings ? { showsSettings = false } : nil,
-                        close: { showsMenu = false }) {
-            if showsSettings {
+        let layout: (title: LocalizedStringKey, height: CGFloat) = switch menuPage {
+        case .main: ("terminal.title", 224 + (model.canFitTerminalToThisDevice ? 44 : 0) + (canPaste ? 88 : 0))
+        case .settings: ("terminal.settings.title", 460)
+        case .pasteHistory: ("paste.history.title", 320)
+        }
+        return ViewerMenuPanel(title: layout.title,
+                               backLabel: "terminal.menu.back",
+                               backID: menuPage == .settings ? "terminal.settings.back" : "terminal.menu.back",
+                               closeID: "terminal.menu.close", height: layout.height,
+                               back: menuPage == .main ? nil : { menuPage = .main },
+                               close: { showsMenu = false }) {
+            switch menuPage {
+            case .pasteHistory(let revision):
+                RemotePasteHistoryList { text in
+                    guard showsMenu, menuPage == .pasteHistory(revision), canPaste,
+                          display.paste(text, into: revision) else { return }
+                    showsMenu = false
+                }
+            case .settings:
                 CustomKeyboardSettings(scope: .terminal)
                 Divider()
                 ViewerMenuAction("keyboard.accessory.customize", icon: "keyboard", id: "terminal.settings.accessory") {
@@ -1175,9 +1308,20 @@ struct TerminalPage: View {
                 Text("appearance.title").font(.headline).accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 appearanceSettings()
-            } else {
+            case .main:
                 ViewerMenuAction("terminal.settings.title", icon: "slider.horizontal.3", id: "terminal.settings") {
-                    showsSettings = true
+                    menuPage = .settings
+                }
+                if canPaste {
+                    ViewerMenuPasteButton(identifier: "terminal.menu.paste") { [presentation = menuPresentationID, revision = display.revision] text in
+                        guard showsMenu, menuPresentationID == presentation, menuPage == .main,
+                              canPaste, display.paste(text, into: revision) else { return }
+                        RemotePasteHistory.shared.record(text)
+                        showsMenu = false
+                    }
+                    ViewerMenuAction("paste.history.title", icon: "clock.arrow.circlepath", id: "terminal.menu.pasteHistory") {
+                        menuPage = .pasteHistory(display.revision)
+                    }
                 }
                 if model.canFitTerminalToThisDevice {
                     ViewerMenuAction("terminal.fit.to.device", icon: "arrow.up.left.and.arrow.down.right",
@@ -1254,7 +1398,7 @@ struct TerminalPage: View {
     private var connectionSummary: some View {
         VStack(alignment: .leading, spacing: 8) {
             LabeledContent("connection.destination") {
-                Text(verbatim: model.peerDisplayName ?? peerName ?? model.peerFingerprint.flatMap(model.rememberedDisplayName(for:)) ?? "Mac")
+                Text(verbatim: destinationName)
             }
             .accessibilityIdentifier("terminal.settings.peer")
             LabeledContent("statistics.round.trip.time") {

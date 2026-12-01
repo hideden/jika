@@ -6,12 +6,12 @@
 
 JIKA は、許可した iPhone・iPad または Mac から、別の Mac のターミナルや画面を操作できるアプリです。ファイルの送受信や、接続先の Mac を経由した Web 閲覧もできます。
 
-このリポジトリには macOS 版 0.8.0（ビルド 120）、iOS 版 0.8.0（ビルド 145）のアプリ実装と、APNs 通知を中継する Cloudflare Worker を収録しています。両アプリは [shared/](shared/) の同じ通信実装をビルドします。
+このリポジトリには macOS 版 0.8.0（ビルド 121）、iOS 版 0.8.0（ビルド 146）のアプリ実装と、APNs 通知を中継する Cloudflare Worker を収録しています。両アプリは [shared/](shared/) の同じ通信実装をビルドします。
 
 ## 接続をコードで追う
 
 1. **端末登録と鍵の保管**　登録する端末が QR や招待コードで何を渡し、受信側がどの鍵・署名・有効期限を照合するかは [KeyExchangeBridge.swift](shared/JIKA/KeyExchangeBridge.swift) で確認できます。登録済みの相手の識別と、自端末の秘密鍵をキーチェーンから読み込む処理は [PairingIdentity.swift](shared/JIKA/PairingIdentity.swift) にあります。
-2. **接続情報の交換**　登録済みの端末は、WebRTC の接続情報（Offer・Answer）を暗号化・署名して交換します。CloudKit に保存するフィールドは [CloudSignalStore.swift](shared/JIKA/CloudSignalStore.swift)、APNs ゲートウェイへのリクエストは [APNSGateway.swift](shared/JIKA/APNSGateway.swift) にあります。手動ゲスト接続では、相手の鍵をまだ知らない最初の Offer は署名付きの平文で渡し、Answer を暗号化します。[GuestIdentity.swift](shared/JIKA/GuestIdentity.swift)
+2. **接続情報の交換**　登録済みの端末は、WebRTC の接続情報（Offer・Answer）を暗号化・署名して交換します。CloudKit に保存するフィールドは [CloudSignalStore.swift](shared/JIKA/CloudSignalStore.swift)、APNs ゲートウェイへのリクエストは [APNSGateway.swift](shared/JIKA/APNSGateway.swift) にあります。iPhone のテザリング、または設定で許可した SSID・デフォルトゲートウェイ上では、登録した端末を Bonjour で探します。直結時はローカルの IP アドレスで Offer・Answer を交換します。[ネットワーク判定](shared/JIKA/LANConnectionRules.swift)・[ローカルでの接続処理](shared/JIKA/HotspotSignaling.swift)。手動ゲスト接続では、相手の鍵をまだ知らない最初の Offer は署名付きの平文で渡し、Answer を暗号化します。[GuestIdentity.swift](shared/JIKA/GuestIdentity.swift)
 3. **通知の中継**　Worker は署名と宛先を検証して APNs に転送します。通知先の端末トークン・トピック・環境や、バナーに指定した端末名は中継側でも読み取れます。宛先ごとの回数制限は APNs への送信直前に適用します。[リクエスト検証](worker/src/index.js)・[回数制限](worker/src/push-limit.js)・[APNs 送信](worker/src/apns.js)
 4. **接続後の通信と操作権限**　ターミナルの入出力と画面共有には端末間の WebRTC 接続を使います。ICE・STUN とデータチャネルの構成は [transport.html](shared/JIKA/transport.html)、アプリとの受け渡しは [Transport.swift](shared/JIKA/Transport.swift) にあります。Mac でどの操作を許可するかは [セッション管理](shared/JIKA/SessionModel.swift) と [画面入力](mac/JIKA/GuestScreenInput.swift)、シェルの起動と PTY 入出力は [ShellHost.swift](mac/JIKA/ShellHost.swift) と [シェルヘルパー](mac/ShellHelper/main.c) で追えます。
 

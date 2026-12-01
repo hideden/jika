@@ -53,6 +53,7 @@ final class GuestConnectionModel: ObservableObject {
     @Published private(set) var permitsRemoteControl = false
     @Published private(set) var terminalSession: SessionModel?
     @Published private(set) var canSendRemoteControl = false
+    @Published private(set) var supportsDirectSwipes = false
     @Published private(set) var canOfferRemoteControl = false
     @Published private(set) var remoteControlStatus: String?
 
@@ -76,8 +77,12 @@ final class GuestConnectionModel: ObservableObject {
     private enum QueuedInput: Equatable {
         case frame(GuestInputFrame)
         case cancel
+        #if os(iOS)
+        case committedText([GuestInputFrame], target: UUID)
+        #endif
     }
     private var inputQueue: [QueuedInput] = []
+    private static let inputQueueLimit = 64
     private var inputSender: Task<Void, Never>?
     private var inputDisplayRevision = 0
     private var video: GuestVideoSession?
@@ -87,6 +92,7 @@ final class GuestConnectionModel: ObservableObject {
     private var qualitySettings: AnyCancellable?
     private var requestedCursorMode: GuestCursorMode = .embedded
     #if os(iOS)
+    @Published private(set) var inputTargetRevision = UUID()
     let screenThumbnail: ScreenThumbnailStore
     private var lastPresentedImage: CGImage?
     private var thumbnailNeedsUpdate = false
@@ -441,6 +447,7 @@ final class GuestConnectionModel: ObservableObject {
             if becameAvailable { self.requestMissingGuestImage() }
             if !available {
                 #if os(iOS)
+                self.inputTargetRevision = UUID()
                 self.clearViewerThumbnail()
                 #endif
                 self.receivedImage = nil
@@ -561,6 +568,9 @@ final class GuestConnectionModel: ObservableObject {
             // A view can already have released its modifiers in response to the
             // video reset. Finish sending that key-up on the current grant.
             self.inputDisplayRevision += 1
+            #if os(iOS)
+            self.inputTargetRevision = UUID()
+            #endif
             self.inputQueue.removeAll { $0 != .frame(.heldModifiers([])) && $0 != .cancel }
             self.isRemoteDisplayAsleep = asleep
             #if os(iOS)
@@ -616,7 +626,10 @@ final class GuestConnectionModel: ObservableObject {
             }
         }
         #if os(iOS)
-        video?.onRemoteVideoReset = { [weak self] in self?.clearViewerThumbnail() }
+        video?.onRemoteVideoReset = { [weak self] in
+            self?.inputTargetRevision = UUID()
+            self?.clearViewerThumbnail()
+        }
         #endif
         #if os(macOS)
         if isHost {
@@ -916,7 +929,7 @@ final class GuestConnectionModel: ObservableObject {
                 guard let self, self.generation == attempt, self.isRemoteDisplayAsleep == asleep else { return }
                 do {
                     if let nextGrant, self.controlGrant == nextGrant {
-                        try await self.transport.setGuestControlGrant(nextGrant, screenID: self.registeredScreenID)
+                        try await self.publishControlGrant(nextGrant)
                     }
                     guard self.generation == attempt, self.isRemoteDisplayAsleep == asleep else { return }
                     try await self.transport.setGuestDisplayAsleep(asleep, screenID: self.registeredScreenID)
@@ -982,6 +995,7 @@ final class GuestConnectionModel: ObservableObject {
             guard let self, self.generation == attempt, self.controlGrant == grant else { return }
             self.discardPendingInput()
             #if os(iOS)
+            self.inputTargetRevision = UUID()
             self.accessoryInput.grantEnded()
             #endif
             #if os(macOS)
@@ -1000,12 +1014,17 @@ final class GuestConnectionModel: ObservableObject {
             #endif
         }
         transport.onGuestControlGrant = { [weak self] grant in
-            guard let self, self.generation == attempt, !self.isHost,
-                  self.phase == .connected, self.controlGrant != grant else { return }
+            guard let self, self.generation == attempt, !self.isHost, self.phase == .connected else { return }
+            let supportsDirect = grant != nil && self.transport.directTrackpadGrant == grant
+            if self.controlGrant == grant {
+                self.supportsDirectSwipes = self.canSendRemoteControl && supportsDirect
+                return
+            }
             self.clearControl()
             if self.inputChannelAvailable {
                 self.controlGrant = grant
                 self.canSendRemoteControl = grant != nil
+                self.supportsDirectSwipes = supportsDirect
                 GuestDiagnostics.record(grant == nil ? "viewer.control.revoked" : "viewer.control.granted")
             }
         }
@@ -1032,7 +1051,13 @@ final class GuestConnectionModel: ObservableObject {
             guard !self.isRemoteDisplayAsleep, self.capture?.isSuspendedForDisplaySleep != true else { return }
             guard self.capture?.canAcceptInput == true else {
                 GuestDiagnostics.record("host.input.rejected.capture-inactive")
-                self.revokeHostControl()
+                // AVFoundation can stop delivering frames just before the display sleep notice.
+                // Drop input during that interval. Capture teardown and invalid grants still end control.
+                if self.capture != nil && self.screenInput.grantStillValid {
+                    self.screenInput.releaseAllInput()
+                } else {
+                    self.revokeHostControl()
+                }
                 return
             }
             guard self.inputRecovery == nil else { return }
@@ -1101,7 +1126,7 @@ final class GuestConnectionModel: ObservableObject {
                 self.inputRecovery = nil
                 self.remoteControlStatus = nil
                 do {
-                    try await self.transport.setGuestControlGrant(freshGrant, screenID: self.registeredScreenID)
+                    try await self.publishControlGrant(freshGrant)
                     if self.controlGrant == freshGrant { GuestDiagnostics.record("host.control.resumed") }
                 } catch {
                     if self.controlGrant == freshGrant {
@@ -1187,12 +1212,23 @@ final class GuestConnectionModel: ObservableObject {
         controlForWakeOnly = isRemoteDisplayAsleep
         permitsRemoteControl = true
         remoteControlStatus = nil
-        do { try await transport.setGuestControlGrant(grant, screenID: registeredScreenID) }
+        do { try await publishControlGrant(grant) }
         catch {
             guard controlGrant == grant else { return }
             revokeHostControl()
             remoteControlStatus = error.localizedDescription
         }
+    }
+
+    private func publishControlGrant(_ grant: UUID) async throws {
+        screenInput.onDirectSwipesUnavailable = { [weak self] in
+            Task { [weak self] in
+                guard let self, self.controlGrant == grant else { return }
+                try? await self.transport.setGuestControlGrant(grant, screenID: self.registeredScreenID, directTrackpad: false)
+            }
+        }
+        try await transport.setGuestControlGrant(grant, screenID: registeredScreenID,
+                                                 directTrackpad: !controlForWakeOnly && screenInput.supportsDirectSwipes)
     }
 
     private func revokeHostControl() {
@@ -1220,14 +1256,51 @@ final class GuestConnectionModel: ObservableObject {
         guard phase == .connected, canSendRemoteControl, !isRemoteDisplayAsleep, receivedImage != nil else { return nil }
         return controlGrant
     }
+
+    var screenInputTarget: UUID? { draftInputGrant == nil ? nil : inputTargetRevision }
+
+    func submitScreenPassword(_ text: String, target: UUID) -> Bool {
+        guard PasswordInputEditor.accepts(text) else { return false }
+        let frames = ScreenKeyboardResponder.frames(forCommittedText: text)
+        return enqueueScreenText(frames + [.key(.returnKey, modifiers: [])], target: target)
+    }
+
+    func pasteScreenText(_ text: String, target: UUID) -> Bool {
+        enqueueScreenText(ScreenKeyboardResponder.frames(forCommittedText: text), target: target)
+    }
+
+    private func enqueueScreenText(_ frames: [GuestInputFrame], target: UUID) -> Bool {
+        guard !frames.isEmpty, let grant = draftInputGrant, screenInputTarget == target,
+              inputQueue.first != .cancel, inputQueue.count <= Self.inputQueueLimit - 2 else { return false }
+        accessoryInput.releaseAll()
+        // A whole paste occupies one slot, keeping subsequent input behind its final frame.
+        inputQueue.append(.committedText(frames, target: target))
+        startInputSender(grant: grant)
+        return true
+    }
+
+    private func sendScreenText(_ frames: [GuestInputFrame], target: UUID, grant: UUID) async throws {
+        nextFrame: for frame in frames {
+            while !Task.isCancelled && screenInputTarget == target {
+                switch try await transport.guestInputDelivery(frame, grant: grant, screenID: registeredScreenID) {
+                case .sent: continue nextFrame
+                case .discarded: return
+                case .busy:
+                    try await Task.sleep(for: .milliseconds(16))
+                }
+            }
+            return
+        }
+    }
     #endif
 
     func enqueueRemoteControl(_ frame: GuestInputFrame) {
         guard !isHost, phase == .connected, canSendRemoteControl, frame.isValid, inputQueue.first != .cancel,
               isRemoteDisplayAsleep == (frame == .wakeDisplay) || frame == .heldModifiers([]), let grant = controlGrant else { return }
+        if case .trackpad = frame, !supportsDirectSwipes { return }
         if case let .frame(previous)? = inputQueue.last, let combined = frame.coalesced(after: previous) {
             inputQueue[inputQueue.count - 1] = .frame(combined)
-        } else if inputQueue.count >= 64 {
+        } else if inputQueue.count >= Self.inputQueueLimit {
             // Discard the interrupted sequence. Release keys and drags at the host before
             // the next input, including when a key-up was the frame that exceeded the bound.
             discardPendingInput()
@@ -1239,6 +1312,10 @@ final class GuestConnectionModel: ObservableObject {
         } else {
             inputQueue.append(.frame(frame))
         }
+        startInputSender(grant: grant)
+    }
+
+    private func startInputSender(grant: UUID) {
         guard inputSender == nil else { return }
         inputSender = Task { [weak self] in await self?.drainInput(grant: grant) }
     }
@@ -1254,6 +1331,11 @@ final class GuestConnectionModel: ObservableObject {
                 sendAttempt: while controlGrant == grant, !Task.isCancelled {
                     let handled: Bool
                     switch input {
+                    #if os(iOS)
+                    case let .committedText(frames, target):
+                        try await sendScreenText(frames, target: target, grant: grant)
+                        break sendAttempt
+                    #endif
                     case .cancel:
                         handled = try await transport.cancelGuestInput(grant: grant, screenID: registeredScreenID)
                         if handled, controlGrant == grant, !Task.isCancelled {
@@ -1290,6 +1372,7 @@ final class GuestConnectionModel: ObservableObject {
 
     private func clearControl() {
         #if os(iOS)
+        inputTargetRevision = UUID()
         accessoryInput.grantEnded()
         #endif
         #if os(macOS)
@@ -1301,6 +1384,7 @@ final class GuestConnectionModel: ObservableObject {
         #endif
         permitsRemoteControl = false
         canSendRemoteControl = false
+        supportsDirectSwipes = false
         controlGrant = nil
         discardPendingInput()
     }

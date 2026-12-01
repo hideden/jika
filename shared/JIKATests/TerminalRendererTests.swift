@@ -88,6 +88,248 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testTerminalTouchSelectionCopiesOnReleaseAndAfterEachHandleAdjustment() async throws {
+        try await withBundledTerminal { web, events in
+            let finished = expectation(description: "All selection events arrived")
+            var copied: [String] = []
+            var copyHistory: [String: [String]] = [:]
+            var unintendedActions: [String] = []
+            events.receive = { message in
+                switch message["type"] as? String {
+                case "copySelection":
+                    if let text = message["text"] as? String { copied.append(text) }
+                case "selectionTestStep":
+                    if let step = message["step"] as? String {
+                        copyHistory[step] = copied
+                        if step == "done" { finished.fulfill() }
+                    }
+                case "input", "switchTab", "keyboardPreference":
+                    unintendedActions.append(message["type"] as? String ?? "")
+                default: break
+                }
+            }
+            let value = try await web.callAsyncJavaScript(#"""
+                peerTerminal.setHost(false, true);
+                peerTerminal.setGrid(30, 12);
+                peerTerminal.setActive(false);
+                const write = text => peerTerminal.write(btoa(String.fromCharCode(...new TextEncoder().encode(text))));
+                const report = step => window.webkit.messageHandlers.terminalEvents.postMessage({
+                    type:'selectionTestStep', step
+                });
+                const paint = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                // Thirty cells fill the next row, pushing 折 to a soft-wrapped row.
+                await write('\r\n\r\nAあ beta gamma\r\n12345678901234567890123456789X折');
+                await paint();
+                const screen = document.querySelector('.xterm-screen');
+                const rect = screen.getBoundingClientRect();
+                const pitch = rect.width / 30;
+                const point = col => ({x:rect.left + (col + 0.5) * pitch, y:rect.top + 2.5 * rect.height / 12});
+                function touch(target, type, {x, y}) {
+                    const p = {target, identifier:1, clientX:x, clientY:y, pageX:x, pageY:y};
+                    const list = items => Object.assign(items, {item:i => items[i]});
+                    const event = new Event(type, {bubbles:true, cancelable:true});
+                    Object.defineProperties(event, {
+                        touches:{value:list(type === 'touchend' || type === 'touchcancel' ? [] : [p])},
+                        changedTouches:{value:list([p])}
+                    });
+                    target.dispatchEvent(event);
+                }
+                touch(screen, 'touchstart', point(4));
+                await new Promise(done => setTimeout(done, 550));
+                touch(screen, 'touchmove', point(7));
+                report('dragging');
+                touch(screen, 'touchend', point(7));
+                await paint();
+                const states = [peerTerminal.selectedText()];
+                report('firstRelease');
+                async function adjust(end, delta, action, rows = 0) {
+                    const handle = document.querySelector('[data-selection-handle="' + end + '"]');
+                    const bounds = handle?.getBoundingClientRect();
+                    if (handle?.hidden || !bounds?.width || !bounds.height) throw new Error('Missing ' + end + ' handle');
+                    const start = {x:bounds.left + bounds.width / 2, y:bounds.top + bounds.height / 2};
+                    if (document.elementFromPoint(start.x, start.y) !== handle) throw new Error(end + ' handle is covered');
+                    const finish = {x:start.x + delta * pitch, y:start.y + rows * rect.height / 12};
+                    touch(handle, 'touchstart', start);
+                    touch(handle, 'touchmove', finish);
+                    touch(handle, action, finish);
+                    await paint();
+                    states.push(peerTerminal.selectedText());
+                }
+                await adjust('start', -3, 'touchend');
+                await adjust('end', 2, 'touchcancel');
+                report('cancelledAdjustment');
+                await adjust('end', 6, 'touchend');
+                await adjust('end', -12, 'touchend', 2);
+                // Output and menu selections can both change xterm's selection without a touch.
+                await write('\r\noutput\x1b]52;c;bm90LWNvcGllZA==\x07');
+                peerTerminal.selectAll();
+                await paint();
+                report('done');
+                return states;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 4)
+            let multiline = "あ beta gamma\n12345678901234567890123456789X折"
+            XCTAssertEqual(value as? [String], ["beta", "あ beta", "あ beta", "あ beta gamma", multiline])
+            XCTAssertEqual(copyHistory["dragging"], [])
+            XCTAssertEqual(copyHistory["firstRelease"], ["beta"])
+            XCTAssertEqual(copyHistory["cancelledAdjustment"], ["beta", "あ beta"])
+            XCTAssertEqual(copyHistory["done"], ["beta", "あ beta", "あ beta gamma", multiline])
+            XCTAssertEqual(unintendedActions, [])
+        }
+    }
+
+    @MainActor
+    func testTerminalPastePreservesBracketedModeAndInputPermission() async throws {
+        try await withBundledTerminal { web, events in
+            let finished = expectation(description: "Paste bytes reached the renderer bridge")
+            var bytes = Data()
+            events.input = { bytes.append($0) }
+            events.receive = { if $0["type"] as? String == "pasteTestDone" { finished.fulfill() } }
+            _ = try await web.callAsyncJavaScript(#"""
+                peerTerminal.setHost(false, true);
+                peerTerminal.setActive(true);
+                await peerTerminal.write(btoa('\x1b[?2004h'));
+                peerTerminal.paste('一\n二');
+                peerTerminal.setActive(false);
+                peerTerminal.paste('read-only');
+                peerTerminal.setActive(true);
+                await peerTerminal.write(btoa('\x1b[?2004l'));
+                peerTerminal.paste('plain');
+                window.webkit.messageHandlers.terminalEvents.postMessage({type:'pasteTestDone'});
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 4)
+            XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "\u{1b}[200~一\r二\u{1b}[201~plain")
+        }
+    }
+
+    @MainActor
+    func testDoubleTapPastesAcrossTerminalKeyboardModes() async throws {
+        try await withBundledTerminal { web, events in
+            var keyboardRequests: [String] = []
+            let done = expectation(description: "All tap events reached the bridge")
+            events.receive = { message in
+                if message["type"] as? String == "keyboardPreference", let mode = message["mode"] as? String {
+                    keyboardRequests.append(mode)
+                }
+                if message["type"] as? String == "tapTestDone" { done.fulfill() }
+            }
+            let result = try await web.callAsyncJavaScript("""
+                const panel = document.getElementById('terminal');
+                const textarea = panel.querySelector('.xterm-helper-textarea');
+                const waitForSingleTap = () => new Promise(resolve => setTimeout(resolve, 450));
+                function tap(time, x = 120) {
+                    const point = {identifier: 1, clientX: x, clientY: 80};
+                    function dispatch(type, touches, changedTouches, stamp) {
+                        const event = new Event(type, {bubbles: true, cancelable: true});
+                        Object.defineProperties(event, {
+                            touches: {value: touches}, changedTouches: {value: changedTouches},
+                            timeStamp: {value: stamp}
+                        });
+                        panel.dispatchEvent(event);
+                        return event.defaultPrevented;
+                    }
+                    dispatch('touchstart', [point], [], time);
+                    return dispatch('touchend', [], [point], time + 30);
+                }
+                peerTerminal.setHost(false, true);
+                peerTerminal.setActive(true);
+                peerTerminal.setViewportActive(true);
+                peerTerminal.restorePhoneKeyboard('closed');
+                const closed = [tap(50), tap(150)];
+                panel.dispatchEvent(new PointerEvent('click', {pointerType: 'touch', detail: 1}));
+                await waitForSingleTap();
+                const stayedClosed = document.activeElement !== textarea;
+
+                const single = tap(1000);
+                await waitForSingleTap();
+                const opened = document.activeElement === textarea;
+                peerTerminal.setKeyboardVisible(true);
+                const system = [tap(2000), tap(2100)];
+                peerTerminal.setKeyboardVisible(false);
+                peerTerminal.restorePhoneKeyboard('custom');
+                const custom = [tap(3000), tap(3100), tap(3200)];
+                const late = tap(4000);
+                const far = tap(4100, 200);
+                peerTerminal.setActive(false);
+                const disabled = [tap(5000), tap(5100)];
+                peerTerminal.setActive(true);
+                peerTerminal.setDraftOpen(true);
+                const editing = [tap(6000), tap(6100)];
+                peerTerminal.setDraftOpen(false);
+                peerTerminal.setViewportActive(false);
+                const hidden = [tap(7000), tap(7100)];
+                window.webkit.messageHandlers.terminalEvents.postMessage({type: 'tapTestDone'});
+                return {closed, single: [single, stayedClosed, opened], system, custom, lateFar: [late, far],
+                        disabled, editing, hidden};
+                """, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [done], timeout: 3)
+            // Synthetic touches exercise recognition without requesting the real pasteboard.
+            XCTAssertEqual(result as? [String: [Bool]], [
+                "closed": [true, true], "single": [true, true, true], "system": [false, true],
+                "custom": [false, true, false], "lateFar": [false, false], "disabled": [false, false],
+                "editing": [false, false], "hidden": [false, false]
+            ])
+            XCTAssertEqual(keyboardRequests, ["system"], "Only a single tap on the closed terminal opens the IME")
+        }
+    }
+
+    @MainActor
+    func testTerminalPasteKeyUsesTheVisibleSlotBesideTheMicrophone() async throws {
+        try await withBundledTerminal { web, events in
+            var frames = [String: [String: CGFloat]]()
+            var lastFrame: [String: CGFloat]?
+            let complete = expectation(description: "Keyboard paste slot updates reached the native bridge")
+            events.receive = { message in
+                switch message["type"] as? String {
+                case "pasteKeyFrame":
+                    lastFrame = message.compactMapValues { ($0 as? NSNumber).map { CGFloat($0.doubleValue) } }
+                case "checkPasteFrame":
+                    guard let step = message["step"] as? String else { return }
+                    frames[step] = lastFrame
+                    if step == "readOnly" { complete.fulfill() }
+                default: break
+                }
+            }
+            let positions = try await web.callAsyncJavaScript(#"""
+                const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                const check = async (step, row) => {
+                    await paint();
+                    window.webkit.messageHandlers.terminalEvents.postMessage({type:'checkPasteFrame', step});
+                    if (!row) return {};
+                    const mic = row.querySelector('[data-key="Dictation"]');
+                    const slot = mic.nextElementSibling;
+                    if (slot.dataset.key !== 'Paste') throw new Error('Missing paste beside microphone');
+                    const box = slot.getBoundingClientRect();
+                    return {x:box.x, y:box.y, width:box.width, height:box.height};
+                };
+                peerTerminal.setHost(false, true);
+                peerTerminal.setActive(true);
+                peerTerminal.setKeyboardGeometry(375, 812, 0, 0, 34);
+                const closed = document.getElementById('terminal-closed-keys');
+                const accessory = document.getElementById('keys');
+                const first = await check('closed', closed);
+                closed.querySelector('[data-key="OpenSystem"]').click();
+                peerTerminal.setKeyboardVisible(true);
+                const system = await check('system', accessory);
+                peerTerminal.setActive(false);
+                await check('readOnly');
+                return {closed:first, system};
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [complete], timeout: 3)
+            let expected = try XCTUnwrap(positions as? [String: [String: CGFloat]])
+            for step in ["closed", "system"] {
+                let frame = try XCTUnwrap(frames[step], step)
+                for key in ["x", "y", "width", "height"] {
+                    XCTAssertEqual(try XCTUnwrap(frame[key]), try XCTUnwrap(expected[step]?[key]), accuracy: 1, step + " " + key)
+                }
+                XCTAssertGreaterThan(try XCTUnwrap(frame["width"]), 16)
+            }
+            XCTAssertEqual(frames["readOnly"]?["width"], 0)
+            XCTAssertEqual(frames["readOnly"]?["height"], 0)
+        }
+    }
+
+    @MainActor
     func testOversizedSharedGridKeepsItsFontAndCanPanToTheBottomRight() async throws {
         try await withBundledTerminal { web, _ in
             let result = try await web.callAsyncJavaScript(#"""
@@ -133,7 +375,7 @@ final class TerminalRendererTests: XCTestCase {
             #endif
             var unintendedActions = [String]()
             events.receive = { message in
-                if let type = message["type"] as? String, ["input", "switchTab", "keyboardPreference"].contains(type) {
+                if let type = message["type"] as? String, ["input", "switchTab", "keyboardPreference", "copySelection"].contains(type) {
                     unintendedActions.append(type)
                 }
             }
@@ -201,7 +443,7 @@ final class TerminalRendererTests: XCTestCase {
             events.receive = { message in
                 guard let type = message["type"] as? String else { return }
                 if type == "inertiaTestComplete" { complete.fulfill() }
-                if ["input", "switchTab", "keyboardPreference"].contains(type) { unintendedActions.append(type) }
+                if ["input", "switchTab", "keyboardPreference", "copySelection"].contains(type) { unintendedActions.append(type) }
             }
             let result = try await web.callAsyncJavaScript(#"""
                 const panel = document.getElementById('terminal');
@@ -465,7 +707,7 @@ final class TerminalRendererTests: XCTestCase {
                 click(closed, 'ShiftTab');
                 click(closed, 'Enter');
                 const terminalDefaults = before ===
-                    'OpenCustom,OpenSystem,Dictation,Esc,Tab,ShiftTab,Left,Down,Up,Right,Enter';
+                    'OpenCustom,OpenSystem,Dictation,Paste,Esc,Tab,ShiftTab,Left,Down,Up,Right,Enter';
                 return {customFocus, customOnly, matchingKeyFonts, portraitCompact, rotated, liveSettings, terminalDefaults,
                         keptEditor, systemOnly, closedFromSystem, sameClosed, defaultAllowed, waitedForClick,
                         reopened, adjacentSwitch, directlySwitched, globeIcons};
@@ -852,8 +1094,12 @@ final class TerminalRendererTests: XCTestCase {
                     for (const full of [false,true]) {
                         TerminalKeyboardLayout.render(custom, closed, {
                             width:screen.width, height:screen.height, viewportWidth:screen.width, full,
+                            isPad: screen.id.startsWith('ipad-'),
                             safeInsets:{left:screen.pad.side,right:screen.pad.side,bottom:screen.pad.bottom}
                         });
+                        const terminal = document.getElementById('terminal');
+                        const heightBefore = terminal.getBoundingClientRect().height;
+                        const deckHeight = custom.getBoundingClientRect().height;
                         for (const button of custom.querySelectorAll('button')) {
                             const {key, down, up} = button.dataset;
                             if (down || up) {
@@ -882,6 +1128,16 @@ final class TerminalRendererTests: XCTestCase {
                                 if (!bubble || bubble.getBoundingClientRect().width < 1 ||
                                     button.dataset.previewDirection !== dir ||
                                     button.dataset.preview !== (names[action] ?? action)) failures.push(failure);
+                                if (bubble && dir === 'Up' && button.parentElement === custom.firstElementChild) {
+                                    const tile = bubble.getBoundingClientRect();
+                                    const source = button.getBoundingClientRect();
+                                    const oneKey = custom.children[1].querySelector('[data-key="2"], [data-key="a"], [data-key="w"]')
+                                        .getBoundingClientRect();
+                                    if (bubble.dataset.side !== 'Up' || Math.abs(source.top - tile.bottom - screen.rowGap) > 1 ||
+                                        Math.abs(tile.width - oneKey.width) > 1 || Math.abs(tile.height - oneKey.height) > 1 ||
+                                        tile.top < 0 || terminal.getBoundingClientRect().height !== heightBefore ||
+                                        custom.getBoundingClientRect().height !== deckHeight) failures.push(failure + ' above keyboard');
+                                }
                                 point(button, 'pointercancel');
                                 if (custom.querySelector('.key-flick-preview, [data-flick-preview], [data-preview]')) {
                                     failures.push(failure + ' after cancellation');
@@ -919,6 +1175,18 @@ final class TerminalRendererTests: XCTestCase {
                 point(w, 'pointerdown'); point(w, 'pointermove', 0, 60); point(w, 'pointermove');
                 if (w.dataset.preview) failures.push('neutral position should clear preview');
                 point(w, 'pointerup');
+                // A shallow terminal viewport must not cause an up flick to preview on row two.
+                const wrapper = custom.parentElement;
+                wrapper.style.position = 'fixed';
+                wrapper.style.top = '0';
+                point(w, 'pointerdown'); point(w, 'pointermove', 0, -60);
+                const above = w.querySelector('.key-flick-preview');
+                const rowGap = parseFloat(getComputedStyle(custom).rowGap);
+                if (above?.dataset.side !== 'Up' ||
+                    Math.abs(above.getBoundingClientRect().bottom + rowGap - w.getBoundingClientRect().top) > 1) {
+                    failures.push('top-row up flick flipped or was clamped inside the keyboard');
+                }
+                point(w, 'pointercancel');
                 window.webkit.messageHandlers.terminalEvents.postMessage({type:'test',flickPreviewsDone:true});
                 return failures;
                 """#, arguments: [:], in: nil, contentWorld: .page)
@@ -1531,6 +1799,70 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testPhoneMicrophoneHoldRequestsPasswordOnceAndTapStillOpensDictation() async throws {
+        try await withBundledTerminal(makeKeyWindow: true) { web, events in
+            var actions = [String]()
+            var systemKeyboards = [Bool]()
+            var input = Data()
+            let finished = expectation(description: "Microphone gestures delivered on both rows")
+            events.input = { input.append($0) }
+            events.receive = { message in
+                guard let type = message["type"] as? String else { return }
+                if type == "passwordInput" || type == "dictationDraft" {
+                    actions.append(type)
+                    if let system = message["systemKeyboard"] as? Bool { systemKeyboards.append(system) }
+                }
+                if type == "microphoneGesturesFinished" { finished.fulfill() }
+            }
+            _ = try await web.callAsyncJavaScript("""
+                peerTerminal.setHost(false, true);
+                peerTerminal.setActive(true);
+                peerTerminal.setKeyboardGeometry(390, 844, 0, 0, 34);
+                const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+                for (const row of ['#terminal-closed-keys', '#keys']) {
+                    if (row === '#keys') {
+                        document.querySelector('#terminal-closed-keys [data-key=OpenSystem]').click();
+                        peerTerminal.setKeyboardVisible(true);
+                    }
+                    const mic = document.querySelector(row + ' [data-key=Dictation]');
+                    const holdIcon = getComputedStyle(mic, '::after');
+                    if (holdIcon.content === 'none' || holdIcon.position !== 'absolute' ||
+                        holdIcon.left === 'auto' || holdIcon.bottom === 'auto' || parseFloat(holdIcon.width) <= 0) {
+                        throw new Error('Missing lower-left input helper icon in ' + row);
+                    }
+                    function pointer(type, x = 10) {
+                        mic.dispatchEvent(new PointerEvent(type, {
+                            isPrimary:true, pointerType:'touch', pointerId:3, button:0, detail:type === 'click' ? 1 : 0,
+                            clientX:x, clientY:10, bubbles:true, cancelable:true
+                        }));
+                    }
+                    function release() { pointer('pointerup'); pointer('click'); }
+                    pointer('pointerdown');
+                    release();
+                    pointer('pointerdown');
+                    pointer('pointermove', 30);
+                    await wait(550);
+                    release();
+                    pointer('pointerdown');
+                    pointer('pointercancel');
+                    pointer('pointerdown');
+                    peerTerminal.setActive(false);
+                    peerTerminal.setActive(true);
+                    release();
+                    pointer('pointerdown');
+                    await wait(800);
+                    release();
+                }
+                window.webkit.messageHandlers.terminalEvents.postMessage({type:'microphoneGesturesFinished'});
+                """, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 3)
+            XCTAssertEqual(actions, ["dictationDraft", "passwordInput", "dictationDraft", "passwordInput"])
+            XCTAssertEqual(systemKeyboards, [false, false, true, true])
+            XCTAssertTrue(input.isEmpty)
+        }
+    }
+
+    @MainActor
     func testPhoneDictationDraftSendsOnlyTheExplicitlyInsertedValue() async throws {
         try await withBundledTerminal { web, events in
             var chunks = [String]()
@@ -1549,7 +1881,7 @@ final class TerminalRendererTests: XCTestCase {
                 peerTerminal.setKeyboardGeometry(375, 812, 0, 0, 34);
                 const closed = document.getElementById('terminal-closed-keys');
                 const keys = document.getElementById('keys');
-                const prefix = [...keys.children].slice(0, 3).map(el => el.dataset.key).join();
+                const prefix = [...keys.children].slice(0, 4).map(el => el.dataset.key).join();
                 const mic = root => root.querySelector('[data-key="Dictation"]');
                 const sameTint = (a, b) => ['color', 'backgroundColor'].every(
                     name => getComputedStyle(a)[name] === getComputedStyle(b)[name]);
@@ -1574,7 +1906,7 @@ final class TerminalRendererTests: XCTestCase {
                 peerTerminal.setHost(true, false);
                 const host = peerTerminal.prepareDraftPaste('on host');
                 window.webkit.messageHandlers.terminalEvents.postMessage({type:'draftChecked'});
-                return prefix === 'keyboard,OpenCustom,Dictation' && stayedClosed && closedTint && accessoryTint
+                return prefix === 'keyboard,OpenCustom,Dictation,Paste' && stayedClosed && closedTint && accessoryTint
                     && hidden && paste === 'café' && bracketed && !inactive && !host;
                 """#, arguments: [:], in: nil, contentWorld: .page)
             await fulfillment(of: [done], timeout: 3)
@@ -1809,44 +2141,9 @@ final class TerminalRendererTests: XCTestCase {
         let screenDelayKey = TerminalKeyboardPreferences.Scope.screen.repeatDelayTenthsKey
         preferences.set(1, forKey: terminalDelayKey)
         preferences.set(20, forKey: screenDelayKey)
-        func identity() throws -> PairingIdentity {
-            let keys = Curve25519.Signing.PrivateKey().rawRepresentation +
-                Curve25519.KeyAgreement.PrivateKey().rawRepresentation
-            return try PairingIdentity(keyMaterial: keys, defaults: preferences, now: Date.init)
-        }
-        let local = try identity()
-        try local.pair(with: identity().pairingCode)
-        let model = SessionModel(role: .phone, identityProvider: { local }, cloudPreferences: preferences)
+        let model = try await openingTerminal(using: preferences)
         let transportView = model.transport.webView
-        try await waitForWebKit {
-            (try? await transportView.evaluateJavaScript("typeof window.jika === 'object'")) as? Bool == true
-        }
-        try await transportView.evaluateJavaScript("""
-            window.jika.createOffer = () => 'test offer';
-            window.jika.sendTerminal = (token, {text}) => {
-                const frame = JSON.parse(text);
-                if (frame.openTab) window.terminalTestOpenFrame = text;
-                if (frame.takeSizeControl) window.terminalTestTakeSizeControl = text;
-                if (frame.resize) {
-                    window.terminalTestResizeCount = (window.terminalTestResizeCount || 0) + 1;
-                    // The viewer adopts an acknowledged host grid, just as a live shell does.
-                    window.webkit.messageHandlers.peerEvents.postMessage({
-                        token, event: 'terminal', value: JSON.stringify({grid: frame.resize})
-                    });
-                }
-            };
-            true;
-            """)
         let deliver = try XCTUnwrap(model.transport.onEvent)
-        await model.createOffer()
-        XCTAssertEqual(model.phase, .awaitingAnswer)
-        deliver(.connected(route: "test"))
-        deliver(.terminalReady)
-        deliver(.terminal(.permission(true, allowsInput: true)))
-        model.openTerminal(columns: 80, rows: 24)
-        let tab = TerminalTabInfo(id: UUID(), number: 1, title: "Test")
-        deliver(.terminal(.tabs([tab])))
-        XCTAssertEqual(model.terminalState, .opening)
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -1858,12 +2155,26 @@ final class TerminalRendererTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true; previousKeyWindow?.makeKey() }
 
-        func findWebView(in view: UIView) -> WKWebView? {
-            if let webView = view as? WKWebView { return webView }
-            return view.subviews.lazy.compactMap(findWebView(in:)).first
-        }
         try await waitForWebKit { findWebView(in: host.view) != nil }
         let renderer = try XCTUnwrap(findWebView(in: host.view))
+        func pasteKey(in view: UIView) -> UIPasteControl? {
+            if let key = view as? UIPasteControl, key.accessibilityIdentifier == "terminal.accessory.paste" { return key }
+            return view.subviews.lazy.compactMap(pasteKey(in:)).first
+        }
+        func waitForPasteKey(at row: String) async throws {
+            try await waitForWebKit {
+                guard let key = pasteKey(in: host.view),
+                      let bounds = try? await renderer.evaluateJavaScript("""
+                        (() => {
+                            const box = document.querySelector('#\(row) [data-key=Paste]').getBoundingClientRect();
+                            return [box.x, box.y, box.width, box.height];
+                        })()
+                        """) as? [CGFloat], bounds.count == 4, bounds[2] > 16 else { return false }
+                let actual = key.convert(key.bounds, to: renderer)
+                return zip([actual.minX, actual.minY, actual.width, actual.height], bounds)
+                    .allSatisfy { abs($0 - $1) <= 1 }
+            }
+        }
         func waitForSystemKeyboard(in controller: UIViewController, file: StaticString = #filePath,
                                    line: UInt = #line) async throws {
             try await waitForWebKit({
@@ -1886,15 +2197,8 @@ final class TerminalRendererTests: XCTestCase {
             (try? await renderer.evaluateJavaScript(inputState)) as? [String: Bool] ==
                 ["readOnly": true, "disabled": true]
         }
-        try await waitForWebKit {
-            (try? await transportView.evaluateJavaScript("typeof window.terminalTestOpenFrame === 'string'")) as? Bool == true
-        }
-        let sent = try await transportView.evaluateJavaScript("window.terminalTestOpenFrame")
-        let frame = try XCTUnwrap(TerminalFrame.decode(try XCTUnwrap(sent as? String)))
-        guard case let .openTab(id, _, _, _, _, _) = frame else {
-            return XCTFail("Opening the tab did not send its attachment ID")
-        }
-        deliver(.terminal(.opened(id: id)))
+        XCTAssertNil(pasteKey(in: host.view))
+        let id = try await acknowledgeInitialTab(in: model)
         XCTAssertEqual(model.terminalState, .active)
         try await waitForWebKit {
             (try? await renderer.evaluateJavaScript(inputState)) as? [String: Bool] ==
@@ -1910,7 +2214,37 @@ final class TerminalRendererTests: XCTestCase {
             })()
             """
         try await waitForWebKit { (try? await renderer.evaluateJavaScript(closedKeyboard)) as? Bool == true }
+        try await waitForPasteKey(at: "terminal-closed-keys")
         XCTAssertTrue(findWebView(in: host.view) === renderer)
+        let pasteboard = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: pasteboard.name) }
+        let historyFile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: historyFile) }
+        let gestureHistory = RemotePasteHistory(fileURL: historyFile)
+        func assertDoubleTapPastes(_ text: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+            let previousInput = model.terminalDisplay.onInput
+            var received = Data()
+            model.terminalDisplay.onInput = { received.append($0) }
+            defer { model.terminalDisplay.onInput = previousInput }
+            pasteboard.string = text
+            model.terminalDisplay.pasteFromDoubleTap(using: pasteboard, history: gestureHistory)
+            try await waitForWebKit({ received.count >= text.utf8.count }, file: file, line: line)
+            XCTAssertEqual(received, Data(text.utf8), file: file, line: line)
+        }
+        var pasted = Data()
+        let originalInput = model.terminalDisplay.onInput
+        model.terminalDisplay.onInput = { pasted.append($0) }
+        // A system paste delivery can finish after the user has switched tabs.
+        // Only the renderer revision that owned the paste button may receive it.
+        let revision = model.terminalDisplay.revision
+        XCTAssertFalse(model.terminalDisplay.paste("wrong tab", into: UUID()))
+        model.terminalDisplay.paste("コピー", into: revision)
+        try await waitForWebKit { !pasted.isEmpty }
+        XCTAssertEqual(String(decoding: pasted, as: UTF8.self), "コピー")
+        model.terminalDisplay.onInput = originalInput
+        try await assertDoubleTapPastes("closed keyboard")
+        let stillClosed = try await renderer.evaluateJavaScript(closedKeyboard) as? Bool
+        XCTAssertEqual(stillClosed, true)
         var profile = TerminalAppearance.standard
         for theme in [TerminalTheme.solarizedLight, .homebrew] {
             profile.selectTheme(theme)
@@ -1928,6 +2262,13 @@ final class TerminalRendererTests: XCTestCase {
         try await waitForWebKit {
             (try? await renderer.evaluateJavaScript("document.getElementById('terminal-custom-keys').offsetHeight > 0")) as? Bool == true
         }
+        pasteboard.items = []
+        model.terminalDisplay.pasteFromDoubleTap(using: pasteboard, history: gestureHistory)
+        pasteboard.color = .blue
+        XCTAssertFalse(pasteboard.hasStrings)
+        model.terminalDisplay.pasteFromDoubleTap(using: pasteboard, history: gestureHistory)
+        try await assertDoubleTapPastes("東京  例")
+        XCTAssertEqual(gestureHistory.entries.map(\.text), ["東京  例", "closed keyboard"])
         // Exercise the mounted terminal's SwiftUI settings bridge as well as the page API.
         var repeated = Data()
         model.terminalDisplay.onInput = { repeated.append($0) }
@@ -1961,6 +2302,10 @@ final class TerminalRendererTests: XCTestCase {
         XCTAssertTrue(repeated.isEmpty)
         _ = try await renderer.evaluateJavaScript("document.querySelector('#terminal-custom-keys [data-key=System]').click()")
         try await waitForSystemKeyboard(in: host)
+        try await waitForPasteKey(at: "keys")
+        try await assertDoubleTapPastes("標準キーボード")
+        XCTAssertEqual(gestureHistory.entries.map(\.text), ["標準キーボード", "東京  例", "closed keyboard"])
+        try await waitForSystemKeyboard(in: host)
         // Returning from the connection page can reuse this active terminal and
         // its WebView. A new presentation must start closed even in that case.
         let reopened = UIHostingController(rootView: TerminalPage(model: model, display: model.terminalDisplay)
@@ -1980,7 +2325,18 @@ final class TerminalRendererTests: XCTestCase {
                 """)
             return try XCTUnwrap(metric as? [Int])
         }
-        let closedViewport = try await terminalViewport()
+        // UIKit can report the closed keyboard before WebKit finishes resizing
+        // its viewport and xterm fits the rows. Measure the settled layout.
+        var closedViewport = try await terminalViewport()
+        var lastResize = ContinuousClock.now
+        try await waitForWebKit {
+            guard let current = try? await terminalViewport() else { return false }
+            if current != closedViewport {
+                closedViewport = current
+                lastResize = .now
+            }
+            return lastResize.duration(to: .now) >= .milliseconds(400)
+        }
         // The closed-row mic opens a native editor without focusing xterm or the system keyboard.
         _ = try await renderer.evaluateJavaScript("document.querySelector('#terminal-closed-keys [data-key=Dictation]').click()")
         func draftEditor(in view: UIView) -> UITextView? {
@@ -2010,7 +2366,7 @@ final class TerminalRendererTests: XCTestCase {
         capture.name = "Terminal after tapping the closed-row microphone"
         capture.lifetime = .keepAlways
         add(capture)
-        XCTAssertTrue(try terminalDraftHasElevenKeyBodies(image))
+        XCTAssertTrue(try terminalDraftHasTwelveKeyBodies(image))
         try await waitForWebKit { (try? await terminalViewport()) == closedViewport }
         let localField = try XCTUnwrap(floatingField as? VoiceDraftTextView)
         func localKeyboard(in view: UIView) -> ScreenRepeatKeyboard? {
@@ -2106,8 +2462,21 @@ final class TerminalRendererTests: XCTestCase {
             (try? await renderer.evaluateJavaScript(inputState)) as? [String: Bool] ==
                 ["readOnly": false, "disabled": false]
         }
-        // Open via the globe without simulating a keyboard-frame notification.
-        _ = try await renderer.evaluateJavaScript("document.querySelector('#terminal-closed-keys [data-key=OpenSystem]').click()")
+        // One viewport tap must still bring up the native keyboard after the double-tap interval.
+        _ = try await renderer.evaluateJavaScript("""
+            (() => {
+                const panel = document.getElementById('terminal');
+                const point = {identifier: 1, clientX: 80, clientY: 80};
+                for (const type of ['touchstart', 'touchend']) {
+                    const event = new Event(type, {bubbles: true, cancelable: true});
+                    Object.defineProperties(event, {
+                        touches: {value: type === 'touchstart' ? [point] : []},
+                        changedTouches: {value: [point]}
+                    });
+                    panel.dispatchEvent(event);
+                }
+            })()
+            """)
         try await waitForSystemKeyboard(in: reopened)
         try await waitForDockedSystemGrid()
         let systemViewport = try await terminalViewport()
@@ -2176,8 +2545,8 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
-    private func terminalDraftHasElevenKeyBodies(_ image: UIImage) throws -> Bool {
-        // SwiftUI draws these buttons into one view. Look for their eleven distinct
+    private func terminalDraftHasTwelveKeyBodies(_ image: UIImage) throws -> Bool {
+        // SwiftUI draws these buttons into one view. Look for their twelve distinct
         // key backgrounds in the bottom strip of the actual mounted terminal.
         let source = try XCTUnwrap(image.cgImage)
         let rows = min(150, source.height)
@@ -2194,12 +2563,149 @@ final class TerminalRendererTests: XCTestCase {
             var keys = 0, start = 0
             for x in 1...width where x == width || line[x] != line[start] {
                 let length = x - start
-                if length >= width / 22 && length <= width / 10 { keys += 1 }
+                if length >= width / 24 && length <= width / 10 { keys += 1 }
                 start = x
             }
-            if keys == 11 { return true }
+            if keys == 12 { return true }
         }
         return false
+    }
+
+    @MainActor
+    private func openingTerminal(using preferences: UserDefaults) async throws -> SessionModel {
+        func identity() throws -> PairingIdentity {
+            let keys = Curve25519.Signing.PrivateKey().rawRepresentation +
+                Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+            return try PairingIdentity(keyMaterial: keys, defaults: preferences, now: Date.init)
+        }
+        let local = try identity()
+        try local.pair(with: identity().pairingCode)
+        let model = SessionModel(role: .phone, identityProvider: { local }, cloudPreferences: preferences)
+        let transportView = model.transport.webView
+        try await waitForWebKit {
+            (try? await transportView.evaluateJavaScript("typeof window.jika === 'object'")) as? Bool == true
+        }
+        try await transportView.evaluateJavaScript("""
+            window.jika.createOffer = () => 'test offer';
+            window.jika.sendTerminal = (token, {text}) => {
+                const frame = JSON.parse(text);
+                if (frame.openTab) window.terminalTestOpenFrame = text;
+                if (frame.input) (window.terminalTestInputs ??= []).push(text);
+                if (frame.takeSizeControl) window.terminalTestTakeSizeControl = text;
+                if (frame.resize) {
+                    window.terminalTestResizeCount = (window.terminalTestResizeCount || 0) + 1;
+                    // The viewer adopts an acknowledged host grid, just as a live shell does.
+                    window.webkit.messageHandlers.peerEvents.postMessage({
+                        token, event: 'terminal', value: JSON.stringify({grid: frame.resize})
+                    });
+                }
+            };
+            true;
+            """)
+        let deliver = try XCTUnwrap(model.transport.onEvent)
+        await model.createOffer()
+        XCTAssertEqual(model.phase, .awaitingAnswer)
+        deliver(.connected(route: "test"))
+        deliver(.terminalReady)
+        deliver(.terminal(.permission(true, allowsInput: true)))
+        model.openTerminal(columns: 80, rows: 24)
+        let tab = TerminalTabInfo(id: UUID(), number: 1, title: "Test")
+        deliver(.terminal(.tabs([tab])))
+        XCTAssertEqual(model.terminalState, .opening)
+        return model
+    }
+
+    @MainActor
+    private func acknowledgeInitialTab(in model: SessionModel) async throws -> UUID {
+        let transport = model.transport.webView
+        try await waitForWebKit {
+            (try? await transport.evaluateJavaScript("typeof window.terminalTestOpenFrame === 'string'")) as? Bool == true
+        }
+        let sent = try await transport.evaluateJavaScript("window.terminalTestOpenFrame")
+        let frame = try XCTUnwrap(TerminalFrame.decode(try XCTUnwrap(sent as? String)))
+        guard case let .openTab(attachment, _, _, _, _, _) = frame else {
+            XCTFail("Missing terminal attachment")
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let deliver = try XCTUnwrap(model.transport.onEvent)
+        deliver(.terminal(.opened(id: attachment)))
+        return attachment
+    }
+
+    @MainActor
+    func testWritableTerminalMenuOffersPasteHistory() async throws {
+        let suite = "JIKA.terminal.pasteMenu." + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let model = try await openingTerminal(using: preferences)
+        _ = try await acknowledgeInitialTab(in: model)
+        let terminal = TerminalPage(model: model, display: model.terminalDisplay)
+        let rows = try await renderedRows(terminal.menu, height: 360, named: "Writable terminal menu")
+        XCTAssertTrue(rows.contains { $0.localizedCaseInsensitiveContains("Paste History") }, rows.description)
+        await model.reset()
+    }
+
+    @MainActor
+    private func findWebView(in view: UIView) -> WKWebView? {
+        if let web = view as? WKWebView { return web }
+        return view.subviews.lazy.compactMap(findWebView(in:)).first
+    }
+
+    @MainActor
+    func testTerminalCredentialOnlyReachesOriginalTabAfterTappingSend() async throws {
+        let suite = "JIKA.terminal.credential." + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let model = try await openingTerminal(using: preferences)
+        let transport = model.transport.webView
+        let attachment = try await acknowledgeInitialTab(in: model)
+        let deliver = try XCTUnwrap(model.transport.onEvent)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: TerminalPage(model: model, display: model.terminalDisplay))
+        let previous = scene.keyWindow
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        let view = try XCTUnwrap(host.view)
+        try await waitForWebKit {
+            guard let web = self.findWebView(in: view) else { return false }
+            return (try? await web.evaluateJavaScript("document.getElementById('terminal-closed-keys')?.offsetHeight > 0")) as? Bool == true
+        }
+        let renderer = try XCTUnwrap(findWebView(in: view))
+        func control<T: UIControl>(_ type: T.Type, id: String, in root: UIView) -> T? {
+            if let control = root as? T, control.accessibilityIdentifier == id { return control }
+            return root.subviews.lazy.compactMap { control(type, id: id, in: $0) }.first
+        }
+        let history = RemotePasteHistory.shared.entries
+        _ = try await renderer.evaluateJavaScript("""
+            window.webkit.messageHandlers.terminalEvents.postMessage({type: 'passwordInput', systemKeyboard: false}); true
+            """)
+        try await waitForWebKit { control(UITextField.self, id: "password.input.field", in: view)?.isFirstResponder == true }
+        let field = try XCTUnwrap(control(UITextField.self, id: "password.input.field", in: view))
+        let send = try XCTUnwrap(control(UIButton.self, id: "password.input.send", in: view))
+        let text = "利用者+example"
+        field.insertText(text)
+        try await waitForWebKit { send.isEnabled && field.text == text }
+        let preview = XCTAttachment(image: UIGraphicsImageRenderer(bounds: view.bounds).image { _ in
+            view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
+        })
+        preview.name = "Terminal login input"
+        preview.lifetime = .keepAlways
+        add(preview)
+        XCTAssertFalse(model.sendTerminalCredential(text, into: UUID()))
+        let before = try await transport.evaluateJavaScript("window.terminalTestInputs?.length ?? 0")
+        XCTAssertEqual(before as? Int, 0)
+        send.sendActions(for: .touchUpInside)
+        try await waitForWebKit {
+            (try? await transport.evaluateJavaScript("window.terminalTestInputs?.length === 1")) as? Bool == true
+        }
+        let frame = try await transport.evaluateJavaScript("window.terminalTestInputs[0]")
+        XCTAssertEqual(TerminalFrame.decode(try XCTUnwrap(frame as? String)), .input(id: attachment, bytes: Data((text + "\r").utf8)))
+        XCTAssertEqual(RemotePasteHistory.shared.entries, history)
+        try await waitForWebKit { field.window == nil }
+        deliver(.terminal(.permission(true, allowsInput: false)))
+        XCTAssertFalse(model.sendTerminalCredential(text, into: model.terminalDisplay.revision))
     }
 
     @MainActor
@@ -2268,7 +2774,7 @@ final class TerminalRendererTests: XCTestCase {
 
         let output = Data("TEMP\r\u{1B}[2Kcafé\u{1B}[?1h".utf8)
         // Divide a UTF-8 codepoint between separate writes.
-        let split = output.firstIndex(of: 0xE6)! + 1
+        let split = try XCTUnwrap(output.firstIndex(of: 0xC3)) + 1
         for part in [output[..<split], output[split...]] {
             _ = try await web.callAsyncJavaScript("return await peerTerminal.write(bytes)",
                                                   arguments: ["bytes": part.base64EncodedString()],
@@ -2517,10 +3023,10 @@ extension TerminalRendererTests {
                 const render = TerminalKeyboardLayout.render;
                 TerminalKeyboardLayout.render = (custom, closed, options) =>
                     render(custom, closed, {...options, viewportWidth:contentWidth});
-                function geometry(width, height, left, right, bottom, viewportWidth = width, isPhone = true) {
+                function geometry(width, height, left, right, bottom, viewportWidth = width, isPad = false) {
                     contentWidth = viewportWidth;
                     custom.parentElement.style.width = contentWidth + 'px';
-                    peerTerminal.setKeyboardGeometry(width, height, left, right, bottom, isPhone);
+                    peerTerminal.setKeyboardGeometry(width, height, left, right, bottom, isPad);
                 }
                 function verifyRows(full, width = 678, left = 50, right = 50) {
                     check(custom.dataset.full === String(full), 'mode ' + full);
@@ -2586,8 +3092,8 @@ extension TerminalRendererTests {
                     verifyRows(true, width, left, right);
                     key('NumberRow').click();
                 }
-                geometry(874, 402, 59, 59, 17, 874, false);
-                check(custom.dataset.family === 'c16', 'non-phone wide window');
+                geometry(874, 402, 59, 59, 17, 874, true);
+                check(custom.dataset.family === 'c19', 'iPad landscape window');
                 geometry(874, 402, 0, 0, 17, 460);
                 check(custom.dataset.family === 'c12', 'narrowed iPhone landscape viewport');
                 geometry(402, 874, 4, 4, 34);
@@ -2628,10 +3134,11 @@ extension TerminalRendererTests {
                         wrapper.style.width = screen.width + 'px';
                         const {width, height, pad} = screen;
                         const safeInsets = {left: pad.side, right: pad.side, bottom: pad.bottom};
-                        TerminalKeyboardLayout.render(custom, closed, {width, height, safeInsets});
+                        const isPad = screen.id.startsWith('ipad-');
+                        TerminalKeyboardLayout.render(custom, closed, {width, height, safeInsets, isPad});
                         if (custom.dataset.full !== 'false') failures.push(screen.id + ' should start compact');
                         for (const full of [false, true]) {
-                            const result = TerminalKeyboardLayout.render(custom, closed, {width, height, safeInsets, full});
+                            const result = TerminalKeyboardLayout.render(custom, closed, {width, height, safeInsets, isPad, full});
                             const check = (ok, message) => {
                                 if (!ok) failures.push(screen.id + ' ' + (full ? 'full ' : 'compact ') + message);
                             };
@@ -2684,7 +3191,7 @@ extension TerminalRendererTests {
                     closed.hidden = false;
                     const closedButtons = Array.from(closed.children);
                     if (closedButtons.map(button => button.dataset.key).join() !==
-                        'OpenCustom,OpenSystem,Dictation,Esc,Tab,ShiftTab,Left,Down,Up,Right,Enter') {
+                        'OpenCustom,OpenSystem,Dictation,Paste,Esc,Tab,ShiftTab,Left,Down,Up,Right,Enter') {
                         failures.push('closed key order');
                     }
                     const firstWidth = closedButtons[0].getBoundingClientRect().width;
@@ -2693,12 +3200,65 @@ extension TerminalRendererTests {
                     }
                     const safeInsets = {left: 25, right: 70, bottom: 17};
                     TerminalKeyboardLayout.render(custom, closed, {width: 951, height: 669, safeInsets, full: false});
-                    if (custom.dataset.family !== 'c16' || getComputedStyle(closed).paddingRight !== '70px' ||
+                    if (custom.dataset.family !== 'c19' || getComputedStyle(closed).paddingRight !== '70px' ||
                         getComputedStyle(closed).paddingBottom !== '17px') failures.push('runtime safe insets');
                     return failures;
                 })()
                 """#)
             XCTAssertEqual(issues as? [String], [])
+        }
+    }
+
+    @MainActor
+    func testMouseSelectionCopiesOnReleaseAndShiftClickUpdatesIt() async throws {
+        try await withBundledTerminal { web, events in
+            let finished = expectation(description: "Mouse selection events arrived in order")
+            var copies = [String]()
+            events.receive = { message in
+                if message["type"] as? String == "copySelection", let text = message["text"] as? String {
+                    copies.append(text)
+                } else if message["type"] as? String == "mouseSelectionFinished" {
+                    finished.fulfill()
+                }
+            }
+            let selections = try await web.callAsyncJavaScript(#"""
+                peerTerminal.setHost(true, false);
+                peerTerminal.setGrid(24, 6, true);
+                await peerTerminal.write(btoa('alpha beta gamma'));
+                const paint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                await paint();
+                const screen = document.querySelector('.xterm-screen');
+                const bounds = screen.getBoundingClientRect();
+                const row = document.querySelector('.xterm-rows').firstElementChild.getBoundingClientRect();
+                function mouse(type, column, shiftKey = false) {
+                    screen.dispatchEvent(new MouseEvent(type, {
+                        bubbles: true, cancelable: true, view: window, detail: 1,
+                        button: 0, buttons: type === 'mouseup' ? 0 : 1, shiftKey,
+                        clientX: bounds.left + (column + 0.1) * bounds.width / 24,
+                        clientY: row.top + row.height / 2
+                    }));
+                }
+                mouse('mousedown', 0);
+                mouse('mousemove', 5);
+                mouse('mouseup', 5);
+                await paint();
+                const first = peerTerminal.selectedText();
+                mouse('mousedown', 10, true);
+                mouse('mouseup', 10, true);
+                await paint();
+                const adjusted = peerTerminal.selectedText();
+                mouse('mousedown', 13);
+                mouse('mouseup', 13);
+                peerTerminal.findText('gamma', false, false);
+                peerTerminal.selectAll();
+                await peerTerminal.write(btoa('\x1b]52;c;cmVtb3Rl\x07'));
+                await paint();
+                window.webkit.messageHandlers.terminalEvents.postMessage({type: 'mouseSelectionFinished'});
+                return [first, adjusted];
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 5)
+            XCTAssertEqual(selections as? [String], ["alpha", "alpha beta"])
+            XCTAssertEqual(copies, ["alpha", "alpha beta"])
         }
     }
 }

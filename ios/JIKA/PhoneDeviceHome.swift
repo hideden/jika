@@ -15,12 +15,18 @@ struct PhoneDeviceHome: View {
     let showPeer: (String, PhonePeerTool?) -> Void
     let showGuest: (UUID, PhonePeerTool?) -> Void
     @State private var sharedRegistration: OutgoingConnections.Target?
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(HotspotDirectConnectionPreference.key) private var hotspotEnabled = true
+    @ObservedObject private var lan = LANConnectionMonitor.shared
+    @State private var localRoute: LocalDirectRoute?
 
     var body: some View {
         let setup = connections.setup
         let targets = connections.targets.map { target in
             HomeTarget(target: target,
-                       state: OutgoingDeviceState(model: connections.link(for: target.id)?.model, registered: target.registered),
+                       state: connections.startingLocalRoute(target.id) != nil ? .working :
+                           OutgoingDeviceState(model: connections.link(for: target.id)?.model, registered: target.registered),
+                       localRoute: target.registered ? localRoute : nil,
                        hasPush: target.registered && setup.canConnectUsingPush(to: target.id))
         }.sorted { $0.priority < $1.priority }
         let connectedGuests = guests.sessions.filter { $0.phase == .connected }
@@ -35,7 +41,21 @@ struct PhoneDeviceHome: View {
             }
         }
         .background(JIKAStyle.canvas)
-        .refreshable { connections.refresh() }
+        .refreshable {
+            await lan.refresh()
+            localRoute = connections.availableLocalRoutes.first
+            connections.refresh()
+        }
+        .onChange(of: lan.allowedInterfaces) { _, _ in localRoute = connections.availableLocalRoutes.first }
+        .task(id: scenePhase == .active && hotspotEnabled) {
+            localRoute = connections.availableLocalRoutes.first
+            guard scenePhase == .active, hotspotEnabled else { return }
+            // A tethered Mac can join or leave without changing the phone's default cellular path.
+            while !Task.isCancelled {
+                localRoute = connections.availableLocalRoutes.first
+                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+            }
+        }
         .sheet(isPresented: Binding(get: { setup.personalPairing != nil }, set: { presented in
             if !presented && setup.personalPairing != nil { setup.cancelPersonalPairing() }
         })) {
@@ -176,9 +196,10 @@ struct PhoneDeviceHome: View {
     private struct HomeTarget: Identifiable {
         let target: OutgoingConnections.Target
         let state: OutgoingDeviceState
+        let localRoute: LocalDirectRoute?
         let hasPush: Bool
         var id: String { target.id }
-        var offline: Bool { state == .ready && !target.canConnectUsingCloud && !hasPush }
+        var offline: Bool { state == .ready && localRoute == nil && !target.canConnectUsingCloud && !hasPush }
         var priority: Int { offline ? OutgoingDeviceState.unregistered.rawValue + 1 : state.rawValue }
     }
 
@@ -188,7 +209,9 @@ struct PhoneDeviceHome: View {
         let state = item.state
         let offline = item.offline
         let source: String? = switch state {
+        case .connected where connections.link(for: target.id)?.model.usesLocalSignaling == true: connections.link(for: target.id)?.model.localDirectRoute?.title
         case .connected: connections.link(for: target.id)?.model.usesPushSignaling == true ? L("connection.push.title") : "iCloud"
+        case .ready where item.localRoute != nil: item.localRoute?.title
         case .ready where target.canConnectUsingCloud:
             item.hasPush && connections.setup.preferredOutgoingSignaling(for: target.id) == .push ? L("connection.push.title") : "iCloud"
         case .ready where item.hasPush: L("connection.push.title")

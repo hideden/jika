@@ -1,12 +1,14 @@
 #include "../../shared/Configuration/AppName.xcconfig"
+#include "../../shared/Configuration/CloudKit.xcconfig"
 PRODUCT_NAME = $(JIKA_APP_NAME)
 PRODUCT_MODULE_NAME = JIKA
 EXECUTABLE_NAME = JIKA
 WRAPPER_NAME = JIKA.app
 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
 PRODUCT_BUNDLE_IDENTIFIER = dev.hideden.jika-ios
+PRODUCT_BUNDLE_IDENTIFIER[config=Debug] = dev.hideden.jika-ios.dev
 MARKETING_VERSION = 0.8.0
-CURRENT_PROJECT_VERSION = 145
+CURRENT_PROJECT_VERSION = 146
 CODE_SIGN_STYLE = Automatic
 CODE_SIGN_ENTITLEMENTS = Configuration/iOS.entitlements
 GENERATE_INFOPLIST_FILE = YES

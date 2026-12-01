@@ -68,6 +68,7 @@ fileprivate struct ExchangeTicket: Codable {
     var transport: String?
     var macAlerts: Bool?
     var supportedProtocolVersions: [Int]?
+    var deliveryTopic: String?
 }
 
 fileprivate struct ExchangeProof: Codable {
@@ -126,7 +127,8 @@ struct KeyExchangeInvite: Identifiable {
     let supportsBilateralPush: Bool
     let supportsDirectChannel: Bool
     let negotiatedProtocolVersion: Int
-    fileprivate let environment: String
+    let environment: String
+    let topic: String
     fileprivate let destinationID: String?
     fileprivate let seed: Data
     fileprivate let ticket: APNSGateway.Envelope
@@ -185,20 +187,21 @@ enum KeyExchangeBridge {
 
     static func makeInvite(identity: PairingIdentity, token: String, environment: String, gatewayURL: String,
                            mode: KeyExchangeMode, guestCode: String? = nil, method: KeyRegistrationMethod = .qr,
-                           bilateral: Bool = true) throws -> KeyExchangeInvite {
+                           bilateral: Bool = true, topic: String = APNSGateway.macTopic) throws -> KeyExchangeInvite {
         try APNSGateway.validateRegistration(token: token, environment: environment)
         let gateway = try APNSGateway.endpointURL(gatewayURL)
-        guard (mode == .guest) == (guestCode != nil) else { throw APNSGatewayError.invalidQR }
+        guard APNSGateway.App(topic: topic, environment: environment) == .mac, (mode == .guest) == (guestCode != nil) else { throw APNSGatewayError.invalidQR }
         let seed = Curve25519.Signing.PrivateKey()
         let id = UUID()
         let expires = Int(Date.now.timeIntervalSince1970) + 300
         let ticket = ExchangeTicket(owner: identity.apnsOwnerPublicKey, id: id.uuidString.lowercased(),
-                                    mode: mode, topic: "dev.hideden.jika-mac", token: token,
+                                    mode: mode, topic: APNSGateway.App.mac.rawValue, token: token,
                                     environment: environment, expires: expires,
                                     inviter: APNSGateway.base64URL(seed.publicKey.rawRepresentation),
                                     context: context(gateway: gateway, ownerCode: identity.pairingCode, guestCode: guestCode, mode: mode, method: method),
                                     transport: bilateral && mode == .registration && method == .qr ? "push-v1" : "channel-v1",
-                                    macAlerts: true, supportedProtocolVersions: JIKAProtocolVersion.supported)
+                                    macAlerts: true, supportedProtocolVersions: JIKAProtocolVersion.supported,
+                                    deliveryTopic: APNSGateway.App.mac.deliveryOverride(for: topic))
         let body = try encode(ticket)
         let signature = try identity.signPushBody(body, purpose: .exchangeTicket)
         let envelope = APNSGateway.Envelope(body: body, signature: APNSGateway.base64URL(signature))
@@ -216,7 +219,7 @@ enum KeyExchangeBridge {
               let ticket = try? JSONDecoder().decode(ExchangeTicket.self, from: body),
               let seed = try? APNSGateway.decodeBase64URL(qr.seed),
               let key = try? Curve25519.Signing.PrivateKey(rawRepresentation: seed),
-              ticket.mode == mode, ticket.topic == "dev.hideden.jika-mac",
+              ticket.mode == mode, APNSGateway.App(topic: ticket.topic, environment: ticket.environment, deliveryTopic: ticket.deliveryTopic) == .mac,
               ticket.inviter == APNSGateway.base64URL(key.publicKey.rawRepresentation),
               let id = UUID(uuidString: ticket.id), (mode == .guest) == (qr.guestCode != nil) else {
             throw APNSGatewayError.invalidQR
@@ -237,7 +240,7 @@ enum KeyExchangeBridge {
         return .init(id: id, mode: mode, method: method, qr: text, ownerCode: qr.ownerCode, guestCode: qr.guestCode,
                      expires: expires, gatewayURL: gateway, supportsBilateralPush: ticket.transport == "push-v1",
                      supportsDirectChannel: ticket.transport == "channel-v1",
-                     negotiatedProtocolVersion: version, environment: ticket.environment,
+                     negotiatedProtocolVersion: version, environment: ticket.environment, topic: ticket.deliveryTopic ?? ticket.topic,
                      destinationID: APNSGateway.diagnosticDestinationID(token: ticket.token, environment: ticket.environment),
                      seed: seed, ticket: qr.ticket)
     }
@@ -251,18 +254,22 @@ enum KeyExchangeBridge {
         let owner, sender, ticket, attempt, purpose, topic, token, environment: String
         let expires: Int
         var macAlerts: Bool?
+        var deliveryTopic: String?
     }
 
     private static func returnTicket(for invite: KeyExchangeInvite, attempt: UUID, registration: Registration) throws -> APNSGateway.Envelope {
         try APNSGateway.validateRegistration(token: registration.token, environment: registration.environment)
+        guard let target = APNSGateway.App(topic: registration.topic, environment: registration.environment) else {
+            throw APNSGatewayError.invalidToken
+        }
         let ephemeral = Curve25519.Signing.PrivateKey()
         let owner = try PairingIdentity.pushVerifier(for: invite.ownerCode)
         let grant = ReturnGrant(owner: APNSGateway.base64URL(ephemeral.publicKey.rawRepresentation),
                                 sender: APNSGateway.base64URL(owner.rawRepresentation), ticket: invite.ticket.signature,
-                                attempt: attempt.uuidString.lowercased(), purpose: "exchange-return", topic: registration.topic,
+                                attempt: attempt.uuidString.lowercased(), purpose: "exchange-return", topic: target.rawValue,
                                 token: registration.token, environment: registration.environment,
                                 expires: Int(invite.expires.timeIntervalSince1970),
-                                macAlerts: registration.topic == APNSGateway.macTopic ? true : nil)
+                                macAlerts: target == .mac ? true : nil, deliveryTopic: target.deliveryOverride(for: registration.topic))
         let body = try encode(grant)
         let signature = try ephemeral.signature(for: APNSGateway.SignaturePurpose.grant.signedBytes(body))
         return .init(body: body, signature: APNSGateway.base64URL(signature))
@@ -275,7 +282,7 @@ enum KeyExchangeBridge {
         guard grant.ticket == invite.ticket.signature, grant.sender == APNSGateway.base64URL(host.rawRepresentation),
               grant.attempt == attempt.uuidString.lowercased(), grant.purpose == "exchange-return",
               grant.expires == Int(invite.expires.timeIntervalSince1970),
-              ["dev.hideden.jika-ios", "dev.hideden.jika-mac"].contains(grant.topic),
+              APNSGateway.App(topic: grant.topic, environment: grant.environment, deliveryTopic: grant.deliveryTopic) != nil,
               key.isValidSignature(try APNSGateway.decodeBase64URL(reply.signature),
                                    for: APNSGateway.SignaturePurpose.grant.signedBytes(reply.body)) else { throw APNSGatewayError.invalidResponse }
         try APNSGateway.validateRegistration(token: grant.token, environment: grant.environment)
@@ -294,13 +301,13 @@ enum KeyExchangeBridge {
              "channel-offer" where invite.supportsDirectChannel && identity == nil && reply == nil:
             environment = invite.environment
             destinationID = invite.destinationID
-            topic = APNSGateway.macTopic
+            topic = invite.topic
         case "channel-answer" where invite.supportsDirectChannel && identity != nil:
             guard let reply else { throw APNSGatewayError.invalidResponse }
             let grant = try verifiedReturnGrant(reply, invite: invite, attempt: attempt)
             environment = grant.environment
             destinationID = APNSGateway.diagnosticDestinationID(token: grant.token, environment: environment)
-            topic = grant.topic
+            topic = grant.deliveryTopic ?? grant.topic
         default: throw APNSGatewayError.invalidResponse
         }
         let role = identity == nil ? "phone" : "mac"

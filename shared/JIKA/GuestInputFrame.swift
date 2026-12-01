@@ -1,5 +1,47 @@
 import Foundation
 
+enum ScreenSystemAction: String, Codable, CaseIterable, Sendable {
+    case missionControl, previousDesktop, nextDesktop
+
+    var title: String {
+        switch self {
+        case .missionControl: L("screen.shortcut.missionControl")
+        case .previousDesktop: L("screen.shortcut.previousDesktop")
+        case .nextDesktop: L("screen.shortcut.nextDesktop")
+        }
+    }
+
+    var standardArrow: GuestInputFrame.Key {
+        switch self {
+        case .missionControl: .upArrow
+        case .previousDesktop: .leftArrow
+        case .nextDesktop: .rightArrow
+        }
+    }
+}
+
+struct TrackpadContact: Codable, Equatable, Sendable {
+    let id: UInt8
+    let x: Double
+    let y: Double
+}
+
+struct TrackpadContactFrame: Codable, Equatable, Sendable {
+    enum Phase: String, Codable, Sendable { case began, moved, ended, cancelled }
+    let phase: Phase
+    let contacts: [TrackpadContact]
+
+    var isValid: Bool {
+        switch phase {
+        case .began, .moved:
+            return contacts.count == 4 && Set(contacts.map(\.id)) == Set<UInt8>(0..<4) &&
+                contacts.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) }
+        case .ended, .cancelled:
+            return contacts.isEmpty
+        }
+    }
+}
+
 /// Input sent by the viewer during an explicitly enabled guest control session.
 enum GuestInputFrame: Codable, Equatable, Sendable {
     enum Key: String, Codable, Sendable {
@@ -55,6 +97,8 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
     case scroll(x: Double, y: Double, deltaX: Double, deltaY: Double)
     case text(String)
     case key(Key, modifiers: [Modifier])
+    case systemAction(ScreenSystemAction)
+    case trackpad(TrackpadContactFrame)
 
     // Keep in sync with maxGuestInputBytes in transport.html.
     static let maximumBytes = 1024
@@ -63,7 +107,8 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         switch self {
-        case .wakeDisplay: return true
+        case .wakeDisplay, .systemAction: return true
+        case let .trackpad(frame): return frame.isValid
         case let .modifiedPointer(_, x, y, modifiers): return Self.validPosition(x, y) && Self.validModifiers(modifiers)
         case let .movePointer(x, y), let .click(x, y), let .doubleClick(x, y), let .secondaryClick(x, y), let .beginDrag(x, y),
              let .moveDrag(x, y), let .endDrag(x, y):
@@ -88,6 +133,8 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
     func coalesced(after previous: Self) -> Self? {
         switch (self, previous) {
         case (.movePointer, .movePointer), (.moveDrag, .moveDrag): return self
+        case let (.trackpad(sample), .trackpad(older)) where sample.phase == .moved && older.phase == .moved:
+            return self
         case let (.scroll(x, y, dx, dy), .scroll(px, py, pdx, pdy)):
             guard x == px, y == py, dx * pdx >= 0, dy * pdy >= 0 else { return nil }
             let combined = Self.scroll(x: x, y: y, deltaX: dx + pdx, deltaY: dy + pdy)

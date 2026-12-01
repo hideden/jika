@@ -73,6 +73,10 @@ final class VoiceDraftTests: XCTestCase {
             action.perform(with: target.input, openDictation: { XCTFail("Unexpected microphone action") })
         }
         XCTAssertEqual(field.text, "\n B")
+        field.selectedRange = NSRange(location: 1, length: 1)
+        XCTAssertTrue(target.paste("東京\n\tX"))
+        XCTAssertEqual(field.text, "\n東京\n\tXB")
+        XCTAssertFalse(target.paste(""))
         XCTAssertEqual(field.mode, .closed)
         XCTAssertFalse(field.isFirstResponder)
     }

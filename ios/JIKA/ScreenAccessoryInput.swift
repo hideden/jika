@@ -4,11 +4,12 @@ enum ScreenClosedRowAction {
     case key(GuestInputFrame.Key)
     case chord(GuestInputFrame.Key, [GuestInputFrame.Modifier])
     case modifier(GuestInputFrame.Modifier)
-    case shortcuts, dictation
+    case shortcuts, dictation, paste
 
     init?(id: String) {
         switch id {
         case "dictation": self = .dictation
+        case "paste": self = .paste
         case "backtab": self = .chord(.tab, [.shift])
         case "commandEnter": self = .chord(.returnKey, [.command])
         case "enter": self = .key(.returnKey)
@@ -35,10 +36,11 @@ enum ScreenClosedRowAction {
     @MainActor func perform(with input: ScreenAccessoryInput, tapCount: Int = 1, openDictation: () -> Void) {
         switch self {
         case .key(let key): input.send(.key(key, modifiers: []))
-        case .chord(let key, let modifiers): input.performCommand(key, modifiers: modifiers)
+        case .chord(let key, let modifiers): input.performCommand(.key(key, modifiers: modifiers))
         case .modifier(let modifier): input.tap(modifier, count: tapCount)
         case .shortcuts: input.toggleCommands()
         case .dictation: openDictation()
+        case .paste: break // The system paste control supplies the user's chosen text.
         }
     }
 }
@@ -107,12 +109,18 @@ final class ScreenAccessoryInput: ObservableObject {
         dismissCommands()
     }
 
-    /// A named menu action has its own exact chord, independent of the active keyboard layout.
-    func performCommand(_ key: GuestInputFrame.Key, modifiers: [Modifier]) {
+    /// A named action has its own chord, even when a modifier is armed on the viewer.
+    func performCommand(_ frame: GuestInputFrame) {
+        let modifiers: [Modifier]
+        switch frame {
+        case let .key(_, flags): modifiers = flags
+        case .systemAction: modifiers = [] // The Mac supplies its own configured modifiers.
+        default: return
+        }
         let held = heldModifiers
         let needed = held.filter { modifiers.contains($0) }
         if needed != held { emit(.heldModifiers(needed)) }
-        emit(.key(key, modifiers: modifiers))
+        emit(frame)
         if needed != held { emit(.heldModifiers(held)) }
         didSendInput()
     }
@@ -128,6 +136,9 @@ final class ScreenAccessoryInput: ObservableObject {
     func send(_ frame: GuestInputFrame) {
         let armed = armedModifiers
         switch frame {
+        case .systemAction:
+            performCommand(frame)
+            return
         case let .key(key, physical):
             let combined = Modifier.allCases.filter { armed.contains($0) || physical.contains($0) }
             emit(.key(key, modifiers: combined))

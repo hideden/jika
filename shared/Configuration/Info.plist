@@ -4,6 +4,14 @@
 <dict>
     <key>CKSharingSupported</key>
     <true/>
+    <key>JIKACloudKitContainerIdentifier</key>
+    <string>$(JIKA_CLOUDKIT_CONTAINER)</string>
+    <key>NSLocationUsageDescription</key>
+    <string>JIKA uses location permission to read the Wi-Fi name (SSID) and connect directly on the networks you allow.</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_jika._tcp</string>
+    </array>
     <key>NSAppTransportSecurity</key>
     <dict>
         <!-- The embedded browser displays HTTP sites entered by the user. -->

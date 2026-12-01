@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 enum MacLaunchPreferences {
@@ -12,6 +13,7 @@ enum MacDisplayAwakeMode: String, Codable, CaseIterable, Sendable {
 enum MacScreenSharingPreferences {
     static let displayAwakeEnabledKey = "mac.screen.displayAwakeEnabled"
     static let displayAwakeModeKey = "mac.screen.displayAwakeMode"
+    static let keepAwakeWithLidClosedKey = "mac.screen.keepAwakeWithLidClosed"
     static let blockScreenControlOfJIKAKey = "blockScreenControlOfJIKA"
     static let didChange = Notification.Name("jika.macScreenSharingPreferencesDidChange")
 
@@ -36,6 +38,12 @@ enum MacScreenSharingPreferences {
     static func saveDisplayAwakeMode(_ mode: MacDisplayAwakeMode, in defaults: UserDefaults = .standard) {
         guard mode != displayAwakeMode(in: defaults) else { return }
         defaults.set(mode.rawValue, forKey: displayAwakeModeKey)
+        NotificationCenter.default.post(name: didChange, object: defaults)
+    }
+
+    static func setKeepAwakeWithLidClosed(_ enabled: Bool, in defaults: UserDefaults = .standard) {
+        guard enabled != defaults.bool(forKey: keepAwakeWithLidClosedKey) else { return }
+        defaults.set(enabled, forKey: keepAwakeWithLidClosedKey)
         NotificationCenter.default.post(name: didChange, object: defaults)
     }
 }
@@ -68,8 +76,10 @@ enum MacPreferencesSection: String, CaseIterable {
 struct MacPreferencesView: View {
     @Binding var section: MacPreferencesSection
     @ObservedObject var connections: OutgoingConnections
+    @ObservedObject private var displayAwakeController = MacDisplayAwakeController.shared
     @AppStorage(MacScreenSharingPreferences.displayAwakeEnabledKey) private var displayAwakeEnabled = false
     @AppStorage(MacScreenSharingPreferences.displayAwakeModeKey) private var displayAwakeMode = MacDisplayAwakeMode.whileRunning
+    @AppStorage(MacScreenSharingPreferences.keepAwakeWithLidClosedKey) private var keepAwakeWithLidClosed = false
     @AppStorage(MacScreenSharingPreferences.blockScreenControlOfJIKAKey) private var blockScreenControlOfJIKA = false
     private var model: SessionModel { connections.setup }
 
@@ -178,6 +188,40 @@ struct MacPreferencesView: View {
                     .pickerStyle(.menu)
                     .padding(.leading, 16)
                     .accessibilityIdentifier("mac.settings.screen.displayAwakeMode")
+                    if displayAwakeEnabled && MacDisplayAwakeController.hasLid {
+                        Toggle(isOn: Binding(
+                            get: { keepAwakeWithLidClosed },
+                            set: { MacScreenSharingPreferences.setKeepAwakeWithLidClosed($0) }
+                        )) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("screen.lock.closed.lid")
+                                Text("screen.lock.closed.lid.hint")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                if keepAwakeWithLidClosed && displayAwakeController.lidStatus == .requiresApproval {
+                                    Text("screen.lock.closed.lid.approval")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                } else if keepAwakeWithLidClosed && displayAwakeController.lidStatus == .failed {
+                                    Text("screen.lock.closed.lid.failed")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                } else if keepAwakeWithLidClosed && displayAwakeController.lidStatus == .pending {
+                                    Text("screen.lock.closed.lid.checking")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .toggleStyle(.switch)
+                        .padding(.leading, 16)
+                        .accessibilityIdentifier("mac.settings.screen.keepAwakeWithLidClosed")
+                        if keepAwakeWithLidClosed && [.requiresApproval, .failed].contains(displayAwakeController.lidStatus) {
+                            HStack {
+                                Button("settings.system.open") { SMAppService.openSystemSettingsLoginItems() }
+                                if displayAwakeController.lidStatus == .failed {
+                                    Button("action.try.again") { displayAwakeController.retryLidPower() }
+                                }
+                            }
+                            .padding(.leading, 16)
+                        }
+                    }
                 } header: {
                     Text("device.this.mac")
                 } footer: {
@@ -188,11 +232,13 @@ struct MacPreferencesView: View {
                         }
                     }
                 }
+                MacScreenShortcutSettings()
                 ScreenQualitySettings()
             }
         case .connection:
             settingsForm {
                 RegisteredConnectionSettings(model: model)
+                CloudDeviceDirectorySettings(model: model)
                 CloudSharingSection(model: model)
                     .disabled(model.phase != .idle || model.cloudBusy || model.personalPairing != nil || model.personalDiscoveryBusy)
                 PairingResetSection(connections: connections)

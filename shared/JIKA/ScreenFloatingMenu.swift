@@ -4,28 +4,52 @@ import SwiftUI
 @MainActor
 struct ScreenFloatingMenu: View {
     enum Page: Equatable {
-        case main, settings
+        case main, settings, pasteHistory(UUID)
     }
     @Binding var page: Page?
     let screen: GuestConnectionModel?
     let receivedSize: CGSize?
+    var supportsDirectSwipes = false
+    var inputTarget: UUID?
     let onReturn: () -> Void
 
     @State private var showsClosedRowSettings = false
+    @State private var presentationID = UUID()
 
     var body: some View {
-        MovableViewerMenuButton(label: "screen.menu.title", identifier: "screen.floating.menu", open: { page = .main }) { button in
+        MovableViewerMenuButton(label: "screen.menu.title", identifier: "screen.floating.menu", open: {
+            presentationID = UUID()
+            page = .main
+        }) { button in
             button.popover(isPresented: Binding(get: { page != nil }, set: { if !$0 { page = nil } })) { menu }
+        }
+        .onChange(of: inputTarget) { _, target in
+            if case let .pasteHistory(originalTarget) = page, originalTarget != target { page = .main }
         }
     }
 
     var menu: some View {
-        ViewerMenuPanel(title: page == .settings ? "screen.settings.title" : "screen.sharing.title",
+        let target = inputTarget
+        let layout: (title: LocalizedStringKey, height: CGFloat) = switch page {
+        case .pasteHistory: ("paste.history.title", 320)
+        case .settings: ("screen.settings.title", 460)
+        case .main, nil: ("screen.sharing.title", target == nil ? 258 : 346)
+        }
+        return ViewerMenuPanel(title: layout.title,
                         backLabel: "screen.menu.back", backID: "screen.controls.settings.back",
-                        closeID: "screen.floating.menu.close", height: page == .settings ? 460 : 258,
-                        back: page == .settings ? { page = .main } : nil, close: { page = nil }) {
-            if page == .settings {
-                ScreenViewerSettings(receivedSize: receivedSize)
+                        closeID: "screen.floating.menu.close", height: layout.height,
+                        back: page == .main ? nil : { page = .main }, close: { page = nil }) {
+            switch page {
+            case .pasteHistory(let originalTarget):
+                if originalTarget == target {
+                    RemotePasteHistoryList { text in
+                        guard page == .pasteHistory(originalTarget),
+                              screen?.pasteScreenText(text, target: originalTarget) == true else { return }
+                        page = nil
+                    }
+                }
+            case .settings:
+                ScreenViewerSettings(receivedSize: receivedSize, supportsDirectSwipes: supportsDirectSwipes)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Divider()
                 CustomKeyboardSettings(scope: .screen)
@@ -36,9 +60,20 @@ struct ScreenFloatingMenu: View {
                 .sheet(isPresented: $showsClosedRowSettings) {
                     TerminalAccessorySettings(preferences: .screenClosed)
                 }
-            } else {
+            case .main, nil:
                 ViewerMenuAction("screen.settings.title", icon: "slider.horizontal.3", id: "screen.controls.settings") {
                     page = .settings
+                }
+                if let target {
+                    ViewerMenuPasteButton(identifier: "screen.menu.paste") { [session = presentationID] text in
+                        guard page == .main, presentationID == session,
+                              screen?.pasteScreenText(text, target: target) == true else { return }
+                        RemotePasteHistory.shared.record(text)
+                        page = nil
+                    }
+                    ViewerMenuAction("paste.history.title", icon: "clock.arrow.circlepath", id: "screen.menu.pasteHistory") {
+                        page = .pasteHistory(target)
+                    }
                 }
                 Divider()
                 ScreenStreamLiveStats(screen: screen)

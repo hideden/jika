@@ -64,13 +64,17 @@ final class TerminalAccessoryLayoutTests: XCTestCase {
             TerminalAccessoryPreferences(defaults: defaults)
         }
 
-        let expected = ["dictation", "escape", "tab", "backtab", "left", "down", "up", "right", "commandEnter", "enter"]
+        let expected = ["dictation", "paste", "escape", "tab", "backtab", "left", "down", "up", "right", "commandEnter", "enter"]
         let original = screen().layout
         XCTAssertEqual(original.visibleIDs, expected)
         XCTAssertFalse(terminal().layout.order.contains("commandEnter"))
-        let previousOrder = original.order.filter { $0 != "dictation" }
+        let previousOrder = original.order.filter { !["dictation", "paste"].contains($0) }
         let migrated = TerminalAccessoryLayout(scope: .screenClosed, order: previousOrder, hidden: original.hidden)
         XCTAssertEqual(migrated.visibleIDs, expected)
+        var customizedOrder = previousOrder
+        customizedOrder.insert("dictation", at: 2)
+        let customized = TerminalAccessoryLayout(scope: .screenClosed, order: customizedOrder, hidden: original.hidden)
+        XCTAssertEqual(Array(customized.visibleIDs.prefix(4)), ["escape", "tab", "dictation", "paste"])
         var terminalLayout = terminal().layout
         terminalLayout.setVisible(false, id: "ctrl")
         terminal().save(terminalLayout)
@@ -82,7 +86,7 @@ final class TerminalAccessoryLayoutTests: XCTestCase {
         edited.setVisible(false, id: "backtab")
         screen().save(edited)
         XCTAssertEqual(screen().layout.visibleIDs,
-                       ["enter", "dictation", "escape", "tab", "left", "down", "up", "right", "commandEnter"])
+                       ["enter", "dictation", "paste", "escape", "tab", "left", "down", "up", "right", "commandEnter"])
 
         for id in edited.order { edited.setVisible(false, id: id) }
         screen().save(edited)

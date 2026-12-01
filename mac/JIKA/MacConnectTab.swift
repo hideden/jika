@@ -100,6 +100,7 @@ struct MacRegisteredDetail: View {
     @ObservedObject var model: SessionModel
     let workspace: TerminalWorkspace
     let peerWindows: MacPeerWindows
+    let startingLocalRoute: LocalDirectRoute?
     let close: () -> Void
     let openTerminal: (SessionModel, String) -> Void
     let disconnect: () async -> Void
@@ -115,7 +116,7 @@ struct MacRegisteredDetail: View {
                     .font(.title3.weight(.semibold))
                     .foregroundStyle(JIKAStyle.ink)
                 if let reason = model.error { Text(reason).foregroundStyle(JIKAStyle.danger) }
-                else if let progress = model.connectionProgress {
+                else if let progress = model.connectionProgress ?? startingLocalRoute.map({ ConnectionProgress(method: .local($0), usesSTUN: false, stage: .discovering) }) {
                     ScrollView {
                         ConnectionProgressDiagram(progress: progress, peerName: model.peerDisplayName ?? link.name)
                             .frame(maxWidth: 620)

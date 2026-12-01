@@ -93,6 +93,7 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
     private var foreground = true
     static let initialHeight: CGFloat = 180
     private var height = ScreenRepeatKeyboard.initialHeight
+    private var previewHeadroom: CGFloat = 0
     private var lastConfiguration: NSDictionary?
     private var lastModes: [String: String]?
     private var canAct: Bool {
@@ -159,8 +160,12 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         guard window != nil, bounds.width > 0, bounds.height > 0 else { return }
-        // Establish WebKit's viewport before loading the page for the first time.
-        if webView.frame != bounds { webView.frame = bounds }
+        // The transparent strip can paint over the content above the keyboard.
+        // UIKit still hit-tests this parent using just the actual keyboard bounds.
+        var viewport = bounds
+        viewport.origin.y -= previewHeadroom
+        viewport.size.height += previewHeadroom
+        if webView.frame != viewport { webView.frame = viewport }
         if loadingStarted { configurePage() } else { loadKeyboard() }
     }
 
@@ -322,9 +327,14 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         }
         guard payload["session"] as? Int == session else { return }
         if type == "height" {
-            guard let number = payload["height"] as? NSNumber else { return }
+            guard let number = payload["height"] as? NSNumber,
+                  let headroom = payload["previewHeadroom"] as? NSNumber else { return }
             let requested = CGFloat(truncating: number).rounded(.up)
-            guard requested.isFinite, requested > 0, requested <= (window?.bounds.height ?? 0) else { return }
+            let headroomHeight = CGFloat(truncating: headroom)
+            guard requested.isFinite, requested > 0, requested <= (window?.bounds.height ?? 0),
+                  headroomHeight.isFinite, (0...requested).contains(headroomHeight) else { return }
+            previewHeadroom = headroomHeight
+            setNeedsLayout()
             height = requested
             invalidateIntrinsicContentSize()
             heightChanged(requested)

@@ -1,12 +1,43 @@
 import AppKit
 import CoreMedia
+import CoreMediaIO.CMIOSampleBuffer
 import CoreVideo
 import IOKit.pwr_mgt
+import os
 import XCTest
 @testable import JIKA
 
 @MainActor
 final class GuestDisplaySleepTests: XCTestCase {
+    func testCursorDiagnosticsRecordOnlyKnownEmbeddedVisibilityChanges() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 64, height: 32)
+        let pixels = try GuestVideoTestSource.makeBuffer(width: 64, height: 32, index: 0)
+        let format = try CMVideoFormatDescription(imageBuffer: pixels)
+        let sample = try CMSampleBuffer(imageBuffer: pixels, formatDescription: format,
+            sampleTiming: CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid))
+        let key = try XCTUnwrap(kCMIOSampleBufferAttachmentKey_MouseAndKeyboardModifiers?.takeUnretainedValue())
+        let cursorKey = try XCTUnwrap(kCMIOSampleBufferAttachment_MouseAndKeyboardModifiersKey_CursorIsVisible?.takeUnretainedValue()) as String
+        let initialID = DebugLogStore.shared.entries.last?.id ?? 0
+        for embedded in [false, true] {
+            let recorder = DisplayRecorder(displayID: 1, expectedBounds: bounds, capturesCursor: embedded,
+                                          sessionQueue: DispatchQueue(label: "capture.test"), onStop: { _ in })
+            // Identical pixels can accompany changing or missing cursor metadata.
+            for visible: Any? in [nil, true, true, nil, NSNumber(value: Int32(0)), true, false, false, true] {
+                if let visible {
+                    let fields = [cursorKey: visible]
+                    CMSetAttachment(sample, key: key, value: fields as CFDictionary, attachmentMode: kCMAttachmentMode_ShouldNotPropagate)
+                } else {
+                    CMRemoveAttachment(sample, key: key)
+                }
+                recorder.receive(sample)
+            }
+            let events = DebugLogStore.shared.entries.filter { $0.id > initialID }.compactMap { entry in
+                entry.line.split(separator: " ").last.map(String.init)
+            }.filter { $0.hasPrefix("host.capture.cursor.") }
+            XCTAssertEqual(events, embedded ? ["host.capture.cursor.visible", "host.capture.cursor.hidden", "host.capture.cursor.visible"] : [])
+        }
+    }
+
     func testCaptureDeliversPixelChangesAndSkipsIdenticalImagesWithDifferentStrides() throws {
         func buffer(width: Int = 7, alignment: Int, padding: Int32, lastPixel: UInt32 = 0xff00_0000) throws -> CVPixelBuffer {
             let height = 3
@@ -143,6 +174,95 @@ final class GuestDisplaySleepTests: XCTestCase {
         XCTAssertEqual(releases, [42])
         capture.stop()
         XCTAssertEqual(releases, [42])
+    }
+
+    private final class LidLeaseProbe: MacClosedLidLease {
+        let report: @MainActor (MacLidPowerStatus) -> Void
+        private(set) var held: Bool?
+        private(set) var stops = 0
+
+        init(report: @escaping @MainActor (MacLidPowerStatus) -> Void) { self.report = report }
+        func setHeld(_ value: Bool) { held = value }
+        func retryRequest() {}
+        func stop() { stops += 1 }
+    }
+
+    func testClosedLidLeaseFollowsParentModeAndLastShare() throws {
+        let suite = "JIKA.ClosedLid." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var leases: [LidLeaseProbe] = []
+        var displayReleases = 0
+        let controller = MacDisplayAwakeController(preferences: defaults, acquire: { 42 },
+            release: { _ in displayReleases += 1 }, hasLid: true, makeLidLease: { report in
+                let lease = LidLeaseProbe(report: report)
+                leases.append(lease)
+                return lease
+            })
+        controller.start()
+        defer { controller.stop() }
+
+        MacScreenSharingPreferences.setKeepAwakeWithLidClosed(true, in: defaults)
+        MacScreenSharingPreferences.saveDisplayAwakeMode(.whileSharing, in: defaults)
+        XCTAssertTrue(leases.isEmpty)
+        MacScreenSharingPreferences.setDisplayAwakeEnabled(true, in: defaults)
+        let lease = try XCTUnwrap(leases.first)
+        XCTAssertEqual(lease.held, false, "Approval can be prepared before sharing requests power")
+        let first = UUID(), second = UUID()
+        controller.setSharing(first, active: true)
+        controller.setSharing(second, active: true)
+        controller.setSharing(first, active: false)
+        XCTAssertEqual(lease.held, true)
+        controller.setSharing(second, active: false)
+        XCTAssertEqual(lease.held, false)
+
+        MacScreenSharingPreferences.saveDisplayAwakeMode(.whileRunning, in: defaults)
+        XCTAssertEqual(leases.count, 1)
+        XCTAssertEqual(lease.held, true)
+        lease.report(.requiresApproval)
+        XCTAssertEqual(controller.lidStatus, .requiresApproval)
+        MacScreenSharingPreferences.setKeepAwakeWithLidClosed(false, in: defaults)
+        XCTAssertEqual(lease.stops, 1)
+        XCTAssertEqual(displayReleases, 1)
+        XCTAssertEqual(controller.lidStatus, .idle)
+        MacScreenSharingPreferences.setKeepAwakeWithLidClosed(true, in: defaults)
+        let retry = try XCTUnwrap(leases.last)
+        lease.report(.failed)
+        XCTAssertEqual(controller.lidStatus, .idle, "A late failure belongs to the previous request")
+        retry.report(.failed)
+        XCTAssertEqual(controller.lidStatus, .failed)
+        retry.report(.held)
+        XCTAssertEqual(controller.lidStatus, .held)
+        MacScreenSharingPreferences.setDisplayAwakeEnabled(false, in: defaults)
+        XCTAssertEqual(retry.stops, 1)
+        XCTAssertTrue(defaults.bool(forKey: MacScreenSharingPreferences.keepAwakeWithLidClosedKey))
+
+        MacScreenSharingPreferences.setDisplayAwakeEnabled(true, in: defaults)
+        let final = try XCTUnwrap(leases.last)
+        controller.stop()
+        controller.stop()
+        XCTAssertEqual(final.stops, 1)
+    }
+
+    func testClosedLidLeaseRequiresALidAndReleasesOnControllerDeinit() async throws {
+        for hasLid in [false, true] {
+            let suite = "JIKA.LidHardware." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            MacScreenSharingPreferences.setDisplayAwakeEnabled(true, in: defaults)
+            MacScreenSharingPreferences.setKeepAwakeWithLidClosed(true, in: defaults)
+            var leases: [LidLeaseProbe] = []
+            var controller: MacDisplayAwakeController? = MacDisplayAwakeController(preferences: defaults,
+                acquire: { 42 }, release: { _ in }, hasLid: hasLid, makeLidLease: { report in
+                    let lease = LidLeaseProbe(report: report)
+                    leases.append(lease)
+                    return lease
+                })
+            controller?.start()
+            XCTAssertEqual(leases.count, hasLid ? 1 : 0)
+            controller = nil
+            try await waitFor { leases.map(\.stops) == (hasLid ? [1] : []) }
+        }
     }
 
     func testSharingCanRetryOnTheSameDisplayAfterAHostGrantsRecordingAccess() async throws {
@@ -550,8 +670,9 @@ final class GuestDisplaySleepTests: XCTestCase {
         let frames: AsyncStream<DisplayRecorder.Frame>
         private let writer: AsyncStream<DisplayRecorder.Frame>.Continuation
         private let onStop: @Sendable (String?) -> Void
-        let hasVisibleContent = true
-        let acceptsFrames = true
+        private let stopped = OSAllocatedUnfairLock(initialState: false)
+        var acceptsFrames: Bool { stopped.withLock { !$0 } }
+        var hasVisibleContent: Bool { acceptsFrames }
 
         init(onStop: @escaping @Sendable (String?) -> Void) {
             (frames, writer) = AsyncStream<DisplayRecorder.Frame>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -559,8 +680,14 @@ final class GuestDisplaySleepTests: XCTestCase {
         }
 
         func start() async throws {}
-        func stop(diagnostic: String?) { writer.finish() }
-        func reportFailure() { onStop("Capture interrupted") }
+        func stop(diagnostic: String?) {
+            stopped.withLock { $0 = true }
+            writer.finish()
+        }
+        func reportFailure() {
+            stop(diagnostic: nil)
+            onStop("Capture interrupted")
+        }
 
         func emitFrame(_ number: Int64, width: Int = 64, height: Int = 32) throws {
             let pixels = try GuestVideoTestSource.makeBuffer(width: width, height: height, index: Int(number))

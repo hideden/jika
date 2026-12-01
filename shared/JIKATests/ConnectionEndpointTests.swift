@@ -3,8 +3,8 @@ import XCTest
 
 final class ConnectionEndpointTests: XCTestCase {
     func testPortUsesPlainDigitsEvenWhenShownSeparately() {
-        let candidate = ConnectionStatistics.Candidate(address: nil, port: 53109, protocolName: "udp", candidateType: "host")
-        XCTAssertTrue(candidate.portLabel?.hasSuffix("53109") == true)
+        let candidate = ConnectionStatistics.Candidate(address: nil, port: 56555, protocolName: "udp", candidateType: "host")
+        XCTAssertTrue(candidate.portLabel?.hasSuffix("56555") == true)
         XCTAssertNil(ConnectionStatistics.Candidate(address: nil, port: nil, protocolName: "udp", candidateType: "host").portLabel)
     }
 
@@ -36,50 +36,50 @@ final class ConnectionEndpointTests: XCTestCase {
             XCTAssertEqual(sample.remoteDiagramIP, remote)
             return sample.diagramRoute
         }
-        XCTAssertEqual(try route("192.168.1.203", "192.168.1.217", mask: "255.255.255.192"), .localNetwork)
-        XCTAssertEqual(try route("192.168.1.203", "192.168.1.132", mask: "255.255.255.192"), .unknown)
+        XCTAssertEqual(try route("192.168.1.22", "192.168.1.32", mask: "255.255.255.192"), .localNetwork)
+        XCTAssertEqual(try route("192.168.1.22", "192.168.1.132", mask: "255.255.255.192"), .unknown)
         XCTAssertEqual(try route("10.1.1.22", "10.1.1.32", mask: "255.255.255.0", onWiFi: false), .unknown)
         XCTAssertEqual(try route("100.64.1.22", "100.64.1.32", mask: "255.255.255.0"), .unknown)
-        XCTAssertEqual(try route("3ffe:5eed:1:102::101", "3ffe:5eed:1:102::102", mask: "ffff:ffff:ffff:ffff::"), .localNetwork)
-        XCTAssertEqual(try route("3ffe:5eed:1:101::100", "3ffe:5eed:1:102::101", mask: "ffff:ffff:ffff:ffff::", onWiFi: false), .unknown)
+        XCTAssertEqual(try route("2400:4151::2", "2400:4151::3", mask: "ffff:ffff:ffff:ffff::"), .localNetwork)
+        XCTAssertEqual(try route("2400:2200::1", "2400:4151::2", mask: "ffff:ffff:ffff:ffff::", onWiFi: false), .unknown)
     }
 
     func testExternalDiagramUsesObservedAddressesOnTheirRespectiveSides() throws {
         var sample = try ConnectionStatistics.sample(json: """
-            {"localCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.203","port":53101},
-             "remoteCandidate":{"candidateType":"srflx","protocolName":"udp","address":"3ffe:5eed:1:102::101","port":53102},
-             "peerObservedLocalCandidate":{"candidateType":"srflx","protocolName":"udp","address":"3ffe:5eed:1:101::100","port":56000}}
+            {"localCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.22","port":49887},
+             "remoteCandidate":{"candidateType":"srflx","protocolName":"udp","address":"2400:4151::2","port":59665},
+             "peerObservedLocalCandidate":{"candidateType":"srflx","protocolName":"udp","address":"2400:2200::1","port":56000}}
             """, sessionID: UUID(), since: nil)
         XCTAssertEqual(sample.diagramRoute, .external)
-        XCTAssertEqual(sample.localDiagramIP, "3ffe:5eed:1:101::100")
-        XCTAssertEqual(sample.remoteDiagramIP, "3ffe:5eed:1:102::101")
+        XCTAssertEqual(sample.localDiagramIP, "2400:2200::1")
+        XCTAssertEqual(sample.remoteDiagramIP, "2400:4151::2")
 
         sample = try ConnectionStatistics.sample(json: """
-            {"localCandidate":{"candidateType":"srflx","protocolName":"udp","address":"3ffe:5eed:1:101::100","port":53101},
-             "remoteCandidate":{"candidateType":"prflx","protocolName":"udp","port":53102},
-             "peerSelectedLocalCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.217","port":53104},
-             "remoteLANAddresses":["192.168.1.217"]}
+            {"localCandidate":{"candidateType":"srflx","protocolName":"udp","address":"2400:2200::1","port":49887},
+             "remoteCandidate":{"candidateType":"prflx","protocolName":"udp","port":59665},
+             "peerSelectedLocalCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.32","port":62050},
+             "remoteLANAddresses":["192.168.1.32"]}
             """, sessionID: UUID(), since: nil)
         XCTAssertEqual(sample.diagramRoute, .external)
-        XCTAssertEqual(sample.localDiagramIP, "3ffe:5eed:1:101::100")
+        XCTAssertEqual(sample.localDiagramIP, "2400:2200::1")
         XCTAssertNil(sample.remoteDiagramIP)
 
         // The two homes can have identically numbered private LANs. The remote host's
         // local socket does not locate our masked remote candidate on this LAN.
         sample = try ConnectionStatistics.sample(json: """
-            {"localCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.203","port":53101},
-             "remoteCandidate":{"candidateType":"prflx","protocolName":"udp","port":53102},
-             "peerObservedLocalCandidate":{"candidateType":"srflx","protocolName":"udp","address":"192.0.1.101","port":53110},
-             "peerSelectedLocalCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.217","port":53104},
-             "remoteLANAddresses":["192.168.1.217"]}
+            {"localCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.22","port":49887},
+             "remoteCandidate":{"candidateType":"prflx","protocolName":"udp","port":59665},
+             "peerObservedLocalCandidate":{"candidateType":"srflx","protocolName":"udp","address":"8.8.8.8","port":55887},
+             "peerSelectedLocalCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.32","port":62050},
+             "remoteLANAddresses":["192.168.1.32"]}
             """, sessionID: UUID(), since: nil)
-        let subnet = try XCTUnwrap(LANInterfaceAddresses.Subnet(local: "192.168.1.203", netmask: "255.255.255.0"))
-        sample.checkDiagramSubnet(.init(lan: ["192.168.1.203"], subnets: [subnet]))
+        let subnet = try XCTUnwrap(LANInterfaceAddresses.Subnet(local: "192.168.1.22", netmask: "255.255.255.0"))
+        sample.checkDiagramSubnet(.init(lan: ["192.168.1.22"], subnets: [subnet]))
         XCTAssertEqual(sample.diagramRoute, .external)
-        XCTAssertEqual(sample.localDiagramIP, "192.0.1.101")
+        XCTAssertEqual(sample.localDiagramIP, "8.8.8.8")
         XCTAssertNil(sample.remoteDiagramIP)
 
-        for (local, remote) in [("192.0.1.101", "192.0.1.101"), ("100.64.1.1", "192.168.1.2")] {
+        for (local, remote) in [("8.8.8.8", "8.8.8.8"), ("100.64.1.1", "192.168.1.2")] {
             let hairpin = try ConnectionStatistics.sample(json: """
                 {"localCandidate":{"candidateType":"srflx","protocolName":"udp","address":"\(local)","port":55000},
                  "remoteCandidate":{"candidateType":"srflx","protocolName":"udp","address":"\(remote)","port":56000}}
@@ -90,17 +90,17 @@ final class ConnectionEndpointTests: XCTestCase {
 
     func testDiagramLeavesEstimatesCandidatesAndRelayAddressesOut() throws {
         var masked = try ConnectionStatistics.sample(json: """
-            {"localCandidate":{"candidateType":"host","protocolName":"udp","address":"phone.local","signaledAddresses":["192.168.1.203"]},
+            {"localCandidate":{"candidateType":"host","protocolName":"udp","address":"phone.local","signaledAddresses":["192.168.1.22"]},
              "remoteCandidate":{"candidateType":"host","protocolName":"udp","address":"mac.local"},
-             "remoteLANAddresses":["192.168.1.217"]}
+             "remoteLANAddresses":["192.168.1.32"]}
             """, sessionID: UUID(), since: nil)
-        masked.estimatedLocalSource = "192.168.1.203"
+        masked.estimatedLocalSource = "192.168.1.22"
         XCTAssertEqual(masked.diagramRoute, .unknown)
         XCTAssertNil(masked.localDiagramIP)
         XCTAssertNil(masked.remoteDiagramIP)
         let relay = try ConnectionStatistics.sample(json: """
-            {"localCandidate":{"candidateType":"relay","protocolName":"udp","address":"192.0.1.101"},
-             "remoteCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.217"}}
+            {"localCandidate":{"candidateType":"relay","protocolName":"udp","address":"8.8.8.8"},
+             "remoteCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.32"}}
             """, sessionID: UUID(), since: nil)
         XCTAssertEqual(relay.diagramRoute, .unknown)
         XCTAssertNil(relay.localDiagramIP)
@@ -157,36 +157,36 @@ final class ConnectionEndpointTests: XCTestCase {
 
     func testMaskedHostAndPeerReflexiveRowsUseTheirOwnAddressesAndPorts() throws {
         var sample = try ConnectionStatistics.sample(json: """
-            {"localCandidate":{"candidateType":"host","protocolName":"UDP","address":"phone.local","port":53105},
-             "remoteCandidate":{"candidateType":"prflx","protocolName":"udp","port":53106},
+            {"localCandidate":{"candidateType":"host","protocolName":"UDP","address":"phone.local","port":63606},
+             "remoteCandidate":{"candidateType":"prflx","protocolName":"udp","port":61420},
              "remoteLANAddresses":["192.168.1.30","fd00::3","mac.local"]}
             """, sessionID: UUID(), since: nil)
-        sample.localInterfaceAddresses = ["192.168.1.203", "10.172.61.48"]
+        sample.localInterfaceAddresses = ["192.168.1.22", "10.196.154.192"]
         XCTAssertTrue(sample.hasDirectUDPCandidatePair)
-        XCTAssertEqual(sample.localEndpointAddress, .interfaces(["192.168.1.203", "10.172.61.48"]))
+        XCTAssertEqual(sample.localEndpointAddress, .interfaces(["192.168.1.22", "10.196.154.192"]))
         XCTAssertEqual(sample.remoteEndpointAddress, .interfaces(["192.168.1.30", "fd00::3"]))
-        XCTAssertTrue(sample.localCandidate?.portLabel?.hasSuffix("53105") == true)
-        XCTAssertTrue(sample.remoteCandidate?.portLabel?.hasSuffix("53106") == true)
+        XCTAssertTrue(sample.localCandidate?.portLabel?.hasSuffix("63606") == true)
+        XCTAssertTrue(sample.remoteCandidate?.portLabel?.hasSuffix("61420") == true)
     }
 
     func testConfirmedAddressesAreScopedToTheirEndpointAndCurrentSample() throws {
         let id = UUID()
         let report = """
-            {"localCandidate":{"candidateType":"host","protocolName":"udp","address":"phone.local","port":53107},
-             "remoteCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.217","port":53108}}
+            {"localCandidate":{"candidateType":"host","protocolName":"udp","address":"phone.local","port":61235},
+             "remoteCandidate":{"candidateType":"host","protocolName":"udp","address":"192.168.1.32","port":56085}}
             """
         var first = try ConnectionStatistics.sample(json: report, sessionID: id, since: nil)
-        first.localInterfaceAddresses = ["192.168.1.203"]
-        XCTAssertEqual(first.localEndpointAddress, .interfaces(["192.168.1.203"]))
-        XCTAssertEqual(first.remoteEndpointAddress, .selected("192.168.1.217:53108"))
+        first.localInterfaceAddresses = ["192.168.1.22"]
+        XCTAssertEqual(first.localEndpointAddress, .interfaces(["192.168.1.22"]))
+        XCTAssertEqual(first.remoteEndpointAddress, .selected("192.168.1.32:56085"))
 
-        first.localCandidate?.address = "192.168.1.203"
-        XCTAssertEqual(first.localEndpointAddress, .selected("192.168.1.203:53107"))
-        XCTAssertEqual(first.remoteEndpointAddress, .selected("192.168.1.217:53108"))
+        first.localCandidate?.address = "192.168.1.22"
+        XCTAssertEqual(first.localEndpointAddress, .selected("192.168.1.22:61235"))
+        XCTAssertEqual(first.remoteEndpointAddress, .selected("192.168.1.32:56085"))
 
         let next = try ConnectionStatistics.sample(json: report, sessionID: id, since: first)
         XCTAssertEqual(next.localEndpointAddress, .undisclosed)
-        XCTAssertEqual(next.remoteEndpointAddress, .selected("192.168.1.217:53108"))
+        XCTAssertEqual(next.remoteEndpointAddress, .selected("192.168.1.32:56085"))
     }
 
     func testOnlySupportedDirectUDPPairsUsePeerInterfaceReports() throws {
@@ -205,26 +205,26 @@ final class ConnectionEndpointTests: XCTestCase {
     func testDetailsRequestsOnePeerReportForMaskedEndpoints() throws {
         let session = UUID()
         func sample(answers: [String]?, localIP: String? = nil, previous: ConnectionStatistics? = nil) throws -> ConnectionStatistics {
-            var local: [String: Any] = ["candidateType":"host","protocolName":"udp","port":53101]
+            var local: [String: Any] = ["candidateType":"host","protocolName":"udp","port":49887]
             local["address"] = localIP
             var report: [String: Any] = ["localCandidate":local,
-                "remoteCandidate":["candidateType":"srflx","protocolName":"udp","address":"3ffe:5eed:1:102::101","port":53102]]
+                "remoteCandidate":["candidateType":"srflx","protocolName":"udp","address":"2400:4151::2","port":59665]]
             report["remoteLANAddresses"] = answers
             let data = try JSONSerialization.data(withJSONObject: report)
             return try ConnectionStatistics.sample(json: String(decoding: data, as: UTF8.self), sessionID: session, since: previous)
         }
         XCTAssertTrue(try sample(answers:nil).needsPeerAddressReport)
-        XCTAssertFalse(try sample(answers:nil, localIP:"3ffe:5eed:1:101::100").needsPeerAddressReport)
+        XCTAssertFalse(try sample(answers:nil, localIP:"2400:2200::1").needsPeerAddressReport)
         let mobile = try sample(answers:[])
         XCTAssertFalse(mobile.needsPeerAddressReport)
-        XCTAssertFalse(try sample(answers:["192.168.1.203"]).needsPeerAddressReport)
+        XCTAssertFalse(try sample(answers:["192.168.1.22"]).needsPeerAddressReport)
         XCTAssertTrue(try sample(answers:nil, previous:mobile).needsPeerAddressReport)
     }
 
     func testPeerSelectedLocalSocketPreservesItsOwnPortThroughNAT() throws {
         let id = UUID()
-        let ip = "192.168.1.217"
-        let proof: [String: Any] = ["candidateType": "host", "protocolName": "udp", "address": ip, "port": 53108]
+        let ip = "192.168.1.32"
+        let proof: [String: Any] = ["candidateType": "host", "protocolName": "udp", "address": ip, "port": 56085]
         func sample(remotePort: Int, remoteIP: String? = nil, proof: [String: Any]? = nil,
                     previous: ConnectionStatistics? = nil) throws -> ConnectionStatistics {
             var remote: [String: Any] = ["candidateType": "prflx", "protocolName": "udp", "port": remotePort]
@@ -235,18 +235,18 @@ final class ConnectionEndpointTests: XCTestCase {
             let data = try JSONSerialization.data(withJSONObject: report)
             return try ConnectionStatistics.sample(json: String(decoding: data, as: UTF8.self), sessionID: id, since: previous)
         }
-        let translated = try sample(remotePort: 53106, proof: proof)
-        XCTAssertEqual(translated.remoteEndpointAddress, .peerSelectedLocal("192.168.1.217:53108", observedPort: 53106))
+        let translated = try sample(remotePort: 61420, proof: proof)
+        XCTAssertEqual(translated.remoteEndpointAddress, .peerSelectedLocal("192.168.1.32:56085", observedPort: 61420))
         XCTAssertNil(translated.remoteCandidate?.address)
-        XCTAssertEqual(try sample(remotePort: 53108, proof: proof).remoteEndpointAddress,
-                       .peerSelectedLocal("192.168.1.217:53108", observedPort: nil))
-        XCTAssertEqual(try sample(remotePort: 53106, remoteIP: "203.0.113.10", proof: proof).remoteEndpointAddress,
-                       .selected("203.0.113.10:53106"))
-        XCTAssertEqual(try sample(remotePort: 53106, previous: translated).remoteEndpointAddress, .interfaces([ip]))
+        XCTAssertEqual(try sample(remotePort: 56085, proof: proof).remoteEndpointAddress,
+                       .peerSelectedLocal("192.168.1.32:56085", observedPort: nil))
+        XCTAssertEqual(try sample(remotePort: 61420, remoteIP: "203.0.113.10", proof: proof).remoteEndpointAddress,
+                       .selected("203.0.113.10:61420"))
+        XCTAssertEqual(try sample(remotePort: 61420, previous: translated).remoteEndpointAddress, .interfaces([ip]))
         for change in [["protocolName": "tcp"], ["candidateType": "srflx"], ["address": "192.168.1.99"],
                        ["address": "candidate.local"], ["port": 0]] as [[String: Any]] {
             let invalid = proof.merging(change) { _, replacement in replacement }
-            let fallback = try sample(remotePort: 53106, proof: invalid)
+            let fallback = try sample(remotePort: 61420, proof: invalid)
             XCTAssertNil(fallback.peerSelectedLocalCandidate)
             XCTAssertEqual(fallback.remoteEndpointAddress, .interfaces([ip]))
         }
@@ -254,7 +254,7 @@ final class ConnectionEndpointTests: XCTestCase {
 
     func testSignaledCandidatesStayOnTheirOwnSideAndHaveNoSelectedPort() throws {
         var sample = try ConnectionStatistics.sample(json: """
-            {"localCandidate":{"candidateType":"srflx","port":53109,
+            {"localCandidate":{"candidateType":"srflx","port":56555,
                 "signaledAddresses":["192.168.0.9","192.168.0.9","device.local","::","0.0.0.0","fd00::3"]},
              "remoteCandidate":{"candidateType":"prflx","signaledAddresses":["2001:db8::5"]}}
             """, sessionID: UUID(), since: nil)
@@ -267,28 +267,28 @@ final class ConnectionEndpointTests: XCTestCase {
 
     func testCellularPeerObservationAndRouteEstimateHaveDistinctSources() throws {
         let id = UUID()
-        let mobileIP = "3ffe:5eed:1:100::100"
+        let mobileIP = "2400:2200:8c4:9159::1"
         func sample(observation: [String: Any]? = nil, previous: ConnectionStatistics? = nil) throws -> ConnectionStatistics {
             var report: [String: Any] = [
-                "localCandidate": ["candidateType":"host", "protocolName":"udp", "port":53101],
-                "remoteCandidate": ["candidateType":"srflx", "protocolName":"udp", "address":"3ffe:5eed:1:102::101", "port":53102]
+                "localCandidate": ["candidateType":"host", "protocolName":"udp", "port":49887],
+                "remoteCandidate": ["candidateType":"srflx", "protocolName":"udp", "address":"2400:4151::2", "port":59665]
             ]
             report["peerObservedLocalCandidate"] = observation
             let data = try JSONSerialization.data(withJSONObject: report)
             return try ConnectionStatistics.sample(json: String(decoding: data, as: UTF8.self), sessionID: id, since: previous)
         }
-        let observed: [String: Any] = ["candidateType":"srflx", "protocolName":"udp", "address":mobileIP, "port":53101]
+        let observed: [String: Any] = ["candidateType":"srflx", "protocolName":"udp", "address":mobileIP, "port":49887]
         var verified = try sample(observation: observed)
-        XCTAssertEqual(verified.localEndpointAddress, .peerObservedLocal("[\(mobileIP)]:53101", localPort: nil))
-        XCTAssertEqual(verified.remoteEndpointAddress, .selected("[3ffe:5eed:1:102::101]:53102"))
+        XCTAssertEqual(verified.localEndpointAddress, .peerObservedLocal("[\(mobileIP)]:49887", localPort: nil))
+        XCTAssertEqual(verified.remoteEndpointAddress, .selected("[2400:4151::2]:59665"))
         let translated = try sample(observation: observed.merging(["port":60000]) { _, new in new })
-        XCTAssertEqual(translated.localEndpointAddress, .peerObservedLocal("[\(mobileIP)]:60000", localPort: 53101))
+        XCTAssertEqual(translated.localEndpointAddress, .peerObservedLocal("[\(mobileIP)]:60000", localPort: 49887))
         XCTAssertNil(translated.localCandidate?.address)
 
-        verified.estimatedLocalSource = "3ffe:5eed:1:101::101"
-        XCTAssertEqual(verified.localEndpointAddress, .peerObservedLocal("[\(mobileIP)]:53101", localPort: nil))
+        verified.estimatedLocalSource = "2400:2200::2"
+        XCTAssertEqual(verified.localEndpointAddress, .peerObservedLocal("[\(mobileIP)]:49887", localPort: nil))
         verified.localCandidate?.address = "10.1.2.3"
-        XCTAssertEqual(verified.localEndpointAddress, .selected("10.1.2.3:53101"))
+        XCTAssertEqual(verified.localEndpointAddress, .selected("10.1.2.3:49887"))
 
         var next = try sample(previous: verified)
         XCTAssertEqual(next.localEndpointAddress, .undisclosed)

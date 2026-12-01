@@ -9,6 +9,7 @@ struct ScreenQualitySettings: View {
             ScreenQualityPicker(direction: .send)
             #elseif os(iOS)
             ScreenCursorPicker()
+            ScreenSwipeModePicker()
             #endif
         } header: {
             Text("screen.sharing.title")

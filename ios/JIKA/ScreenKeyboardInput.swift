@@ -176,6 +176,11 @@ final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
 
     func afterPendingKeyboardPaste(_ action: @escaping () -> Void) {
         guard allowsInlineKeyboardInput else { return }
+        afterPendingAccessoryInput(action)
+    }
+
+    func afterPendingAccessoryInput(_ action: @escaping () -> Void) {
+        guard inputEnabled, window != nil else { return }
         if pasteSender != nil { pendingInput.append(action) } else { action() }
     }
 
@@ -291,22 +296,40 @@ final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
         return frames
     }
 
-    private func deliver(_ frames: [GuestInputFrame]) {
+    func pasteText(_ text: String, releaseModifiers: @escaping () -> Void,
+                   isCurrent: @escaping () -> Bool) -> Bool {
+        guard inputEnabled, !wakeOnInput, window != nil, isCurrent() else { return false }
+        let frames = Self.frames(forCommittedText: text)
+        guard !frames.isEmpty else { return false }
+        var started = false
+        deliver(frames) { [weak self] frame in
+            guard let self, isCurrent() else { return }
+            if !started {
+                releaseModifiers()
+                started = true
+            }
+            self.send(frame)
+        }
+        return true
+    }
+
+    private func deliver(_ frames: [GuestInputFrame], dispatch: ((GuestInputFrame) -> Void)? = nil) {
         guard !frames.isEmpty else { return }
         if wakeOnInput { send(.wakeDisplay); return }
+        let dispatch = dispatch ?? { [weak self] in self?.send($0) }
         if pasteSender == nil, frames.count <= 3 {
-            frames.forEach(send)
+            frames.forEach(dispatch)
             return
         }
         // Share this FIFO with custom key and modifier events when switching
         // keyboards during a large paste. Resolve each chord in input order.
-        let actions: [() -> Void] = frames.map { frame in { [weak self] in self?.send(frame) } }
+        let actions: [() -> Void] = frames.map { frame in { dispatch(frame) } }
         if pasteSender != nil {
             pendingInput.append(contentsOf: actions)
         } else {
             // Pace larger pastes below the input channel's rate limit, preserving subsequent key order.
             pendingInput = actions.dropFirst()
-            send(frames[0])
+            dispatch(frames[0])
             pasteSender = Task { [weak self] in
                 while !Task.isCancelled {
                     do { try await Task.sleep(for: Self.pasteInterval) } catch { return }

@@ -99,6 +99,10 @@ enum APNSGateway {
         var purpose: String?
         var receiver: String?
         var macAlerts: Bool?
+        var deliveryTopic: String?
+
+        var app: App? { App(topic: topic, environment: environment, deliveryTopic: deliveryTopic) }
+        var destinationTopic: String { deliveryTopic ?? topic }
     }
 
     private struct Request: Encodable {
@@ -116,6 +120,7 @@ enum APNSGateway {
         let token: String
         let environment: String
         let supportedProtocolVersions: [Int]?
+        var topic: String?
     }
 
     private struct MacQR: Codable {
@@ -154,18 +159,48 @@ enum APNSGateway {
 
     private static let phonePrefix = "JIPA1P."
     private static let macPrefix = "JIPA1M."
-    static let phoneTopic = "dev.hideden.jika-ios"
-    static let macTopic = "dev.hideden.jika-mac"
+    enum App: String, CaseIterable {
+        case phone = "dev.hideden.jika-ios"
+        case mac = "dev.hideden.jika-mac"
+
+        var developmentTopic: String { rawValue + ".dev" }
+
+        // Local issuance follows the installed bundle. Older sandbox builds used the release IDs.
+        var localTopic: String {
+            let id = Bundle.main.bundleIdentifier
+            return Self.allCases.contains { $0.developmentTopic == id } ? developmentTopic : rawValue
+        }
+
+        // Existing clients verify the platform in "topic" and forward the entire signed envelope.
+        // Only the issuing app can add the sandbox delivery override to that envelope.
+        func deliveryOverride(for destination: String) -> String? {
+            destination == developmentTopic ? destination : nil
+        }
+
+        init?(topic: String, environment: String, deliveryTopic: String? = nil) {
+            guard environment == "sandbox" || environment == "production",
+                  let app = Self.allCases.first(where: {
+                      topic == $0.rawValue || (environment == "sandbox" && topic == $0.developmentTopic)
+                  }) else { return nil }
+            if let deliveryTopic {
+                guard environment == "sandbox", topic == app.rawValue, deliveryTopic == app.developmentTopic else { return nil }
+            }
+            self = app
+        }
+    }
+
+    static var phoneTopic: String { App.phone.localTopic }
+    static var macTopic: String { App.mac.localTopic }
     private static let diagnosticsHeader = "X-JIKA-Diagnostics"
     private static let deliveryDiagnostics = "apns-delivery-v1"
 
     fileprivate static func direction(of envelope: Envelope) throws -> APNSRoute.Direction {
         let grant = try JSONDecoder().decode(Grant.self, from: decodeBase64URL(envelope.body))
-        switch grant.topic {
-        case macTopic where grant.purpose == nil && grant.token != nil: return .outgoing
-        case phoneTopic where grant.purpose == nil && grant.token != nil: return .incoming
-        case phoneTopic where grant.purpose == "answer" && grant.token == nil: return .incoming
-        case macTopic, phoneTopic:
+        switch grant.app {
+        case .mac where grant.purpose == nil && grant.token != nil: return .outgoing
+        case .phone where grant.purpose == nil && grant.token != nil: return .incoming
+        case .phone where grant.purpose == "answer" && grant.token == nil: return .incoming
+        case .mac, .phone:
             if grant.purpose == "bilateral-answer", grant.token != nil { return .incoming }
             throw APNSGatewayError.invalidQR
         default: throw APNSGatewayError.invalidQR
@@ -214,8 +249,7 @@ enum APNSGateway {
 
     static func logPrepared(_ request: URLRequest, operation: String, destinationID: String?, topic: String,
                             environment: String, session: UUID? = nil) {
-        guard let destinationID, [macTopic, phoneTopic].contains(topic),
-              ["sandbox", "production"].contains(environment) else { return }
+        guard let destinationID, App(topic: topic, environment: environment) != nil else { return }
         var line = "push.gateway.prepared operation=\(operation) requestID=\(diagnosticRequestID(request))"
         line += " destination=\(destinationID.uppercased()) topic=\(topic) environment=\(environment)"
         if let session { line += " session=\(session.uuidString)" }
@@ -229,7 +263,7 @@ enum APNSGateway {
 
     @MainActor private static func verifiedOutgoingGrant(for route: APNSRoute, identity: PairingIdentity) -> Grant? {
         guard let owner = identity.registeredPushSigningKey(for: route.peerFingerprint),
-              let grant = try? checkGrant(route, identity: identity, topic: macTopic),
+              let grant = try? checkGrant(route, identity: identity, app: .mac),
               grant.owner == nil || grant.owner == owner,
               let verifier = try? Curve25519.Signing.PublicKey(rawRepresentation: decodeBase64URL(owner)),
               (try? verify(route.grant, purpose: .grant, with: verifier)) != nil,
@@ -290,16 +324,17 @@ enum APNSGateway {
         return (value, envelope)
     }
 
-    @MainActor static func phoneQR(identity: PairingIdentity, token: String, environment: String) throws -> String {
+    @MainActor static func phoneQR(identity: PairingIdentity, token: String, environment: String, topic: String = phoneTopic) throws -> String {
         try validateRegistration(token: token, environment: environment)
+        guard App(topic: topic, environment: environment) == .phone else { throw APNSGatewayError.invalidQR }
         let phone = PhoneQR(key: identity.pairingCode, token: token, environment: environment,
-                            supportedProtocolVersions: JIKAProtocolVersion.supported)
+                            supportedProtocolVersions: JIKAProtocolVersion.supported, topic: topic)
         let qr = try signed(phone, purpose: .phone, identity: identity)
         return phonePrefix + qr.body + "." + qr.signature
     }
 
     @MainActor static func acceptPhoneQR(_ qr: String, identity: PairingIdentity, token: String,
-                              environment: String, gatewayURL: String) throws -> APNSPairingResult {
+                              environment: String, gatewayURL: String, topic: String = macTopic) throws -> APNSPairingResult {
         try validateRegistration(token: token, environment: environment)
         let endpoint = try endpointURL(gatewayURL)
         let (phone, registration) = try parseQR(qr, prefix: phonePrefix, as: PhoneQR.self)
@@ -309,10 +344,16 @@ enum APNSGateway {
         try validateRegistration(token: phone.token, environment: phone.environment)
         guard identity.pairingCode != phone.key else { throw APNSGatewayError.wrongDevice }
 
+        let phoneDestination = phone.topic ?? App.phone.rawValue
+        guard App(topic: phoneDestination, environment: phone.environment) == .phone,
+              App(topic: topic, environment: environment) == .mac else { throw APNSGatewayError.invalidQR }
+
         // The owner authorizes one signing key and one APNs destination per direction.
         let toMac = Grant(owner: identity.apnsOwnerPublicKey, sender: base64URL(phoneKey.rawRepresentation),
-                          token: token, topic: macTopic, environment: environment)
-        let toPhone = Grant(sender: identity.apnsOwnerPublicKey, token: phone.token, topic: phoneTopic, environment: phone.environment)
+                          token: token, topic: App.mac.rawValue, environment: environment,
+                          deliveryTopic: App.mac.deliveryOverride(for: topic))
+        let toPhone = Grant(sender: identity.apnsOwnerPublicKey, token: phone.token, topic: App.phone.rawValue,
+                            environment: phone.environment, deliveryTopic: App.phone.deliveryOverride(for: phoneDestination))
         let mac = MacQR(key: identity.pairingCode,
                         phoneRegistration: registrationHash(token: phone.token, environment: phone.environment),
                         gatewayURL: endpoint, grant: try signed(toMac, purpose: .grant, identity: identity),
@@ -334,7 +375,7 @@ enum APNSGateway {
         let local = registrationHash(token: token, environment: environment)
         guard let grant = try? JSONDecoder().decode(Grant.self, from: decodeBase64URL(mac.grant.body)),
               grant.owner == nil || grant.owner == base64URL(macKey.rawRepresentation),
-              mac.phoneRegistration == local, grant.sender == identity.apnsOwnerPublicKey, grant.topic == macTopic else {
+              mac.phoneRegistration == local, grant.sender == identity.apnsOwnerPublicKey, grant.app == .mac else {
             throw APNSGatewayError.wrongDevice
         }
         guard let token = grant.token else { throw APNSGatewayError.invalidToken }
@@ -347,14 +388,15 @@ enum APNSGateway {
     }
 
     @discardableResult @MainActor private static func checkGrant(_ route: APNSRoute, identity: PairingIdentity,
-                                                                 topic: String? = nil) throws -> Grant {
+                                                                 app: App? = nil) throws -> Grant {
         guard identity.registeredPeerFingerprints.contains(route.peerFingerprint),
               let grant = try? JSONDecoder().decode(Grant.self, from: decodeBase64URL(route.grant.body)),
-              grant.sender == identity.apnsOwnerPublicKey, topic == nil || grant.topic == topic else {
+              let target = grant.app,
+              grant.sender == identity.apnsOwnerPublicKey, app == nil || target == app else {
             throw APNSGatewayError.unpaired
         }
         if let purpose = grant.purpose {
-            guard purpose == "answer", topic == phoneTopic, grant.token == nil,
+            guard purpose == "answer", app == .phone, grant.token == nil,
                   let receiver = identity.registeredPushSigningKey(for: route.peerFingerprint),
                   grant.receiver == receiver else { throw APNSGatewayError.unpaired }
         }
@@ -384,12 +426,12 @@ enum APNSGateway {
                                     phone: identity.pairingCode, supportedProtocolVersions: JIKAProtocolVersion.supported)
         if let local {
             guard invite.supportsDirectChannel || invite.supportsBilateralPush,
-                  [phoneTopic, macTopic].contains(topic) else { throw APNSGatewayError.invalidQR }
+                  let target = App(topic: topic, environment: local.environment) else { throw APNSGatewayError.invalidQR }
             try validateRegistration(token: local.token, environment: local.environment)
             let macKey = try PairingIdentity.pushVerifier(for: invite.ownerCode)
             let grant = Grant(owner: identity.apnsOwnerPublicKey, sender: base64URL(macKey.rawRepresentation),
-                              token: local.token, topic: topic, environment: local.environment, purpose: "bilateral-answer",
-                              macAlerts: topic == macTopic ? true : nil)
+                              token: local.token, topic: target.rawValue, environment: local.environment, purpose: "bilateral-answer",
+                              macAlerts: target == .mac ? true : nil, deliveryTopic: target.deliveryOverride(for: topic))
             hello.returnGrant = try signed(grant, purpose: .grant, identity: identity)
             hello.name = DeviceDisplayName.current
         }
@@ -420,9 +462,11 @@ enum APNSGateway {
         let requester = hello.phone
         let phoneSigner = try PairingIdentity.pushVerifier(for: requester)
         try validateRegistration(token: macToken, environment: environment)
+        guard invite.environment == environment else { throw APNSGatewayError.wrongDevice }
         let phoneSigningKey = base64URL(phoneSigner.rawRepresentation)
         let destination = Grant(owner: identity.apnsOwnerPublicKey, sender: phoneSigningKey,
-                                token: macToken, topic: macTopic, environment: environment)
+                                token: macToken, topic: App.mac.rawValue, environment: environment,
+                                deliveryTopic: App.mac.deliveryOverride(for: invite.topic))
         let reply = EnrollmentReply(invitation: invite.id, attempt: attempt, owner: identity.pairingCode, phone: requester,
                                     grant: try signed(destination, purpose: .grant, identity: identity),
                                     bilateral: bilateral ? true : nil, name: bilateral ? DeviceDisplayName.current : nil,
@@ -446,7 +490,7 @@ enum APNSGateway {
     }
 
     @MainActor private static func answerGrant(identity: PairingIdentity, receiver: String, environment: String) throws -> Envelope {
-        let grant = Grant(owner: identity.apnsOwnerPublicKey, sender: identity.apnsOwnerPublicKey, token: nil, topic: phoneTopic,
+        let grant = Grant(owner: identity.apnsOwnerPublicKey, sender: identity.apnsOwnerPublicKey, token: nil, topic: App.phone.rawValue,
                           environment: environment, purpose: "answer", receiver: receiver)
         return try signed(grant, purpose: .grant, identity: identity)
     }
@@ -468,7 +512,8 @@ enum APNSGateway {
         try verify(reply.grant, purpose: .grant, with: verifier)
         let grant = try JSONDecoder().decode(Grant.self, from: decodeBase64URL(reply.grant.body))
         guard grant.owner == nil || grant.owner == base64URL(verifier.rawRepresentation),
-              grant.topic == macTopic, grant.sender == identity.apnsOwnerPublicKey,
+              grant.app == .mac, grant.destinationTopic == invite.topic, grant.environment == invite.environment,
+              grant.sender == identity.apnsOwnerPublicKey,
               grant.purpose == nil, let token = grant.token else { throw APNSGatewayError.invalidQR }
         try validateRegistration(token: token, environment: grant.environment)
         if let local { try validateRegistration(token: local.token, environment: local.environment) }
@@ -482,7 +527,7 @@ enum APNSGateway {
     private static func validateReturnGrant(_ envelope: Envelope, sender: String, owner: Curve25519.Signing.PublicKey) throws -> Grant {
         try verify(envelope, purpose: .grant, with: owner)
         let grant = try JSONDecoder().decode(Grant.self, from: decodeBase64URL(envelope.body))
-        guard grant.owner == base64URL(owner.rawRepresentation), grant.sender == sender, [phoneTopic, macTopic].contains(grant.topic),
+        guard grant.owner == base64URL(owner.rawRepresentation), grant.sender == sender, grant.app != nil,
               grant.purpose == "bilateral-answer", let token = grant.token else { throw APNSGatewayError.invalidQR }
         try validateRegistration(token: token, environment: grant.environment)
         return grant
@@ -511,7 +556,7 @@ enum APNSGateway {
         }
         if enrollmentPeer == nil { try validateSignal(signal) } else { _ = try decodeBase64URL(signal) }
         let message = Request(grant: route.grant.signature, signal: signal, expires: try expirySeconds(expires, now: .now),
-                              presentation: grant.topic == macTopic ? "mac-reply-alert-v1" : nil, kind: kind, session: id)
+                              presentation: grant.app == .mac ? "mac-reply-alert-v1" : nil, kind: kind, session: id)
         var endpoint = try transportEndpoint(route.gatewayURL, environment: grant.environment)
         if isServiceEndpoint(endpoint) { endpoint = try endpointURL(serviceURL(for: grant.environment)) }
         var http = try post(to: endpoint, grant: route.grant, request: signed(message, purpose: .request, identity: identity))
@@ -519,7 +564,7 @@ enum APNSGateway {
         if grant.environment == "sandbox" { requestDeliveryID(in: &http) }
         #endif
         logPrepared(http, operation: kind, destinationID: grant.token.flatMap { diagnosticDestinationID(token: $0, environment: grant.environment) },
-                    topic: grant.topic, environment: grant.environment, session: session)
+                    topic: grant.destinationTopic, environment: grant.environment, session: session)
         return http
     }
 
@@ -556,8 +601,8 @@ enum APNSGateway {
         try validateSignal(signal)
         let envelope = try signed(request, purpose: .request, identity: identity)
         var endpoint = try transportEndpoint(route.gatewayURL, environment: grant.environment)
-        // In two-QR registrations the phone may have a different APNs environment from the Mac.
-        if grant.topic == phoneTopic && isServiceEndpoint(endpoint) {
+        // Select the hosted gateway for the signed destination, including mixed-build pairs.
+        if isServiceEndpoint(endpoint) {
             endpoint = try endpointURL(serviceURL(for: grant.environment))
         }
         var http = try post(to: endpoint, grant: route.grant, request: envelope)
@@ -567,7 +612,7 @@ enum APNSGateway {
         }
 #endif
         logPrepared(http, operation: "offer", destinationID: grant.token.flatMap { diagnosticDestinationID(token: $0, environment: grant.environment) },
-                    topic: grant.topic, environment: grant.environment)
+                    topic: grant.destinationTopic, environment: grant.environment)
         return http
     }
 

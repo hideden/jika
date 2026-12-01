@@ -4,6 +4,11 @@ import XCTest
 @testable import JIKA
 
 final class ScreenTwoFingerMotionTests: XCTestCase {
+    private final class PositionedTouch: UITouch {
+        var point = CGPoint.zero
+        override func location(in view: UIView?) -> CGPoint { point }
+    }
+
     func testParallelSwipeCanStartWithOneFingerLeading() {
         var motion = ScreenTwoFingerMotion()
         // The first finger moves 14 points along the line connecting the touches.
@@ -31,16 +36,12 @@ final class ScreenTwoFingerMotionTests: XCTestCase {
 
     @MainActor
     func testTrailingFingerCannotBecomePointerOrMoveScrollCentroid() {
-        final class PositionedTouch: UITouch {
-            var point = CGPoint.zero
-            override func location(in view: UIView?) -> CGPoint { point }
-        }
         let first = PositionedTouch()
         let second = PositionedTouch()
         first.point = CGPoint(x: 40, y: 40)
         second.point = CGPoint(x: 80, y: 40)
         let event = UIEvent()
-        let gesture = ScreenTwoFingerGesture(target: nil, action: nil)
+        let gesture = ScreenMultiFingerGesture(target: nil, action: nil)
         gesture.touchesBegan([first, second], with: event)
         first.point.y += 20
         second.point.y += 20
@@ -51,11 +52,160 @@ final class ScreenTwoFingerMotionTests: XCTestCase {
         let lastPairedPoint = gesture.centroid
         second.point.y += 18
         gesture.touchesMoved([second], with: event)
-        XCTAssertTrue(gesture.hasTwoTouches)
+        XCTAssertTrue(gesture.hasMultipleTouches)
         XCTAssertEqual(gesture.centroid, lastPairedPoint)
         gesture.touchesEnded([second], with: event)
         gesture.reset()
-        XCTAssertFalse(gesture.hasTwoTouches)
+        XCTAssertFalse(gesture.hasMultipleTouches)
+    }
+
+    @MainActor
+    func testDirectSwipePreservesFourContactIDsAndNeverSendsShortcut() throws {
+        let view = UIView(frame: CGRect(x: 0, y: 0, width: 160, height: 100))
+        let gesture = ScreenMultiFingerGesture(target: nil, action: nil)
+        view.addGestureRecognizer(gesture)
+        gesture.directEnabled = true
+        var samples = [TrackpadContactFrame]()
+        gesture.onTrackpad = { samples.append($0) }
+        let event = UIEvent()
+        let fingers = (0..<4).map { index in
+            let touch = PositionedTouch()
+            touch.point = CGPoint(x: 20 + index * 20, y: 50)
+            return touch
+        }
+        gesture.touchesBegan(Set(fingers), with: event)
+        XCTAssertEqual(samples.map(\.phase), [.began])
+        let initial = try XCTUnwrap(samples.first?.contacts)
+        XCTAssertEqual(initial.map(\.id), [0, 1, 2, 3])
+        XCTAssertEqual(initial.map(\.x).sorted(), [0.125, 0.25, 0.375, 0.5])
+        for touch in fingers { touch.point.x = 160 - touch.point.x }
+        gesture.touchesMoved(Set(fingers), with: event)
+        let moved = try XCTUnwrap(samples.last)
+        XCTAssertEqual(moved.phase, .moved)
+        for (before, after) in zip(initial, moved.contacts) {
+            XCTAssertEqual(before.id, after.id)
+            XCTAssertEqual(after.x, 1 - before.x)
+            XCTAssertEqual(after.y, 0.5)
+        }
+        gesture.touchesEnded([fingers[0]], with: event)
+        gesture.touchesMoved(Set(fingers.dropFirst()), with: event)
+        gesture.touchesEnded(Set(fingers.dropFirst()), with: event)
+        XCTAssertEqual(samples.map(\.phase), [.began, .moved, .moved, .ended])
+        XCTAssertEqual(samples.last?.contacts, [])
+        XCTAssertNil(gesture.systemAction)
+    }
+
+    @MainActor
+    func testChangingInputGrantOrModeDuringDirectTouchCancelsUntilLift() throws {
+        let view = GuestRemoteTouchSurface.TouchView(frame: CGRect(x: 0, y: 0, width: 120, height: 90))
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: view.bounds.size).image { _ in }.cgImage)
+        let first = UUID()
+        let second = UUID()
+        view.update(image: image, controlEnabled: true, inputGrant: first, swipeMode: .direct)
+        view.layoutIfNeeded()
+        let gesture = try XCTUnwrap(view.gestureRecognizers?.compactMap { $0 as? ScreenMultiFingerGesture }.first)
+        var input = [GuestInputFrame]()
+        view.send = { input.append($0) }
+        let fingers = Set((0..<4).map { _ in PositionedTouch() })
+        let event = UIEvent()
+        gesture.touchesBegan(fingers, with: event)
+        view.update(image: image, controlEnabled: true, inputGrant: second, swipeMode: .direct)
+        view.update(image: image, controlEnabled: true, inputGrant: second, swipeMode: .shortcut)
+        for finger in fingers { finger.point.x += 50 }
+        gesture.touchesMoved(fingers, with: event)
+        gesture.touchesEnded(fingers, with: event)
+        let phases = input.compactMap { frame -> TrackpadContactFrame.Phase? in
+            guard case let .trackpad(sample) = frame else { return nil }
+            return sample.phase
+        }
+        XCTAssertEqual(phases, [.began, .cancelled])
+        XCTAssertEqual(input.count, 2)
+        XCTAssertNil(gesture.systemAction)
+    }
+
+    func testTrackpadSamplesCoalesceAndFlushOnlyFinalPositionOnRelease() {
+        let contacts = (0..<4).map { TrackpadContact(id: UInt8($0), x: Double($0) * 0.1, y: 0.4) }
+        let began = TrackpadContactFrame(phase: .began, contacts: contacts)
+        let ended = TrackpadContactFrame(phase: .ended, contacts: [])
+        let cancelled = TrackpadContactFrame(phase: .cancelled, contacts: [])
+        func move(_ y: Double) -> TrackpadContactFrame {
+            .init(phase: .moved, contacts: contacts.map { .init(id: $0.id, x: $0.x, y: y) })
+        }
+        var updates = ScreenTrackpadUpdates()
+        XCTAssertEqual(updates.accept(began, at: 0), [began])
+        XCTAssertTrue(updates.accept(move(0.45), at: 0.01).isEmpty)
+        XCTAssertTrue(updates.accept(move(0.5), at: 0.02).isEmpty)
+        XCTAssertNil(updates.takeUpdate(at: 0.03))
+        XCTAssertEqual(updates.takeUpdate(at: 0.034), move(0.5))
+        XCTAssertTrue(updates.accept(move(0.45), at: 0.04).isEmpty)
+        XCTAssertEqual(updates.accept(ended, at: 0.041), [move(0.45), ended])
+        XCTAssertNil(updates.takeUpdate(at: 1))
+        XCTAssertEqual(updates.accept(began, at: 2), [began])
+        XCTAssertTrue(updates.accept(move(0.5), at: 2.01).isEmpty)
+        XCTAssertEqual(updates.accept(cancelled, at: 2.02), [cancelled])
+        XCTAssertTrue(updates.accept(ended, at: 2.03).isEmpty)
+    }
+
+    @MainActor
+    func testFourFingerSwipeUsesReleasePositionAndAllFourFingers() {
+        let fingers = (0..<4).map { index in
+            let finger = PositionedTouch()
+            finger.point = CGPoint(x: index * 20, y: 80)
+            return finger
+        }
+        let event = UIEvent()
+        func swipe(_ dx: CGFloat, _ dy: CGFloat, rewind: Bool = false, movingCount: Int = 4,
+                   revoke: Bool = false) -> ScreenSystemAction? {
+            let gesture = ScreenMultiFingerGesture(target: nil, action: nil)
+            let initial = fingers.map(\.point)
+            gesture.touchesBegan(Set(fingers.prefix(2)), with: event)
+            gesture.touchesBegan(Set(fingers.suffix(2)), with: event)
+            for finger in fingers.prefix(movingCount) {
+                finger.point = CGPoint(x: finger.point.x + dx, y: finger.point.y + dy)
+            }
+            gesture.touchesMoved(Set(fingers), with: event)
+            XCTAssertNil(gesture.systemAction)
+            if rewind {
+                for (finger, start) in zip(fingers, initial) { finger.point = start }
+            }
+            if revoke { gesture.cancelSystemAction() }
+            gesture.touchesEnded([fingers[0]], with: event)
+            for finger in fingers.dropFirst() { finger.point.y += 80 }
+            gesture.touchesMoved(Set(fingers.dropFirst()), with: event)
+            XCTAssertTrue(gesture.hasMultipleTouches)
+            gesture.touchesEnded(Set(fingers.dropFirst()), with: event)
+            return gesture.systemAction
+        }
+        XCTAssertEqual(swipe(0, -64), .missionControl)
+        XCTAssertEqual(swipe(-64, 0), .nextDesktop)
+        XCTAssertEqual(swipe(64, 0), .previousDesktop)
+        XCTAssertNil(swipe(0, 64))
+        XCTAssertNil(swipe(64, -64))
+        XCTAssertNil(swipe(12, 0))
+        XCTAssertNil(swipe(64, 0, rewind: true))
+        XCTAssertNil(swipe(64, 0, movingCount: 3))
+        XCTAssertNil(swipe(64, 0, revoke: true))
+    }
+
+    @MainActor
+    func testExtraFingerOrCancelledTouchAbandonsSystemSwipe() {
+        for extraFinger in [true, false] {
+            let fingers = (0..<4).map { _ in PositionedTouch() }
+            let gesture = ScreenMultiFingerGesture(target: nil, action: nil)
+            let event = UIEvent()
+            gesture.touchesBegan(Set(fingers), with: event)
+            for finger in fingers { finger.point.x += 80 }
+            if extraFinger {
+                let fifth = PositionedTouch()
+                gesture.touchesBegan([fifth], with: event)
+                gesture.touchesEnded([fifth], with: event)
+                gesture.touchesEnded(Set(fingers), with: event)
+            } else {
+                gesture.touchesEnded([fingers[0]], with: event)
+                gesture.touchesCancelled(Set(fingers.dropFirst()), with: event)
+            }
+            XCTAssertNil(gesture.systemAction)
+        }
     }
 
     @MainActor

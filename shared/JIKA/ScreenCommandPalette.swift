@@ -4,9 +4,22 @@ import SwiftUI
 struct ScreenCommand: Identifiable {
     let id: String
     let title: String
-    let chord: String
-    let key: GuestInputFrame.Key
-    let modifiers: [GuestInputFrame.Modifier]
+    let chord: String?
+    let frame: GuestInputFrame
+
+    init(id: String, title: String, chord: String, key: GuestInputFrame.Key, modifiers: [GuestInputFrame.Modifier]) {
+        self.id = id
+        self.title = title
+        self.chord = chord
+        self.frame = .key(key, modifiers: modifiers)
+    }
+
+    init(_ action: ScreenSystemAction) {
+        id = action.rawValue
+        title = action.title
+        chord = nil
+        frame = .systemAction(action)
+    }
 
     static let macCommands = [
         Self(id: "copy", title: L("action.copy"), chord: "⌘C", key: .c, modifiers: [.command]),
@@ -17,7 +30,7 @@ struct ScreenCommand: Identifiable {
         Self(id: "selectAll", title: L("action.select.all"), chord: "⌘A", key: .a, modifiers: [.command]),
         Self(id: "switchApp", title: L("shortcut.switch.apps"), chord: "⌘Tab", key: .tab, modifiers: [.command]),
         Self(id: "spotlight", title: "Spotlight", chord: "⌘Space", key: .space, modifiers: [.command]),
-        Self(id: "missionControl", title: "Mission Control", chord: "⌃↑", key: .upArrow, modifiers: [.control]),
+        Self(.missionControl), Self(.previousDesktop), Self(.nextDesktop),
         Self(id: "closeWindow", title: L("menu.window.close"), chord: "⌘W", key: .w, modifiers: [.command]),
         Self(id: "quit", title: L("shortcut.quit.app"), chord: "⌘Q", key: .q, modifiers: [.command]),
         Self(id: "forceQuit", title: L("shortcut.force.quit"), chord: "⌥⌘Esc", key: .escape, modifiers: [.option, .command])
@@ -44,13 +57,15 @@ struct ScreenCommandPalette: View {
                 ForEach(ScreenCommand.all) { action in
                     if action.id == ScreenCommand.controlCommands.first?.id { Divider() }
                     Button {
-                        input.performCommand(action.key, modifiers: action.modifiers)
+                        input.performCommand(action.frame)
                     } label: {
                         HStack(spacing: 12) {
                             Text(verbatim: action.title).font(.callout)
                             Spacer(minLength: 0)
-                            Text(verbatim: action.chord)
-                                .font(.system(.callout, design: .monospaced).weight(.semibold))
+                            if let chord = action.chord {
+                                Text(verbatim: chord)
+                                    .font(.system(.callout, design: .monospaced).weight(.semibold))
+                            }
                         }
                         .padding(.horizontal, 12)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

@@ -4,9 +4,11 @@
 <dict>
     <key>aps-environment</key>
     <string>development</string>
+    <key>com.apple.developer.networking.wifi-info</key>
+    <true/>
     <key>com.apple.developer.icloud-container-identifiers</key>
     <array>
-        <string>iCloud.dev.hideden.jika</string>
+        <string>$(JIKA_CLOUDKIT_CONTAINER)</string>
     </array>
     <key>com.apple.developer.icloud-services</key>
     <array>

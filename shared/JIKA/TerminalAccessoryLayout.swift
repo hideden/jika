@@ -78,6 +78,7 @@ struct TerminalAccessoryLayout: Equatable {
         }
         return [
             key("dictation", L("keyboard.dictation"), L("keyboard.dictation")),
+            key("paste", L("action.paste"), L("action.paste")),
             key("escape", "Esc", L("keyboard.escape")), key("tab", "Tab", L("keyboard.tab")),
             key("backtab", "⇧Tab", L("keyboard.shift.tab")),
             key("left", "←", L("keyboard.left")), key("down", "↓", L("keyboard.down")),
@@ -105,8 +106,13 @@ struct TerminalAccessoryLayout: Equatable {
         self.scope = scope
         let knownKeys = scope.keysByID
         var seen = Set<String>()
-        // Place the mic beside the keyboard switches when upgrading a saved screen row.
-        let storedOrder = scope == .screenClosed && !order.contains("dictation") ? ["dictation"] + order : order
+        var storedOrder = order
+        if scope == .screenClosed {
+            if !storedOrder.contains("dictation") { storedOrder.insert("dictation", at: 0) }
+            if !storedOrder.contains("paste"), let mic = storedOrder.firstIndex(of: "dictation") {
+                storedOrder.insert("paste", at: mic + 1)
+            }
+        }
         let valid = storedOrder.filter { knownKeys[$0] != nil && seen.insert($0).inserted }
         self.order = valid + scope.keys.map(\.id).filter { !seen.contains($0) }
         let defaultHidden = Set(scope.keys.filter { $0.group == "extras" }.map(\.id))

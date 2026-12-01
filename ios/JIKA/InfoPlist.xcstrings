@@ -35,6 +35,23 @@
         }
       }
     },
+    "NSLocationWhenInUseUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA needs Precise Location to read the Wi-Fi name (SSID) and connect directly on the networks you allow."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可したネットワークで直結するため、正確な位置情報の権限を使って接続中のWi-Fi名（SSID）を取得します。"
+          }
+        }
+      }
+    },
     "NSMicrophoneUsageDescription": {
       "extractionState": "manual",
       "localizations": {
@@ -65,6 +82,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "話した内容をこの端末で文字に変換し、ターミナルや画面共有に挿入する前に確認できるようにします。"
+          }
+        }
+      }
+    },
+    "WiFiNetworkName": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA needs Precise Location to check whether the current Wi-Fi name (SSID) is on your list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のWi-Fi名（SSID）が許可リストにあるかを確認するため、正確な位置情報の権限を使用します。"
           }
         }
       }

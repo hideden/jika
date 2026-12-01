@@ -127,7 +127,11 @@ final class ShellHostTests: XCTestCase {
         mac.setReceiverTerminalEnabled(true, for: phone.fingerprint)
         mac.setReceiverTerminalInputAllowed(false, for: phone.fingerprint)
         mac.setReceiverScreenDisplay(display, for: phone.fingerprint)
+        // The configured screen can disappear between selecting it and allowing input.
+        mac.resolveReceiverScreenDisplay = { _ in nil }
         mac.setReceiverScreenControlAllowed(true, for: phone.fingerprint)
+        XCTAssertNil(mac.receiverServices(for: phone.fingerprint).screenDisplayID)
+        XCTAssertTrue(mac.receiverServices(for: phone.fingerprint).screenControlAllowed)
         mac.setReceiverTerminalEnabled(false, for: laptop.fingerprint)
         let restarted = try load()
         XCTAssertEqual(restarted.receiverServices(for: phone.fingerprint),
@@ -136,6 +140,7 @@ final class ShellHostTests: XCTestCase {
         XCTAssertFalse(restarted.receiverServices(for: laptop.fingerprint).terminalEnabled)
         XCTAssertNil(restarted.receiverServices(for: laptop.fingerprint).screenDisplayID)
         restarted.setReceiverScreenDisplay(nil, for: phone.fingerprint)
+        restarted.setReceiverScreenControlAllowed(true, for: phone.fingerprint)
         XCTAssertFalse(restarted.receiverServices(for: phone.fingerprint).screenControlAllowed)
         XCTAssertNil(try load().receiverServices(for: phone.fingerprint).screenDisplayID)
     }

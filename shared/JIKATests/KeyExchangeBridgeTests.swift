@@ -16,7 +16,8 @@ final class KeyExchangeBridgeTests: XCTestCase {
                         environment: String = "sandbox") throws -> KeyExchangeInvite {
         try KeyExchangeBridge.makeInvite(identity: device(), token: String(repeating: "af", count: 32),
                                                 environment: environment, gatewayURL: "https://jika.example",
-                                                mode: mode, guestCode: mode == .guest ? "JGI2.test" : nil, method: method)
+                                                mode: mode, guestCode: mode == .guest ? "JGI2.test" : nil, method: method,
+                                                topic: environment == "production" ? APNSGateway.App.mac.rawValue : APNSGateway.macTopic)
     }
 
     func testDeliveryTrackingIsLimitedToSandboxRegistrationCodeNotifications() throws {
@@ -50,7 +51,7 @@ final class KeyExchangeBridgeTests: XCTestCase {
         let host = try device()
         let invite = try KeyExchangeBridge.makeInvite(identity: host, token: String(repeating: "af", count: 32),
                                                       environment: "production", gatewayURL: "https://jika-apns.jika-apns.workers.dev",
-                                                      mode: .guest, guestCode: "JGI2.test", method: .code)
+                                                      mode: .guest, guestCode: "JGI2.test", method: .code, topic: APNSGateway.App.mac.rawValue)
         let prefix = KeyRegistrationMethod.code.prefix(for: .guest)
         let qrBytes = try APNSGateway.decodeBase64URL(String(invite.qr.dropFirst(prefix.count)))
         var qr = try XCTUnwrap(JSONSerialization.jsonObject(with: qrBytes) as? [String: Any])

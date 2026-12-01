@@ -86,6 +86,36 @@ final class TransportRecoveryTests: XCTestCase {
                                                   arguments: ["html": html], in: nil, contentWorld: .page)
     }
 
+    func testLocalOfferUsesTheFirstVerifiedInterfaceBeforeGatheringCompletes() async throws {
+        try await exercise("""
+            const listeners = new Map();
+            Peer.prototype.addEventListener = (name, cb) => listeners.set(name, cb);
+            Peer.prototype.removeEventListener = name => listeners.delete(name);
+            const wrong = "a=candidate:1 1 udp 100 10.9.0.2 45100 typ host";
+            const right = "a=candidate:2 1 udp 101 172.20.10.1 45101 typ host";
+            const header = ["m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "a=fingerprint:sha-256 test",
+                            "a=ice-ufrag:test"].join(String.fromCharCode(13, 10)) + String.fromCharCode(13, 10);
+            Peer.prototype.createOffer = () => ({type:"offer", sdp:header + wrong});
+            Peer.prototype.setLocalDescription = function(desc) { this.localDescription = desc; this.iceGatheringState = "gathering"; };
+            let checks = 0, ended = false;
+            fakeWindow.webkit.messageHandlers.scopedICE = {postMessage: ({sdp}) => {
+                checks++;
+                return sdp.includes(right) ? header + right : "";
+            }};
+            const offer = api.createOffer(++token, {hotspotPeer:"172.20.10.2"}).then(result => { ended = true; return result; });
+            await settle(); await settle();
+            check(checks === 1 && !ended, "sent a host from the wrong interface");
+            advance(1000);
+            listeners.get("icecandidate")({candidate:{candidate:right.slice(2), usernameFragment:"stale"}});
+            await settle();
+            check(!ended, "used a candidate from a different ICE generation");
+            listeners.get("icecandidate")({candidate:{candidate:right.slice(2), usernameFragment:"test"}});
+            await settle(); await settle();
+            check(ended && pc.iceGatheringState === "gathering", "waited for unrelated interfaces or the 8-second deadline");
+            check((await offer).includes(right) && !(await offer).includes(wrong), "sent unverified candidates");
+            """)
+    }
+
     func testTemporaryDisconnectNeedsFreshVerifiedRoute() async throws {
         try await exercise("""
             await start();
@@ -641,6 +671,56 @@ final class TransportRecoveryTests: XCTestCase {
             check(host.readyState === "open" && seen("guestInput").length === 24 &&
                   acks.map(p => p.sequence).join() === "8,16,24" && acks.every(p => p.type === "ack" && p.grant === grant),
                   "delayed SCTP delivery closed the channel or failed to return credit");
+            return true;
+            """)
+    }
+
+    func testSystemActionsUseHostMappingOnlyOnCompatibleControlGrants() async throws {
+        try await exercise("""
+            const grant = "11111111-1111-4111-8111-111111111111", next = "22222222-2222-4222-8222-222222222222";
+            const input = frame("systemAction", {_0: "missionControl"});
+            const legacyInput = frame("key", {_0: "upArrow", modifiers: ["control"]});
+            await start("guestScreen", "answer");
+            api.setGuestControlGrant(token, {grant});
+            const offer = channels.get("jika-guest-control-v1").sent.map(JSON.parse).find(p => p.type === "grant");
+            check(offer?.systemActions === true, "host did not advertise shortcut registration");
+            await start("guestScreen");
+            const control = channels.get("jika-guest-control-v1");
+            control.onmessage({data: JSON.stringify(offer)});
+            api.sendGuestInput(token, {grant, input, legacyInput});
+            check(JSON.parse(control.sent.at(-1)).input === input, "sent a hard-coded shortcut to a capable host");
+            control.onmessage({data: JSON.stringify({type: "grant", grant: next})});
+            check(api.sendGuestInput(token, {grant, input, legacyInput}) === "discarded", "accepted a stale grant");
+            api.sendGuestInput(token, {grant: next, input, legacyInput});
+            check(JSON.parse(control.sent.at(-1)).input === legacyInput, "older host did not receive its compatible input");
+            return true;
+            """)
+    }
+
+    func testDirectTrackpadSupportIsBoundToTheGrantedHostAndResetsForLegacyHosts() async throws {
+        try await exercise("""
+            const grant = "11111111-1111-4111-8111-111111111111", next = "22222222-2222-4222-8222-222222222222";
+            await start("guestScreen", "answer");
+            const host = channels.get("jika-guest-control-v1");
+            api.setGuestControlGrant(token, {grant});
+            check(JSON.parse(host.sent.at(-1)).directTrackpad === false, "ordinary host advertised a trackpad");
+            api.setGuestControlGrant(token, {grant: next, directTrackpad: "1"});
+            const enabled = host.sent.at(-1);
+            check(JSON.parse(enabled).directTrackpad === true, "capable host was not advertised");
+            api.setGuestControlGrant(token, {grant: next, directTrackpad: "0"});
+            const withdrawn = host.sent.at(-1);
+            check(JSON.parse(withdrawn).directTrackpad === false, "host did not withdraw failed device");
+            await start("guestScreen");
+            const viewer = channels.get("jika-guest-control-v1");
+            viewer.onmessage({data: enabled});
+            check(seen("guestControlGrant").at(-1)?.directTrackpad === true, "viewer lost advertised capability");
+            viewer.onmessage({data: withdrawn});
+            check(seen("guestControlGrant").at(-1)?.value === next && seen("guestControlGrant").at(-1)?.directTrackpad === false,
+                  "device failure did not preserve ordinary control");
+            viewer.onmessage({data: JSON.stringify({type: "grant", grant: ""})});
+            check(seen("guestControlGrant").at(-1)?.directTrackpad === false, "revoke retained direct capability");
+            viewer.onmessage({data: JSON.stringify({type: "grant", grant})});
+            check(seen("guestControlGrant").at(-1)?.directTrackpad === false, "older host inherited direct capability");
             return true;
             """)
     }

@@ -6,6 +6,7 @@ import Network
 final class BrowserSocket {
     nonisolated static let chunk = 16 * 1024
     private let connection: NWConnection
+    var currentPath: NWPath? { connection.currentPath }
     private var eof = false
     private var readError: Error?
     private var opening: CheckedContinuation<Void, Error>?
@@ -15,13 +16,19 @@ final class BrowserSocket {
         self.connection = connection
     }
 
-    func start() async throws {
+    func start(onWaiting: ((NWError) -> Void)? = nil) async throws {
         try Task.checkCancellation()
         guard !stopped else { throw CancellationError() }
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             opening = continuation
             connection.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated {
+                    // A bounded Bonjour lookup can wait for its scoped path to
+                    // become usable. Other socket users retain their fail-fast behavior.
+                    if case .waiting(let error) = state, let onWaiting {
+                        onWaiting(error)
+                        return
+                    }
                     self?.didChange(state)
                 }
             }

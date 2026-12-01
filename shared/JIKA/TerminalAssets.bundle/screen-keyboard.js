@@ -6,6 +6,7 @@
     const wireModifier = {Command: "command", Shift: "shift", Ctrl: "control", Alt: "option"};
     let config;
     let lastHeight;
+    let lastPreviewHeadroom;
     let numberRowOverride;
     let modifiers = {};
     let lastModifierTap;
@@ -81,9 +82,14 @@
     function reportHeight() {
         if (!config) return;
         const height = Math.ceil(wrapper.getBoundingClientRect().height);
-        if (height > 1 && height !== lastHeight) {
+        const firstRow = rows.firstElementChild;
+        if (!firstRow) return;
+        const previewHeadroom = Math.ceil(firstRow.getBoundingClientRect().height + parseFloat(getComputedStyle(rows).rowGap));
+        if (height > 1 && (height !== lastHeight || previewHeadroom !== lastPreviewHeadroom)) {
             lastHeight = height;
-            post("height", {height});
+            lastPreviewHeadroom = previewHeadroom;
+            document.body.style.paddingTop = previewHeadroom + "px";
+            post("height", {height, previewHeadroom});
         }
     }
 

@@ -95,7 +95,8 @@ final class APNSGatewayTests: XCTestCase {
     private func pairing(gateway: String? = nil, macEnvironment: String = "sandbox") throws -> (phone: PairingIdentity, mac: PairingIdentity, toMac: APNSRoute, toPhone: APNSRoute, reply: String) {
         let phone = try device(), mac = try device()
         let first = try APNSGateway.phoneQR(identity: phone, token: phoneToken, environment: "sandbox")
-        let result = try APNSGateway.acceptPhoneQR(first, identity: mac, token: macToken, environment: macEnvironment, gatewayURL: gateway ?? endpoint)
+        let result = try APNSGateway.acceptPhoneQR(first, identity: mac, token: macToken, environment: macEnvironment, gatewayURL: gateway ?? endpoint,
+                                                  topic: macEnvironment == "production" ? APNSGateway.App.mac.rawValue : APNSGateway.macTopic)
         let reply = try XCTUnwrap(result.replyQR)
         let final = try APNSGateway.acceptMacQR(reply, identity: phone, token: phoneToken, environment: "sandbox")
         XCTAssertEqual(final.peerCode, mac.pairingCode)
@@ -105,6 +106,34 @@ final class APNSGatewayTests: XCTestCase {
         try phone.pair(with: final.peerCode)
         try mac.pair(with: result.peerCode)
         return (phone, mac, final.route, result.route, reply)
+    }
+
+    func testInstalledBundleIsTheLocalAPNsTopic() {
+        #if os(macOS)
+        XCTAssertEqual(Bundle.main.bundleIdentifier, APNSGateway.macTopic)
+        #else
+        XCTAssertEqual(Bundle.main.bundleIdentifier, APNSGateway.phoneTopic)
+        #endif
+    }
+
+    func testDevelopmentInvitePreservesLegacyRoleAndBindsActualDeliveryTopic() throws {
+        let host = try device()
+        let mac = APNSGateway.App.mac, phone = APNSGateway.App.phone
+        let invite = try KeyExchangeBridge.makeInvite(identity: host, token: macToken, environment: "sandbox",
+                                                     gatewayURL: APNSGateway.serviceURL(for: "sandbox"), mode: .registration,
+                                                     topic: mac.developmentTopic)
+        let request = try KeyExchangeBridge.request(invite: invite, attempt: UUID(), op: "enroll", identity: nil, frame: "YWJj")
+        let wire = try object(XCTUnwrap(request.httpBody))
+        let envelope = try XCTUnwrap(wire["ticket"] as? [String: String])
+        let ticket = try object(decode(XCTUnwrap(envelope["body"])))
+        XCTAssertEqual(ticket["topic"] as? String, mac.rawValue) // Value expected by previously released clients.
+        XCTAssertEqual(ticket["deliveryTopic"] as? String, mac.developmentTopic)
+        XCTAssertEqual(invite.topic, mac.developmentTopic)
+        XCTAssertEqual(request.url?.host, "jika-apns-dev.hideden.dev")
+        XCTAssertNil(APNSGateway.App(topic: mac.rawValue, environment: "production", deliveryTopic: mac.developmentTopic))
+        XCTAssertNil(APNSGateway.App(topic: mac.rawValue, environment: "sandbox", deliveryTopic: phone.developmentTopic))
+        XCTAssertNil(APNSGateway.App(topic: phone.developmentTopic, environment: "production"))
+        XCTAssertEqual(APNSGateway.App(topic: mac.rawValue, environment: "sandbox"), .mac)
     }
 
     func testDiagnosticDestinationMatchesOnlyTheSignedOutgoingGrant() throws {
@@ -183,7 +212,8 @@ final class APNSGatewayTests: XCTestCase {
         for topic in [APNSGateway.macTopic, APNSGateway.phoneTopic] {
             let host = try device(), client = try device()
             let invite = try KeyExchangeBridge.makeInvite(identity: host, token: macToken, environment: "production",
-                                                         gatewayURL: APNSGateway.serviceURL(for: "production"), mode: .registration)
+                                                         gatewayURL: APNSGateway.serviceURL(for: "production"), mode: .registration,
+                                                         topic: APNSGateway.App.mac.rawValue)
             let attempt = UUID()
             let local = (token: phoneToken, environment: "sandbox")
             let hello = try APNSGateway.enrollmentHello(identity: client, invite: invite, attempt: attempt,
@@ -199,7 +229,7 @@ final class APNSGatewayTests: XCTestCase {
             let offer = try client.makeOffer(sdp: "offer")
             let offerRequest = try APNSGateway.pushRequest(offer.token, expires: offer.deadline,
                                                            route: outgoing, identity: client, now: now)
-            try validate(offerRequest, owner: host, sender: client, token: macToken, topic: APNSGateway.macTopic,
+            try validate(offerRequest, owner: host, sender: client, token: macToken, topic: APNSGateway.App.mac.rawValue,
                          signal: offer.token, expiry: offer.deadline, endpoint: "https://jika-apns.hideden.dev/push",
                          environment: "production")
             XCTAssertThrowsError(try host.readOffer(offer.token, allowedFingerprints: []))
@@ -214,7 +244,7 @@ final class APNSGatewayTests: XCTestCase {
             let wire = try object(XCTUnwrap(request.httpBody))
             let grant = try XCTUnwrap(wire["grant"] as? [String: String])
             let dest = try object(decode(XCTUnwrap(grant["body"])))
-            XCTAssertEqual(dest["topic"] as? String, topic)
+            XCTAssertEqual(dest["deliveryTopic"] as? String ?? dest["topic"] as? String, topic)
             XCTAssertEqual(dest["purpose"] as? String, "bilateral-answer")
             XCTAssertEqual(dest["macAlerts"] as? Bool, topic == APNSGateway.macTopic ? true : nil)
             XCTAssertEqual(dest["token"] as? String, phoneToken)
@@ -239,7 +269,8 @@ final class APNSGatewayTests: XCTestCase {
     func testEnrollmentGrantMustMatchTheInvitingHostAndRoundTripsThroughStorage() throws {
         let host = try device(), client = try device(), another = try device()
         let invite = try KeyExchangeBridge.makeInvite(identity: host, token: macToken, environment: "production",
-                                                      gatewayURL: "https://jika-apns.jika-apns.workers.dev", mode: .registration, method: .code)
+                                                      gatewayURL: "https://jika-apns.jika-apns.workers.dev", mode: .registration, method: .code,
+                                                      topic: APNSGateway.App.mac.rawValue)
         let local = (token: phoneToken, environment: "sandbox")
         let attempt = UUID()
         let hello = try APNSGateway.enrollmentHello(identity: client, invite: invite, attempt: attempt, local: local)
@@ -323,6 +354,8 @@ final class APNSGatewayTests: XCTestCase {
     }
 
     func testBilateralQRRegistersBothPeersByPushAndIgnoresSpoofedOrLateReplies() async throws {
+        let macEnvironment = APNSGateway.macTopic == APNSGateway.App.mac.rawValue ? "production" : "sandbox"
+        let inviteURL = try APNSGateway.serviceURL(for: macEnvironment) + "/exchange/notify"
         let macKey = try device(), phoneKey = try device()
         let service = "jika.tests.bilateral." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: service))
@@ -363,7 +396,7 @@ final class APNSGatewayTests: XCTestCase {
         let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: TestCloudMailbox(),
                                  cloudPreferences: defaults, pushRouteStore: phoneRoutes, openRegistration: forbidSocket,
                                  sendRegistrationPush: { request in
-            XCTAssertEqual(request.url?.absoluteString, "https://jika-apns.hideden.dev/exchange/notify")
+            XCTAssertEqual(request.url?.absoluteString, inviteURL)
             let body = try XCTUnwrap(request.httpBody)
             let wire = try self.object(body)
             let frame = try XCTUnwrap(wire["frame"] as? String)
@@ -377,7 +410,7 @@ final class APNSGatewayTests: XCTestCase {
             if !mac.registrationComplete { throw APNSGatewayError.invalidResponse }
         })
         recipient = phone
-        mac.updatePushDeviceToken(Data(repeating: 0xb7, count: 32), environment: "production")
+        mac.updatePushDeviceToken(Data(repeating: 0xb7, count: 32), environment: macEnvironment)
         phone.updatePushDeviceToken(Data(repeating: 0x4a, count: 32), environment: "sandbox")
         mac.issueMacRegistrationQR()
         let joined = await phone.joinMacRegistrationQR(try XCTUnwrap(mac.pushPairingQR))
@@ -388,7 +421,7 @@ final class APNSGatewayTests: XCTestCase {
         XCTAssertTrue(toMac.usesBilateralPush)
         XCTAssertTrue(toPhone.usesBilateralPush)
         XCTAssertTrue(toMac.matchesLocal(token: phoneToken, environment: "sandbox"))
-        XCTAssertTrue(toPhone.matchesLocal(token: macToken, environment: "production"))
+        XCTAssertTrue(toPhone.matchesLocal(token: macToken, environment: macEnvironment))
         XCTAssertEqual(mac.registeredPeerFingerprints, [phoneKey.fingerprint])
         XCTAssertEqual(phone.registeredPeerFingerprints, [macKey.fingerprint])
         XCTAssertEqual(phone.rememberedDisplayName(for: macKey.fingerprint), DeviceDisplayName.current)
@@ -435,7 +468,7 @@ final class APNSGatewayTests: XCTestCase {
         let destination = try object(decode(XCTUnwrap(grant["body"])))
         XCTAssertEqual(destination["sender"] as? String, sender.apnsOwnerPublicKey)
         XCTAssertEqual(destination["token"] as? String, token)
-        XCTAssertEqual(destination["topic"] as? String, topic)
+        XCTAssertEqual(destination["deliveryTopic"] as? String ?? destination["topic"] as? String, topic)
         XCTAssertEqual(destination["environment"] as? String, environment)
         let message = try object(decode(XCTUnwrap(request["body"])))
         XCTAssertEqual(message["signal"] as? String, signal)

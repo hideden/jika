@@ -28,6 +28,14 @@ final class VoiceDraftKeyboardTarget: ObservableObject {
         editor.publishChanges()
     }
 
+    func paste(_ text: String) -> Bool {
+        guard !text.isEmpty, let editor, editor.window != nil, !editor.isSubmitting else { return false }
+        editor.acceptMarkedText()
+        editor.insertText(text)
+        editor.publishChanges()
+        return true
+    }
+
     func apply(_ frame: GuestInputFrame) {
         if case let .heldModifiers(modifiers) = frame {
             held = modifiers
@@ -52,6 +60,7 @@ struct VoiceDraftControlsRow: View {
     let scope: TerminalKeyboardPreferences.Scope
     let input: ScreenAccessoryInput
     let keyboardMode: VoiceDraftKeyboardMode
+    var paste: (String) -> Bool = { _ in false }
     let setKeyboard: (VoiceDraftKeyboardMode) -> Void
     let openDictation: () -> Void
     let showCommands: () -> Void
@@ -65,6 +74,7 @@ struct VoiceDraftControlsRow: View {
         ScreenClosedRow(input: input, keysOverride: scope == .terminal ? Self.terminalKeys : nil,
                         showCommands: showCommands, identifierPrefix: scope.rawValue + ".dictation.controls",
                         hideSystemKeyboard: keyboardMode == .system ? { setKeyboard(.closed) } : nil,
+                        paste: paste,
                         openCustom: { setKeyboard(.custom) }, openSystem: { setKeyboard(.system) },
                         openDictation: openDictation)
             .padding(.horizontal, 6)

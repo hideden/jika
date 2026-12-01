@@ -56,10 +56,10 @@ final class SharedPairingWithdrawalTests: XCTestCase {
                      "accountName": "owner-account"] as [String: Any]
         let member = ["ownerFingerprint": host.fingerprint, "isOwner": false, "zoneOwnerName": "owner-account",
                       "accountName": "member-account"] as [String: Any]
-        hostPrefs.set(try JSONSerialization.data(withJSONObject: owner), forKey: "cloudConnection.v1.mac")
-        phonePrefs.set(try JSONSerialization.data(withJSONObject: member), forKey: "cloudConnection.v1.phone")
+        hostPrefs.set(try JSONSerialization.data(withJSONObject: owner), forKey: SessionModel.Role.mac.cloudLocationKey)
+        phonePrefs.set(try JSONSerialization.data(withJSONObject: member), forKey: SessionModel.Role.phone.cloudLocationKey)
         let binding = [["location": owner, "fingerprints": [phone.fingerprint, other.fingerprint]]]
-        hostPrefs.set(try JSONSerialization.data(withJSONObject: binding), forKey: "cloudConnection.v1.mac.verifiedSharePeers")
+        hostPrefs.set(try JSONSerialization.data(withJSONObject: binding), forKey: SessionModel.Role.mac.cloudLocationKey + ".verifiedSharePeers")
         return (mailbox, host, hostPrefs, phone, phonePrefs, other)
     }
 
@@ -158,7 +158,7 @@ final class SharedPairingWithdrawalTests: XCTestCase {
         // Accepting the same owner's share under another local Apple Account does not transfer the old binding.
         let newAccount = ["ownerFingerprint": host.fingerprint, "isOwner": false, "zoneOwnerName": "owner-account",
                           "accountName": "different-member-account"] as [String: Any]
-        prefs.set(try JSONSerialization.data(withJSONObject: newAccount), forKey: "cloudConnection.v1.phone")
+        prefs.set(try JSONSerialization.data(withJSONObject: newAccount), forKey: SessionModel.Role.phone.cloudLocationKey)
         let reloaded = model(phone, prefs: prefs, role: .phone, mail: mail)
         defer { reloaded.stopPersonalDiscovery() }
         mail.blocker = nil

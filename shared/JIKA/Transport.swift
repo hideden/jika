@@ -30,12 +30,25 @@ private struct TransportError: LocalizedError {
 }
 
 @MainActor
-private final class ScriptReceiver: NSObject, WKScriptMessageHandler {
+private final class ScriptReceiver: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
     weak var owner: Transport?
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let payload = message.body as? [String: Any] else { return }
         owner?.receive(payload)
+    }
+
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
+                               replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, let owner, let payload = message.body as? [String: Any],
+              let token = payload["token"] as? Int, let sdp = payload["sdp"] as? String else {
+            replyHandler(nil, "transport.connection.changed")
+            return
+        }
+        Task {
+            do { replyHandler(try await owner.scopedDescription(sdp, generation: token, complete: payload["complete"] as? Bool == true), nil) }
+            catch { replyHandler(nil, "transport.connection.changed") }
+        }
     }
 }
 
@@ -58,6 +71,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var registeredScreenID: UUID? {
         didSet {
             if oldValue != registeredScreenID {
+                directTrackpadGrant = nil
                 guestVideoViewerPaused = false
                 requestedVideoCodec = .h264
                 requestedVideoViewport = nil
@@ -81,10 +95,12 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var onGuestCursorPosition: ((CGPoint?) -> Void)?
     var onGuestControlAvailable: ((Bool) -> Void)?
     var onGuestControlGrant: ((UUID?) -> Void)?
+    private(set) var directTrackpadGrant: UUID?
     var onGuestInputInterrupted: ((UUID) -> Void)?
     var onGuestInput: ((UUID, GuestInputFrame) -> Void)?
     private var ready = false
     private var loadError: String?
+    private var hotspotAddresses: HotspotICEAddresses?
     private var statisticsSessionID = UUID()
     private var interfaceSample: (time: ContinuousClock.Instant, addresses: LANInterfaceAddresses.Snapshot)?
     private var routeSample: (time: ContinuousClock.Instant, peer: String, port: UInt16, source: String?)?
@@ -94,6 +110,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     private(set) var connectionWasInterrupted = false
     private var generation = 0 {
         didSet {
+            hotspotAddresses = nil
+            directTrackpadGrant = nil
             connectionWasEstablished = false
             connectionWasInterrupted = false
             guestVideoViewerPaused = false
@@ -115,6 +133,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         configuration.preferences.inactiveSchedulingPolicy = .none
         let receiver = ScriptReceiver()
         configuration.userContentController.add(receiver, name: "peerEvents")
+        configuration.userContentController.addScriptMessageHandler(receiver, contentWorld: .page, name: "scopedICE")
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         receiver.owner = self
@@ -160,6 +179,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         if event.hasPrefix("guest"), let scope = payload["screenID"] as? String, !scope.isEmpty,
            UUID(uuidString: scope) != registeredScreenID { return }
         switch event {
+        case "localICE":
+            if hotspotAddresses != nil, value.hasPrefix("direct.ice.") { GuestDiagnostics.record(value) }
         case "browserReady": onBrowserReady?()
         case "browserClosed": onBrowserClosed?()
         case "browserFrame":
@@ -192,7 +213,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                     }
                 }
                 guard self.generation == token, self.deviceNameChanges != nil else { return }
-                let addresses = self.interfaceAddresses().shareableLAN(includingSelected: selectedIP)
+                let addresses = self.hotspotAddresses.map { [$0.local] } ??
+                    self.interfaceAddresses().shareableLAN(includingSelected: selectedIP)
                 guard let data = try? JSONEncoder().encode(addresses) else { return }
                 var reply = ["requestID": value]
                 if let address, let ip = selectedIP, addresses.contains(ip) {
@@ -263,7 +285,10 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                 }
             }
         case "guestControlAvailable": onGuestControlAvailable?(value == "1")
-        case "guestControlGrant": onGuestControlGrant?(UUID(uuidString: value))
+        case "guestControlGrant":
+            let grant = UUID(uuidString: value)
+            directTrackpadGrant = payload["directTrackpad"] as? Bool == true ? grant : nil
+            onGuestControlGrant?(grant)
         case "guestInputInterrupted":
             if let grant = UUID(uuidString: value) { onGuestInputInterrupted?(grant) }
         case "guestInput":
@@ -294,9 +319,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    func createOffer(stunURL: String?) async throws -> String {
-        generation += 1
-        return try await call("createOffer", ["stunURL": stunURL ?? ""])
+    func createOffer(stunURL: String?, hotspotAddresses: HotspotICEAddresses? = nil) async throws -> String {
+        try await registeredDescription(answering: nil, stunURL: stunURL, hotspotAddresses: hotspotAddresses)
     }
 
     func exchangeDescription(answering offer: String?, stunURL: String?) async throws -> String {
@@ -310,9 +334,47 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         _ = try await call("sendExchange", ["text": frame])
     }
 
-    func createAnswer(sdp: String, stunURL: String?) async throws -> String {
+    func createAnswer(sdp: String, stunURL: String?, hotspotAddresses: HotspotICEAddresses? = nil) async throws -> String {
+        try await registeredDescription(answering: sdp, stunURL: stunURL, hotspotAddresses: hotspotAddresses)
+    }
+
+    private func registeredDescription(answering offer: String?, stunURL: String?,
+                                       hotspotAddresses: HotspotICEAddresses?) async throws -> String {
         generation += 1
-        return try await call("createAnswer", ["sdp": sdp, "stunURL": stunURL ?? ""])
+        let token = generation
+        self.hotspotAddresses = hotspotAddresses
+        var options = [String: String]()
+        if let hotspotAddresses {
+            options["hotspotPeer"] = hotspotAddresses.peer
+        } else {
+            options["stunURL"] = stunURL ?? ""
+        }
+        if let offer { options["sdp"] = try hotspotAddresses?.remoteDescription(offer) ?? offer }
+        let sdp = try await call(offer == nil ? "createOffer" : "createAnswer", options)
+        guard let hotspotAddresses else { return sdp }
+        try Task.checkCancellation()
+        guard generation == token else { throw CancellationError() }
+        // Verify the final wire description again using its numeric host only.
+        // WebKit can continue gathering on other interfaces until ICE completes.
+        return try hotspotAddresses.numericLocalDescription(sdp)
+    }
+
+    fileprivate func scopedDescription(_ sdp: String, generation token: Int, complete: Bool) async throws -> String {
+        guard generation == token, let hotspotAddresses else { throw CancellationError() }
+        let matched = try? await hotspotAddresses.localDescription(sdp, firstMatchOnly: true) { alias in
+            await LANInterfaceAddresses.directICEHost(alias, expected: hotspotAddresses.local)
+        }
+        guard generation == token else { throw CancellationError() }
+        if let matched { return matched }
+        guard complete else { return "" }
+        if let port = await LocalICEPortProof.verifiedPort(in: sdp, address: hotspotAddresses.local) {
+            guard generation == token else { throw CancellationError() }
+            GuestDiagnostics.record("direct.ice.port.proved")
+            return try hotspotAddresses.localDescription(sdp, provenPort: port)
+        }
+        guard generation == token else { throw CancellationError() }
+        GuestDiagnostics.record("direct.ice.port.unmatched")
+        return ""
     }
 
     func createGuestOffer(stunURL: String?, preference: ScreenVideoPreference = ScreenVideoPreference()) async throws -> String {
@@ -420,18 +482,30 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         let input: String
     }
 
-    func setGuestControlGrant(_ grant: UUID?, screenID: UUID? = nil) async throws {
-        _ = try await call("setGuestControlGrant", ["grant": grant?.uuidString ?? ""], screenScope: screenID?.uuidString ?? "")
+    func setGuestControlGrant(_ grant: UUID?, screenID: UUID? = nil, directTrackpad: Bool = false) async throws {
+        _ = try await call("setGuestControlGrant", ["grant": grant?.uuidString ?? "", "directTrackpad": directTrackpad ? "1" : "0"],
+                           screenScope: screenID?.uuidString ?? "")
     }
 
     /// A busy channel hasn't accepted the input yet. Stale grants have already been discarded.
     @discardableResult
     func sendGuestInput(_ frame: GuestInputFrame, grant: UUID, screenID: UUID? = nil) async throws -> Bool {
+        try await guestInputDelivery(frame, grant: grant, screenID: screenID) != .busy
+    }
+
+    enum GuestInputDelivery: String { case sent, busy, discarded }
+
+    func guestInputDelivery(_ frame: GuestInputFrame, grant: UUID, screenID: UUID?) async throws -> GuestInputDelivery {
         guard frame.isValid else { throw TransportError(message: L("control.input.invalid")) }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= GuestInputFrame.maximumBytes else { throw TransportError(message: L("control.input.too.long")) }
-        return try await call("sendGuestInput", ["grant": grant.uuidString, "input": String(decoding: data, as: UTF8.self)],
-                              screenScope: screenID?.uuidString ?? "") != "busy"
+        var options = ["grant": grant.uuidString, "input": String(decoding: data, as: UTF8.self)]
+        if case let .systemAction(action) = frame {
+            let standard = GuestInputFrame.key(action.standardArrow, modifiers: [.control])
+            options["legacyInput"] = String(decoding: try JSONEncoder().encode(standard), as: UTF8.self)
+        }
+        let status = try await call("sendGuestInput", options, screenScope: screenID?.uuidString ?? "")
+        return GuestInputDelivery(rawValue: status) ?? .discarded
     }
 
     func cancelGuestInput(grant: UUID, screenID: UUID?) async throws -> Bool {
@@ -446,7 +520,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func acceptAnswer(sdp: String) async throws {
-        _ = try await call("acceptAnswer", ["sdp": sdp])
+        let remote = try hotspotAddresses?.remoteDescription(sdp) ?? sdp
+        _ = try await call("acceptAnswer", ["sdp": remote])
     }
 
     func connectionStatistics(since previous: ConnectionStatistics? = nil,
@@ -467,10 +542,11 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             let interfaces = interfaceAddresses()
             sample.checkDiagramSubnet(interfaces)
             if sample.localCandidate?.hasNumericAddress != true {
-                sample.localInterfaceAddresses = interfaces.onDevice
+                sample.localInterfaceAddresses = hotspotAddresses.map { [$0.local] } ?? interfaces.onDevice
                 if sample.hasDirectUDPCandidatePair, sample.localCandidate?.candidateType == "host",
                    sample.peerObservedLocalCandidate == nil, let peer = sample.remoteCandidate,
-                   peer.hasNumericAddress, let address = peer.address, let port = peer.port {
+                   peer.hasNumericAddress, let address = peer.address, let port = peer.port,
+                   hotspotAddresses == nil || LANInterfaceAddresses.canonicalIP(address) == hotspotAddresses?.peer {
                     sample.estimatedLocalSource = estimatedSource(to: address, port: port)
                 }
             }

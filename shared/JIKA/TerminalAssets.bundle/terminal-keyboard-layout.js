@@ -186,6 +186,12 @@
         button.type = "button";
         button.tabIndex = -1;
         button.dataset.key = key.k;
+        if (key.k === "Paste") {
+            // The system paste control occupies this slot and owns accessibility.
+            button.setAttribute("aria-hidden", "true");
+            button.inert = true;
+            return button;
+        }
         if (keyboardSwitches.has(key.k)) button.classList.add("keyboard-switch");
         else button.classList.add(key.k.length === 1 ? "character-key" : "function-key");
         const label = document.createElement("span");
@@ -292,10 +298,12 @@
         const maxY = minY + (viewport?.height ?? window.innerHeight);
         const room = {Up: rect.top - minY, Down: maxY - metric("bottom") - rect.bottom,
                       Left: rect.left - minX, Right: maxX - rect.right};
+        // The top row previews an upward flick over the content above the keyboard.
+        const aboveKeyboard = direction === "Up" && button.parentElement === root.firstElementChild;
         let side = direction;
         let target = adjacentKey(button, side, centerX);
         const required = gap + (horizontal ? width : rect.height);
-        if (!target && room[side] < required && room[opposite[side]] > room[side]) {
+        if (!aboveKeyboard && !target && room[side] < required && room[opposite[side]] > room[side]) {
             side = opposite[side];
             target = adjacentKey(button, side, centerX);
         }
@@ -310,7 +318,7 @@
             y = bounds?.top ?? (side === "Up" ? rect.top - gap - height : rect.bottom + gap);
         }
         x = clamp(x, minX, maxX - width);
-        y = clamp(y, minY, maxY - height);
+        if (!aboveKeyboard) y = clamp(y, minY, maxY - height);
         const tile = document.createElement("span");
         tile.className = "key-flick-preview";
         tile.setAttribute("aria-hidden", "true");

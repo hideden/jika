@@ -35,7 +35,8 @@ struct ContentView: View {
                         }
                     case .peer(let id, let tool):
                         if let link = connections.link(for: id) {
-                            PhonePeerDetail(name: link.name, model: link.model, initialTool: tool, retry: {
+                            PhonePeerDetail(name: link.name, model: link.model, initialTool: tool,
+                                            startingLocalRoute: connections.startingLocalRoute(id), retry: {
                                 connections.connect(to: id)
                             }) {
                                 await connections.disconnect(id)
@@ -91,12 +92,14 @@ private struct PhonePeerDetail: View {
     @State private var displayedTerminalConnection: Date?
     @State private var displayedScreenConnection: Date?
     let retry: () -> Void
+    let startingLocalRoute: LocalDirectRoute?
 
-    init(name: String, model: SessionModel, initialTool: PhonePeerTool?, retry: @escaping () -> Void,
+    init(name: String, model: SessionModel, initialTool: PhonePeerTool?, startingLocalRoute: LocalDirectRoute?, retry: @escaping () -> Void,
          disconnect: @escaping () async -> Void) {
         self.name = name
         self.model = model
         self.retry = retry
+        self.startingLocalRoute = startingLocalRoute
         self.disconnect = disconnect
         _tool = State(initialValue: initialTool)
         _displayedTerminalConnection = State(initialValue: initialTool == .terminal ? model.connectedAt : nil)
@@ -104,6 +107,17 @@ private struct PhonePeerDetail: View {
     }
 
     private var displayName: String { model.peerDisplayName ?? name }
+
+    private var progressStatus: String {
+        if model.usesLocalSignaling { return model.statusText }
+        return (model.usesPushSignaling ? model.pushStatus : model.cloudStatus) ?? model.statusText
+    }
+
+    private var displayedProgress: ConnectionProgress? {
+        if let progress = model.connectionProgress { return progress }
+        guard let startingLocalRoute, model.phase == .idle else { return nil }
+        return ConnectionProgress(method: .local(startingLocalRoute), usesSTUN: false, stage: .discovering)
+    }
 
     private func show(_ next: PhonePeerTool?) {
         displayedTerminalConnection = next == .terminal ? model.connectedAt : nil
@@ -150,13 +164,13 @@ private struct PhonePeerDetail: View {
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity)
                 .phoneCard()
-            } else if let progress = model.connectionProgress {
+            } else if let progress = displayedProgress {
                 ConnectionProgressDiagram(progress: progress, peerName: displayName)
                     .accessibilityIdentifier("peer.connection.progress")
             } else {
                 HStack(spacing: 12) {
-                    if model.phase != .ended && model.phase != .idle { ProgressView() }
-                    Text((model.usesPushSignaling ? model.pushStatus : model.cloudStatus) ?? model.statusText)
+                    if startingLocalRoute != nil || (model.phase != .ended && model.phase != .idle) { ProgressView() }
+                    Text(progressStatus)
                         .font(.callout.weight(.medium))
                         .foregroundStyle(JIKAStyle.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -241,6 +255,8 @@ private struct PhoneSettings: View {
                 .listRowBackground(JIKAStyle.surface)
             RegisteredConnectionSettings(model: setup)
                 .listRowBackground(JIKAStyle.surface)
+            CloudDeviceDirectorySettings(model: setup)
+                .listRowBackground(JIKAStyle.surface)
             if !setup.registeredPeerFingerprints.isEmpty {
                 Section("pairing.devices.title") {
                     ForEach(setup.registeredPeerFingerprints, id: \.self) { fingerprint in
@@ -282,15 +298,6 @@ private struct PhoneSettings: View {
         .navigationTitle("settings.title")
         .navigationBarTitleDisplayMode(.inline)
     }
-}
-
-private func groupedFingerprint(_ value: String) -> String {
-    let compact = value.filter { $0.isHexDigit }
-    guard compact.count == value.count else { return value }
-    let digits = Array(compact)
-    return stride(from: 0, to: digits.count, by: 4).map {
-        String(digits[$0..<min($0 + 4, digits.count)])
-    }.joined(separator: " ")
 }
 
 @MainActor

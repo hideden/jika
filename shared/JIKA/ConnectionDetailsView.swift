@@ -17,6 +17,7 @@ struct ConnectionDetailsView: View {
     private let startedAt: Date?
     private let peerName: String?
     private let peerSymbol: String
+    private let localRoute: LocalDirectRoute?
     private let peerNameUpdates: AnyPublisher<String?, Never>
     private let connectionKind: String
     private let direction: String
@@ -35,10 +36,11 @@ struct ConnectionDetailsView: View {
     fileprivate init(model: SessionModel, peerName: String?, metrics: ConnectionMetrics) {
         self.peerName = peerName
         let peerKind = model.personalDevices.first { $0.id == model.peerPublicKeys?.fingerprint }?.kind
+        localRoute = model.localDirectRoute
         switch peerKind {
         case .phone: peerSymbol = "iphone"
         case .mac: peerSymbol = "desktopcomputer"
-        case nil: peerSymbol = model.isConnectingToPeer ? "desktopcomputer" : "rectangle.connected.to.line.below"
+        case nil: peerSymbol = model.isConnectingToPeer ? "desktopcomputer" : model.localDirectRoute == .hotspot ? "iphone" : "rectangle.connected.to.line.below"
         }
         peerNameUpdates = model.$peerDisplayName.removeDuplicates().eraseToAnyPublisher()
         _metrics = StateObject(wrappedValue: metrics)
@@ -57,6 +59,7 @@ struct ConnectionDetailsView: View {
 
     fileprivate init(guest: GuestConnectionModel, peerName: String?, metrics: ConnectionMetrics) {
         self.peerName = peerName
+        localRoute = nil
         peerSymbol = guest.isHost ? "rectangle.connected.to.line.below" : "desktopcomputer"
         peerNameUpdates = guest.$peerDisplayName.removeDuplicates().eraseToAnyPublisher()
         _metrics = StateObject(wrappedValue: metrics)
@@ -136,7 +139,12 @@ struct ConnectionDetailsView: View {
 
     private var summaryHeader: some View {
         VStack(spacing: 14) {
-            ConnectedRouteDiagram(localName: localName, peerName: deviceName, peerSymbol: peerSymbol, stats: stats)
+            if let localRoute {
+                HotspotPeerDiagram(stage: .connected, peerName: deviceName, peerSymbol: peerSymbol, route: localRoute,
+                                   localAddress: stats?.localDiagramIP, peerAddress: stats?.remoteDiagramIP)
+            } else {
+                ConnectedRouteDiagram(localName: localName, peerName: deviceName, peerSymbol: peerSymbol, stats: stats)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 6) { summaryBadges }
                 VStack(spacing: 6) { summaryBadges }
@@ -494,12 +502,20 @@ struct ConnectionStatusSections: View {
     private let startedAt: Date?
     private let isVisible: Bool
     private let showsDetailsLink: Bool
+    private let localRoute: LocalDirectRoute?
+    private let peerSymbol: String
     private let detail: (ConnectionMetrics) -> ConnectionDetailsView
 
     init(model: SessionModel, peerName: String? = nil, isVisible: Bool = true, showsDetailsLink: Bool = true) {
         _metrics = StateObject(wrappedValue: ConnectionMetrics.forTransport(model.transport))
         name = peerName ?? model.peerDisplayName ?? L("device.remote.title")
         startedAt = model.connectedAt
+        localRoute = model.localDirectRoute
+        if let kind = model.personalDevices.first(where: { $0.id == model.peerPublicKeys?.fingerprint })?.kind {
+            peerSymbol = kind == .mac ? "desktopcomputer" : "iphone"
+        } else {
+            peerSymbol = model.isConnectingToPeer ? "desktopcomputer" : localRoute == .hotspot ? "iphone" : "rectangle.connected.to.line.below"
+        }
         self.isVisible = isVisible
         self.showsDetailsLink = showsDetailsLink
         detail = { ConnectionDetailsView(model: model, peerName: peerName, metrics: $0) }
@@ -509,6 +525,8 @@ struct ConnectionStatusSections: View {
         _metrics = StateObject(wrappedValue: ConnectionMetrics.forTransport(guest.transport))
         name = peerName ?? guest.peerDisplayName ?? L("device.remote.title")
         startedAt = guest.connectedAt
+        localRoute = nil
+        peerSymbol = "desktopcomputer"
         self.isVisible = isVisible
         self.showsDetailsLink = showsDetailsLink
         detail = { ConnectionDetailsView(guest: guest, peerName: peerName, metrics: $0) }
@@ -560,10 +578,14 @@ struct ConnectionStatusSections: View {
 
     private var traffic: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let localRoute {
+                HotspotPeerDiagram(stage: .connected, peerName: name, peerSymbol: peerSymbol, route: localRoute)
+            } else {
             #if os(macOS)
-            DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: name, state: .connected)
-                .padding(.bottom, 4)
+                DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: name, state: .connected)
+                    .padding(.bottom, 4)
             #endif
+            }
             ConnectionTrafficGrid(stats: metrics.sample, failed: metrics.failed,
                                   idPrefix: "connection.status", startedAt: startedAt, showsElapsed: true)
         }

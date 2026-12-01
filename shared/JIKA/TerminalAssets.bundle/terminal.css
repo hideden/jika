@@ -2,7 +2,8 @@
 * { box-sizing: border-box; }
 html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; }
 body { display: flex; flex-direction: column; }
-#terminal { min-height: 0; min-width: 0; overflow: hidden; flex: 1; padding: 6px 4px; position: relative; }
+#terminal { min-height: 0; min-width: 0; overflow: hidden; flex: 1; padding: 6px 4px; position: relative;
+    isolation: isolate; /* Keep xterm layers beneath flick previews extending above the keyboard. */ }
 /* FitAddon measures this box even when a fixed remote grid overflows it. */
 #terminal .terminal-viewport { width: 100%; height: 100%; }
 #keys { color-scheme: light dark; position: relative; display: flex; flex: none; gap: 6px; padding: 6px;
@@ -12,8 +13,23 @@ body { display: flex; flex-direction: column; }
     font: var(--kb-label-font); touch-action: manipulation; }
 #keys button[data-literal] { --key-fill: var(--kb-key); }
 #keys button:active { background: color-mix(in srgb, var(--kb-ink) 20%, var(--key-fill)); }
-#keys [data-key="keyboard"], #keys [data-key="OpenCustom"], #keys [data-key="Dictation"] { flex: 0 0 44px; display: grid; place-items: center; }
+#keys [data-key="keyboard"], #keys [data-key="OpenCustom"], #keys [data-key="Dictation"], #keys [data-key="Paste"] { flex: 0 0 44px; display: grid; place-items: center; }
 #keys [data-icon] svg { pointer-events: none; }
+#keys button[data-hold="PasswordInput"] { position: relative; }
+button[data-hold="PasswordInput"]::after {
+    content: "";
+    position: absolute;
+    left: 3px;
+    bottom: 3px;
+    width: 11px;
+    height: 8px;
+    box-sizing: border-box;
+    border: 1px solid currentColor;
+    border-radius: 2px;
+    background: linear-gradient(currentColor, currentColor) 2px center / 1px 4px no-repeat;
+    opacity: .8;
+    pointer-events: none;
+}
 #keys .shortcut-keys {
     display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto;
     touch-action: pan-x; scrollbar-width: none;
@@ -41,6 +57,7 @@ body { display: flex; flex-direction: column; }
     border-radius: 2px; background: currentColor; pointer-events: none;
 }
 #keys button:disabled { opacity: .5; }
+#keys [data-key="Paste"], #terminal-closed-keys [data-key="Paste"] { visibility: hidden; }
 #shortcut-overlay { position: fixed; inset-inline: 0; z-index: 4; color-scheme: light dark; color: var(--kb-ink); }
 #shortcut-backdrop { position: absolute; inset: 0; }
 #shortcut-list { position: absolute; bottom: 4px; left: min(51px, 8vw);
@@ -60,6 +77,24 @@ body { display: flex; flex-direction: column; }
 #terminal.shared-viewport .terminal-viewport { overflow: auto; overscroll-behavior: contain; touch-action: none; }
 #terminal.shared-viewport .xterm { min-width: max(100%, var(--terminal-grid-width, 0px)); }
 #terminal.phone-input .terminal-viewport { touch-action: none; }
+#terminal.phone-input .xterm-screen { -webkit-touch-callout: none; }
+
+.terminal-selection-handles { pointer-events: none; }
+.terminal-selection-handles [data-selection-handle] {
+    position: fixed; z-index: 3; width: 26px; height: 24px; transform: translateX(-50%);
+    pointer-events: auto; touch-action: none; cursor: ew-resize; color: #39aeed;
+    -webkit-user-select: none; user-select: none;
+}
+.terminal-selection-handles .above { transform: translate(-50%, -100%); }
+.terminal-selection-handles [data-selection-handle]::before {
+    content: ""; position: absolute; top: 0; left: calc(50% - 1px); width: 2px; height: 6px; background: currentColor;
+}
+.terminal-selection-handles [data-selection-handle]::after {
+    content: ""; position: absolute; top: 4px; left: calc(50% - 5px); width: 10px; height: 10px;
+    border-radius: 50%; background: currentColor; box-shadow: 0 0 0 1px #0005;
+}
+.terminal-selection-handles .above::before { top: auto; bottom: 0; }
+.terminal-selection-handles .above::after { top: auto; bottom: 4px; }
 
 /* Give WebKit an on-screen input target before xterm lays out its first cursor. */
 #terminal.phone-input .xterm-helper-textarea {

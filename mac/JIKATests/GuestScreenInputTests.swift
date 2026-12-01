@@ -8,6 +8,105 @@ import XCTest
 final class GuestScreenInputTests: XCTestCase {
     private let click = GuestInputFrame.click(x: 0.25, y: 0.5)
 
+    private func swipe(_ phase: TrackpadContactFrame.Phase, y: Double = 0.5) -> GuestInputFrame {
+        let contacts = phase == .began || phase == .moved
+            ? (0..<4).map { TrackpadContact(id: $0, x: Double($0) / 4, y: y) } : []
+        return .trackpad(.init(phase: phase, contacts: contacts))
+    }
+
+    func testDirectSwipesRequireAnOperationalTrackpadAndGrant() {
+        let fixture = Fixture()
+        let input = fixture.makeInput()
+        XCTAssertEqual(input.handle(swipe(.began)), .revoked(.missingGrant))
+        XCTAssertFalse(input.supportsDirectSwipes)
+        fixture.trusted = false
+        XCTAssertFalse(input.grant(on: fixture.display))
+        XCTAssertEqual(fixture.trackpadOpens, 0)
+        fixture.trusted = true
+        XCTAssertTrue(input.grant(on: fixture.display))
+        XCTAssertFalse(input.supportsDirectSwipes)
+        XCTAssertEqual(input.handle(swipe(.began)), .temporarilyUnavailable(.invalidGestureState))
+
+        fixture.trackpadAvailable = true
+        fixture.cursor = fixture.display.point(x: 0.5, y: 0.5)
+        XCTAssertTrue(input.grant(on: fixture.display))
+        XCTAssertTrue(input.supportsDirectSwipes)
+        XCTAssertEqual(input.handle(swipe(.moved)), .temporarilyUnavailable(.invalidGestureState))
+        XCTAssertTrue(fixture.contacts.isEmpty)
+        XCTAssertEqual(input.handle(swipe(.began)), .applied)
+        XCTAssertEqual(input.handle(swipe(.moved, y: 0.25)), .applied)
+        XCTAssertEqual(input.handle(swipe(.ended)), .applied)
+        XCTAssertEqual(fixture.contacts.map(\.count), [4, 4, 0])
+        XCTAssertEqual(fixture.contacts[1].map(\.y), [0.25, 0.25, 0.25, 0.25])
+        XCTAssertTrue(fixture.posts.isEmpty)
+        input.revoke()
+        XCTAssertFalse(input.supportsDirectSwipes)
+        XCTAssertEqual(fixture.trackpadCloses, 1)
+    }
+
+    func testHeldContactsReleaseOnInterruptionPermissionLossAndPeerConflict() {
+        let fixture = Fixture()
+        fixture.trackpadAvailable = true
+        fixture.cursor = fixture.display.point(x: 0.5, y: 0.5)
+        let first = fixture.makeInput()
+        let second = fixture.makeInput()
+        XCTAssertTrue(first.grant(on: fixture.display))
+        XCTAssertTrue(second.grant(on: fixture.display))
+        XCTAssertEqual(first.handle(swipe(.began)), .applied)
+        XCTAssertEqual(second.handle(click), .temporarilyUnavailable(.inputInUse))
+        XCTAssertEqual(second.handle(swipe(.began)), .temporarilyUnavailable(.inputInUse))
+        XCTAssertEqual(fixture.contacts.map(\.count), [4])
+        first.releaseAllInput()
+        XCTAssertEqual(second.handle(swipe(.began)), .applied)
+        XCTAssertEqual(second.handle(swipe(.cancelled)), .applied)
+        XCTAssertEqual(first.handle(swipe(.began)), .applied)
+        fixture.active = false
+        XCTAssertEqual(first.handle(.heldModifiers([])), .revoked(.inactiveSession))
+        XCTAssertFalse(first.supportsDirectSwipes)
+        XCTAssertEqual(fixture.contacts.map(\.count), [4, 0, 4, 0, 4, 0])
+        XCTAssertEqual(fixture.trackpadCloses, 1)
+        second.revoke()
+    }
+
+    func testTrackpadRechecksSharedDisplayAndProtectedTargetsDuringSwipe() {
+        let fixture = Fixture()
+        let input = fixture.makeInput()
+        fixture.trackpadAvailable = true
+        fixture.blocksJIKA = true
+        XCTAssertTrue(input.grant(on: fixture.display))
+        XCTAssertEqual(input.handle(swipe(.began)), .temporarilyUnavailable(.focusUnavailable))
+        fixture.cursor = fixture.display.point(x: 0.5, y: 0.5)
+        fixture.keyboardTarget = .sessionKeyboard(focusedPID: nil)
+        XCTAssertEqual(input.handle(swipe(.began)), .temporarilyUnavailable(.focusUnavailable))
+        fixture.keyboardTarget = .sessionKeyboard(focusedPID: ProcessInfo.processInfo.processIdentifier)
+        XCTAssertEqual(input.handle(swipe(.began)), .temporarilyUnavailable(.jikaControlBlocked))
+        fixture.keyboardTarget = .sessionKeyboard(focusedPID: Fixture.ordinaryPID)
+        XCTAssertEqual(input.handle(swipe(.began)), .applied)
+        fixture.localPointerTarget = { _ in true }
+        XCTAssertEqual(input.handle(swipe(.moved)), .temporarilyUnavailable(.jikaControlBlocked))
+        XCTAssertEqual(fixture.contacts.map(\.count), [4, 0])
+        input.revoke()
+    }
+
+    func testFailedTrackpadWriteWithdrawsCapabilityAndPreservesRegularControl() {
+        let fixture = Fixture()
+        fixture.trackpadAvailable = true
+        fixture.cursor = fixture.display.point(x: 0.5, y: 0.5)
+        let input = fixture.makeInput()
+        var unavailableCount = 0
+        input.onDirectSwipesUnavailable = { unavailableCount += 1 }
+        XCTAssertTrue(input.grant(on: fixture.display))
+        XCTAssertEqual(input.handle(swipe(.began)), .applied)
+        fixture.trackpadWriteFails = true
+        XCTAssertEqual(input.handle(swipe(.moved)), .temporarilyUnavailable(.eventCreationFailed))
+        XCTAssertEqual(unavailableCount, 1)
+        XCTAssertEqual(fixture.trackpadCloses, 1)
+        XCTAssertFalse(input.supportsDirectSwipes)
+        XCTAssertEqual(input.handle(click), .applied)
+        input.revoke()
+        XCTAssertEqual(fixture.trackpadCloses, 1)
+    }
+
     func testFreePointerMovementPostsOnlyMouseMovedAtSharedDisplayCoordinates() throws {
         let fixture = Fixture()
         let input = fixture.makeInput()
@@ -211,6 +310,72 @@ final class GuestScreenInputTests: XCTestCase {
         for modifiers: [GuestInputFrame.Modifier] in [[], [.option], [.control, .shift]] {
             XCTAssertEqual(input.handle(.key(.space, modifiers: modifiers)), .applied)
             XCTAssertEqual(fixture.posts.last?.destination, .sessionKeyboard(focusedPID: Fixture.ordinaryPID))
+        }
+    }
+
+    func testSystemActionUsesHostShortcutAndRestoresViewerModifiers() {
+        let fixture = Fixture()
+        fixture.shortcut = { action in
+            action == .missionControl ? MacScreenShortcut(keyCode: CGKeyCode(kVK_F12), modifierFlags: [.option], keyLabel: "F12") : nil
+        }
+        let input = fixture.makeInput()
+        XCTAssertEqual(input.handle(.systemAction(.missionControl)), .revoked(.missingGrant))
+        XCTAssertTrue(input.grant(on: fixture.display))
+        defer { input.revoke() }
+        XCTAssertEqual(input.handle(.heldModifiers([.shift])), .applied)
+        fixture.posts.removeAll()
+        XCTAssertEqual(input.handle(.systemAction(.previousDesktop)), .applied)
+        XCTAssertTrue(fixture.posts.isEmpty)
+        XCTAssertEqual(input.handle(.systemAction(.missionControl)), .applied)
+        XCTAssertEqual(fixture.posts.map(\.destination), Array(repeating: .desktop, count: 5))
+        guard fixture.posts.count == 5,
+              case .modifier(.shift, false, []) = fixture.posts[0].event,
+              case .modifier(.option, true, [.option]) = fixture.posts[1].event,
+              case .systemShortcut(let key, Fixture.ordinaryPID) = fixture.posts[2].event,
+              case .modifier(.option, false, []) = fixture.posts[3].event,
+              case .modifier(.shift, true, [.shift]) = fixture.posts[4].event else {
+            return XCTFail("Expected the exact host chord between releasing and restoring Shift")
+        }
+        XCTAssertEqual(key.keyCode, CGKeyCode(kVK_F12))
+        XCTAssertEqual(key.flags, [.maskAlternate])
+        XCTAssertTrue(input.hasHeldModifiers)
+    }
+
+    func testCustomSystemShortcutRespectsLocalControlBlock() {
+        let fixture = Fixture()
+        fixture.shortcut = { _ in MacScreenShortcut(keyCode: CGKeyCode(kVK_ANSI_W), modifierFlags: [.command], keyLabel: "W") }
+        fixture.keyboardTarget = .localWindow(NSWindow())
+        fixture.blocksJIKA = true
+        let input = fixture.makeInput()
+        XCTAssertTrue(input.grant(on: fixture.display))
+        XCTAssertEqual(input.handle(.systemAction(.nextDesktop)), .temporarilyUnavailable(.jikaControlBlocked))
+        XCTAssertTrue(fixture.posts.isEmpty)
+
+        fixture.isEnabledSystemShortcut = { $0.keyCode == CGKeyCode(kVK_ANSI_W) && $0.flags == [.maskCommand] }
+        XCTAssertEqual(input.handle(.systemAction(.nextDesktop)), .applied)
+        XCTAssertEqual(fixture.posts.map(\.destination), [.desktop, .desktop, .desktop])
+    }
+
+    func testHostDesktopShortcutsWorkForProtectedJIKAWhenRegisteredWithMacOS() {
+        let fixture = Fixture()
+        fixture.blocksJIKA = true
+        fixture.keyboardTarget = .localWindow(NSWindow())
+        fixture.shortcut = { MacScreenShortcutPreferences.resolved(for: $0, stored: nil) }
+        fixture.isEnabledSystemShortcut = { shortcut in
+            [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow].contains(Int(shortcut.keyCode)) && shortcut.flags == [.maskControl]
+        }
+        let input = fixture.makeInput()
+        XCTAssertTrue(input.grant(on: fixture.display))
+        for (action, code): (ScreenSystemAction, Int) in [
+            (.previousDesktop, kVK_LeftArrow), (.nextDesktop, kVK_RightArrow), (.missionControl, kVK_UpArrow)
+        ] {
+            fixture.posts.removeAll()
+            XCTAssertEqual(input.handle(.systemAction(action)), .applied)
+            XCTAssertEqual(fixture.posts.map(\.destination), [.desktop, .desktop, .desktop])
+            guard fixture.posts.count == 3, case .systemShortcut(let shortcut, _) = fixture.posts[1].event else {
+                return XCTFail("Missing registered desktop shortcut")
+            }
+            XCTAssertEqual(shortcut.keyCode, CGKeyCode(code))
         }
     }
 
@@ -484,7 +649,14 @@ final class GuestScreenInputTests: XCTestCase {
         var postFailure: GuestScreenInput.Rejection?
         var posts: [(event: GuestScreenInput.Event, destination: GuestScreenInput.Destination)] = []
         var cursor: CGPoint?
+        var trackpadAvailable = false
+        var trackpadWriteFails = false
+        var trackpadOpens = 0
+        var trackpadCloses = 0
+        var contacts: [[TrackpadContact]] = []
         var now: TimeInterval = 1
+        var shortcut: (ScreenSystemAction) -> MacScreenShortcut? = { _ in nil }
+        var isEnabledSystemShortcut: (MacScreenShortcut) -> Bool = { _ in false }
         var schedulerDelay: TimeInterval = 0
         var onPointer: ((GuestScreenInput.PointerAction, CGPoint) -> Void)?
 
@@ -520,6 +692,8 @@ final class GuestScreenInputTests: XCTestCase {
                     if case .pointer(let action, let point, _) = event { self.onPointer?(action, point) }
                     return nil
                 },
+                shortcut: { self.shortcut($0) },
+                isEnabledSystemShortcut: { self.isEnabledSystemShortcut($0) },
                 blocksLocalControl: { self.blocksJIKA },
                 pointerTargetsLocalApplication: { self.localPointerTarget($0) },
                 cursorLocation: { self.cursor },
@@ -528,6 +702,14 @@ final class GuestScreenInputTests: XCTestCase {
                     await Task.yield()
                     try Task.checkCancellation()
                     self.now += interval + self.schedulerDelay
+                },
+                openTrackpad: {
+                    self.trackpadOpens += 1
+                    guard self.trackpadAvailable else { return nil }
+                    return .init(send: { contacts in
+                        if self.trackpadWriteFails { throw CocoaError(.fileWriteUnknown) }
+                        self.contacts.append(contacts)
+                    }, close: { self.trackpadCloses += 1 })
                 }
             ))
         }

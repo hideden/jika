@@ -3,7 +3,15 @@ import { limitPush } from "./push-limit.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", {fatal: true});
-const topics = new Set(["dev.hideden.jika-ios", "dev.hideden.jika-mac"]);
+const macTopic = "dev.hideden.jika-mac";
+const phoneTopic = "dev.hideden.jika-ios";
+const macTopics = new Set([macTopic, macTopic + ".dev"]);
+const releaseTopics = new Set([macTopic, phoneTopic]);
+// Older Debug installs signed their grants with the original Mac and iOS topics.
+const topicsByEnvironment = new Map([
+  ["sandbox", new Set([...macTopics, phoneTopic, phoneTopic + ".dev"])],
+  ["production", releaseTopics]
+]);
 const wireLimit = 10 * 1024;
 const apnsLimit = 4096;
 const sessionFormat = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
@@ -108,13 +116,20 @@ const knownReasons = new Set([
 async function verifyHostEnvelope(envelope, type, env) {
   const payload = parseJSON(decodeBase64url(envelope?.body));
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new RequestError(400, "MalformedEnvelope");
-  if (!["sandbox", "production"].includes(env.APNS_ENVIRONMENT)) throw new RequestError(503, "GatewayConfiguration");
+  if (!topicsByEnvironment.has(env.APNS_ENVIRONMENT)) throw new RequestError(503, "GatewayConfiguration");
   const key = decodeBase64url(payload.owner, 32);
   // The owner, destination and delegates are all covered by this signature.
   // Possession of the signing key does not attest ownership of the APNs token.
   await verifySignature(envelope, type, key);
-  if (!["sandbox", "production"].includes(payload.environment)) throw new RequestError(403, "DestinationDenied");
-  return payload;
+  // An exchange ticket and its reply can belong to different APNs environments.
+  if (!topicsByEnvironment.get(payload.environment)?.has(payload.topic)) throw new RequestError(403, "DestinationDenied");
+  if (payload.deliveryTopic === undefined) return payload;
+  // Older peers read topic to identify the platform. The signed sandbox override
+  // selects the co-installed Debug app for APNs and its rate limit.
+  const {deliveryTopic, ...destination} = payload;
+  if (payload.environment !== "sandbox" || !releaseTopics.has(payload.topic) ||
+      deliveryTopic !== payload.topic + ".dev") throw new RequestError(403, "DestinationDenied");
+  return {...destination, topic: deliveryTopic};
 }
 
 function checkDestination(env, destination) {
@@ -125,7 +140,7 @@ async function authorizePush(wire, env) {
   const grant = await verifyHostEnvelope(wire?.grant, "grant", env);
   checkDestination(env, grant);
   const isReturn = grant.purpose === "bilateral-answer";
-  const validRole = isReturn ? topics.has(grant.topic) : grant.purpose === undefined && grant.topic === "dev.hideden.jika-mac";
+  const validRole = isReturn || (grant.purpose === undefined && macTopics.has(grant.topic));
   if (!validRole || !validToken(grant.token) || grant.sender === grant.owner) throw new RequestError(403, "DestinationDenied");
   const message = await verify(wire.request, "request", decodeBase64url(grant.sender, 32));
   if (message?.grant !== wire.grant.signature) throw new RequestError(403, "Unauthorized");
@@ -145,7 +160,7 @@ function validateSignal(signal) {
 function notificationFor(topic, fields, category, senderName) {
   const background = {aps: {"content-available": 1}, ...fields};
   const fits = notification => encoder.encode(JSON.stringify(notification)).byteLength <= apnsLimit;
-  if (topic === "dev.hideden.jika-mac" && category) {
+  if (macTopics.has(topic) && category) {
     const aps = {...background.aps, category, alert: {"loc-key": noticeBodyKey[category]}};
     if (category === "JIKA_CONNECTION_REQUEST" && typeof senderName === "string" &&
         !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(senderName)) {
@@ -222,11 +237,11 @@ async function exchangeReplyDestination(wire, ticket, proof, env) {
   if (!wire.reply?.signature || proof.reply !== wire.reply.signature) throw new RequestError(403, "Unauthorized");
   const grant = await verifyHostEnvelope(wire.reply, "grant", env);
   const hasMacAlerts = grant.macAlerts !== undefined;
-  if ((hasMacAlerts && (grant.macAlerts !== true || grant.topic !== "dev.hideden.jika-mac")) ||
+  if ((hasMacAlerts && (grant.macAlerts !== true || !macTopics.has(grant.topic))) ||
       Object.keys(grant).length !== (hasMacAlerts ? 10 : 9) || grant.owner === ticket.owner ||
       grant.purpose !== "exchange-return" || grant.sender !== ticket.owner || grant.ticket !== wire.ticket.signature ||
       grant.attempt !== proof.attempt || grant.expires !== ticket.expires ||
-      !topics.has(grant.topic) || !validToken(grant.token)) throw new RequestError(403, "DestinationDenied");
+      !validToken(grant.token)) throw new RequestError(403, "DestinationDenied");
   return grant;
 }
 
@@ -234,7 +249,7 @@ async function keyExchange(request, env, send) {
   const wire = await limitedBody(request, wireLimit);
   const ticket = await verifyHostEnvelope(wire?.ticket, "exchange-ticket", env);
   const now = Math.floor(Date.now() / 1000);
-  if (ticket.topic !== "dev.hideden.jika-mac" || !validToken(ticket.token) ||
+  if (!macTopics.has(ticket.topic) || !validToken(ticket.token) ||
       typeof ticket.id !== "string" || !sessionFormat.test(ticket.id) ||
       !["registration", "guest"].includes(ticket.mode)) throw new RequestError(403, "DestinationDenied");
   if (!Number.isSafeInteger(ticket.expires) || ticket.expires <= now || ticket.expires > now + 330) {

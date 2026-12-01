@@ -9,6 +9,11 @@ import {providerToken} from "../src/apns.js";
 const encoder = new TextEncoder();
 const macTopic = "dev.hideden.jika-mac";
 const iosTopic = "dev.hideden.jika-ios";
+const devMacTopic = "dev.hideden.jika-mac.dev";
+const devIosTopic = "dev.hideden.jika-ios.dev";
+const debugBuild = {environment: "sandbox", mac: devMacTopic, ios: devIosTopic};
+const releaseBuild = {environment: "production", mac: macTopic, ios: iosTopic};
+const builds = [debugBuild, releaseBuild, {...releaseBuild, environment: "sandbox"}];
 const signal = "PLS1." + Buffer.alloc(130, 37).toString("base64");
 const rawToken = "55".repeat(32);
 const deliveryDiagnostics = {"X-JIKA-Diagnostics": "apns-delivery-v1"};
@@ -196,8 +201,8 @@ test("paired return grants deliver only Mac-signed, session-scoped replies throu
   const credentials = {issuer: phone, sender: mac, target: iosTopic, grantFields};
   const messageFields = {session, kind: "answer"};
   const frame = Buffer.from("opaque enrollment reply").toString("base64url");
-  for (const environment of ["sandbox", "production"]) {
-    for (const target of [macTopic, iosTopic]) {
+  for (const {environment, mac: macTarget, ios: iosTarget} of builds) {
+    for (const target of [macTarget, iosTarget]) {
       for (const [kind, payload] of [["answer", signal], ["enrollment-reply", frame]]) {
         const wire = await envelope({...credentials, target, grantFields: {...grantFields, environment},
           messageFields: {session, kind, signal: payload}});
@@ -233,8 +238,8 @@ test("either a signed return grant or a signed reply enables Mac reply banners, 
   const owner = await publicKey(phone);
   const session = crypto.randomUUID();
   const registration = Buffer.from("opaque registration result").toString("base64url");
-  for (const environment of ["sandbox", "production"]) {
-    for (const target of [macTopic, iosTopic]) {
+  for (const {environment, mac: macTarget, ios: iosTarget} of builds) {
+    for (const target of [macTarget, iosTarget]) {
       for (const [kind, s, category] of [
         ["answer", signal, "JIKA_CONNECTION_REPLY"], ["enrollment-reply", registration, "JIKA_REGISTRATION_REPLY"]
       ]) {
@@ -245,7 +250,7 @@ test("either a signed return grant or a signed reply enables Mac reply banners, 
           else messageFields.presentation = "mac-reply-alert-v1";
           const wire = await envelope({issuer: phone, sender: mac, target, grantFields, messageFields});
           const response = await run(wire, (_, init) => {
-            assertNotification(init, {kind, session, s}, target === macTopic ? category : null);
+            assertNotification(init, {kind, session, s}, target === macTarget ? category : null);
             return new Response();
           }, {...env, APNS_ENVIRONMENT: environment});
           assert.equal(response.status, 200);
@@ -259,10 +264,58 @@ test("restricts APNs environment, topic, device-token characters and signed dead
   for (const grantFields of [{environment: "production"}, {topic: "dev.unsigned"}, {token: "../untrusted"}]) {
     await rejectBeforeAPNs(await envelope({grantFields}), 403, "DestinationDenied");
   }
+  await rejectBeforeAPNs(await envelope({target: devIosTopic}), 403, "DestinationDenied");
+  for (const topic of [devMacTopic, devIosTopic]) {
+    const grantFields = {environment: "production", purpose: "bilateral-answer", topic};
+    await rejectBeforeAPNs(await envelope({grantFields}), 403, "DestinationDenied", {...env, APNS_ENVIRONMENT: "production"});
+  }
   const now = Math.floor(Date.now() / 1000);
   for (const expires of [now, now + 360, String(now + 2)]) {
     await rejectBeforeAPNs(await envelope({messageFields: {expires}}), 400, "InvalidExpiration");
   }
+});
+
+test("signed sandbox deliveryTopic selects the Debug app and shares its direct-topic rate limit", async () => {
+  const keys = [];
+  const bindings = {...env, PUSH_DESTINATION_LIMIT: {limit: async ({key}) => {
+    keys.push(key);
+    return {success: true};
+  }}};
+  const override = await envelope({target: macTopic, grantFields: {deliveryTopic: devMacTopic}});
+  for (const [grant, topic] of [
+    [override, devMacTopic], [await envelope({target: devMacTopic}), devMacTopic], [await envelope(), macTopic]
+  ]) {
+    const res = await run(grant, (_, init) => {
+      assert.equal(init.headers["apns-topic"], topic);
+      return new Response();
+    }, bindings);
+    assert.equal(res.status, 200);
+  }
+  assert.equal(keys[0], keys[1]);
+  assert.notEqual(keys[0], keys[2]);
+
+  const fields = JSON.parse(Buffer.from(override.grant.body, "base64url"));
+  delete fields.deliveryTopic;
+  const edited = {...override.grant, body: Buffer.from(JSON.stringify(fields)).toString("base64url")};
+  await rejectBeforeAPNs({...override, grant: edited}, 403, "Unauthorized");
+  for (const [topic, deliveryTopic, environment] of [
+    [macTopic, devMacTopic, "production"], [macTopic, devIosTopic, "sandbox"],
+    [macTopic, "unrelated.bundle", "sandbox"], [devMacTopic, devMacTopic, "sandbox"],
+    [macTopic, macTopic, "sandbox"], [macTopic, null, "sandbox"]
+  ]) {
+    const invalid = await envelope({grantFields: {topic, deliveryTopic, environment}});
+    await rejectBeforeAPNs(invalid, 403, "DestinationDenied", {...env, APNS_ENVIRONMENT: environment});
+  }
+  const session = crypto.randomUUID();
+  const wire = await envelope({issuer: phone, sender: mac, target: iosTopic,
+    grantFields: {owner: await publicKey(phone), purpose: "bilateral-answer", deliveryTopic: devIosTopic},
+    messageFields: {kind: "answer", session, presentation: "mac-reply-alert-v1"}});
+  const reply = await run(wire, (_, init) => {
+    assert.equal(init.headers["apns-topic"], devIosTopic);
+    assertNotification(init, {kind: "answer", session, s: signal});
+    return new Response();
+  });
+  assert.equal(reply.status, 200);
 });
 
 test("only authorized Offers consume the destination budget and a denied reservation stops delivery", async () => {
@@ -331,9 +384,10 @@ test("Mac QR registration validates the invitation and encrypted frame before se
     return new Response();
   });
   assert.equal(res.status, 200);
-  for (const environment of ["sandbox", "production"]) {
-    const capableMac = await wire({environment, macAlerts: true});
+  for (const {environment, mac: topic} of builds) {
+    const capableMac = await wire({environment, topic, macAlerts: true});
     const response = await send(capableMac, (_, init) => {
+      assert.equal(init.headers["apns-topic"], topic);
       assertNotification(init, {x: capableMac.proof, frame}, "JIKA_REGISTRATION_REQUEST");
       return new Response();
     }, {APNS_ENVIRONMENT: environment});
@@ -379,13 +433,15 @@ test("each gateway accepts independent Mac hosts only in its own APNs environmen
     APNS_PRIVATE_KEY: ["-----BEGIN PRIVATE KEY-----", p8, "-----END PRIVATE KEY-----"].join("\n")};
   for (const [bindings, otherGateway] of [[release, sandbox], [sandbox, release]]) {
     const environment = bindings.APNS_ENVIRONMENT;
-    const data = await envelope({issuer: independent, grantFields: {owner, environment},
+    const target = environment === "sandbox" ? devMacTopic : macTopic;
+    const data = await envelope({issuer: independent, target, grantFields: {owner, environment},
       messageFields: {presentation: "connection-alert-v1", senderName: "test-duo"}});
     await rejectBeforeAPNs(data, 403, "DestinationDenied", otherGateway);
     await rejectBeforeAPNs(data, 503, "GatewayConfiguration", {...bindings, APNS_PRIVATE_KEY: undefined});
     const result = await run(data, async (url, init) => {
       const server = environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com";
       assert.equal(url, "https://" + server + "/3/device/" + rawToken);
+      assert.equal(init.headers["apns-topic"], target);
       assert.equal(init.headers["apns-push-type"], "alert");
       assert.equal(init.headers["apns-priority"], "10");
       assert.deepEqual(JSON.parse(init.body), {aps: {"content-available": 1, category: "JIKA_CONNECTION_REQUEST",
@@ -464,13 +520,16 @@ function runChannel(wire, environment, send, bindings = {}) {
 }
 
 test("guest and code invitations exchange encrypted bootstrap frames across two APNs environments", async () => {
-  for (const mode of ["registration", "guest"]) {
-    for (const role of ["phone", "mac"]) {
-      for (const topic of (role === "mac" ? [iosTopic, macTopic] : [macTopic])) {
-        const environment = role === "mac" ? "production" : "sandbox";
-        const wire = await channelWire(role, {ticketFields: {mode}, returnFields: {topic}});
+  for (const [host, client] of [[debugBuild, releaseBuild], [releaseBuild, debugBuild]]) {
+    for (const mode of ["registration", "guest"]) {
+      for (const [role, environment, topic] of [
+        ["phone", host.environment, host.mac],
+        ["mac", client.environment, client.ios], ["mac", client.environment, client.mac]
+      ]) {
+        const ticketFields = {mode, environment: host.environment, topic: host.mac};
+        const wire = await channelWire(role, {ticketFields, returnFields: {environment, topic}});
         const result = await runChannel(wire, environment, (url, init) => {
-          const gateway = role === "mac" ? "api.push.apple.com" : "api.sandbox.push.apple.com";
+          const gateway = environment === "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com";
           const token = role === "mac" ? "66".repeat(32) : rawToken;
           assert.equal(url, "https://" + gateway + "/3/device/" + token);
           assert.equal(init.headers["apns-topic"], topic);
@@ -480,8 +539,33 @@ test("guest and code invitations exchange encrypted bootstrap frames across two 
           return new Response(null, {headers: {"apns-unique-id": "invitation-receipt"}});
         });
         assert.equal(result.status, 200);
-        assert.equal(result.headers.get("apns-unique-id"), environment === "sandbox" && mode === "registration" ? "invitation-receipt" : null);
+        const hasReceipt = environment === "sandbox" && role === "phone" && mode === "registration";
+        assert.equal(result.headers.get("apns-unique-id"), hasReceipt ? "invitation-receipt" : null);
       }
+    }
+  }
+});
+
+test("legacy-readable invitations and exchange replies deliver to each recipient's signed APNs topic", async () => {
+  for (const [host, client] of [[debugBuild, releaseBuild], [releaseBuild, debugBuild], [debugBuild, debugBuild]]) {
+    const ticketFields = {topic: macTopic, environment: host.environment, macAlerts: true};
+    if (host === debugBuild) ticketFields.deliveryTopic = devMacTopic;
+    for (const [role, topic, destination, environment] of [
+      ["phone", macTopic, host.mac, host.environment],
+      ["mac", macTopic, client.mac, client.environment], ["mac", iosTopic, client.ios, client.environment]
+    ]) {
+      const returnFields = {topic, environment};
+      if (client === debugBuild) returnFields.deliveryTopic = destination;
+      if (topic === macTopic) returnFields.macAlerts = true;
+      const wire = await channelWire(role, {ticketFields, returnFields});
+      const result = await runChannel(wire, environment, (url, init) => {
+        assert.equal(new URL(url).hostname, environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com");
+        assert.equal(init.headers["apns-topic"], destination);
+        const category = role === "phone" ? "JIKA_GUEST_REQUEST" : topic === macTopic ? "JIKA_GUEST_REPLY" : null;
+        assertNotification(init, {x: wire.proof, frame: wire.frame}, category);
+        return new Response();
+      });
+      assert.equal(result.status, 200);
     }
   }
 });
@@ -542,6 +626,13 @@ test("exchange frames require both signed roles, the selected reply grant, and a
   const fixtures = [
     [await channelWire("phone", {ticketKey: phone}), "sandbox", 403],
     [await channelWire("phone", {proofKey: mac}), "sandbox", 403],
+    [await channelWire("phone", {ticketFields: {topic: devIosTopic}}), "sandbox", 403],
+    [await channelWire("mac", {ticketFields: {topic: devMacTopic, environment: "production"}}), "production", 403],
+    [await channelWire("mac", {ticketFields: {topic: macTopic, deliveryTopic: devIosTopic}}), "production", 403],
+    [await channelWire("mac", {returnFields: {topic: devIosTopic}}), "production", 403],
+    [await channelWire("mac", {returnFields: {deliveryTopic: devIosTopic}}), "production", 403],
+    [await channelWire("mac", {returnFields: {environment: "sandbox", deliveryTopic: devMacTopic}}), "sandbox", 403],
+    [await channelWire("mac", {returnFields: {environment: "sandbox", deliveryTopic: devIosTopic, unexpected: true}}), "sandbox", 403],
     [await channelWire("phone", {ticketFields: {transport: "push-v1"}}), "sandbox", 403],
     [await channelWire("phone", {proofFields: {op: "notify"}}), "sandbox", 403],
     [{...offer, frame: Buffer.from("altered ciphertext").toString("base64url")}, "sandbox", 403],

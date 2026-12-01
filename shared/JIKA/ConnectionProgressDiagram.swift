@@ -11,52 +11,17 @@ struct ConnectionProgressDiagram: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            GeometryReader { proxy in
-                let map = SignalMap(size: proxy.size, usesSTUN: progress.usesSTUN)
-                ZStack {
-                    SignalWires(progress: progress, map: map, reduceMotion: reduceMotion)
-                        .id(progress.stage)
-                    if progress.usesSTUN {
-                        service("STUN", icon: "scope", active: progress.stage == .gathering)
-                            .position(map.stun)
-                    }
-                    service(progress.serviceName, icon: "cloud", active: progress.stage.usesExchange)
-                        .position(map.service)
-                    endpoint(DeviceConnectionDiagram.localDeviceLabel, symbol: DeviceConnectionDiagram.localDeviceSymbol,
-                             at: map.local, nameWidth: map.nameWidth)
-                    endpoint(peerName, symbol: peerSymbol, at: map.peer, nameWidth: map.nameWidth)
-                    if progress.stage.usesDirectLink {
-                        centerGlyph(symbol: "lock", active: progress.stage == .connected)
-                            .position(x: map.stun.x, y: map.local.y)
-                    }
-                }
-                .accessibilityHidden(true)
+            if let route = progress.method.localRoute {
+                HotspotPeerDiagram(stage: progress.stage, peerName: peerName, peerSymbol: peerSymbol, route: route)
+                    .id(progress.stage)
+                    .frame(maxWidth: .infinity)
+                    .background { SignalMapBackdrop() }
+            } else {
+                exchangeDiagram
             }
-            .frame(height: progress.usesSTUN ? 160 : 130)
-            .background { SignalMapBackdrop() }
 
             Divider().overlay(JIKAStyle.separator)
-            HStack(alignment: .top, spacing: 10) {
-                ConnectionGlyph(systemName: progress.stage.symbol, tint: JIKAStyle.accentText, size: 30)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(verbatim: progress.stage.title).font(.subheadline.weight(.semibold))
-                    Text(verbatim: progress.caption)
-                        .font(.caption).foregroundStyle(JIKAStyle.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-                if !dynamicTypeSize.isAccessibilitySize {
-                    HStack(spacing: 3) {
-                        ForEach(0..<5) { step in
-                            Capsule().fill(step <= progress.stage.step ? JIKAStyle.accent : JIKAStyle.separatorStrong)
-                                .frame(width: step == progress.stage.step ? 10 : 4, height: 4)
-                        }
-                    }
-                    .padding(.top, 8)
-                    .accessibilityHidden(true)
-                }
-            }
-            .padding(12)
+            caption
         }
         .foregroundStyle(JIKAStyle.ink)
         .background(JIKAStyle.surface)
@@ -64,8 +29,61 @@ struct ConnectionProgressDiagram: View {
         .overlay { RoundedRectangle(cornerRadius: JIKAStyle.cardRadius).strokeBorder(JIKAStyle.separator) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: L(.connectionProgressDeviceTitle(peerName))))
-        .accessibilityValue(Text(verbatim: "\(progress.stage.title)\n\(progress.caption)"))
+        .accessibilityValue(Text(verbatim: [progress.fallbackCaption, progress.stage.title, progress.caption].compactMap { $0 }.joined(separator: "\n")))
         .accessibilityIdentifier("connection.progress.diagram")
+    }
+
+    private var exchangeDiagram: some View {
+        GeometryReader { proxy in
+            let map = SignalMap(size: proxy.size, usesSTUN: progress.usesSTUN)
+            ZStack {
+                SignalWires(progress: progress, map: map, reduceMotion: reduceMotion)
+                    .id(progress.stage)
+                if progress.usesSTUN {
+                    service("STUN", icon: "scope", active: progress.stage == .gathering)
+                        .position(map.stun)
+                }
+                service(progress.serviceName, icon: "cloud", active: progress.stage.usesExchange)
+                    .position(map.service)
+                endpoint(DeviceConnectionDiagram.localDeviceLabel, symbol: DeviceConnectionDiagram.localDeviceSymbol,
+                         at: map.local, nameWidth: map.nameWidth)
+                endpoint(peerName, symbol: peerSymbol, at: map.peer, nameWidth: map.nameWidth)
+                if progress.stage.usesDirectLink {
+                    centerGlyph(symbol: "lock", active: progress.stage == .connected)
+                        .position(x: map.stun.x, y: map.local.y)
+                }
+            }
+            .accessibilityHidden(true)
+        }
+        .frame(height: progress.usesSTUN ? 160 : 130)
+        .background { SignalMapBackdrop() }
+    }
+
+    private var caption: some View {
+        HStack(alignment: .top, spacing: 10) {
+            ConnectionGlyph(systemName: progress.stage.symbol, tint: JIKAStyle.accentText, size: 30)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: progress.stage.title).font(.subheadline.weight(.semibold))
+                if let fallback = progress.fallbackCaption {
+                    Text(verbatim: fallback).font(.caption.weight(.medium)).foregroundStyle(JIKAStyle.ink)
+                }
+                Text(verbatim: progress.caption)
+                    .font(.caption).foregroundStyle(JIKAStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if !dynamicTypeSize.isAccessibilitySize {
+                HStack(spacing: 3) {
+                    ForEach(0..<5) { step in
+                        Capsule().fill(step <= progress.stage.step ? JIKAStyle.accent : JIKAStyle.separatorStrong)
+                            .frame(width: step == progress.stage.step ? 10 : 4, height: 4)
+                    }
+                }
+                .padding(.top, 8)
+                .accessibilityHidden(true)
+            }
+        }
+        .padding(12)
     }
 
     private func endpoint(_ name: String, symbol: String, at point: CGPoint, nameWidth: CGFloat) -> some View {
@@ -93,17 +111,35 @@ struct ConnectionProgressDiagram: View {
     }
 }
 
-private extension ConnectionProgress {
-    var serviceName: String { method == .push ? "APNs" : "iCloud" }
+extension ConnectionProgress {
+    var fallbackCaption: String? {
+        guard let fallbackFrom else { return nil }
+        return L(.connectionDirectFallback(fallbackFrom.title, serviceName))
+    }
+
+    var serviceName: String {
+        switch method {
+        case .local(let route): route.title
+        case .push: "APNs"
+        case .cloud: "iCloud"
+        }
+    }
 
     var caption: String {
         switch stage {
+        case .discovering: method.localRoute == .sameNetwork ? L("connection.lan.searching") : L("connection.hotspot.searching")
         case .preparing: L(.connectionProgressMethodHint(serviceName))
+        case .gathering where method.localRoute == .sameNetwork: L("connection.lan.address")
+        case .gathering where method.localRoute == .hotspot: L("connection.hotspot.address")
         case .gathering: usesSTUN ? L("connection.progress.stun.hint") : L("connection.progress.gathering.hint")
-        case .sendingOffer: L(.connectionProgressSendingCandidatesHint(serviceName))
-        case .waitingForAnswer: method == .push
-            ? L("connection.progress.push.accepted.hint")
-            : L("connection.progress.cloud.saved.hint")
+        case .sendingOffer: method.localRoute != nil ? L("connection.hotspot.sending") : L(.connectionProgressSendingCandidatesHint(serviceName))
+        case .waitingForAnswer:
+            switch method {
+            case .local(.hotspot): L("connection.hotspot.waiting")
+            case .local(.sameNetwork): L("connection.lan.waiting")
+            case .push: L("connection.progress.push.accepted.hint")
+            case .cloud: L("connection.progress.cloud.saved.hint")
+            }
         case .receivedAnswer: L("connection.progress.candidates.received.hint")
         case .connecting: L("connection.progress.encryption.hint")
         case .connected: L("connection.progress.encrypted.hint")
@@ -117,6 +153,7 @@ private extension ConnectionProgress.Stage {
 
     var title: String {
         switch self {
+        case .discovering: L("connection.stage.preparing")
         case .preparing: L("connection.stage.preparing")
         case .gathering: L("connection.stage.gathering")
         case .sendingOffer: L("connection.stage.sending.offer")
@@ -129,6 +166,7 @@ private extension ConnectionProgress.Stage {
 
     var symbol: String {
         switch self {
+        case .discovering: "magnifyingglass"
         case .preparing, .gathering: "scope"
         case .sendingOffer: "doc.text"
         case .waitingForAnswer: "ellipsis"
@@ -140,7 +178,7 @@ private extension ConnectionProgress.Stage {
 
     var step: Int {
         switch self {
-        case .preparing, .gathering: 0
+        case .discovering, .preparing, .gathering: 0
         case .sendingOffer: 1
         case .waitingForAnswer: 2
         case .receivedAnswer: 3
@@ -236,7 +274,7 @@ private struct SignalWires: View {
         let leg = Int(age / 1.55)
         let fraction = CGFloat((age / 1.55).truncatingRemainder(dividingBy: 1))
         switch progress.stage {
-        case .preparing: return nil
+        case .discovering, .preparing: return nil
         case .gathering: return progress.usesSTUN ? (.localSTUN, leg.isMultiple(of: 2) ? fraction : 1 - fraction, false) : nil
         case .sendingOffer: return (.localService, fraction, true)
         case .waitingForAnswer:

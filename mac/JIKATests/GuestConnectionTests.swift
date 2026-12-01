@@ -214,6 +214,80 @@ final class GuestConnectionTests: XCTestCase {
         }
     }
 
+    func testInputBetweenRecorderInterruptionAndDisplaySleepPreservesControlOnWake() async throws {
+        try await withPeers { host, viewer, stun in
+            host.startHost()
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            try await waitForConnection(host: host, viewer: viewer)
+
+            let bounds = CGRect(x: 0, y: 0, width: 64, height: 32)
+            var state = GuestScreenCapture.DisplayState.awake(bounds)
+            var recorders: [GuestDisplaySleepTests.Recording] = []
+            var wakes = 0
+            var environment = GuestScreenCapture.Environment()
+            environment.center = NotificationCenter()
+            environment.sessionActive = { true }
+            environment.hasAccess = { true }
+            environment.hasAccessibilityAccess = { true }
+            environment.requestDisplayWake = { wakes += 1; return true }
+            environment.inputBounds = { _ in bounds }
+            environment.displayState = { _ in state }
+            environment.makeRecorder = { _, _, _, onStop in
+                let recorder = GuestDisplaySleepTests.Recording(onStop: onStop)
+                recorders.append(recorder)
+                return recorder
+            }
+            var posted = 0
+            let input = GuestScreenInput(environment: .init(isTrusted: { true }, permitsInteraction: { true },
+                bounds: { _ in bounds }, focusedApplication: { _ in nil }, post: { _ in posted += 1; return true }))
+            var grant: UUID?
+            let receiveGrant = try XCTUnwrap(viewer.transport.onGuestControlGrant)
+            viewer.transport.onGuestControlGrant = { grant = $0; receiveGrant($0) }
+            let receiveInput = try XCTUnwrap(host.transport.onGuestInput)
+            let click = GuestInputFrame.click(x: 0.5, y: 0.5)
+            await host.startSharing(displayID: 91, environment: environment, input: input)
+            let first = try XCTUnwrap(recorders.first)
+            try first.emitFrame(1)
+            try await waitFor("The selected display accepts control") { host.canOfferRemoteControl }
+            await host.setRemoteControlAllowed(true)
+            try await waitFor("The viewer receives its grant") { grant != nil }
+            let beforeSleep = try XCTUnwrap(grant)
+
+            first.reportFailure()
+            receiveInput(beforeSleep, click)
+            XCTAssertEqual(posted, 0)
+            XCTAssertTrue(host.permitsRemoteControl)
+            // The built-in panel is still online, but Quartz can mark it inactive before
+            // NSWorkspace announces display sleep. The viewer should keep the same share.
+            state = .inactive
+            try await waitFor("An online, inactive display offers wake without closing the viewer") {
+                viewer.remoteScreenAvailable && viewer.isRemoteDisplayAsleep && viewer.canSendRemoteControl
+            }
+            viewer.requestRemoteDisplayWake()
+            try await waitFor("The authorized viewer can wake the selected display") { wakes == 1 }
+            XCTAssertEqual(posted, 0)
+            state = .asleep
+            environment.center.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+            try await waitFor("The viewer sees the sleeping display") { viewer.isRemoteDisplayAsleep }
+            state = .awake(.zero)
+            environment.center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+            XCTAssertEqual(recorders.count, 1)
+            state = .awake(bounds)
+            environment.center.post(name: NSWorkspace.screensDidWakeNotification, object: nil)
+            XCTAssertEqual(recorders.count, 2)
+            try XCTUnwrap(recorders.last).emitFrame(2)
+            try await waitFor("Wake rotates the grant after a visible frame") {
+                !viewer.isRemoteDisplayAsleep && grant != nil && grant != beforeSleep
+            }
+            receiveInput(beforeSleep, click)
+            XCTAssertEqual(posted, 0)
+            receiveInput(try XCTUnwrap(grant), click)
+            XCTAssertEqual(posted, 1)
+        }
+    }
+
     func testGuestCanViewSleepingDisplayAndWakeOnlyAfterControlIsAllowed() async throws {
         try await withPeers { host, viewer, stun in
             host.startHost()

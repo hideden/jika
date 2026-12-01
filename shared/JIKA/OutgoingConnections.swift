@@ -18,13 +18,45 @@ final class OutgoingConnections: ObservableObject {
         @MainActor var name: String { model.peerDisplayName ?? fallbackName }
     }
 
+    struct LocalDiscovery {
+        let availableRoutes: @MainActor () -> [LocalDirectRoute]
+        let connect: @MainActor (Link, LocalDirectRoute) async throws -> Bool
+        var shouldRecheckLAN: @MainActor () -> Bool = { false }
+        var refreshLAN: @MainActor () async -> Void = {}
+
+        static var current: Self? {
+            Self(availableRoutes: {
+                     var routes: [LocalDirectRoute] = []
+                     #if os(iOS)
+                     if HotspotDirectConnectionPreference.isEnabled && HotspotSignaling.hasActiveBridge { routes.append(.hotspot) }
+                     #endif
+                     if !LANConnectionMonitor.shared.allowedInterfaces.isEmpty { routes.append(.sameNetwork) }
+                     return routes
+                 }, connect: { link, route in
+                     let connection = try await HotspotSignaling.connect(to: link.id, route: route)
+                     defer { connection.cancel() }
+                     try Task.checkCancellation()
+                     let addresses = try connection.iceAddresses()
+                     return await link.model.connectUsingLocal(to: link.id, addresses: addresses, route: route) { offer in
+                         try await connection.exchange(offer) { link.model.localOfferDidSend(offer) }
+                     }
+                 }, shouldRecheckLAN: {
+                     let rules = LANConnectionMonitor.shared.rules
+                     return rules.isEnabled && !(rules.mode == .ssid ? rules.ssids : rules.gateways).isEmpty
+                 }, refreshLAN: { await LANConnectionMonitor.shared.refresh() })
+        }
+    }
+
     let setup: SessionModel
+    private let localDiscovery: LocalDiscovery?
     @Published private(set) var links: [Link] = []
     private var setupChanges: AnyCancellable?
     private var accountChanges: AnyCancellable?
+    private var lanChanges: AnyCancellable?
     private var linkChanges: [String: AnyCancellable] = [:]
     private var verifiedHosts: [String: AnyCancellable] = [:]
-    private var scheduledStarts: [String: SessionModel.OutgoingSignalingMethod] = [:]
+    @Published private var scheduledStarts: [String: SessionModel.OutgoingSignalingMethod] = [:]
+    private var startTasks: [String: Task<Void, Never>] = [:]
     private var disconnecting: Set<String> = []
     private var reconciling = false
     private struct BackgroundLink {
@@ -37,8 +69,12 @@ final class OutgoingConnections: ObservableObject {
     private var clientAway = false
     private var resumeDeadline: ContinuousClock.Instant?
 
-    init(setup: SessionModel? = nil) {
+    init(setup: SessionModel? = nil, localDiscovery: LocalDiscovery? = .current) {
         self.setup = setup ?? SessionModel()
+        self.localDiscovery = localDiscovery
+        lanChanges = LANConnectionMonitor.shared.$allowedInterfaces
+            .removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.objectWillChange.send() }
         setupChanges = self.setup.objectWillChange.sink { [weak self] _ in
             self?.objectWillChange.send()
             self?.scheduleLinkReconciliation()
@@ -72,6 +108,22 @@ final class OutgoingConnections: ObservableObject {
 
     func link(for fingerprint: String) -> Link? {
         links.first { $0.id == fingerprint }
+    }
+
+    var availableLocalRoutes: [LocalDirectRoute] {
+        localDiscovery?.availableRoutes() ?? []
+    }
+
+    func startingLocalRoute(_ fingerprint: String) -> LocalDirectRoute? { scheduledStarts[fingerprint]?.localRoute }
+
+    private func automaticMethod(for fingerprint: String) -> SessionModel.OutgoingSignalingMethod? {
+        guard setup.registeredPeerFingerprints.contains(fingerprint) else { return nil }
+        if let route = availableLocalRoutes.first { return .local(route) }
+        // The monitor clears its cache before reading the new network. Do not
+        // commit an automatic connection to CloudKit while that read is pending.
+        if localDiscovery?.shouldRecheckLAN() == true { return .local(.sameNetwork) }
+        GuestDiagnostics.record("direct.skipped reason=no-eligible-interface")
+        return setup.preferredOutgoingSignaling(for: fingerprint)
     }
 
     func receivePushNotification(_ info: [AnyHashable: Any]) async -> Bool {
@@ -167,7 +219,7 @@ final class OutgoingConnections: ObservableObject {
         guard !clientAway, let resumeDeadline, .now <= resumeDeadline,
               link.model.phase == .ended, link.model.transport.connectionWasInterrupted,
               let previous = backgroundLinks[link.id], isCurrent(link),
-              let method = setup.preferredOutgoingSignaling(for: link.id) else { return }
+              let method = automaticMethod(for: link.id) else { return }
         GuestDiagnostics.record("viewer.app.reconnect")
         _ = startConnection(to: link.id, using: method, recovering: previous)
     }
@@ -193,7 +245,7 @@ final class OutgoingConnections: ObservableObject {
     @discardableResult
     func connect(to fingerprint: String) -> Link? {
         if let existing = link(for: fingerprint), isCurrent(existing), existing.model.phase == .connected { return existing }
-        guard let method = setup.preferredOutgoingSignaling(for: fingerprint) else { return nil }
+        guard let method = automaticMethod(for: fingerprint) else { return nil }
         return startConnection(to: fingerprint, using: method)
     }
 
@@ -221,18 +273,34 @@ final class OutgoingConnections: ObservableObject {
         }
         scheduledStarts[fingerprint] = method
         let startedAt = ContinuousClock.now
-        Task { [weak self] in
+        startTasks[fingerprint] = Task { [weak self] in
             guard let self else { return }
             defer {
-                if self.link(for: fingerprint)?.model === link.model { self.scheduledStarts.removeValue(forKey: fingerprint) }
+                if self.link(for: fingerprint)?.model === link.model {
+                    self.scheduledStarts.removeValue(forKey: fingerprint)
+                    self.startTasks.removeValue(forKey: fingerprint)
+                }
             }
             guard self.isCurrent(link) else { return }
             if link.model.phase == .ended { await link.model.reset() }
             guard self.isCurrent(link), link.model.phase == .idle else { return }
-            link.model.preferredTerminalTabOnReconnect = recovering?.terminalTabID
-            link.model.pendingTerminalReturn = recovering?.terminalConnectionStart.map { PeerToolReturnPermission(source: $0) }
-            link.model.pendingScreenReturn = recovering?.screenConnectionStart.map { PeerToolReturnPermission(source: $0) }
-            switch method {
+            @MainActor func prepareRecovery() {
+                link.model.preferredTerminalTabOnReconnect = recovering?.terminalTabID
+                link.model.pendingTerminalReturn = recovering?.terminalConnectionStart.map { PeerToolReturnPermission(source: $0) }
+                link.model.pendingScreenReturn = recovering?.screenConnectionStart.map { PeerToolReturnPermission(source: $0) }
+            }
+            prepareRecovery()
+            var selected = method
+            var fallbackFrom: LocalDirectRoute?
+            if let route = method.localRoute {
+                guard let fallback = await self.fallbackAfterLocalAttempts(link, first: route),
+                      !Task.isCancelled, self.isCurrent(link), link.model.phase == .idle else { return }
+                selected = fallback.method
+                fallbackFrom = fallback.attempted
+                self.scheduledStarts[fingerprint] = selected
+                prepareRecovery()
+            }
+            switch selected {
             case .push:
                 link.model.useSTUN = self.setup.useSTUN
                 link.model.stunAddress = self.setup.stunAddress
@@ -240,16 +308,58 @@ final class OutgoingConnections: ObservableObject {
                 // The host may still be waiting for the previous peer's 30-second ICE
                 // recovery window. Repeat this Offer past that window while awaiting an Answer.
                 let retries: [Duration] = recovering == nil ? [] : [.seconds(6), .seconds(12), .seconds(20)]
-                await link.model.connectUsingPush(to: fingerprint, startedAt: startedAt, retryIntervals: retries)
+                await link.model.connectUsingPush(to: fingerprint, startedAt: method.localRoute != nil ? .now : startedAt,
+                                                 retryIntervals: retries, fallbackFrom: fallbackFrom)
             case .cloud:
-                self.startCloud(link)
+                self.startCloud(link, fallbackFrom: fallbackFrom)
+            case .local:
+                break
             }
         }
         return link
     }
 
+    private func fallbackAfterLocalAttempts(_ link: Link, first: LocalDirectRoute) async
+        -> (method: SessionModel.OutgoingSignalingMethod, attempted: LocalDirectRoute?)? {
+        guard let localDiscovery else { return nil }
+        if first == .sameNetwork { await localDiscovery.refreshLAN() }
+        var attempted: LocalDirectRoute?
+        var discoveryError: Error?
+        for route in [first] + availableLocalRoutes.filter({ $0 != first }) {
+            guard !Task.isCancelled, isCurrent(link) else { return nil }
+            guard availableLocalRoutes.contains(route) else {
+                discoveryError = URLError(.notConnectedToInternet)
+                GuestDiagnostics.record("direct.skipped route=\(route.rawValue) reason=network-not-eligible")
+                continue
+            }
+            if link.model.phase == .ended { await link.model.reset() }
+            guard !Task.isCancelled, isCurrent(link), link.model.phase == .idle else { return nil }
+            scheduledStarts[link.id] = .local(route)
+            attempted = route
+            GuestDiagnostics.record("direct.attempt route=\(route.rawValue)")
+            do {
+                if try await localDiscovery.connect(link, route) { return nil }
+            } catch {
+                discoveryError = error
+                GuestDiagnostics.record("direct.attempt.failed route=\(route.rawValue) code=\((error as NSError).code)")
+            }
+        }
+        guard !Task.isCancelled, isCurrent(link),
+              link.model.phase == .idle || link.model.phase == .ended else { return nil }
+        guard let fallback = setup.preferredOutgoingSignaling(for: link.id) else {
+            if let discoveryError { link.model.reportLocalSignalingFailure(discoveryError) }
+            return nil
+        }
+        if link.model.phase == .ended { await link.model.reset() }
+        if let attempted {
+            GuestDiagnostics.record("direct.fallback from=\(attempted.rawValue) to=\(fallback == .push ? "apns" : "icloud")")
+        }
+        return (fallback, attempted)
+    }
+
     func disconnect(_ fingerprint: String) async {
         guard let link = link(for: fingerprint), disconnecting.insert(fingerprint).inserted else { return }
+        startTasks.removeValue(forKey: fingerprint)?.cancel()
         backgroundLinks.removeValue(forKey: fingerprint)
         await link.model.reset()
         links.removeAll { $0.id == fingerprint }
@@ -283,7 +393,7 @@ final class OutgoingConnections: ObservableObject {
         return current.model === link.model && setup.registeredPeerFingerprints.contains(link.id)
     }
 
-    private func startCloud(_ link: Link) {
+    private func startCloud(_ link: Link, fallbackFrom: LocalDirectRoute? = nil) {
         guard isCurrent(link), link.model.phase == .idle, !link.model.cloudBusy,
               let route = setup.outgoingCloudRoute(for: link.id) else { return }
         link.model.useSTUN = setup.useSTUN
@@ -296,7 +406,7 @@ final class OutgoingConnections: ObservableObject {
                     self.setup.rememberOutgoingMac(link.id, at: location)
                 }
         }
-        link.model.connectOutgoingUsingCloud(via: route)
+        link.model.connectOutgoingUsingCloud(via: route, fallbackFrom: fallbackFrom)
     }
 
     private func scheduleLinkReconciliation() {
@@ -321,13 +431,17 @@ final class OutgoingConnections: ObservableObject {
         }
     }
 
+    private func isCloudLink(_ link: Link) -> Bool {
+        if let starting = scheduledStarts[link.id] { return starting == .cloud }
+        return !link.model.usesPushSignaling && !link.model.usesLocalSignaling
+    }
+
     private func closeCloudLinks() {
-        for link in links where !link.model.usesPushSignaling && scheduledStarts[link.id] != .push {
+        for link in links where isCloudLink(link) {
             backgroundLinks.removeValue(forKey: link.id)
             Task { [weak self] in
                 guard let self, let current = self.link(for: link.id),
-                      current.model === link.model, !current.model.usesPushSignaling,
-                      self.scheduledStarts[link.id] != .push else { return }
+                      current.model === link.model, self.isCloudLink(current) else { return }
                 await self.disconnect(link.id)
             }
         }
@@ -336,7 +450,9 @@ final class OutgoingConnections: ObservableObject {
 
 extension OutgoingConnections {
     var visibleTargets: [Target] {
-        targets.filter { target in
+        let local = !availableLocalRoutes.isEmpty
+        return targets.filter { target in
+            if local && target.registered { return true }
             if !target.registered || target.canConnectUsingCloud || setup.canConnectUsingPush(to: target.id) { return true }
             guard let model = link(for: target.id)?.model else { return false }
             return model.cloudBusy || (model.phase != .idle && model.phase != .ended)

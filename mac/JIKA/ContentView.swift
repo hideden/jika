@@ -336,9 +336,10 @@ struct MacUnifiedView: View {
             if let target = targets.first(where: { $0.id == id }) {
                 Group {
                     if let link = connections.registered.link(for: id),
-                       link.model.phase != .ended && (link.model.phase != .idle || link.model.cloudBusy || link.model.pushBusy || link.model.error != nil) {
+                       link.model.phase != .ended && (link.model.phase != .idle || link.model.cloudBusy || link.model.pushBusy || link.model.error != nil || connections.registered.startingLocalRoute(id) != nil) {
                         MacRegisteredDetail(link: link, model: link.model, workspace: terminalWorkspace,
-                                            peerWindows: connections.peerWindows, close: { destination = .permissions }, openTerminal: openTerminal,
+                                            peerWindows: connections.peerWindows, startingLocalRoute: connections.registered.startingLocalRoute(id),
+                                            close: { destination = .permissions }, openTerminal: openTerminal,
                                             disconnect: { await connections.registered.disconnect(id) })
                     } else {
                         connectionPrompt(target)
@@ -360,7 +361,7 @@ struct MacUnifiedView: View {
                     connections.registered.connect(to: target.id)
                 }
                 .buttonStyle(JIKAPrimaryButtonStyle())
-                .disabled(!hasPush && !target.canConnectUsingCloud)
+                .disabled(!hasPush && !target.canConnectUsingCloud && connections.registered.availableLocalRoutes.isEmpty)
                 if target.canConnectUsingCloud && hasPush {
                     if model.preferredOutgoingSignaling(for: target.id) == .push {
                         Button("cloud.connect.action") { connections.registered.connectUsingCloud(to: target.id) }

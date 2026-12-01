@@ -128,7 +128,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         let row = ScreenClosedRow(input: ScreenAccessoryInput { _ in }, preferences: preferences,
                                   openCustom: {}, openSystem: {}, openDictation: {})
 
-        for count in [12, 2] {
+        for count in [13, 2] {
             if count == 2 {
                 var layout = preferences.layout
                 for id in layout.order { layout.setVisible(false, id: id) }
@@ -362,7 +362,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         XCTAssertEqual(sent.suffix(2), [.heldModifiers([.shift]), .key(.tab, modifiers: [])])
     }
 
-    func testAllNamedActionsUseExactPhysicalChordsEvenWithKanaComposition() {
+    func testAllNamedActionsUseTheirOwnChordsOrHostMappingsEvenWithKanaComposition() {
         var sent = [GuestInputFrame]()
         let input = ScreenAccessoryInput { sent.append($0) }
         let responder = ScreenKeyboardResponder(frame: .zero, textContainer: nil)
@@ -375,12 +375,13 @@ final class ScreenKeyboardInputTests: XCTestCase {
             .key(.x, modifiers: [.command]), .key(.z, modifiers: [.command]),
             .key(.z, modifiers: [.shift, .command]), .key(.a, modifiers: [.command]),
             .key(.tab, modifiers: [.command]), .key(.space, modifiers: [.command]),
-            .key(.upArrow, modifiers: [.control]), .key(.w, modifiers: [.command]),
+            .systemAction(.missionControl), .systemAction(.previousDesktop), .systemAction(.nextDesktop),
+            .key(.w, modifiers: [.command]),
             .key(.q, modifiers: [.command]), .key(.escape, modifiers: [.option, .command])
         ] + controlKeys.map { .key($0, modifiers: [.control]) }
         for action in ScreenCommand.all {
             input.tap(.command)
-            input.performCommand(action.key, modifiers: action.modifiers)
+            input.performCommand(action.frame)
             XCTAssertEqual(input.state(of: .command), .off)
             XCTAssertFalse(input.showsCommands)
         }
@@ -392,6 +393,19 @@ final class ScreenKeyboardInputTests: XCTestCase {
         XCTAssertEqual(sent.last, .key(.v, modifiers: [.command]))
         responder.insertText("v")
         XCTAssertEqual(sent.last, .text("v"))
+    }
+
+    func testSystemSwipeTemporarilyReleasesHeldModifiersAndConsumesOneShot() {
+        var sent = [GuestInputFrame]()
+        let input = ScreenAccessoryInput { sent.append($0) }
+        input.tap(.shift, count: 2)
+        input.tap(.command)
+        input.send(.systemAction(.previousDesktop))
+        XCTAssertEqual(sent, [.heldModifiers([.shift]), .heldModifiers([]), .systemAction(.previousDesktop),
+                              .heldModifiers([.shift])])
+        XCTAssertEqual(input.state(of: .shift), .locked)
+        XCTAssertEqual(input.state(of: .command), .off)
+        XCTAssertFalse(input.showsCommands)
     }
 
     func testHiddenSoftwareKeyboardKeepsResponderAndPermissionControlsInput() throws {
@@ -606,6 +620,69 @@ final class ScreenKeyboardInputTests: XCTestCase {
         try await fixture.waitFor { keyboard.window == nil && !responder.isFirstResponder }
         try await tap("v")
         XCTAssertEqual(sent, expected)
+        fixture.setEnabled(true)
+        let restored = try await fixture.presentedKeyboard()
+        XCTAssertTrue(restored === keyboard)
+        XCTAssertFalse(fixture.hasVisibleSystemKeyboard)
+        try await tap("v")
+        try await fixture.waitFor { sent == expected + [.key(.v, modifiers: [])] }
+    }
+
+    func testTopRowFlickDrawsOverTheSharedScreenWithoutMovingItOrCatchingItsTouches() async throws {
+        let fixture = try InlineKeyboardFixture { _ in }
+        defer { fixture.close() }
+        let surface = fixture.touchSurface
+        surface.backgroundColor = .magenta
+        fixture.openCustom()
+        let keyboard = try await fixture.presentedKeyboard()
+        try await fixture.waitFor { abs(keyboard.bounds.height - keyboard.intrinsicContentSize.height) < 1 }
+        let window = fixture.window
+        let web = try XCTUnwrap(keyboard.subviews.compactMap { $0 as? WKWebView }.first)
+        let video = surface.convert(surface.bounds, to: window)
+        let deck = keyboard.convert(keyboard.bounds, to: window)
+        let tile = try await web.callAsyncJavaScript("""
+            const row = document.getElementById('terminal-custom-keys').firstElementChild;
+            const key = row.querySelector('[data-up], [data-down]');
+            const box = key.getBoundingClientRect();
+            const point = {pointerId:17, pointerType:'touch', button:0, bubbles:true, cancelable:true,
+                clientX:box.x + box.width / 2, clientY:box.y + box.height / 2};
+            key.dispatchEvent(new PointerEvent('pointerdown', point));
+            key.dispatchEvent(new PointerEvent('pointermove', {...point, clientY:point.clientY - 40}));
+            const tile = key.querySelector('.key-flick-preview').getBoundingClientRect();
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            return [tile.x, tile.y, tile.width, tile.height];
+            """, arguments: [:], in: nil, contentWorld: .page)
+        let frame = try XCTUnwrap(tile as? [CGFloat])
+        XCTAssertEqual(frame.count, 4)
+        guard frame.count == 4 else { return }
+        let box = CGRect(x: frame[0], y: frame[1], width: frame[2], height: frame[3])
+        XCTAssertTrue(web.bounds.contains(box), "The entire preview fits in the WebKit viewport")
+        let painted = web.convert(box, to: window)
+        XCTAssertLessThan(painted.midY, deck.minY)
+        let center = CGPoint(x: painted.midX, y: painted.midY)
+        XCTAssertTrue(video.contains(center))
+        XCTAssertTrue(window.hitTest(center, with: nil)?.isDescendant(of: surface) == true)
+        XCTAssertEqual(surface.convert(surface.bounds, to: window), video)
+        XCTAssertEqual(keyboard.convert(keyboard.bounds, to: window), deck)
+
+        // Sample the app window to catch native/SwiftUI clipping outside the keyboard.
+        // WebKit's own snapshot alone cannot detect an ancestor clipping the rendered page.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 6, height: 6), format: format)
+        func screenPixels() -> Data {
+            renderer.pngData { context in
+                context.cgContext.translateBy(x: -floor(center.x) + 3, y: -floor(center.y) + 3)
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+        }
+        let visible = screenPixels()
+        _ = try await web.callAsyncJavaScript("""
+            const key = document.querySelector('#terminal-custom-keys [data-preview]');
+            key.dispatchEvent(new PointerEvent('pointercancel', {pointerId:17, bubbles:true}));
+            await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+            """, arguments: [:], in: nil, contentWorld: .page)
+        XCTAssertNotEqual(visible, screenPixels(), "The visible preview covers the shared screen while held")
     }
 
     func testKeyboardInsetsExcludeOnlyOcclusionsAcrossTheActualKeys() {
@@ -1285,6 +1362,33 @@ final class ScreenKeyboardInputTests: XCTestCase {
         XCTAssertEqual(frames, [.text(line), .text("★"), .key(.tab, modifiers: []), .text("☕"),
                                 .key(.returnKey, modifiers: []), .text("⚓"), .key(.returnKey, modifiers: [])])
         XCTAssertTrue(frames.allSatisfy(\.isValid))
+    }
+
+    func testAccessoryPasteSendsScreenTextInOrderAndChecksTheCurrentControlGrant() async throws {
+        var frames = [GuestInputFrame]()
+        let fixture = try InlineKeyboardFixture { frames.append($0) }
+        defer { fixture.close() }
+        try await fixture.waitFor { fixture.responder?.isFirstResponder == true }
+        let responder = try XCTUnwrap(fixture.responder)
+        var grantIsCurrent = true
+        var releases = 0
+        let paste = { (text: String) in
+            responder.pasteText(text, releaseModifiers: { releases += 1 }, isCurrent: { grantIsCurrent })
+        }
+        XCTAssertTrue(paste("東\t京\r\nB"))
+        responder.deleteBackward()
+        try await fixture.waitFor { frames.last == .key(.backspace, modifiers: []) }
+        XCTAssertEqual(frames, [.text("東"), .key(.tab, modifiers: []), .text("京"),
+                                .key(.returnKey, modifiers: []), .text("B"), .key(.backspace, modifiers: [])])
+        XCTAssertEqual(releases, 1)
+        XCTAssertFalse(fixture.hasVisibleSystemKeyboard)
+
+        frames.removeAll()
+        XCTAssertTrue(paste("A\nB\nC\nD"))
+        grantIsCurrent = false
+        XCTAssertFalse(paste("after revocation"))
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(frames, [.text("A")])
     }
 }
 

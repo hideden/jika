@@ -5,6 +5,7 @@ final class GuestInputFrameTests: XCTestCase {
     func testSupportedInputRoundTrips() throws {
         let inputs: [GuestInputFrame] = [
             .wakeDisplay, .movePointer(x: 0, y: 1), .heldModifiers([]), .heldModifiers([.command, .option]),
+            .systemAction(.missionControl), .systemAction(.previousDesktop), .systemAction(.nextDesktop),
             .modifiedPointer(.click, x: 0.5, y: 1, modifiers: [.command, .shift]),
             .modifiedPointer(.beginDrag, x: 1, y: 0, modifiers: [.option]),
             .click(x: 0, y: 1), .doubleClick(x: 0.5, y: 0.2), .secondaryClick(x: 1, y: 0),
@@ -17,6 +18,28 @@ final class GuestInputFrameTests: XCTestCase {
             XCTAssertTrue(input.isValid)
             XCTAssertEqual(GuestInputFrame.decode(try encode(input)), input)
         }
+    }
+
+    func testTrackpadSamplesValidateFourStableContactsAndCoalesceOnlyMotion() throws {
+        let contacts = (0..<4).map { TrackpadContact(id: UInt8($0), x: Double($0) / 4, y: 1) }
+        let begin = GuestInputFrame.trackpad(.init(phase: .began, contacts: contacts))
+        let move = GuestInputFrame.trackpad(.init(phase: .moved, contacts: contacts.reversed()))
+        let end = GuestInputFrame.trackpad(.init(phase: .ended, contacts: []))
+        let cancel = GuestInputFrame.trackpad(.init(phase: .cancelled, contacts: []))
+        for frame in [begin, move, end, cancel] {
+            XCTAssertEqual(GuestInputFrame.decode(try encode(frame)), frame)
+        }
+        XCTAssertEqual(move.coalesced(after: move), move)
+        for barrier in [begin, end, cancel] {
+            XCTAssertNil(move.coalesced(after: barrier))
+            XCTAssertNil(barrier.coalesced(after: move))
+        }
+        for invalid in [TrackpadContact(id: 3, x: -1, y: 0), TrackpadContact(id: 4, x: 0, y: 1), contacts[0]] {
+            let frame = GuestInputFrame.trackpad(.init(phase: .moved, contacts: Array(contacts.prefix(3)) + [invalid]))
+            XCTAssertNil(GuestInputFrame.decode(try encode(frame)))
+        }
+        XCTAssertFalse(GuestInputFrame.trackpad(.init(phase: .moved, contacts: [])).isValid)
+        XCTAssertFalse(GuestInputFrame.trackpad(.init(phase: .ended, contacts: contacts)).isValid)
     }
 
     func testRejectsInvalidPositionsAndScrollDeltas() throws {
@@ -79,6 +102,7 @@ final class GuestInputFrameTests: XCTestCase {
         }
         XCTAssertNil(GuestInputFrame.decode(try encode(.key(.tab, modifiers: [.shift, .shift]))))
         XCTAssertNil(GuestInputFrame.decode(#"{"key":{"_0":"arbitraryKey","modifiers":[]}}"#))
+        XCTAssertNil(GuestInputFrame.decode(#"{"systemAction":{"_0":"unrecognized"}}"#))
         XCTAssertNil(GuestInputFrame.decode(#"{"key":{"_0":"tab","modifiers":["arbitraryModifier"]}}"#))
         XCTAssertNil(GuestInputFrame.decode(#"{"terminal":{"command":"echo hi"}}"#))
         let oversized = String(repeating: " ", count: GuestInputFrame.maximumBytes) + (try encode(.text("a")))

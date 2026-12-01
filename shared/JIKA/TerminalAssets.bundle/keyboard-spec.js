@@ -2,7 +2,7 @@
 window.jikaKeyboardSpec = {
   "defaults": {"portrait": "compact", "landscape": "compact"},
   "familyByWidth": [{"max": 449, "family": "c10"}, {"max": 559, "family": "c12"}, {"family": "c15"}],
-  "closedRow": ["OpenCustom", "OpenSystem", "Dictation", "Esc", "Tab", "ShiftTab", "Left", "Down", "Up", "Right", "Enter"],
+  "closedRow": ["OpenCustom", "OpenSystem", "Dictation", "Paste", "Esc", "Tab", "ShiftTab", "Left", "Down", "Up", "Right", "Enter"],
   "families": {
     "c10": {"columns": 10, "rows": [
       {"fullOnly": true, "keys": ["Esc", {"k": "Tab", "d": "ShiftTab"}, "~", "@", "|", "&", "<", ">", {"k": "/", "d": "?"}, {"k": "-", "d": "_"}]},

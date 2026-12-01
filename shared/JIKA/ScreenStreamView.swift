@@ -12,6 +12,7 @@ struct ScreenStreamView: View {
     #elseif os(iOS)
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(ScreenSwipeMode.preferenceKey) private var swipeMode = ScreenSwipeMode.deviceDefault
     @State private var viewportSize: CGSize = .zero
     @State private var zoom: (screen: ObjectIdentifier, factor: CGFloat)?
 
@@ -35,6 +36,7 @@ struct ScreenStreamView: View {
         #if os(iOS)
         let report = viewportReport
         let screen = ObjectIdentifier(model)
+        let inputGrant = model.draftInputGrant
         #endif
         VStack(spacing: 0) {
             #if os(macOS)
@@ -70,11 +72,16 @@ struct ScreenStreamView: View {
                     }
                 } else if let image = model.receivedImage {
                     #if os(iOS)
-                    GuestRemoteTouchSurface(image: image, controlEnabled: model.canSendRemoteControl,
+                    GuestRemoteTouchSurface(image: image, controlEnabled: model.canSendRemoteControl && scenePhase == .active,
+                                            inputGrant: inputGrant,
+                                            swipeMode: swipeMode.effective(supportsDirect: model.supportsDirectSwipes),
                                             cursorMode: model.activeCursorMode, remoteCursor: model.remoteCursorPosition,
                                             didPresentImage: model.didPresentScreenImage,
                                             didChangeZoom: { zoom = (screen, $0) },
-                                            send: model.accessoryInput.send)
+                                            send: { frame in
+                                                guard let inputGrant, model.draftInputGrant == inputGrant else { return }
+                                                model.accessoryInput.send(frame)
+                                            })
                         .accessibilityLabel("screen.sharing.mac.display")
                         .accessibilityIdentifier("screen.image")
                         .id(screen)
@@ -154,6 +161,12 @@ struct PhoneScreenViewerLayout<Content: View>: View {
     @State private var stream = StreamState()
     @State private var menuPage: ScreenFloatingMenu.Page?
     @State private var draft: DraftRequest?
+    @State private var password: PasswordRequest?
+
+    private struct PasswordRequest {
+        let screen: GuestConnectionModel
+        let target: UUID
+    }
 
     private struct DraftRequest {
         let screen: GuestConnectionModel
@@ -164,8 +177,10 @@ struct PhoneScreenViewerLayout<Content: View>: View {
 
     private struct StreamState: Equatable {
         var hasControlGrant = false
+        var supportsDirectSwipes = false
         var displayIsAsleep = false
         var imageSize: CGSize?
+        var inputTarget: UUID?
         var allowsInput: Bool { hasControlGrant && !displayIsAsleep && imageSize != nil }
     }
 
@@ -177,9 +192,13 @@ struct PhoneScreenViewerLayout<Content: View>: View {
             image.map { CGSize(width: $0.width, height: $0.height) }
         }.removeDuplicates()
         return screen.$canSendRemoteControl
-            .combineLatest(screen.$isRemoteDisplayAsleep, sizes)
-            .map { allowed, asleep, size in
-                StreamState(hasControlGrant: allowed, displayIsAsleep: asleep, imageSize: asleep ? nil : size)
+            .combineLatest(screen.$isRemoteDisplayAsleep, sizes, screen.$supportsDirectSwipes)
+            .combineLatest(screen.$inputTargetRevision)
+            .map { video, revision in
+                let (allowed, asleep, size, direct) = video
+                return StreamState(hasControlGrant: allowed, supportsDirectSwipes: direct,
+                                   displayIsAsleep: asleep, imageSize: asleep ? nil : size,
+                                   inputTarget: allowed && !asleep && size != nil ? revision : nil)
             }
             .removeDuplicates()
             .eraseToAnyPublisher()
@@ -190,41 +209,61 @@ struct PhoneScreenViewerLayout<Content: View>: View {
             GeometryReader { viewport in
                 content()
                     .frame(width: viewport.size.width, height: viewport.size.height)
+                    .disabled(password != nil)
+                    .allowsHitTesting(password == nil)
                     .overlay(alignment: .bottomLeading) {
-                        if stream.allowsInput, let input = screen?.accessoryInput, menuPage == nil, draft == nil {
+                        if stream.allowsInput, let input = screen?.accessoryInput, menuPage == nil, draft == nil, password == nil {
                             ScreenCommandPalette(input: input, available: viewport.size)
                         }
                     }
                     .overlay {
-                        if draft == nil {
+                        if draft == nil, password == nil {
                             ScreenFloatingMenu(page: $menuPage, screen: screen, receivedSize: stream.imageSize,
+                                               supportsDirectSwipes: stream.supportsDirectSwipes,
+                                               inputTarget: scenePhase == .active ? stream.inputTarget : nil,
                                                onReturn: { dismiss() })
                         }
                     }
             }
             .environment(\.colorScheme, .dark)
             if stream.allowsInput, let input = screen?.accessoryInput {
+                let grant = screen?.draftInputGrant
                 GuestRemoteControlBar(controlEnabled: stream.allowsInput, hasControlGrant: stream.hasControlGrant,
                                       input: input, menuPresented: menuPage != nil,
-                                      draftPresented: draft != nil, openDictation: { keyboardOpen in
-                                          guard draft == nil, let screen, let grant = screen.draftInputGrant else { return false }
+                                      draftPresented: draft != nil || password != nil, inputGrant: grant,
+                                      isCurrentGrant: { [weak screen] in screen?.draftInputGrant == $0 },
+                                      openDictation: { keyboardOpen in
+                                          guard draft == nil, password == nil, let screen, let grant = screen.draftInputGrant else { return false }
                                           draft = DraftRequest(screen: screen, grant: grant, openWithSystemKeyboard: keyboardOpen)
                                           return true
+                                      }, openPassword: {
+                                          guard draft == nil, password == nil, let screen, let target = screen.screenInputTarget else { return false }
+                                          password = PasswordRequest(screen: screen, target: target)
+                                          return true
                                       })
+                    .id(grant)
                     .fixedSize(horizontal: false, vertical: true)
                     // The draft's local controls overlay the viewer. Reserve their space
                     // in the video layout so its image and touch coordinates resize together.
                     .frame(height: draft?.controlsHeight, alignment: .bottom)
             } else if stream.displayIsAsleep && stream.hasControlGrant, let screen {
-                ScreenWakeKeyboard(enabled: menuPage == nil && scenePhase == .active,
+                ScreenWakeKeyboard(enabled: menuPage == nil && password == nil && scenePhase == .active,
                                    wake: screen.requestRemoteDisplayWake)
                     .id(ObjectIdentifier(screen))
             }
         }
+        .accessibilityHidden(password != nil)
         // Leave the keyboard region intact: presenting the software keyboard resizes the
         // UIKit touch surface and its aspect-fit transform together.
         .overlay {
-            if stream.allowsInput, let request = draft, request.screen === screen {
+            if let request = password {
+                PasswordInputEditor(onCancel: { password = nil }) { text in
+                    guard scenePhase == .active, request.screen === screen, password?.target == request.target,
+                          request.screen.submitScreenPassword(text, target: request.target) else { return false }
+                    password = nil
+                    return true
+                }
+            } else if stream.allowsInput, let request = draft, request.screen === screen {
                 ScreenDictationDraft(screen: request.screen, openWithSystemKeyboard: request.openWithSystemKeyboard,
                                      originalGrant: request.grant, onControlsHeightChange: { height in
                     if draft?.grant == request.grant, height > 0, draft?.controlsHeight != height {
@@ -246,14 +285,23 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                 screen?.accessoryInput.releaseAll()
             }
         }
-        .onChange(of: screen.map(ObjectIdentifier.init)) { _, _ in draft = nil }
+        .onChange(of: screen.map(ObjectIdentifier.init)) { _, _ in
+            draft = nil
+            menuPage = nil
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { screen?.accessoryInput.releaseAll() }
+            if phase != .active {
+                menuPage = nil
+                screen?.accessoryInput.releaseAll()
+            }
         }
         .onChange(of: menuPage != nil) { _, presented in
             if presented { screen?.accessoryInput.releaseAll() }
         }
-        .onDisappear { screen?.accessoryInput.releaseAll() }
+        .onDisappear {
+            menuPage = nil
+            screen?.accessoryInput.releaseAll()
+        }
     }
 
 }

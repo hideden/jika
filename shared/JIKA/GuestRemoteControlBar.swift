@@ -8,7 +8,10 @@ struct GuestRemoteControlBar: View {
     @ObservedObject var input: ScreenAccessoryInput
     let menuPresented: Bool
     var draftPresented = false
+    var inputGrant: UUID?
+    var isCurrentGrant: (UUID) -> Bool = { _ in false }
     let openDictation: (_ openWithSystemKeyboard: Bool) -> Bool
+    var openPassword: () -> Bool = { false }
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var keyboardRequest: UUID?
@@ -29,11 +32,23 @@ struct GuestRemoteControlBar: View {
         keyboardRequest = UUID()
     }
 
-    private func beginDictation(withSystemKeyboard: Bool) {
-        // Once the viewer accepts the draft, end remote input in this tap's transaction.
-        guard openDictation(withSystemKeyboard) else { return }
+    private func beginEditor(_ open: () -> Bool) {
+        // Stop the remote responder before the local field can accept input.
+        guard inputEnabled, open() else { return }
         inlineBridge.responder?.configure(enabled: false, softwareKeyboardVisible: false)
         input.releaseAll()
+    }
+
+    private func paste(_ text: String) -> Bool {
+        guard inputEnabled, let grant = inputGrant, let responder = inlineBridge.responder else { return false }
+        return responder.pasteText(text, releaseModifiers: input.releaseAll, isCurrent: { isCurrentGrant(grant) })
+    }
+
+    private func sendAccessoryInput(_ action: @escaping () -> Void) {
+        inlineBridge.responder?.afterPendingAccessoryInput {
+            if let grant = inputGrant, !isCurrentGrant(grant) { return }
+            action()
+        }
     }
 
     var body: some View {
@@ -82,8 +97,9 @@ struct GuestRemoteControlBar: View {
     private var accessoryRow: some View {
         HStack(spacing: 3) {
             if controlEnabled && !showsSoftwareKeyboard {
-                ScreenClosedRow(input: input, openCustom: { openKeyboard(custom: true) },
-                                openSystem: { openKeyboard(custom: false) }, openDictation: { beginDictation(withSystemKeyboard: false) })
+                ScreenClosedRow(input: input, paste: paste, sendInput: sendAccessoryInput, openCustom: { openKeyboard(custom: true) },
+                                openSystem: { openKeyboard(custom: false) }, openDictation: { beginEditor { openDictation(false) } },
+                                openPassword: { beginEditor(openPassword) })
             } else if controlEnabled {
                 Button {
                     input.dismissCommands()
@@ -107,7 +123,8 @@ struct GuestRemoteControlBar: View {
 
                 if !prefersLetterRepeat {
                     ScreenDictationKey(width: 44, id: "screen.controls.openDictation",
-                                      action: { beginDictation(withSystemKeyboard: true) })
+                                      action: { beginEditor { openDictation(true) } }, openPassword: { beginEditor(openPassword) })
+                    RemotePasteKey(width: 44, id: "screen.controls.paste", send: paste)
                 }
 
                 ScrollView(.horizontal) {
@@ -150,7 +167,7 @@ struct GuestRemoteControlBar: View {
     private func modifier(_ modifier: GuestInputFrame.Modifier, _ symbol: String, _ label: String) -> some View {
         let state = input.state(of: modifier)
         return ScreenModifierKey(symbol: symbol, label: label, id: "screen.controls.modifier." + modifier.rawValue,
-                                 state: state, tap: { input.tap(modifier, count: $0) })
+                                 state: state, tap: { count in sendAccessoryInput { input.tap(modifier, count: count) } })
     }
 
     private func keyboardControlIcon(_ image: UIImage) -> some View {
@@ -161,7 +178,7 @@ struct GuestRemoteControlBar: View {
     }
 
     private func key(_ title: String, _ label: String, _ key: GuestInputFrame.Key) -> some View {
-        Button { input.send(.key(key, modifiers: [])) } label: {
+        Button { sendAccessoryInput { input.send(.key(key, modifiers: [])) } } label: {
             Text(verbatim: title)
                 .font(ScreenKeyStyle.legendFont(title))
                 .padding(.horizontal, 5)
@@ -182,18 +199,21 @@ struct ScreenClosedRow: View {
     var showCommands: (() -> Void)? = nil
     var identifierPrefix = "screen.controls"
     var hideSystemKeyboard: (() -> Void)? = nil
+    var paste: (String) -> Bool = { _ in false }
+    var sendInput: (@escaping () -> Void) -> Void = { $0() }
     let openCustom: () -> Void
     let openSystem: () -> Void
     let openDictation: () -> Void
+    var openPassword: (() -> Void)? = nil
 
     var body: some View {
         GeometryReader { geometry in
             let keys = keysOverride ?? preferences.layout.visibleKeys
             let count = keys.count + 2
             let gap: CGFloat = 3
-            // Always fit the default twelve keys. When more are enabled, keep the two
+            // Always fit the default keys. When more are enabled, keep the two
             // keyboard switches anchored and scroll the overflow on narrow screens.
-            let capacity = max(12, Int((geometry.size.width + gap) / (44 + gap)))
+            let capacity = max(13, Int((geometry.size.width + gap) / (44 + gap)))
             let slots = min(capacity, count)
             let width = max(0, (geometry.size.width - CGFloat(slots - 1) * gap) / CGFloat(slots))
             HStack(spacing: gap) {
@@ -239,10 +259,12 @@ struct ScreenClosedRow: View {
                 let id = (identifierPrefix == "screen.controls" ? "screen.closed" : identifierPrefix) + "." + key.id
                 let tap = { (count: Int) in
                     if case .shortcuts = action, let showCommands { showCommands() }
-                    else { action.perform(with: input, tapCount: count, openDictation: openDictation) }
+                    else { sendInput { action.perform(with: input, tapCount: count, openDictation: openDictation) } }
                 }
                 if case .dictation = action {
-                    ScreenDictationKey(width: width, id: id, action: { tap(1) })
+                    ScreenDictationKey(width: width, id: id, action: openDictation, openPassword: openPassword)
+                } else if case .paste = action {
+                    RemotePasteKey(width: width, id: id, send: paste)
                 } else if case let .modifier(modifier) = action {
                     ScreenModifierKey(symbol: key.label, label: label, id: id, width: width,
                                       state: input.state(of: modifier), tap: tap)
@@ -267,6 +289,7 @@ private struct ScreenDictationKey: View {
     let width: CGFloat
     let id: String
     let action: () -> Void
+    let openPassword: (() -> Void)?
     @State private var pressed = false
 
     var body: some View {
@@ -275,9 +298,19 @@ private struct ScreenDictationKey: View {
                 .frame(width: min(width, 21), height: 20).frame(width: width),
             pressed: pressed
         )
+        .overlay(alignment: .bottomLeading) {
+            if openPassword != nil {
+                Image(systemName: "character.textbox").resizable().scaledToFit()
+                    .foregroundStyle(JIKAStyle.keyboardControlInk.opacity(0.8))
+                    .frame(width: min(11, width * 0.28), height: 10)
+                    .padding(.leading, 3).padding(.bottom, 2)
+                    .allowsHitTesting(false)
+            }
+        }
         .accessibilityHidden(true)
         .overlay {
-            ScreenKeyHitTarget(label: L("keyboard.dictation"), id: id, tap: { _ in action() }, highlight: { pressed = $0 })
+            ScreenKeyHitTarget(label: L("keyboard.dictation"), id: id, openPassword: openPassword,
+                               tap: { _ in action() }, highlight: { pressed = $0 })
         }
     }
 }
@@ -311,12 +344,22 @@ private struct ScreenKeyHitTarget: UIViewRepresentable {
     let label: String
     let id: String
     var value: String? = nil
+    var openPassword: (() -> Void)? = nil
     let tap: (Int) -> Void
     let highlight: (Bool) -> Void
 
     final class Control: UIButton {
         var tap: (Int) -> Void = { _ in }
         var highlight: (Bool) -> Void = { _ in }
+        var openPassword: (() -> Void)?
+        @objc func held(_ gesture: UILongPressGestureRecognizer) {
+            if gesture.state == .began { activatePassword() }
+        }
+        @discardableResult @objc func activatePassword() -> Bool {
+            guard isEnabled, let openPassword else { return false }
+            openPassword()
+            return true
+        }
         override var isHighlighted: Bool {
             didSet { if oldValue != isHighlighted { highlight(isHighlighted) } }
         }
@@ -337,7 +380,16 @@ private struct ScreenKeyHitTarget: UIViewRepresentable {
     func makeUIView(context: Context) -> Control {
         let view = Control(frame: .zero)
         view.addTarget(view, action: #selector(Control.activate(_:event:)), for: .touchUpInside)
-        if value != nil {
+        if openPassword != nil {
+            let hold = UILongPressGestureRecognizer(target: view, action: #selector(Control.held(_:)))
+            hold.minimumPressDuration = 0.45
+            view.addGestureRecognizer(hold)
+            view.accessibilityHint = L("keyboard.password.input.hold")
+            view.accessibilityCustomActions = [
+                UIAccessibilityCustomAction(name: L("keyboard.password.input"), target: view,
+                                            selector: #selector(Control.activatePassword))
+            ]
+        } else if value != nil {
             view.accessibilityCustomActions = [
                 UIAccessibilityCustomAction(name: L("keyboard.modifier.lock"), target: view, selector: #selector(Control.lock))
             ]
@@ -348,6 +400,7 @@ private struct ScreenKeyHitTarget: UIViewRepresentable {
     func updateUIView(_ view: Control, context: Context) {
         view.isEnabled = context.environment.isEnabled
         view.tap = tap
+        view.openPassword = openPassword
         view.highlight = highlight
         view.accessibilityLabel = label
         view.accessibilityIdentifier = id
@@ -357,6 +410,7 @@ private struct ScreenKeyHitTarget: UIViewRepresentable {
 
 struct ScreenViewerSettings: View {
     let receivedSize: CGSize?
+    var supportsDirectSwipes: Bool?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -368,6 +422,7 @@ struct ScreenViewerSettings: View {
             }
             Divider()
             ScreenCursorPicker()
+            ScreenSwipeModePicker(supportsDirect: supportsDirectSwipes)
         }
         .padding(16)
     }

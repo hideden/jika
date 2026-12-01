@@ -1,6 +1,14 @@
 import CryptoKit
 import Foundation
 
+func groupedFingerprint(_ value: String) -> String {
+    guard value.allSatisfy(\.isHexDigit) else { return value }
+    let digits = Array(value)
+    return stride(from: 0, to: digits.count, by: 4).map {
+        String(digits[$0..<min($0 + 4, digits.count)])
+    }.joined(separator: " ")
+}
+
 struct ConnectionPublicKeys: Equatable {
     let fingerprint: String
     let signingKey: String

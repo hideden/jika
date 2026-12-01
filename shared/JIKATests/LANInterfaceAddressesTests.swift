@@ -3,25 +3,25 @@ import XCTest
 
 final class LANInterfaceAddressesTests: XCTestCase {
     func testOnlyWebKitICEAliasesCanBeLookedUp() {
-        let label = "feed0001-5eed-42b6-a7c1-000000000001"
+        let label = "24ba3342-fa18-42b6-a7c1-b6034d8ca0fb"
         let expected = label + ".local."
         XCTAssertEqual(LANInterfaceAddresses.iceHostName(label.uppercased() + ".LOCAL."), expected)
         XCTAssertEqual(LANInterfaceAddresses.iceHostName(label + ".local"), expected)
         for invalid in ["macbook.local", label + ".local.example", label + ".local..",
-                        label + ".local\u{0}", "feed0001-5eed-12b6-a7c1-000000000001.local",
-                        "feed0001-5eed-42b6-17c1-000000000001.local"] {
+                        label + ".local\u{0}", "24ba3342-fa18-12b6-a7c1-b6034d8ca0fb.local",
+                        "24ba3342-fa18-42b6-17c1-b6034d8ca0fb.local"] {
             XCTAssertNil(LANInterfaceAddresses.iceHostName(invalid))
         }
     }
 
     func testResolvedAliasRequiresExactlyOneAddressAssignedToThisDevice() {
-        let local = LANInterfaceAddresses.Snapshot(lan: ["192.168.1.8", "3ffe:5eed:1:103::100", "fe80::a%en0"],
+        let local = LANInterfaceAddresses.Snapshot(lan: ["192.168.1.8", "2606:4700::1", "fe80::a%en0"],
                                                    other: ["10.123.1.2"])
         XCTAssertEqual(local.selectedICEAddress(from: ["192.168.1.8"]), "192.168.1.8")
         XCTAssertEqual(local.selectedICEAddress(from: ["10.123.1.2"]), "10.123.1.2")
         XCTAssertEqual(local.selectedICEAddress(from: ["fe80::a"]), "fe80::a")
-        XCTAssertTrue(local.onDevice.contains("3ffe:5eed:1:103::100"))
-        XCTAssertEqual(local.selectedICEAddress(from: ["3ffe:5eed:1:103::100"]), "3ffe:5eed:1:103::100")
+        XCTAssertTrue(local.onDevice.contains("2606:4700::1"))
+        XCTAssertEqual(local.selectedICEAddress(from: ["2606:4700::1"]), "2606:4700::1")
         XCTAssertNil(local.selectedICEAddress(from: []))
         XCTAssertNil(local.selectedICEAddress(from: ["192.168.1.2"]))
         XCTAssertNil(local.selectedICEAddress(from: ["192.168.1.8", "10.123.1.2"]))
@@ -42,7 +42,7 @@ final class LANInterfaceAddressesTests: XCTestCase {
 
     func testExactWiredOrWiFiAddressHasARoomInSharedListButOtherInterfacesStayPrivate() {
         let lan = (1...12).map { "192.168.1." + String($0) }
-        let global = "3ffe:5eed:1:103::100"
+        let global = "2606:4700::1"
         let local = LANInterfaceAddresses.Snapshot(lan: lan + [global], other: ["10.123.1.2"])
         XCTAssertEqual(local.shareableLAN.count, LANInterfaceAddresses.limit)
         XCTAssertFalse(local.shareableLAN.contains(global))
@@ -67,18 +67,18 @@ final class LANInterfaceAddressesTests: XCTestCase {
 
     func testCellularIPv6StaysVisibleAlongsidePrivateIPv4AndBeyondSharedListLimit() {
         let lan = (1...10).map { "192.168.1.\($0)" }
-        let cellular = ["10.172.61.48", "3ffe:5eed:1:102::103", "3ffe:5eed:1:102::100", "3ffe:5eed:1:102::100"]
+        let cellular = ["10.196.154.192", "2400:4151::f", "2400:4151::1", "2400:4151:0:0:0:0:0:1"]
         let sample = LANInterfaceAddresses.Snapshot(lan: lan, other: cellular)
         XCTAssertEqual(Set(sample.onDevice), Set(lan + cellular.prefix(3)))
         XCTAssertEqual(sample.onDevice, LANInterfaceAddresses.Snapshot(lan: lan.reversed(), other: cellular.reversed()).onDevice)
-        XCTAssertEqual(sample.selectedICEAddress(from: ["3ffe:5eed:1:102::103"]), "3ffe:5eed:1:102::103")
-        XCTAssertNil(sample.selectedICEAddress(from: ["3ffe:5eed:1:102::101"]))
-        XCTAssertEqual(sample.shareableLAN(includingSelected: "3ffe:5eed:1:102::103"), LANInterfaceAddresses.validated(lan))
+        XCTAssertEqual(sample.selectedICEAddress(from: ["2400:4151:0:0:0:0:0:F"]), "2400:4151::f")
+        XCTAssertNil(sample.selectedICEAddress(from: ["2400:4151::2"]))
+        XCTAssertEqual(sample.shareableLAN(includingSelected: "2400:4151::f"), LANInterfaceAddresses.validated(lan))
     }
 
     func testRouteSourceRejectsUnscopedLinkLocalReservedAndNonnumericDestinations() {
         for peer in ["localhost", "mac.local", "127.0.0.1", "224.0.0.1", "192.0.2.1", "169.254.1.2",
-                     "::", "::1", "fe80::1%en0", "fe80::1", "ff02::1", "2001:db8::1", "[3ffe:5eed:1:102::100]:9000"] {
+                     "::", "::1", "fe80::1%en0", "fe80::1", "ff02::1", "2001:db8::1", "[2400:4151::1]:9000"] {
             XCTAssertNil(LANInterfaceAddresses.routeSource(to: peer, port: 9000), peer)
         }
         XCTAssertNil(LANInterfaceAddresses.routeSource(to: "10.1.2.3", port: 0))
@@ -110,11 +110,11 @@ final class LANInterfaceAddressesTests: XCTestCase {
     }
 
     func testPrefersSiteAddressesOnDualStackAndFallsBackOnGloballyAddressedLANs() {
-        let global = ["3ffe:5eed:1:103::101", "3ffe:5eed:1:103::100", "192.0.1.103", "192.0.1.102", "fe80::1%en0"]
-        XCTAssertEqual(LANInterfaceAddresses.validated(global), ["192.0.1.102", "3ffe:5eed:1:103::100", "fe80::1"])
+        let global = ["2606:4700::2", "2606:4700::1", "9.2.1.3", "9.2.1.2", "fe80::1%en0"]
+        XCTAssertEqual(LANInterfaceAddresses.validated(global), ["9.2.1.2", "2606:4700::1", "fe80::1"])
         XCTAssertEqual(LANInterfaceAddresses.validated(global + ["100.127.255.254"]), ["100.127.255.254", "fe80::1"])
         XCTAssertEqual(LANInterfaceAddresses.validated(global + ["fd00::9"]), ["fd00::9", "fe80::1"])
-        XCTAssertEqual(LANInterfaceAddresses.validated(["3ffe:5eed:1:103::100", "fe80::1"]), ["3ffe:5eed:1:103::100", "fe80::1"])
+        XCTAssertEqual(LANInterfaceAddresses.validated(["2606:4700::1", "fe80::1"]), ["2606:4700::1", "fe80::1"])
     }
 
     func testSelectionStaysBoundedAndDeterministicAcrossInterfaceOrder() {

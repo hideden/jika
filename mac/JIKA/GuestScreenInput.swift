@@ -14,6 +14,7 @@ final class GuestScreenInput {
         case scroll(CGPoint, horizontal: Int32, vertical: Int32, modifiers: [GuestInputFrame.Modifier])
         case text(String, pid_t?)
         case key(GuestInputFrame.Key, [GuestInputFrame.Modifier], pid_t?)
+        case systemShortcut(MacScreenShortcut, focusedPID: pid_t?)
         case modifier(GuestInputFrame.Modifier, down: Bool, flags: [GuestInputFrame.Modifier])
     }
 
@@ -59,11 +60,30 @@ final class GuestScreenInput {
         let bounds: (CGDirectDisplayID) -> CGRect?
         let keyboardDestination: (CGRect) -> Destination?
         let post: (Event, Destination) -> Rejection?
+        var shortcut: (ScreenSystemAction) -> MacScreenShortcut? = { MacScreenShortcutPreferences.shortcut(for: $0) }
+        var isEnabledSystemShortcut: (MacScreenShortcut) -> Bool = { _ in false }
         var blocksLocalControl: () -> Bool = { false }
         var pointerTargetsLocalApplication: (CGPoint) -> Bool = { _ in false }
         var cursorLocation: () -> CGPoint? = { CGEvent(source: nil)?.location }
         var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
         var waitForDragStep: @MainActor (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
+        var openTrackpad: () -> DirectTrackpad? = { nil }
+    }
+
+    struct DirectTrackpad {
+        let send: ([TrackpadContact]) throws -> Void
+        let close: () -> Void
+
+        static func open() -> Self? {
+            #if DEBUG && JIKA_EXPERIMENTAL_TRACKPAD
+            guard let device = try? MacVirtualTrackpad.open() else { return nil }
+            return Self(send: { contacts in
+                try device.send(contacts.map { .init(id: $0.id, x: $0.x, y: $0.y) })
+            }, close: { device.close() })
+            #else
+            return nil
+            #endif
+        }
     }
 
     private struct Drag {
@@ -77,12 +97,16 @@ final class GuestScreenInput {
     private var display: GuestScreenDisplay?
     private var drag: Drag?
     private var dragCompletion: Task<Void, Never>?
+    private var trackpad: DirectTrackpad?
+    private var hasTrackpadContacts = false
+    var onDirectSwipesUnavailable: (() -> Void)?
     private var lastHandlingResult: HandlingResult?
-    // All screen shares control the same mouse buttons and hardware modifiers.
+    // A held drag, modifier, or trackpad gesture belongs to one viewer until released.
     private static weak var heldInputOwner: GuestScreenInput?
     private var heldModifiers = Set<GuestInputFrame.Modifier>()
 
     var hasGrant: Bool { display != nil }
+    var supportsDirectSwipes: Bool { trackpad != nil && grantStillValid }
     var hasHeldModifiers: Bool { !heldModifiers.isEmpty }
     private var anotherPeerHoldsInput: Bool {
         Self.heldInputOwner.map { $0 !== self } ?? false
@@ -113,8 +137,10 @@ final class GuestScreenInput {
                                          keyWindow: NSApp.keyWindow, modalWindow: NSApp.modalWindow)
             },
             post: { Self.post($0, to: $1, source: source) },
+            isEnabledSystemShortcut: Self.isEnabledSystemShortcut,
             blocksLocalControl: { UserDefaults.standard.bool(forKey: MacScreenSharingPreferences.blockScreenControlOfJIKAKey) },
-            pointerTargetsLocalApplication: Self.pointerTargetsLocalApplication(at:)
+            pointerTargetsLocalApplication: Self.pointerTargetsLocalApplication(at:),
+            openTrackpad: DirectTrackpad.open
         ))
     }
 
@@ -133,6 +159,7 @@ final class GuestScreenInput {
             return false
         }
         self.display = display
+        trackpad = environment.openTrackpad()
         lastHandlingResult = nil
         return true
     }
@@ -147,19 +174,22 @@ final class GuestScreenInput {
     }
 
     func releaseAllInput() {
+        if hasTrackpadContacts { _ = sendTrackpadContacts([]) }
         releasePointer()
         releaseModifiers(except: [])
     }
 
     func revoke() {
         releaseAllInput()
+        trackpad?.close()
+        trackpad = nil
         display = nil
     }
 
     static func releaseHeldInput() { heldInputOwner?.releaseAllInput() }
 
     private func releaseOwnershipIfIdle() {
-        if heldModifiers.isEmpty, drag == nil, Self.heldInputOwner === self { Self.heldInputOwner = nil }
+        if heldModifiers.isEmpty, drag == nil, !hasTrackpadContacts, Self.heldInputOwner === self { Self.heldInputOwner = nil }
     }
 
     private func flags(with extra: [GuestInputFrame.Modifier]) -> [GuestInputFrame.Modifier] {
@@ -193,12 +223,17 @@ final class GuestScreenInput {
         guard frame.isValid else { return reject(.invalidFrame) }
         if case .heldModifiers(let requested) = frame, Set(requested).isSubset(of: heldModifiers) {
             releaseModifiers(except: Set(requested))
+            if hasTrackpadContacts, let reason = grantRejection(for: display) { return reject(reason) }
             return .applied
         }
         if let reason = grantRejection(for: display) { return reject(reason) }
         if anotherPeerHoldsInput { return reject(.inputInUse) }
+        if hasTrackpadContacts {
+            guard case .trackpad = frame else { return reject(.invalidGestureState) }
+        }
 
         switch frame {
+        case .trackpad(let sample): return handleTrackpad(sample, on: display)
         case .wakeDisplay:
             return reject(.invalidFrame) // The capture session handles wake requests without posting input.
         case .heldModifiers(let requested):
@@ -244,6 +279,20 @@ final class GuestScreenInput {
             guard let destination = environment.keyboardDestination(display.bounds) else { return reject(.focusUnavailable) }
             if blocksKeyboard(to: destination) { return reject(.jikaControlBlocked) }
             return dispatch(.text(text, destination.keyboardPID), to: destination)
+        case .systemAction(let action):
+            guard let shortcut = environment.shortcut(action) else { return .applied }
+            guard drag == nil else { return reject(.invalidGestureState) }
+            guard let destination = environment.keyboardDestination(display.bounds) else { return reject(.focusUnavailable) }
+            if blocksKeyboard(to: destination) && !environment.isEnabledSystemShortcut(shortcut) {
+                return reject(.jikaControlBlocked)
+            }
+            // A shortcut belongs to the host. Latched viewer modifiers must not change its meaning.
+            let previous = heldModifiers
+            if let reason = applyHeldModifiers(Set(shortcut.modifiers)) { return reject(reason) }
+            let result = dispatch(.systemShortcut(shortcut, focusedPID: destination.keyboardPID), to: .desktop)
+            guard result == .applied else { return result }
+            if let reason = applyHeldModifiers(previous) { return reject(reason) }
+            return .applied
         case .key(let key, let modifiers):
             guard drag == nil else { return reject(.invalidGestureState) }
             guard let destination = environment.keyboardDestination(display.bounds) else { return reject(.focusUnavailable) }
@@ -256,6 +305,49 @@ final class GuestScreenInput {
             }
             if blocksKeyboard(to: destination) { return reject(.jikaControlBlocked) }
             return dispatch(.key(key, effective, destination.keyboardPID), to: destination)
+        }
+    }
+
+    private func handleTrackpad(_ sample: TrackpadContactFrame, on display: GuestScreenDisplay) -> HandlingResult {
+        guard trackpad != nil else { return reject(.invalidGestureState) }
+        switch sample.phase {
+        case .ended, .cancelled:
+            guard hasTrackpadContacts else { return .applied }
+        case .began, .moved:
+            let expectedPhase: TrackpadContactFrame.Phase = hasTrackpadContacts ? .moved : .began
+            guard sample.phase == expectedPhase, drag == nil, heldModifiers.isEmpty else {
+                return reject(.invalidGestureState)
+            }
+            guard let cursor = environment.cursorLocation(), display.normalizedCursorPosition(cursor) != nil else {
+                return reject(.focusUnavailable)
+            }
+            if environment.blocksLocalControl() {
+                guard let pid = environment.keyboardDestination(display.bounds)?.keyboardPID else {
+                    return reject(.focusUnavailable)
+                }
+                if pid == ProcessInfo.processInfo.processIdentifier || environment.pointerTargetsLocalApplication(cursor) {
+                    return reject(.jikaControlBlocked)
+                }
+            }
+        }
+        return sendTrackpadContacts(sample.contacts) ? .applied : reject(.eventCreationFailed)
+    }
+
+    private func sendTrackpadContacts(_ contacts: [TrackpadContact]) -> Bool {
+        guard let trackpad else { return false }
+        do {
+            try trackpad.send(contacts)
+            hasTrackpadContacts = !contacts.isEmpty
+            if hasTrackpadContacts { Self.heldInputOwner = self } else { releaseOwnershipIfIdle() }
+            return true
+        } catch {
+            // Removing the HID device also releases touches when a liftoff report itself fails.
+            self.trackpad = nil
+            hasTrackpadContacts = false
+            trackpad.close()
+            releaseOwnershipIfIdle()
+            onDirectSwipesUnavailable?()
+            return false
         }
     }
 
@@ -377,13 +469,13 @@ final class GuestScreenInput {
     }
 
     private func reject(_ reason: Rejection) -> HandlingResult {
-        releaseAllInput()
         let result: HandlingResult
         switch reason {
         case .missingGrant, .accessibilityDenied, .inactiveSession, .displayGeometry, .eventSourceUnavailable:
-            display = nil
+            revoke()
             result = .revoked(reason)
         default:
+            releaseAllInput()
             result = .temporarilyUnavailable(reason)
         }
         if lastHandlingResult != result {
@@ -401,6 +493,32 @@ final class GuestScreenInput {
         case .upArrow: return flags == [.control]
         case .escape: return flags == [.command, .option]
         default: return false
+        }
+    }
+
+    /// A host-assigned chord may pass JIKA's self-control guard only when macOS registers
+    /// the chord as a system shortcut. The public list gives chords, not their action names.
+    private static func isEnabledSystemShortcut(_ shortcut: MacScreenShortcut) -> Bool {
+        var list: Unmanaged<CFArray>?
+        guard CopySymbolicHotKeys(&list) == noErr, let list,
+              let entries = list.takeRetainedValue() as? [[String: Any]] else { return false }
+        let required = shortcut.modifiers.reduce(into: 0) { flags, modifier in
+            switch modifier {
+            case .control: flags |= controlKey
+            case .option: flags |= optionKey
+            case .shift: flags |= shiftKey
+            case .command: flags |= cmdKey
+            }
+        }
+        // Carbon includes the intrinsic Fn bit for arrows and function keys.
+        let key = CGEvent(keyboardEventSource: CGEventSource(stateID: .privateState),
+                          virtualKey: shortcut.keyCode, keyDown: true)
+        let intrinsicFn = key?.flags.contains(.maskSecondaryFn) == true ? kEventKeyModifierFnMask : 0
+        return entries.contains { entry in
+            guard entry[kHISymbolicHotKeyEnabled as String] as? Bool == true,
+                  entry[kHISymbolicHotKeyCode as String] as? Int == Int(shortcut.keyCode),
+                  let modifiers = entry[kHISymbolicHotKeyModifiers as String] as? Int else { return false }
+            return modifiers == required || modifiers == (required | intrinsicFn)
         }
     }
 
@@ -545,6 +663,9 @@ final class GuestScreenInput {
             guard destination == .desktop ? isSystemShortcut(key, modifiers: modifiers) : destination.keyboardPID == pid
             else { return .focusUnavailable }
             return postKey(key.virtualCode, flags: modifierFlags(modifiers), focusedPID: pid, source: source)
+        case .systemShortcut(let shortcut, let pid):
+            guard destination == .desktop else { return .focusUnavailable }
+            return postKey(shortcut.keyCode, flags: shortcut.flags, focusedPID: pid, source: source, keepIntrinsicFlags: true)
         case .modifier(let modifier, let down, let flags):
             guard destination == .desktop else { return .focusUnavailable }
             return postModifier(modifier, down: down, flags: flags, source: source) ? nil : .eventCreationFailed
@@ -662,14 +783,14 @@ final class GuestScreenInput {
     }
 
     private static func postKey(_ code: CGKeyCode, flags: CGEventFlags, focusedPID: pid_t?, source: CGEventSource,
-                                text: [UniChar] = []) -> Rejection? {
+                                text: [UniChar] = [], keepIntrinsicFlags: Bool = false) -> Rejection? {
         // A Unicode paste can span several event pairs. Stop if focus changes.
         guard GuestScreenSystemSession.isActive else { return .inactiveSession }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == focusedPID else { return .focusUnavailable }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return .eventCreationFailed }
         for event in [down, up] {
-            event.flags = flags
+            event.flags = keepIntrinsicFlags ? flags.union(event.flags.intersection([.maskSecondaryFn, .maskNumericPad])) : flags
             if !text.isEmpty {
                 event.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
             }

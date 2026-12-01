@@ -1,0 +1,2 @@
+JIKA_CLOUDKIT_CONTAINER = iCloud.dev.hideden.jika
+JIKA_CLOUDKIT_CONTAINER[config=Debug] = iCloud.dev.hideden.jika.dev

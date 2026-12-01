@@ -8,13 +8,14 @@ import XCTest
 final class PhoneViewerMenuTests: XCTestCase {
     func testTerminalMenuShowsSettingsConnectionDetailsAndReturn() async throws {
         let model = SessionModel(role: .phone)
-        let terminal = TerminalPage(model: model, display: model.terminalDisplay, peerName: "test-macbook")
+        let terminal = TerminalPage(model: model, display: model.terminalDisplay, peerName: "hideden-macbook")
         let rows = try await renderedRows(terminal.menu, height: 270, named: "Terminal menu")
         try assertOrder(["Terminal", "Terminal settings", "Connected to", "Round-trip time",
                          "Back to connection"], in: rows)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Dictation") }, rows.description)
-        XCTAssertTrue(rows.contains { $0.contains("test-macbook") }, rows.description)
+        XCTAssertTrue(rows.contains { $0.contains("hideden-macbook") }, rows.description)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Open Screen Sharing") })
+        XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Paste History") }, rows.description)
     }
 
     func testScreenMenuShowsSettingsVideoMetricsAndReturn() async throws {
@@ -25,6 +26,29 @@ final class PhoneViewerMenuTests: XCTestCase {
                          "Display frame rate", "Video resolution", "Video codec", "Back to connection"], in: rows)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Dictation") }, rows.description)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Open Terminal") })
+        XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Paste") }, rows.description)
+    }
+
+    func testControllableScreenMenuShowsClipboardAndHistoryActions() async throws {
+        let screen = ScreenFloatingMenu(page: .constant(.main), screen: GuestConnectionModel(),
+                                        receivedSize: CGSize(width: 1280, height: 800), inputTarget: UUID(), onReturn: {})
+        let rows = try await renderedRows(screen.menu, height: 400, named: "Screen sharing paste menu") { view in
+            @MainActor func findPasteControl(in view: UIView) -> UIPasteControl? {
+                if let control = view as? UIPasteControl { return control }
+                for child in view.subviews {
+                    if let control = findPasteControl(in: child) { return control }
+                }
+                return nil
+            }
+            // UIKit can omit the system paste button from rendered images.
+            let control = try XCTUnwrap(findPasteControl(in: view))
+            XCTAssertNotNil(control.window)
+            XCTAssertNotNil(control.target)
+            XCTAssertFalse(control.isHidden)
+            XCTAssertGreaterThan(control.bounds.width, 0)
+            XCTAssertGreaterThan(control.bounds.height, 0)
+        }
+        try assertOrder(["Screen sharing settings", "Paste History", "Incoming video bitrate"], in: rows)
     }
 
     private func assertOrder(_ labels: [String], in lines: [String], file: StaticString = #filePath,
@@ -36,9 +60,13 @@ final class PhoneViewerMenuTests: XCTestCase {
             remaining = remaining.suffix(from: remaining.index(after: index))
         }
     }
+}
 
-    private func renderedRows(_ menu: some View, height: CGFloat, named name: String) async throws -> [String] {
-        let image = try await capture(menu, height: height, named: name, language: "en")
+@MainActor
+extension XCTestCase {
+    func renderedRows(_ menu: some View, height: CGFloat, named name: String,
+                      inspect: (@MainActor (UIView) throws -> Void)? = nil) async throws -> [String] {
+        let image = try await capture(menu, height: height, named: name, language: "en", inspect: inspect)
         _ = try await capture(menu, height: height, named: name, language: "ja")
         let request = VNRecognizeTextRequest()
         request.recognitionLanguages = ["en-US"]
@@ -48,7 +76,8 @@ final class PhoneViewerMenuTests: XCTestCase {
             .compactMap { $0.topCandidates(1).first?.string }
     }
 
-    private func capture(_ menu: some View, height: CGFloat, named name: String, language: String) async throws -> UIImage {
+    private func capture(_ menu: some View, height: CGFloat, named name: String, language: String,
+                         inspect: (@MainActor (UIView) throws -> Void)? = nil) async throws -> UIImage {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let container = UIViewController()
@@ -74,6 +103,7 @@ final class PhoneViewerMenuTests: XCTestCase {
         host.didMove(toParent: container)
         host.view.layoutIfNeeded()
         await Task.yield()
+        try inspect?(host.view)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 3
         let image = UIGraphicsImageRenderer(bounds: host.view.bounds, format: format).image { _ in

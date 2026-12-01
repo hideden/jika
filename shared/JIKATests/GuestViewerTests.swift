@@ -9,6 +9,14 @@ import XCTest
 
 @MainActor
 final class GuestViewerTests: XCTestCase {
+    func testFourFingerSwipePreferenceUsesViewerIdiomAndHostCapability() {
+        XCTAssertEqual(ScreenSwipeMode.defaultMode(for: .phone), .shortcut)
+        XCTAssertEqual(ScreenSwipeMode.defaultMode(for: .pad), .direct)
+        XCTAssertEqual(ScreenSwipeMode.shortcut.effective(supportsDirect: true), .shortcut)
+        XCTAssertEqual(ScreenSwipeMode.direct.effective(supportsDirect: false), .shortcut)
+        XCTAssertEqual(ScreenSwipeMode.direct.effective(supportsDirect: true), .direct)
+    }
+
     func testMountedScreenReportsItsPixelViewportBeforeTheFirstFrameAndAfterResize() async throws {
         let viewer = GuestConnectionModel()
         let host = Transport()
@@ -283,6 +291,127 @@ final class GuestViewerTests: XCTestCase {
         XCTAssertEqual(receivedInput, burst)
     }
 
+    func testScreenMenuPasteReleasesModifiersAndQueuesLongMultilineTextForTheOriginalTarget() async throws {
+        let viewer = GuestConnectionModel()
+        let host = Transport()
+        let stun = try LoopbackSTUN()
+        let window = try makeViewerWindow(viewer, host: host)
+        defer {
+            viewer.stop()
+            Task { await host.close() }
+            window.isHidden = true
+            stun.stop()
+        }
+        var ready = false
+        var received: [GuestInputFrame] = []
+        host.onGuestControlAvailable = { ready = $0 }
+        host.onGuestInput = { _, frame in received.append(frame) }
+        try await connectGuestViewer(viewer, host: host, stun: stun)
+        try await waitFor("Guest control channel ready") { viewer.phase == .connected && ready }
+        try await host.setGuestScreenAvailable(true)
+        try await waitFor("Guest screen announced") { viewer.remoteScreenAvailable }
+        let pictures = try await GuestVideoTestSource.packets(width: 160, height: 96, count: 1)
+        _ = try await host.sendGuestVideoPacket(pictures[0])
+        try await waitFor("View-only screen has an image") { viewer.receivedImage != nil }
+        XCTAssertNil(viewer.screenInputTarget)
+        XCTAssertFalse(viewer.pasteScreenText("view only", target: UUID()))
+        try await host.setGuestControlGrant(UUID())
+        try await waitFor("Screen accepts explicit input") { viewer.screenInputTarget != nil }
+        let target = try XCTUnwrap(viewer.screenInputTarget)
+        viewer.accessoryInput.tap(.shift, count: 2)
+        let text = String(repeating: "日\t本\r\n", count: 18) + "終"
+        XCTAssertTrue(viewer.pasteScreenText(text, target: target))
+        viewer.enqueueRemoteControl(.key(.escape, modifiers: []))
+        try await waitFor("Following input drains after the full paste") { received.last == .key(.escape, modifiers: []) }
+        let expected = [.heldModifiers([.shift]), .heldModifiers([])] + ScreenKeyboardResponder.frames(forCommittedText: text)
+        XCTAssertEqual(received, expected + [.key(.escape, modifiers: [])])
+        try await host.setGuestControlGrant(nil)
+        try await waitFor("Grant revoked") { viewer.screenInputTarget == nil }
+        try await host.setGuestControlGrant(UUID())
+        try await waitFor("Replacement grant is live") { viewer.screenInputTarget != nil }
+        XCTAssertFalse(viewer.pasteScreenText("stale clipboard", target: target))
+    }
+
+    func testScreenPasswordPanelSubmitsToOriginalControlTarget() async throws {
+        let viewer = GuestConnectionModel()
+        let host = Transport()
+        let stun = try LoopbackSTUN()
+        let window = try makeViewerWindow(viewer, host: host)
+        defer {
+            viewer.stop()
+            Task { await host.close() }
+            window.isHidden = true
+            stun.stop()
+        }
+        let grant = UUID()
+        var controlReady = false
+        var received: [GuestInputFrame] = []
+        host.onGuestControlAvailable = { controlReady = $0 }
+        host.onGuestInput = { _, frame in received.append(frame) }
+        try await connectGuestViewer(viewer, host: host, stun: stun)
+        try await waitFor("Guest screen control channel is ready") { viewer.phase == .connected && controlReady }
+        try await host.setGuestScreenAvailable(true)
+        try await waitFor("Guest screen announced") { viewer.remoteScreenAvailable }
+        let pictures = try await GuestVideoTestSource.packets(width: 160, height: 96, count: 2)
+        _ = try await host.sendGuestVideoPacket(pictures[0])
+        try await host.setGuestControlGrant(grant)
+        try await waitFor("Visible, controllable guest screen") { viewer.screenInputTarget != nil }
+        let target = try XCTUnwrap(viewer.screenInputTarget)
+        XCTAssertFalse(viewer.submitScreenPassword("a\u{2028}b", target: target))
+        XCTAssertFalse(viewer.submitScreenPassword("a\tb", target: target))
+        let value = String(repeating: "🔑", count: 70) + " a-Z! "
+        let expected: [GuestInputFrame] = [.text(String(repeating: "🔑", count: 64)),
+                                            .text(String(repeating: "🔑", count: 6) + " a-Z! "), .key(.returnKey, modifiers: [])]
+
+        try await withScreenViewer(viewer, window: window) { controller in
+            @MainActor func openPanel() async throws -> (UITextField, UIButton) {
+                try await waitFor("The screen controls present their microphone") {
+                    self.element("screen.closed.dictation", in: controller.view) is UIButton
+                }
+                let microphone = try XCTUnwrap(element("screen.closed.dictation", in: controller.view) as? UIButton)
+                XCTAssertEqual(microphone.accessibilityHint, L("keyboard.password.input.hold"))
+                XCTAssertTrue(microphone.gestureRecognizers?.contains { $0 is UILongPressGestureRecognizer } == true)
+                let hold = try XCTUnwrap(microphone.accessibilityCustomActions?.first)
+                XCTAssertEqual(hold.name, L("keyboard.password.input"))
+                microphone.sendAction(hold.selector, to: hold.target, for: nil)
+                try await waitFor("Hold opens the local credential panel") {
+                    self.element("password.input.field", in: controller.view) is UITextField
+                }
+                let field = try XCTUnwrap(element("password.input.field", in: controller.view) as? UITextField)
+                XCTAssertEqual(field.textContentType, .password)
+                XCTAssertFalse(field.isSecureTextEntry)
+                return (field, try XCTUnwrap(element("password.input.send", in: controller.view) as? UIButton))
+            }
+            let (field, send) = try await openPanel()
+            field.text = value
+            field.sendActions(for: .editingChanged)
+            try await waitFor("Valid local input enables Send") { send.isEnabled }
+            let firstImage = try XCTUnwrap(viewer.receivedImage)
+            _ = try await host.sendGuestVideoPacket(pictures[1])
+            try await waitFor("The picture changes while the field stays open") { viewer.receivedImage !== firstImage }
+            XCTAssertEqual(viewer.screenInputTarget, target)
+            XCTAssertTrue(received.isEmpty)
+            send.sendActions(for: .touchUpInside)
+            try await waitFor("The original host receives the Unicode text and one Return") { received == expected }
+
+            let (staleField, staleSend) = try await openPanel()
+            staleField.text = "other account"
+            staleField.sendActions(for: .editingChanged)
+            try await waitFor("The second local entry is ready") { staleSend.isEnabled }
+            try await host.setGuestControlGrant(nil)
+            try await waitFor("Control was revoked") { viewer.screenInputTarget == nil }
+            try await host.setGuestControlGrant(UUID())
+            try await waitFor("A replacement control grant is live") { viewer.screenInputTarget != nil }
+            XCTAssertFalse(viewer.submitScreenPassword("stale", target: target))
+            staleSend.sendActions(for: .touchUpInside)
+            viewer.enqueueRemoteControl(.key(.tab, modifiers: []))
+            try await waitFor("New input drains on the replacement grant") { received.last == .key(.tab, modifiers: []) }
+            XCTAssertEqual(received, expected + [.key(.tab, modifiers: [])])
+            XCTAssertTrue(element("password.input.field", in: controller.view) === staleField)
+            XCTAssertEqual(staleField.text, "other account")
+        }
+    }
+
     func testCursorSwitchUsesTheDecodedFrameAndWorksWithoutInputPermission() async throws {
         let suite = "GuestCursorTests-" + UUID().uuidString
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -472,7 +601,9 @@ final class GuestViewerTests: XCTestCase {
         viewer.enqueueRemoteControl(.text("before grant"))
         try await hostTransport.setGuestControlGrant(grant)
         try await waitFor("iPhone receives host consent") { viewer.canSendRemoteControl }
-        try await checkFloatingDraftFromClosedScreenRow(viewer: viewer, window: window) { receivedInput }
+        try await withScreenViewer(viewer, window: window) { host in
+            try await checkFloatingDraft(in: host, window: window) { receivedInput }
+        }
         XCTAssertEqual(receivedInput, [.text("Draft"), .text("More")])
         receivedInput.removeAll()
         let emoji = String(repeating: "🐈", count: 200)
@@ -825,33 +956,11 @@ final class GuestViewerTests: XCTestCase {
         return try XCTUnwrap(result, "QR assembly did not return a code")
     }
 
-    private func checkFloatingDraftFromClosedScreenRow(viewer: GuestConnectionModel, window: UIWindow,
-                                                       receivedInput: () -> [GuestInputFrame]) async throws {
-        let previousKeyWindow = window.windowScene?.keyWindow
-        window.makeKeyAndVisible()
-        defer { previousKeyWindow?.makeKey() }
-        let parent = try XCTUnwrap(window.rootViewController)
-        let host = UIHostingController(rootView: ScreenStreamPage(screen: viewer)
-            .environment(\.scenePhase, .active)
-            .environment(\.voiceDraftAutoStartsRecording, false))
-        parent.addChild(host)
-        host.view.frame = parent.view.bounds
-        parent.view.addSubview(host.view)
-        host.didMove(toParent: parent)
-        defer {
-            host.willMove(toParent: nil)
-            host.view.removeFromSuperview()
-            host.removeFromParent()
-        }
-        func element(_ identifier: String, in view: UIView) -> UIView? {
-            if view.accessibilityIdentifier == identifier { return view }
-            return view.subviews.lazy.compactMap { element(identifier, in: $0) }.first
-        }
+    private func checkFloatingDraft(in host: UIViewController, window: UIWindow,
+                                    receivedInput: () -> [GuestInputFrame]) async throws {
         try await waitFor("The closed screen row presents its microphone", timeout: .seconds(4)) {
             element("screen.closed.dictation", in: host.view) is UIButton
         }
-        let microphone = try XCTUnwrap(element("screen.closed.dictation", in: host.view) as? UIButton)
-        host.view.layoutIfNeeded()
         func findVideoSurface(in view: UIView) -> GuestRemoteTouchSurface.TouchView? {
             if let surface = view as? GuestRemoteTouchSurface.TouchView { return surface }
             return view.subviews.lazy.compactMap { findVideoSurface(in: $0) }.first
@@ -862,6 +971,7 @@ final class GuestViewerTests: XCTestCase {
             return surface.convert(surface.bounds, to: window)
         }
         let collapsedVideo = videoBounds()
+        let microphone = try XCTUnwrap(element("screen.closed.dictation", in: host.view) as? UIButton)
         let point = microphone.convert(CGPoint(x: microphone.bounds.midX, y: microphone.bounds.midY), to: window)
         XCTAssertTrue(window.hitTest(point, with: nil) === microphone)
         microphone.sendActions(for: .touchUpInside)
@@ -933,6 +1043,32 @@ final class GuestViewerTests: XCTestCase {
         field.becomeFirstResponder()
         field.insertText("Unsent")
         field.resignFirstResponder()
+    }
+
+    private func withScreenViewer(_ viewer: GuestConnectionModel, window: UIWindow,
+                                  perform: @MainActor (UIViewController) async throws -> Void) async throws {
+        let previousKeyWindow = window.windowScene?.keyWindow
+        window.makeKeyAndVisible()
+        defer { previousKeyWindow?.makeKey() }
+        let parent = try XCTUnwrap(window.rootViewController)
+        let host = UIHostingController(rootView: ScreenStreamPage(screen: viewer)
+            .environment(\.scenePhase, .active)
+            .environment(\.voiceDraftAutoStartsRecording, false))
+        parent.addChild(host)
+        host.view.frame = parent.view.bounds
+        parent.view.addSubview(host.view)
+        host.didMove(toParent: parent)
+        defer {
+            host.willMove(toParent: nil)
+            host.view.removeFromSuperview()
+            host.removeFromParent()
+        }
+        try await perform(host)
+    }
+
+    func element(_ identifier: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        return view.subviews.lazy.compactMap { self.element(identifier, in: $0) }.first
     }
 
     private func makeViewerWindow(_ viewer: GuestConnectionModel, host: Transport) throws -> UIWindow {

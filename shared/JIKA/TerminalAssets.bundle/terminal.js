@@ -56,13 +56,25 @@
     viewport.className = "terminal-viewport";
     panel.append(viewport);
     terminal.open(viewport);
+    // A native system/keyboard paste reaches xterm as a trusted DOM event.
+    // Native accessory and menu actions call terminal.paste directly.
+    viewport.addEventListener("paste", event => {
+        if (!event.isTrusted || !active || host || !viewportActive || draftOpen ||
+            !panel.classList.contains("phone-input")) return;
+        const text = event.clipboardData?.getData("text/plain");
+        if (text) notify({type: "systemPaste", text});
+    }, true);
+    let previouslySelected = false;
     terminal.onSelectionChange(() => {
         const selected = terminal.hasSelection();
         if (selected) {
             followSharedCursor = false;
             stopTerminalMomentum();
         }
-        notify({type: "selection", selected});
+        if (selected !== previouslySelected) {
+            previouslySelected = selected;
+            notify({type: "selection", selected});
+        }
     });
     terminal.textarea.setAttribute("autocapitalize", "none");
     terminal.textarea.setAttribute("autocorrect", "off");
@@ -79,7 +91,8 @@
         terminal.focus();
     }
     function showKeyboardFromTap() {
-        if (active && !host && panel.classList.contains("phone-input")) {
+        if (!active || !viewportActive || draftOpen) return;
+        if (!host && panel.classList.contains("phone-input")) {
             if (keyboardMode !== "custom" && !keyboardVisible) {
                 performTerminalKeyboardAction("OpenSystem");
                 return;
@@ -87,7 +100,18 @@
         }
         showKeyboard();
     }
-    let touchStart, touchWheelPan, momentumFrame = null, ignoreTouchClickUntil = 0;
+    const doubleTapInterval = 350;
+    let touchStart, previousPasteTap, touchWheelPan, momentumFrame = null, ignoreTouchClickUntil = 0;
+    function suppressTouchClick(event) {
+        if (event.cancelable) event.preventDefault();
+        ignoreTouchClickUntil = performance.now() + 500;
+    }
+    const selection = installTerminalSelection({
+        terminal, panel, viewport, cellSize: () => cellSize(),
+        canSelect: () => viewportActive && !draftOpen,
+        cancelPan: cancelTerminalPan, panViewport: panTerminalViewport,
+        copy: text => notify({type: "copySelection", text})
+    });
     panel.addEventListener("click", event => {
         if (event.detail > 0 && event.pointerType !== "mouse" && performance.now() < ignoreTouchClickUntil) return;
         showKeyboardFromTap();
@@ -95,14 +119,18 @@
     function hasSelectedText() {
         return terminal.hasSelection() || window.getSelection()?.isCollapsed === false;
     }
+    document.addEventListener("touchstart", event => {
+        if (!panel.contains(event.target)) previousPasteTap = null;
+    }, {capture: true, passive: true});
     panel.addEventListener("touchstart", event => {
         const point = event.touches[0];
         const braking = stopTerminalMomentum();
         ignoreTouchClickUntil = braking ? performance.now() + 500 : 0;
         touchStart = event.touches.length === 1 && !hasSelectedText()
             ? {id: point.identifier, x: point.clientX, y: point.clientY, time: event.timeStamp, wheelMode: applicationWheelMode(),
-               pan: null, braking}
+               pan: null, braking, previousPasteTap}
             : null;
+        previousPasteTap = null;
     }, {capture: true, passive: true});
     panel.addEventListener("touchmove", event => {
         if (!touchStart) return;
@@ -113,6 +141,7 @@
         }
         const dx = Math.abs(point.clientX - touchStart.x);
         const dy = Math.abs(point.clientY - touchStart.y);
+        if (Math.max(dx, dy) >= 12) touchStart.moved = true;
         if (!touchStart.pan && !hasSelectedText() &&
             event.timeStamp - touchStart.time < 500 && Math.max(dx, dy) >= 12) {
             const axis = dx >= dy ? "x" : "y";
@@ -142,8 +171,7 @@
         const dy = point.clientY - start.y;
         const tapped = Math.hypot(dx, dy) < 12;
         if (start.pan || (start.braking && tapped)) {
-            if (event.cancelable) event.preventDefault();
-            ignoreTouchClickUntil = performance.now() + 500;
+            suppressTouchClick(event);
             if (start.pan && !hasSelectedText()) {
                 moveTerminalTouch(start.pan, point, event.timeStamp);
                 startTerminalMomentum(start.pan, event.timeStamp);
@@ -153,6 +181,28 @@
         if (host || !active || hasSelectedText()) return;
         const elapsed = event.timeStamp - start.time;
         if (elapsed < 500 && tapped) {
+            if (!start.moved && viewportActive && !draftOpen &&
+                panel.classList.contains("phone-input")) {
+                const previous = start.previousPasteTap;
+                if (previous && event.timeStamp - previous.time <= doubleTapInterval &&
+                    Math.hypot(point.clientX - previous.x, point.clientY - previous.y) <= 24) {
+                    suppressTouchClick(event);
+                    if (event.isTrusted) notify({type: "doubleTapPaste"});
+                    return;
+                }
+                const tap = {x: point.clientX, y: point.clientY, time: event.timeStamp};
+                previousPasteTap = tap;
+                if (keyboardMode !== "custom" && !keyboardVisible) {
+                    // Opening the IME on the first tap could move the viewport under the second.
+                    suppressTouchClick(event);
+                    setTimeout(() => {
+                        if (previousPasteTap !== tap) return;
+                        previousPasteTap = null;
+                        showKeyboardFromTap();
+                    }, doubleTapInterval);
+                    return;
+                }
+            }
             showKeyboardFromTap();
         } else if (!sharedOverflow("x") && panel.classList.contains("phone-input") && elapsed <= 600 &&
                    Math.abs(dx) >= 55 && Math.abs(dx) >= 1.5 * Math.abs(dy)) {
@@ -455,7 +505,7 @@
     function sendCustomTerminalKey(key, shifted, held, opener) {
         if (key === "Shortcuts") {
             showShortcuts(shortcutList.hidden, opener);
-        } else if (["Hide", "System", "OpenCustom", "OpenSystem", "Dictation", "Menu", "NumberRow"].includes(key)) {
+        } else if (["Hide", "System", "OpenCustom", "OpenSystem", "Dictation", "PasswordInput", "Menu", "NumberRow"].includes(key)) {
             performTerminalKeyboardAction(key);
         } else if (Object.hasOwn(customModifierNames, key)) {
             tapModifier(customModifierNames[key], false);
@@ -496,7 +546,9 @@
             return;
         }
         touch.handled = true;
-        if (button.dataset.key === "ctrl") {
+        if (button.dataset.hold) {
+            if (keys.style.display !== "none") performTerminalKeyboardAction(button.dataset.hold);
+        } else if (button.dataset.key === "ctrl") {
             lastModifier = null;
             if (!modifiers.ctrl) setModifier("ctrl", "once");
             showShortcuts(true, button);
@@ -512,8 +564,10 @@
         const button = event.target.closest("button");
         if (!active || !button || button.disabled || button.hidden || event.button !== 0) return;
         const key = button.dataset.key;
-        if (key !== "ctrl" && !repeatingKeys.has(key)) return;
-        const delay = key === "ctrl" ? 480 : terminalKeyboardRepeatDelayMs(repeatDelayMs);
+        let delay = terminalKeyboardRepeatDelayMs(repeatDelayMs);
+        if (button.dataset.hold) delay = 450;
+        else if (key === "ctrl") delay = 480;
+        else if (!repeatingKeys.has(key)) return;
         accessoryTouch = {button, id: event.pointerId, x: event.clientX, y: event.clientY,
             handled: false, timer: setTimeout(holdAccessory, delay)};
     });
@@ -541,7 +595,7 @@
         }
     });
     keys.addEventListener("contextmenu", event => {
-        if (event.target.closest('[data-key="ctrl"]')) event.preventDefault();
+        if (event.target.closest('[data-key="ctrl"], [data-hold]')) event.preventDefault();
     });
     strip.addEventListener("scroll", () => {
         cancelAccessoryTouch();
@@ -563,6 +617,24 @@
     let keyboardGeometry, keyboardLayoutSignature;
     let portraitFull = false, landscapeFull = false;
     let numberRowOverride;
+    let pasteFramePending = false, lastPasteFrame;
+
+    function schedulePasteKeyFrame() {
+        if (pasteFramePending || (!lastPasteFrame && !panel.classList.contains("phone-input"))) return;
+        pasteFramePending = true;
+        requestAnimationFrame(() => {
+            pasteFramePending = false;
+            const row = keys.style.display !== "none" ? keys : closedRow;
+            const slot = active && viewportActive && !host && !draftOpen && panel.classList.contains("phone-input")
+                ? row.querySelector('[data-key="Paste"]') : null;
+            const rect = slot?.getBoundingClientRect();
+            const frame = rect?.width && rect.height ? [rect.x, rect.y, rect.width, rect.height] : [0, 0, 0, 0];
+            if (lastPasteFrame && frame.every((v, i) => v === lastPasteFrame[i])) return;
+            lastPasteFrame = frame;
+            const [x, y, width, height] = frame;
+            notify({type: "pasteKeyFrame", x, y, width, height});
+        });
+    }
 
     function renderKeyboardRows() {
         const phone = panel.classList.contains("phone-input");
@@ -578,6 +650,7 @@
         keyboardRoot.hidden = !phone || system;
         customRows.hidden = keyboardRoot.hidden || mode !== "custom";
         closedRow.hidden = keyboardRoot.hidden || mode === "custom";
+        schedulePasteKeyFrame();
         if (!phone) return;
         const width = keyboardGeometry?.width ?? window.innerWidth;
         const height = keyboardGeometry?.height ?? window.innerHeight;
@@ -591,6 +664,10 @@
         cancelTerminalKeyTouches();
         if (!shortcutList.hidden && keyboardRoot.contains(paletteOpener)) showShortcuts(false);
         window.TerminalKeyboardLayout.render(customRows, closedRow, {width, height, isPad, viewportWidth, safeInsets, full, numberRowOverride});
+        for (const microphone of document.querySelectorAll('[data-key="Dictation"]')) {
+            microphone.dataset.hold = "PasswordInput";
+            microphone.setAttribute("aria-description", label("keyboard.password.input.hold"));
+        }
         keyboardLayoutSignature = signature;
         for (const button of keyboardRoot.querySelectorAll("button")) button.disabled = !active;
         paintTerminalKeyModifiers();
@@ -615,6 +692,7 @@
     let lastControlsHeight;
     const controlsObserver = new ResizeObserver(() => {
         if (!panel.classList.contains("phone-input")) return;
+        schedulePasteKeyFrame();
         const height = Math.ceil(keys.getBoundingClientRect().height + keyboardRoot.getBoundingClientRect().height);
         if (height !== lastControlsHeight) {
             lastControlsHeight = height;
@@ -623,6 +701,7 @@
     });
     controlsObserver.observe(keys);
     controlsObserver.observe(keyboardRoot);
+    controlsObserver.observe(panel);
 
     function restorePhoneKeyboard(next, physicalKeyboard = false, resuming = false) {
         // A tap on the terminal can reach WebKit before the draft's dismissal
@@ -632,6 +711,7 @@
         // gesture. Return hardware input to xterm after UIKit reports the hide.
         focusCustomAfterDismissal = next === "custom" && keyboardVisible;
         if (next !== keyboardMode) {
+            previousPasteTap = null;
             numberRowOverride = undefined;
             cancelTerminalKeyTouches();
             cancelAccessoryTouch();
@@ -649,11 +729,13 @@
 
     function performTerminalKeyboardAction(name) {
         if (!active || draftOpen || !panel.classList.contains("phone-input")) return;
-        if (name === "Dictation") {
+        if (name === "Dictation" || name === "PasswordInput") {
+            if (host || !viewportActive) return;
             cancelAccessoryTouch();
             resetModifiers();
             showShortcuts(false);
-            notify({type: "dictationDraft", systemKeyboard: keyboardMode === "system" && keyboardVisible});
+            notify({type: name === "Dictation" ? "dictationDraft" : "passwordInput",
+                    systemKeyboard: keyboardMode === "system" && keyboardVisible});
             return;
         }
         if (name === "Menu") {
@@ -802,6 +884,7 @@
     }
 
     function cancelTerminalPan() {
+        previousPasteTap = null;
         if (touchStart?.pan) ignoreTouchClickUntil = performance.now() + 500;
         touchStart = null;
         stopTerminalMomentum();
@@ -1049,6 +1132,7 @@
     const isHexColor = value => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
     window.peerTerminal = {
         setHost(value, touchControls = !value) {
+            if (value || !touchControls) previousPasteTap = null;
             if (!value) restoreHostFont();
             host = value;
             panel.classList.toggle("phone-input", touchControls);
@@ -1061,6 +1145,7 @@
         },
         setViewportActive(value) {
             if (!value) {
+                selection.pause();
                 cancelTerminalPan();
                 requestedHostSize = "";
                 cancelAccessoryTouch();
@@ -1068,6 +1153,7 @@
                 showShortcuts(false);
             }
             viewportActive = value;
+            schedulePasteKeyFrame();
             fitViewport();
         },
         setUnobscuredViewport(height, bottomInset) {
@@ -1134,7 +1220,7 @@
             applyFontMetrics(fontSize, options.fontFamily || "Menlo, monospace");
         },
         selectedText() { return terminal.getSelection(); },
-        selectAll() { terminal.selectAll(); },
+        selectAll() { selection.cancel(); terminal.selectAll(); },
         paste(text) { if (active) terminal.paste(text); },
         setDraftOpen(open) {
             draftOpen = open;
@@ -1144,6 +1230,7 @@
             draftKeyboardMode = keyboardMode;
             draftFooterHeight = 0;
             if (open) {
+                selection.pause();
                 cancelTerminalPan();
                 focusCustomAfterDismissal = false;
                 cancelAccessoryTouch();
@@ -1227,6 +1314,7 @@
         setActive(value, replyWhenInactive = false) {
             if (active && !value) cancelTerminalPan();
             active = value;
+            schedulePasteKeyFrame();
             backgroundReplies = replyWhenInactive;
             terminal.options.disableStdin = !value;
             if (value) preparePhoneBackspace();
@@ -1246,6 +1334,7 @@
             if (!expectedMode || keyboardMode === expectedMode) reopenKeyboard();
         },
         findText(query, previous, incremental) {
+            selection.cancel();
             stopTerminalMomentum();
             pendingSearchReveal = false;
             if (!query) {
@@ -1264,8 +1353,8 @@
             return found;
         },
         setKeyboardVisible, setAccessoryLayout, setKeyboardGeometry, setCustomKeyboardPreferences, restorePhoneKeyboard,
-        dismissShortcuts() { cancelAccessoryTouch(); showShortcuts(false); },
-        hideKeyboard() { cancelTerminalPan(); focusCustomAfterDismissal = false; cancelAccessoryTouch(); cancelTerminalKeyTouches(); showShortcuts(false); terminal.blur(); },
+        dismissShortcuts() { cancelTerminalPan(); cancelAccessoryTouch(); showShortcuts(false); },
+        hideKeyboard() { selection.pause(); cancelTerminalPan(); focusCustomAfterDismissal = false; cancelAccessoryTouch(); cancelTerminalKeyTouches(); showShortcuts(false); terminal.blur(); },
         write(base64) {
             const bytes = Uint8Array.from(atob(base64), char => char.charCodeAt(0));
             return new Promise(resolve => terminal.write(bytes, () => {

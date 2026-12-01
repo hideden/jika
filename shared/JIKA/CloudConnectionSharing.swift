@@ -92,7 +92,13 @@ struct CloudSignalLocation: Codable, Hashable, Sendable {
 
 @MainActor
 enum CloudConnectionSharing {
-    nonisolated static let containerIdentifier = "iCloud.dev.hideden.jika"
+    nonisolated static let containerIdentifier: String = {
+        guard let identifier = Bundle.main.object(forInfoDictionaryKey: "JIKACloudKitContainerIdentifier") as? String,
+              identifier.hasPrefix("iCloud.") else {
+            preconditionFailure("Missing JIKA CloudKit container identifier")
+        }
+        return identifier
+    }()
     fileprivate nonisolated static let zonePrefix = "jika-connection-"
     private static func ownerKind(of share: CKShare) -> PersonalDeviceKind? {
         switch share[CKShare.SystemFieldKey.shareType] as? String {

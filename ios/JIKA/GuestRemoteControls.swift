@@ -6,6 +6,8 @@ import UIKit
 struct GuestRemoteTouchSurface: UIViewRepresentable {
     let image: CGImage
     let controlEnabled: Bool
+    var inputGrant: UUID?
+    var swipeMode: ScreenSwipeMode = .shortcut
     var cursorMode: GuestCursorMode = .embedded
     var remoteCursor: CGPoint?
     let didPresentImage: (CGImage) -> Void
@@ -15,9 +17,10 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
     func makeUIView(context: Context) -> TouchView { TouchView(frame: .zero) }
 
     func updateUIView(_ view: TouchView, context: Context) {
-        view.send = send
         view.didChangeZoom = didChangeZoom
-        view.update(image: image, controlEnabled: controlEnabled, cursorMode: cursorMode, remoteCursor: remoteCursor)
+        view.update(image: image, controlEnabled: controlEnabled && context.environment.isEnabled, inputGrant: inputGrant, swipeMode: swipeMode,
+                    cursorMode: cursorMode, remoteCursor: remoteCursor)
+        view.send = send
         didPresentImage(image)
     }
 
@@ -40,11 +43,13 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         private var imageSize = CGSize.zero
         private var viewport = ScreenViewport(imageSize: .zero, bounds: .zero)
         private var controlEnabled = false
+        private var inputGrant: UUID?
+        private var directUpdates = ScreenTrackpadUpdates()
         private var updates = GuestGestureUpdates()
         private var lastPointerPoint: CGPoint?
         private var previousBounds = CGRect.zero
         private var displayLink: CADisplayLink?
-        private lazy var twoFinger = ScreenTwoFingerGesture(target: self, action: #selector(twoFingersMoved(_:)))
+        private lazy var multiFinger = ScreenMultiFingerGesture(target: self, action: #selector(fingersMoved(_:)))
         private var gestureZoom: CGFloat = 1
         private var gestureAnchor: CGPoint?
         private var lastCentroid: CGPoint?
@@ -106,7 +111,14 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             drag.minimumPressDuration = 0.35
             drag.allowableMovement = 6
             pointer.require(toFail: drag)
-            twoFinger.onSecondTouch = { [weak self] in self?.endInteraction() }
+            multiFinger.onMultiTouch = { [weak self] in self?.stopPointerAndScroll() }
+            multiFinger.onTrackpad = { [weak self] sample in
+                guard let self, self.controlEnabled else { return }
+                for frame in self.directUpdates.accept(sample, at: CACurrentMediaTime()) {
+                    self.send(.trackpad(frame))
+                }
+                self.refreshDisplayLink()
+            }
             click.require(toFail: doubleClick)
             click.require(toFail: pointer)
             click.require(toFail: secondaryClick)
@@ -114,8 +126,8 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             doubleClick.require(toFail: secondaryClick)
             click.require(toFail: drag)
             doubleClick.require(toFail: drag)
-            for tap in [click, doubleClick, secondaryClick] { tap.require(toFail: twoFinger) }
-            for gesture in [click, doubleClick, secondaryClick, pointer, drag, twoFinger] as [UIGestureRecognizer] {
+            for tap in [click, doubleClick, secondaryClick] { tap.require(toFail: multiFinger) }
+            for gesture in [click, doubleClick, secondaryClick, pointer, drag, multiFinger] as [UIGestureRecognizer] {
                 gesture.delegate = self
                 addGestureRecognizer(gesture)
             }
@@ -136,12 +148,18 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             }
         }
 
-        func update(image: CGImage, controlEnabled: Bool, cursorMode: GuestCursorMode = .embedded, remoteCursor: CGPoint? = nil) {
-            if self.controlEnabled && !controlEnabled { endInteraction() }
-            if self.controlEnabled != controlEnabled || accessibilityHint == nil {
-                accessibilityHint = controlEnabled
-                    ? L("screen.gesture.control.hint")
-                    : L("screen.gesture.zoom.hint")
+        func update(image: CGImage, controlEnabled: Bool, inputGrant: UUID? = nil, swipeMode: ScreenSwipeMode = .shortcut,
+                    cursorMode: GuestCursorMode = .embedded, remoteCursor: CGPoint? = nil) {
+            let direct = controlEnabled && swipeMode == .direct
+            let modeChanged = multiFinger.directEnabled != direct
+            if (self.controlEnabled && !controlEnabled) || self.inputGrant != inputGrant || modeChanged {
+                endInteraction()
+            }
+            self.inputGrant = inputGrant
+            multiFinger.directEnabled = direct
+            if self.controlEnabled != controlEnabled || modeChanged || accessibilityHint == nil {
+                if direct { accessibilityHint = L("screen.gesture.control.direct.hint") }
+                else { accessibilityHint = controlEnabled ? L("screen.gesture.control.hint") : L("screen.gesture.zoom.hint") }
             }
             if self.cursorMode != cursorMode || !controlEnabled { predictedCursor = nil }
             self.controlEnabled = controlEnabled
@@ -224,14 +242,16 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            if recognizer === twoFinger { return true }
+            if recognizer === multiFinger { return true }
             return controlEnabled && viewport.normalized(touch.location(in: self)) != nil
         }
 
         override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            if recognizer === twoFinger { return viewport.normalized(twoFinger.startCentroid) != nil }
+            if recognizer === multiFinger {
+                return (!multiFinger.isSystemGesture || controlEnabled) && viewport.normalized(multiFinger.startCentroid) != nil
+            }
             if recognizer is UIPanGestureRecognizer || recognizer is UILongPressGestureRecognizer {
-                return controlEnabled && !twoFinger.hasTwoTouches
+                return controlEnabled && !multiFinger.hasMultipleTouches
             }
             return controlEnabled
         }
@@ -239,8 +259,8 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         func gestureRecognizer(_ recognizer: UIGestureRecognizer,
                                shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
             // A second finger may arrive during a drag. Release that drag and let the pinch take over.
-            guard recognizer === twoFinger || other === twoFinger else { return false }
-            let single = recognizer === twoFinger ? other : recognizer
+            guard recognizer === multiFinger || other === multiFinger else { return false }
+            let single = recognizer === multiFinger ? other : recognizer
             return single is UIPanGestureRecognizer || single is UILongPressGestureRecognizer
         }
 
@@ -258,7 +278,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         }
 
         @objc private func pointerMoved(_ pan: UIPanGestureRecognizer) {
-            guard controlEnabled, !twoFinger.hasTwoTouches else { return }
+            guard controlEnabled, !multiFinger.hasMultipleTouches else { return }
             switch pan.state {
             case .began:
                 guard let point = viewport.normalized(pan.location(in: self)) else { return }
@@ -282,7 +302,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         }
 
         @objc private func dragged(_ press: UILongPressGestureRecognizer) {
-            guard controlEnabled, !twoFinger.hasTwoTouches else { return }
+            guard controlEnabled, !multiFinger.hasMultipleTouches else { return }
             let location = press.location(in: self)
             switch press.state {
             case .began:
@@ -316,6 +336,11 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         }
 
         func endInteraction() {
+            multiFinger.cancelSystemAction()
+            stopPointerAndScroll()
+        }
+
+        private func stopPointerAndScroll() {
             lastPointerPoint = nil
             updates.discardPointer()
             finishDrag()
@@ -326,7 +351,13 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             refreshDisplayLink()
         }
 
-        @objc private func twoFingersMoved(_ gesture: ScreenTwoFingerGesture) {
+        @objc private func fingersMoved(_ gesture: ScreenMultiFingerGesture) {
+            if gesture.isSystemGesture {
+                if gesture.state == .ended, controlEnabled, let action = gesture.systemAction {
+                    send(.systemAction(action))
+                }
+                return
+            }
             updateTwoFingerGesture(gesture.state, pinching: gesture.motion == .pinch, start: gesture.startCentroid,
                                    centroid: gesture.centroid, scale: gesture.scale)
         }
@@ -386,10 +417,11 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
 
         private func sendPendingUpdate(at timestamp: TimeInterval) {
             if let frame = updates.takeUpdate(at: timestamp) { send(frame) }
+            if let sample = directUpdates.takeUpdate(at: timestamp) { send(.trackpad(sample)) }
         }
 
         private func refreshDisplayLink() {
-            guard window != nil, updates.hasPendingUpdate || predictedCursor != nil else {
+            guard window != nil, updates.hasPendingUpdate || directUpdates.hasPendingUpdate || predictedCursor != nil else {
                 displayLink?.isPaused = true
                 return
             }
@@ -407,6 +439,42 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             displayLink?.invalidate()
             displayLink = nil
         }
+    }
+}
+
+/// Keep the newest contact positions while the next sample is waiting for its time slot.
+/// Release includes the final measured movement even for a swipe shorter than one interval.
+struct ScreenTrackpadUpdates {
+    private var last: [TrackpadContact]?
+    private var pending: TrackpadContactFrame?
+    private var nextUpdate: TimeInterval = 0
+    var hasPendingUpdate: Bool { pending != nil }
+
+    mutating func accept(_ frame: TrackpadContactFrame, at time: TimeInterval) -> [TrackpadContactFrame] {
+        switch frame.phase {
+        case .began:
+            guard last == nil else { return [] }
+            last = frame.contacts
+            nextUpdate = time + 1.0 / 30
+            return [frame]
+        case .moved:
+            guard let last else { return [] }
+            pending = frame.contacts == last ? nil : frame
+            return takeUpdate(at: time).map { [$0] } ?? []
+        case .ended, .cancelled:
+            guard last != nil else { return [] }
+            defer { self = Self() }
+            if frame.phase == .ended, let pending { return [pending, frame] }
+            return [frame]
+        }
+    }
+
+    mutating func takeUpdate(at time: TimeInterval) -> TrackpadContactFrame? {
+        guard let pending, time >= nextUpdate else { return nil }
+        last = pending.contacts
+        self.pending = nil
+        nextUpdate = time + 1.0 / 30
+        return pending
     }
 }
 
@@ -433,14 +501,21 @@ struct ScreenTwoFingerMotion {
     }
 }
 
-final class ScreenTwoFingerGesture: UIGestureRecognizer {
+final class ScreenMultiFingerGesture: UIGestureRecognizer {
     private var classifier = ScreenTwoFingerMotion()
     private(set) var motion: ScreenTwoFingerMotion.Kind?
     private(set) var startCentroid = CGPoint.zero
     private(set) var centroid = CGPoint.zero
     private(set) var scale: CGFloat = 1
-    var onSecondTouch: (() -> Void)?
-    var hasTwoTouches: Bool { fingers.count >= 2 || waitingForLift }
+    var onMultiTouch: (() -> Void)?
+    var onTrackpad: ((TrackpadContactFrame) -> Void)?
+    var directEnabled = false
+    var hasMultipleTouches: Bool { fingers.count >= 2 || waitingForLift }
+    private(set) var isSystemGesture = false
+    private(set) var systemAction: ScreenSystemAction?
+    private var fourFingerOrigins: [UITouch: CGPoint]?
+    private var directTouches: [UITouch] = []
+    private var systemSwipeCancelled = false
 
     private var fingers = Set<UITouch>()
     private var waitingForLift = false
@@ -448,21 +523,47 @@ final class ScreenTwoFingerGesture: UIGestureRecognizer {
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         fingers.formUnion(touches)
-        guard !waitingForLift else { return }
-        guard fingers.count <= 2 else {
-            state = state == .possible ? .failed : .cancelled
+        // Once a third finger joins, suppress pointer/scroll for the rest of this touch sequence.
+        if !isSystemGesture && fingers.count >= 3 {
+            isSystemGesture = true
+            if motion != nil { cancelSystemAction() }
+            if state == .possible {
+                let sum = fingers.reduce(CGPoint.zero) { sum, touch in
+                    let p = touch.location(in: view)
+                    return CGPoint(x: sum.x + p.x, y: sum.y + p.y)
+                }
+                startCentroid = CGPoint(x: sum.x / CGFloat(fingers.count), y: sum.y / CGFloat(fingers.count))
+                state = .began
+            }
+            onMultiTouch?()
+        }
+        if isSystemGesture {
+            if waitingForLift || fingers.count > 4 {
+                cancelSystemAction()
+            } else if fingers.count == 4 && !systemSwipeCancelled {
+                if directEnabled {
+                    guard state == .began || state == .changed else { return }
+                    // Keep this exact order until lift, including when two fingers cross.
+                    directTouches = Array(fingers)
+                    reportContacts(.began)
+                } else {
+                    fourFingerOrigins = Dictionary(uniqueKeysWithValues: fingers.map { ($0, $0.location(in: view)) })
+                }
+            }
             return
         }
+        guard !waitingForLift else { return }
         if let pair = measurement {
             startCentroid = pair.center
             centroid = pair.center
             startSpan = pair.span
-            onSecondTouch?()
+            onMultiTouch?()
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard !waitingForLift, let pair = measurement, startSpan > 0 else { return }
+        if !directTouches.isEmpty { reportContacts(.moved); return }
+        guard !isSystemGesture, !waitingForLift, let pair = measurement, startSpan > 0 else { return }
         centroid = pair.center
         scale = pair.span / startSpan
         if state == .possible {
@@ -484,6 +585,24 @@ final class ScreenTwoFingerGesture: UIGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        if isSystemGesture {
+            // Freeze the four paired positions on the first lift. Remaining fingers
+            // cannot move the result or produce a late pointer, click or scroll.
+            if !directTouches.isEmpty {
+                reportContacts(.moved)
+                finishContacts(.ended)
+            } else if !waitingForLift, let origins = fourFingerOrigins {
+                let directions = origins.map { touch, origin in
+                    let end = touch.location(in: view)
+                    return Self.action(for: CGPoint(x: end.x - origin.x, y: end.y - origin.y))
+                }
+                if let first = directions[0], directions.allSatisfy({ $0 == first }) { systemAction = first }
+            }
+            fingers.subtract(touches)
+            waitingForLift = true
+            if fingers.isEmpty { state = .ended }
+            return
+        }
         if !waitingForLift, let pair = measurement, startSpan > 0 {
             centroid = pair.center
             scale = pair.span / startSpan
@@ -500,13 +619,55 @@ final class ScreenTwoFingerGesture: UIGestureRecognizer {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
+        cancelSystemAction()
         state = state == .possible ? .failed : .cancelled
+    }
+
+    func cancelSystemAction() {
+        if !fingers.isEmpty { systemSwipeCancelled = true }
+        finishContacts(.cancelled)
+        fourFingerOrigins = nil
+        systemAction = nil
+    }
+
+    private func reportContacts(_ phase: TrackpadContactFrame.Phase) {
+        guard let bounds = view?.bounds, bounds.width > 0, bounds.height > 0 else {
+            cancelSystemAction()
+            return
+        }
+        let contacts = directTouches.enumerated().map { index, finger in
+            let point = finger.location(in: view)
+            return TrackpadContact(id: UInt8(index),
+                                   x: min(1, max(0, (point.x - bounds.minX) / bounds.width)),
+                                   y: min(1, max(0, (point.y - bounds.minY) / bounds.height)))
+        }
+        onTrackpad?(.init(phase: phase, contacts: contacts))
+    }
+
+    private func finishContacts(_ phase: TrackpadContactFrame.Phase) {
+        guard !directTouches.isEmpty else { return }
+        directTouches.removeAll()
+        onTrackpad?(.init(phase: phase, contacts: []))
+    }
+
+    private static func action(for delta: CGPoint) -> ScreenSystemAction? {
+        let (x, y) = (abs(delta.x), abs(delta.y))
+        if x >= 40, x >= 1.25 * y {
+            return delta.x < 0 ? .nextDesktop : .previousDesktop
+        }
+        if delta.y <= -40, y >= 1.25 * x { return .missionControl }
+        return nil
     }
 
     override func reset() {
         super.reset()
+        finishContacts(.cancelled)
         fingers.removeAll()
         waitingForLift = false
+        isSystemGesture = false
+        fourFingerOrigins = nil
+        systemSwipeCancelled = false
+        systemAction = nil
         startSpan = 0
         scale = 1
         motion = nil

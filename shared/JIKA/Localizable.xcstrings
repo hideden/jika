@@ -1497,6 +1497,91 @@
         }
       }
     },
+    "cloud.directory.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No devices in iCloud."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloudの端末一覧は空です。"
+          }
+        }
+      }
+    },
+    "cloud.directory.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from iCloud List"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloudの一覧から削除"
+          }
+        }
+      }
+    },
+    "cloud.directory.remove.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove this device from the iCloud list?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末をiCloudの一覧から削除しますか？"
+          }
+        }
+      }
+    },
+    "cloud.directory.remove.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Existing pairings are kept. A device still using JIKA may appear again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリングは維持されます。使用中の端末は再び一覧に表示されることがあります。"
+          }
+        }
+      }
+    },
+    "cloud.directory.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Devices in iCloud"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloudの端末一覧"
+          }
+        }
+      }
+    },
     "cloud.exchange.error": {
       "extractionState": "manual",
       "localizations": {
@@ -2330,6 +2415,23 @@
         }
       }
     },
+    "connection.direct.fallback": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t connect over %1$@. Trying %2$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@で接続できなかったため、%2$@に切り替えました。"
+          }
+        }
+      }
+    },
     "connection.direction.incoming": {
       "extractionState": "manual",
       "localizations": {
@@ -2564,6 +2666,176 @@
           "stringUnit": {
             "state": "translated",
             "value": "強制切断"
+          }
+        }
+      }
+    },
+    "connection.hotspot.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecting a local address on the Personal Hotspot interface."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テザリングに使うインターフェイスのローカルアドレスを選んでいます。"
+          }
+        }
+      }
+    },
+    "connection.hotspot.enabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect directly over Personal Hotspot"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テザリング時は直結する"
+          }
+        }
+      }
+    },
+    "connection.hotspot.searching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for the Mac on your Personal Hotspot…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テザリング中のMacを探しています…"
+          }
+        }
+      }
+    },
+    "connection.hotspot.sending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending this device’s connection candidates directly to the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の接続候補をMacに直接送っています。"
+          }
+        }
+      }
+    },
+    "connection.hotspot.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Personal Hotspot"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テザリング直結"
+          }
+        }
+      }
+    },
+    "connection.hotspot.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the Mac to reply over Personal Hotspot."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テザリング経由でMacからの応答を待っています。"
+          }
+        }
+      }
+    },
+    "connection.lan.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecting this network’s local IP address."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このネットワークで使うローカルIPアドレスを選んでいます。"
+          }
+        }
+      }
+    },
+    "connection.lan.searching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for the Mac on this network…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このネットワーク上のMacを探しています…"
+          }
+        }
+      }
+    },
+    "connection.lan.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local network"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一ネットワーク直結"
+          }
+        }
+      }
+    },
+    "connection.lan.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the Mac to reply on this network."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このネットワーク経由でMacからの応答を待っています。"
           }
         }
       }
@@ -8552,6 +8824,108 @@
         }
       }
     },
+    "keyboard.password.input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Input Helper"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "補助入力"
+          }
+        }
+      }
+    },
+    "keyboard.password.input.field": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter text"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テキストを入力"
+          }
+        }
+      }
+    },
+    "keyboard.password.input.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type, paste, or use AutoFill. Send enters the text and presses Return."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手入力、貼り付け、自動入力が使えます。「送信」で入力内容とReturnを送ります。"
+          }
+        }
+      }
+    },
+    "keyboard.password.input.hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch and hold to open the input helper."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長押しで補助入力欄を開きます。"
+          }
+        }
+      }
+    },
+    "keyboard.password.input.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The text contains a line break or control character."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入力内容に改行または制御文字が含まれています。"
+          }
+        }
+      }
+    },
+    "keyboard.password.input.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t send to this destination."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この接続先に送信できませんでした。"
+          }
+        }
+      }
+    },
     "keyboard.repeat.delay": {
       "extractionState": "manual",
       "localizations": {
@@ -8752,6 +9126,329 @@
           "stringUnit": {
             "state": "translated",
             "value": "上矢印"
+          }
+        }
+      }
+    },
+    "lan.add.current.gateway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add current gateway %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のゲートウェイ %@ を追加"
+          }
+        }
+      }
+    },
+    "lan.add.current.ssid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add current Wi-Fi “%@”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のWi-Fi「%@」を追加"
+          }
+        }
+      }
+    },
+    "lan.direct.enabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect directly on the same network"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一ネットワークのときに直結する"
+          }
+        }
+      }
+    },
+    "lan.gateway.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device uses Bonjour for direct connections on networks with a listed gateway IP. Different networks can use the same gateway IP."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は、ゲートウェイのIPアドレスがリストと一致するネットワークで直結にBonjourを使います。別のネットワークでも同じIPアドレスを使うことがあります。"
+          }
+        }
+      }
+    },
+    "lan.gateway.input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gateway IP address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲートウェイのIPアドレス"
+          }
+        }
+      }
+    },
+    "lan.gateway.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current gateway unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のゲートウェイを取得できません"
+          }
+        }
+      }
+    },
+    "lan.match.gateway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default gateway"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "デフォルトゲートウェイを指定する"
+          }
+        }
+      }
+    },
+    "lan.match.method": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Identify the network by"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ネットワークの判定方法"
+          }
+        }
+      }
+    },
+    "lan.match.ssid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi name (SSID)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SSIDを指定する"
+          }
+        }
+      }
+    },
+    "lan.permission.continue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "続ける"
+          }
+        }
+      }
+    },
+    "lan.permission.ios": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To check whether this Wi-Fi is on your list, JIKA needs permission to read its name (SSID). On the next screen, allow location access while using the app and turn on Precise Location."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のWi-Fi名（SSID）がリストにあるかを確認するため、正確な位置情報の権限が必要です。次の画面で「正確な位置情報」をオンにして、アプリの使用中のアクセスを許可してください。"
+          }
+        }
+      }
+    },
+    "lan.permission.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS requires location permission to read the current Wi-Fi name (SSID). Allow access so JIKA can check the name against your list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のWi-Fi名（SSID）を取得するには、macOSの位置情報の許可が必要です。許可すると、リストに登録したSSIDと照合できます。"
+          }
+        }
+      }
+    },
+    "lan.permission.required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location permission is needed to match this Wi-Fi to your list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のWi-Fi名とリストを照合するには位置情報の許可が必要です。"
+          }
+        }
+      }
+    },
+    "lan.permission.review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review location permission"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "位置情報の許可を確認"
+          }
+        }
+      }
+    },
+    "lan.permission.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read the Wi-Fi name"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi名の取得について"
+          }
+        }
+      }
+    },
+    "lan.remove.entry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ を削除"
+          }
+        }
+      }
+    },
+    "lan.ssid.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device uses Bonjour for direct connections only on the Wi-Fi networks listed here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は、登録したSSIDのWi-Fiに接続しているときだけ、同一ネットワークでの直結にBonjourを使います。"
+          }
+        }
+      }
+    },
+    "lan.ssid.input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi name (SSID)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wi-Fi名（SSID）"
+          }
+        }
+      }
+    },
+    "lan.ssid.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current Wi-Fi name unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のWi-Fi名を取得できません"
           }
         }
       }
@@ -10966,6 +11663,57 @@
         }
       }
     },
+    "paste.history.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No paste history yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ貼り付け履歴はありません。"
+          }
+        }
+      }
+    },
+    "paste.history.hold": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Touch and hold for paste history."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "長押しで貼り付け履歴を表示します。"
+          }
+        }
+      }
+    },
+    "paste.history.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste History"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "貼り付け履歴"
+          }
+        }
+      }
+    },
     "permission.accessibility.required": {
       "extractionState": "manual",
       "localizations": {
@@ -12241,19 +12989,121 @@
         }
       }
     },
+    "screen.gesture.control.direct.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll the Mac, or pinch to zoom. Move four fingers to send their positions to the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとMacをスクロールし、ピンチで拡大・縮小します。4本指で触れると、指の位置をMacに送ります。"
+          }
+        }
+      }
+    },
     "screen.gesture.control.hint": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll the Mac, or pinch to zoom."
+            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll the Mac, or pinch to zoom. Swipe up with four fingers for Mission Control, or sideways to switch desktops."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとMacをスクロールし、指の間隔を変えると表示を拡大・縮小します。"
+            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとMacをスクロールし、指の間隔を変えると表示を拡大・縮小します。4本指で上にスワイプするとMission Controlを開き、左右にスワイプするとデスクトップを切り替えます。"
+          }
+        }
+      }
+    },
+    "screen.gesture.swipe.direct": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send finger movements"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指の動きを送る"
+          }
+        }
+      }
+    },
+    "screen.gesture.swipe.direct.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Experimental. Sends live touch positions to Macs that support a virtual trackpad."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "実験機能です。仮想トラックパッドに対応したMacに、スワイプ中の4本の指の位置を送ります。"
+          }
+        }
+      }
+    },
+    "screen.gesture.swipe.mode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Four-finger swipes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4本指スワイプ"
+          }
+        }
+      }
+    },
+    "screen.gesture.swipe.shortcut": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカット"
+          }
+        }
+      }
+    },
+    "screen.gesture.swipe.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finger movement is unavailable on this Mac. Swipes use its shortcuts."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacでは指の動きを送れないため、スワイプにはショートカットを使います。"
           }
         }
       }
@@ -12356,6 +13206,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "標準キーボードに戻す"
+          }
+        }
+      }
+    },
+    "screen.lock.closed.lid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep Mac awake with the lid closed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ふたを閉じてもスリープしない"
+          }
+        }
+      }
+    },
+    "screen.lock.closed.lid.approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An administrator must allow JIKA to run in the background in Login Items before it can keep this Mac awake with the lid closed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ふたを閉じてもスリープしないようにするには、管理者がシステム設定の「ログイン項目」でJIKAのバックグラウンド実行を許可してください。"
+          }
+        }
+      }
+    },
+    "screen.lock.closed.lid.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the power helper…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "電源設定用ヘルパーを確認中…"
+          }
+        }
+      }
+    },
+    "screen.lock.closed.lid.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOS couldn’t enable the setting to keep this Mac awake with the lid closed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ふたを閉じてもスリープしない設定をmacOSに適用できませんでした。"
+          }
+        }
+      }
+    },
+    "screen.lock.closed.lid.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "An administrator must approve this the first time. While JIKA keeps the Mac awake, Sleep in the Apple menu is also disabled."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "初回は管理者の承認が必要です。JIKAがスリープを防いでいる間は、Appleメニューの「スリープ」も使えません。"
           }
         }
       }
@@ -12934,6 +13869,210 @@
           "stringUnit": {
             "state": "translated",
             "value": "%@ — 画面共有"
+          }
+        }
+      }
+    },
+    "screen.shortcut.missionControl": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mission Control"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mission Control"
+          }
+        }
+      }
+    },
+    "screen.shortcut.modifier.command": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Command"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Commandキー"
+          }
+        }
+      }
+    },
+    "screen.shortcut.modifier.control": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Control"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Controlキー"
+          }
+        }
+      }
+    },
+    "screen.shortcut.modifier.option": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Option"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Optionキー"
+          }
+        }
+      }
+    },
+    "screen.shortcut.modifier.shift": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shift"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shiftキー"
+          }
+        }
+      }
+    },
+    "screen.shortcut.nextDesktop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to the desktop on the right"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右のデスクトップに移動"
+          }
+        }
+      }
+    },
+    "screen.shortcut.options": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shortcut options"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカットのオプション"
+          }
+        }
+      }
+    },
+    "screen.shortcut.previousDesktop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to the desktop on the left"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左のデスクトップに移動"
+          }
+        }
+      }
+    },
+    "screen.shortcut.record.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Press the shortcut. You can also select its modifiers below, then press the remaining key."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録するキーの組み合わせを押してください。下の修飾キーを選んでから、残りのキーだけを押すこともできます。"
+          }
+        }
+      }
+    },
+    "screen.shortcut.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remote gestures and shortcuts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リモートのジェスチャとショートカット"
+          }
+        }
+      }
+    },
+    "screen.shortcut.settings.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If you changed these shortcuts in macOS, enter the same keys here. They apply to everyone controlling this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "macOSでショートカットを変更した場合は、同じキーをここに登録してください。このMacを操作するすべての接続元に適用されます。"
+          }
+        }
+      }
+    },
+    "screen.shortcut.unassigned": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unassigned"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "割り当てなし"
           }
         }
       }

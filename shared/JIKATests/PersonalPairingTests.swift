@@ -5,6 +5,43 @@ import XCTest
 
 @MainActor
 final class PersonalPairingTests: XCTestCase {
+    func testDirectoryRemovalPreservesOtherEntriesWithTheSameNameAndTheirUnknownFields() throws {
+        let store = CloudPersonalDeviceDirectory()
+        let record = CKRecord(recordType: "JikaDeviceDirectory")
+        let first = String(repeating: "1", count: 32)
+        let second = String(repeating: "2", count: 32)
+        let rows: [[String: Any]] = [
+            ["id": first, "name": "Mac", "kind": "mac"],
+            ["id": second, "name": "Mac", "kind": "mac", "futureField": ["detail": "preserved"]]
+        ]
+        record["payload"] = try JSONSerialization.data(withJSONObject: rows)
+        record["otherField"] = "preserved"
+
+        let removal = try store.removeDevice(fingerprint: first, from: record)
+        XCTAssertTrue(removal.changed)
+        XCTAssertEqual(removal.devices.map(\.id), [second])
+        let updated = try XCTUnwrap(record["payload"] as? Data)
+        let remaining = try XCTUnwrap(JSONSerialization.jsonObject(with: updated) as? [[String: Any]])
+        XCTAssertEqual(remaining.count, 1)
+        XCTAssertEqual(remaining.first?["futureField"] as? [String: String], ["detail": "preserved"])
+        XCTAssertEqual(record["otherField"] as? String, "preserved")
+
+        let retry = try store.removeDevice(fingerprint: first, from: record)
+        XCTAssertFalse(retry.changed)
+        XCTAssertEqual(retry.devices, removal.devices)
+        XCTAssertEqual(record["payload"] as? Data, updated)
+        XCTAssertTrue(try store.removeDevice(fingerprint: second, from: record).devices.isEmpty)
+    }
+
+    func testDirectoryRemovalLeavesMalformedRosterUntouched() throws {
+        let record = CKRecord(recordType: "JikaDeviceDirectory")
+        let malformed = Data("{}".utf8)
+        record["payload"] = malformed
+        let store = CloudPersonalDeviceDirectory()
+        XCTAssertThrowsError(try store.removeDevice(fingerprint: String(repeating: "F", count: 32), from: record))
+        XCTAssertEqual(record["payload"] as? Data, malformed)
+    }
+
     func testSharedProtocolAdvertisementBelongsToOneKeyPublication() throws {
         let record = CKRecord(recordType: "JikaPairingKey")
         let publication = UUID().uuidString
