@@ -12,4 +12,6 @@
   <symbol id="devices" viewBox="0 0 24 24"><rect x="2" y="8" width="7" height="13" rx="1.4"/><path d="M6 8V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9m3 3h6m-3-3v3M5 18h1"/></symbol>
   <symbol id="keyboard" viewBox="0 0 24 24"><rect x="1.7" y="5" width="20.6" height="14" rx="2"/><path d="M5 9h.4m3 0h.4m3 0h.4m3 0h.4m3 0h.4M5 12h.4m3 0h.4m3 0h.4m3 0h.4m3 0h.4M8 15h8"/></symbol>
   <symbol id="lock" viewBox="0 0 24 24"><rect x="4.5" y="10.5" width="15" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></symbol>
+  <symbol id="wifi" viewBox="0 0 24 24"><path d="M2.5 8.6a15 15 0 0 1 19 0M5.8 12.1a9.7 9.7 0 0 1 12.4 0M9 15.4a4.7 4.7 0 0 1 6 0"/><circle cx="12" cy="19" r=".85" fill="currentColor"/></symbol>
+  <symbol id="code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-2.5-13-3 16"/></symbol>
 </defs></svg>
