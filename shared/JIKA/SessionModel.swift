@@ -319,6 +319,7 @@ final class SessionModel: ObservableObject {
     @Published private(set) var authorizedTerminalReturn: PeerToolReturnPermission?
     var onConnectionInterrupted: (() -> Void)?
     var onTerminalChannelClosed: (() -> Void)?
+    var onViewerToolDenied: ((ViewerResumeTarget.Tool) -> Void)?
     let terminalDisplay = TerminalDisplay()
     #if os(macOS)
     var onPrepareLocalTerminal: (() -> Void)?
@@ -369,7 +370,8 @@ final class SessionModel: ObservableObject {
     private let identityProvider: @MainActor () throws -> PairingIdentity
     private let outgoingPeerFingerprint: String?
     private let incomingPeerFingerprint: String?
-    private var offerID: UUID?
+    private(set) var offerID: UUID?
+    var replacingConnectionID: UUID?
     private var manualOfferExpiry: Task<Void, Never>?
     private var generation = UUID() {
         didSet {
@@ -478,7 +480,10 @@ final class SessionModel: ObservableObject {
                 self.pendingScreenReturn = nil
                 if grant != nil, pending.isCurrent { self.authorizedScreenReturn = pending }
             }
-            if grant == nil, self.authorizedScreenReturn != nil { self.authorizedScreenReturn = nil }
+            if grant == nil {
+                if self.authorizedScreenReturn != nil { self.authorizedScreenReturn = nil }
+                self.onViewerToolDenied?(.screen)
+            }
             guard self.remoteScreenGrant != grant else { return }
             self.remoteScreenGrant = grant
             #if os(iOS)
@@ -828,18 +833,20 @@ final class SessionModel: ObservableObject {
     }
 
     private func reserveIncomingRegisteredSession(
-        for fingerprint: String, identity verifiedIdentity: PairingIdentity, replacingPendingLocal: Bool = true
+        for fingerprint: String, identity verifiedIdentity: PairingIdentity, replacing previous: UUID?,
+        replacingPendingLocal: Bool = true
     ) -> Result<SessionModel, PairingIdentity.ConnectionRejectionReason> {
         for ended in incomingRegisteredSessions where ended.phase == .ended {
             releaseIncomingRegisteredSession(ended)
         }
         if let existing = incomingRegisteredSession(for: fingerprint) {
-            // A fresh, authenticated fallback Offer can arrive after the local Answer was lost.
-            guard replacingPendingLocal, existing.usesLocalSignaling,
-                  existing.phase == .preparingAnswer || existing.phase == .connecting else {
-                return .failure(.alreadyConnected)
-            }
-            discardPendingLocalSession(existing)
+            // Only the registered signer of this exact established connection may hand it off.
+            // A delayed request for an older connection cannot evict its replacement.
+            let resumesExisting = existing.phase == .connected && previous != nil && existing.offerID == previous
+            let replacesLostAnswer = replacingPendingLocal && existing.usesLocalSignaling &&
+                existing.replacingConnectionID == previous && (existing.phase == .preparingAnswer || existing.phase == .connecting)
+            guard resumesExisting || replacesLostAnswer else { return .failure(.alreadyConnected) }
+            discardIncomingSession(existing)
         }
 
         let session = SessionModel(role: .mac, identityProvider: { verifiedIdentity },
@@ -848,6 +855,7 @@ final class SessionModel: ObservableObject {
                                    terminalProfiles: terminalProfiles, pushRouteStore: pushRouteStore,
                                    sendAnswer: sendPushAnswer)
         session.deviceListOwner = self
+        session.replacingConnectionID = previous
         session.usePushRegistration(from: self)
         session.pushProgress = pushProgress
         session.useSTUN = useSTUN
@@ -880,7 +888,7 @@ final class SessionModel: ObservableObject {
         guard role == .mac, concurrentRegisteredReception,
               let verifier = identity?.makeSessionIdentity(isolatingSelection: true) else { throw PairingError.missingPeer }
         try Task.checkCancellation()
-        let offer: (sdp: String, id: UUID, deadline: Date)
+        let offer: PairingIdentity.VerifiedOffer
         do {
             offer = try verifier.readOffer(token)
         } catch let rejection as PairingIdentity.ProtocolRejection {
@@ -890,7 +898,7 @@ final class SessionModel: ObservableObject {
         }
         guard let fingerprint = verifier.peerFingerprint else { throw PairingError.missingPeer }
         try checkLocalReception(for: fingerprint)
-        switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, replacingPendingLocal: false) {
+        switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, replacing: offer.replacing, replacingPendingLocal: false) {
         case .failure(let reason):
             return try verifier.makeConnectionRejection(id: offer.id, deadline: offer.deadline, reason: reason)
         case .success(let session):
@@ -909,7 +917,7 @@ final class SessionModel: ObservableObject {
                 return session.outbound
             } catch {
                 if incomingRegisteredSession(for: fingerprint) === session {
-                    discardPendingLocalSession(session)
+                    discardIncomingSession(session)
                 }
                 throw error
             }
@@ -929,11 +937,13 @@ final class SessionModel: ObservableObject {
         let digest = IncomingPushExchange.digest(offer)
         guard let session = incomingRegisteredSessions.first(where: { $0.incomingLocalOfferDigest == digest }),
               session.phase == .preparingAnswer || session.phase == .connecting else { return }
-        discardPendingLocalSession(session)
+        discardIncomingSession(session)
     }
 
-    private func discardPendingLocalSession(_ session: SessionModel) {
+    private func discardIncomingSession(_ session: SessionModel) {
         session.phase = .ended
+        session.clearRegisteredScreenPermissions()
+        session.clearTerminal()
         releaseIncomingRegisteredSession(session)
         Task { await session.reset() }
     }
@@ -1290,7 +1300,7 @@ final class SessionModel: ObservableObject {
             error = nil
             let sdp = try await transport.createOffer(stunURL: stun, hotspotAddresses: hotspotAddresses)
             guard attempt == generation, phase == .preparingOffer else { return }
-            let offer = try identity.makeOffer(sdp: sdp, to: peerFingerprint)
+            let offer = try identity.makeOffer(sdp: sdp, to: peerFingerprint, replacing: replacingConnectionID)
             offerID = offer.id
             outbound = offer.token
             manualOfferDeadline = cloudBusy ? nil : offer.deadline
@@ -1341,6 +1351,7 @@ final class SessionModel: ObservableObject {
         incomingProtocolIssue = nil
         let peer = authenticatedPeer ?? identity.peerFingerprint
         peerFingerprint = peer
+        offerID = id
         signalingKeys = identity.verifiedSignalingKeys
         #if os(macOS)
         authenticatedIncomingTerminalPeer = peer
@@ -1724,7 +1735,7 @@ final class SessionModel: ObservableObject {
         guard let verifier = identity?.makeSessionIdentity(isolatingSelection: true) else { return }
         do {
             let offer = try verifier.readOffer(signal.offer, matching: signal.id, from: fingerprint)
-            switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier) {
+            switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, replacing: offer.replacing) {
             case .success(let session):
                 if incomingProtocolIssue?.peer == fingerprint { incomingProtocolIssue = nil }
                 if let location { rememberSharedPeer(fingerprint, at: location) }
@@ -2047,6 +2058,7 @@ final class SessionModel: ObservableObject {
 
     func reset() async {
         guard phase != .resetting else { return }
+        replacingConnectionID = nil
         if registrationInvite != nil || registrationBusy { cancelKeyRegistration() }
         if usesPushSignaling && phase == .awaitingAnswer {
             GuestDiagnostics.record("push.answer.wait-cancelled")
@@ -2607,7 +2619,10 @@ final class SessionModel: ObservableObject {
                 pendingTerminalReturn = nil
                 if allowed, pending.isCurrent { authorizedTerminalReturn = pending }
             }
-            if !allowed, authorizedTerminalReturn != nil { authorizedTerminalReturn = nil }
+            if !allowed {
+                if authorizedTerminalReturn != nil { authorizedTerminalReturn = nil }
+                if !isGuestTerminal { onViewerToolDenied?(.terminal) }
+            }
             if remoteTerminalAllowed != allowed { remoteTerminalAllowed = allowed }
             let writable = allowed && (allowsInput ?? true)
             if remoteTerminalInputAllowed != writable { remoteTerminalInputAllowed = writable }
@@ -3998,7 +4013,7 @@ extension SessionModel {
         pushProgress.recordDeliveryID(receipt, for: progressID)
     }
 
-    /// A push never replaces an active session. Only registered keys with current QR routes can start one.
+    /// Only registered keys with current QR routes can start a session or hand off their previous one.
     func receivePushSignal(_ signal: String, receivedAt: Date = .now) async -> Bool {
         guard role == .mac, !isGuestTerminal else { return false }
         let progressID = pushProgress.begin(.incoming, at: receivedAt)
@@ -4100,7 +4115,7 @@ extension SessionModel {
             GuestDiagnostics.record("push.offer.no-eligible-route")
             return false
         }
-        let offer: (sdp: String, id: UUID, deadline: Date)
+        let offer: PairingIdentity.VerifiedOffer
         do {
             offer = try identity.readOffer(signal, allowedFingerprints: eligible)
         } catch let rejection as PairingIdentity.ProtocolRejection {
@@ -4149,7 +4164,7 @@ extension SessionModel {
         }
         #if os(macOS)
         if concurrentRegisteredReception {
-            switch reserveIncomingRegisteredSession(for: fingerprint, identity: identity) {
+            switch reserveIncomingRegisteredSession(for: fingerprint, identity: identity, replacing: offer.replacing) {
             case .success(let session):
                 return await session.answerRegisteredPushOffer(offer, from: fingerprint, identity: identity, route: route,
                                                                receivedAt: receivedAt, digest: digest, progressID: progressID)
@@ -4170,7 +4185,7 @@ extension SessionModel {
                                                receivedAt: receivedAt, digest: digest, progressID: progressID)
     }
 
-    private func answerRegisteredPushOffer(_ offer: (sdp: String, id: UUID, deadline: Date), from fingerprint: String,
+    private func answerRegisteredPushOffer(_ offer: PairingIdentity.VerifiedOffer, from fingerprint: String,
                                            identity: PairingIdentity, route: APNSRoute, receivedAt: Date, digest: Data,
                                            progressID: UUID) async -> Bool {
         if phase == .ended {

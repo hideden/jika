@@ -1,8 +1,9 @@
 import Combine
 import SwiftUI
 
-enum PhonePeerTool: String, Identifiable {
-    case terminal, screen
+typealias PhonePeerTool = ViewerResumeTarget.Tool
+
+extension ViewerResumeTarget.Tool: Identifiable {
     var id: Self { self }
 }
 

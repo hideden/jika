@@ -11,7 +11,7 @@ struct RegisteredPeerScreenContent: View {
     var body: some View {
         Group {
             #if os(iOS)
-            PhoneScreenViewerLayout(screen: screen) { viewer }
+            PhoneScreenViewerLayout(screen: screen, onReturn: onReturn) { viewer }
             #else
             VStack(spacing: 0) {
                 if (screen == nil || screen?.phase == .ended), let onReturn {

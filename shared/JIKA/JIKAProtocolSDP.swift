@@ -7,6 +7,32 @@ enum JIKAProtocolSDP {
     static let maximumAttributeBytes = 160
     private static let offerAttribute = "a=x-jika-supported-protocol-versions"
     private static let answerAttribute = "a=x-jika-protocol-version"
+    private static let replacesAttribute = "a=x-jika-replaces"
+
+    /// Kept inside the signed Offer. Earlier hosts ignore this optional SDP attribute.
+    static func registeredOffer(_ sdp: String, supported: [Int], replacing previous: UUID?) throws -> String {
+        guard let previous else { return try offer(sdp, supported: supported) }
+        let field = replacesAttribute + ":" + previous.uuidString
+        // Older hosts count unknown attributes towards the normal WebRTC SDP limit.
+        guard sdp.utf8.count + field.utf8.count + 2 <= maximumSDPBytes else {
+            return try offer(sdp, supported: supported)
+        }
+        return try offer(adding(field, to: sdp), supported: supported)
+    }
+
+    static func readRegisteredOffer(_ sdp: String) throws -> (sdp: String, supported: [Int]?, replacing: UUID?) {
+        let decoded = try readOffer(sdp)
+        let (mediaStart, field) = try inspect(decoded.sdp, matching: [replacesAttribute])
+        guard let field else { return (decoded.sdp, decoded.supported, nil) }
+        let prefix = replacesAttribute + ":"
+        guard field.line.hasPrefix(prefix), mediaStart.map({ field.range.location < $0 }) ?? true,
+              let previous = UUID(uuidString: String(field.line.dropFirst(prefix.count))) else {
+            throw JIKAProtocolVersion.Failure.invalidNegotiation
+        }
+        let description = (decoded.sdp as NSString).replacingCharacters(in: field.range, with: "")
+        guard !description.isEmpty else { throw JIKAProtocolVersion.Failure.invalidNegotiation }
+        return (description, decoded.supported, previous)
+    }
 
     static func offer(_ sdp: String, supported: [Int]) throws -> String {
         guard JIKAProtocolVersion.valid(supported) else { throw JIKAProtocolVersion.Failure.invalidNegotiation }
@@ -66,7 +92,8 @@ enum JIKAProtocolSDP {
         let line: String
     }
 
-    private static func inspect(_ sdp: String) throws -> (mediaStart: Int?, attribute: Attribute?) {
+    private static func inspect(_ sdp: String, matching names: [String] = [offerAttribute, answerAttribute])
+        throws -> (mediaStart: Int?, attribute: Attribute?) {
         let text = sdp as NSString
         var start = 0
         var mediaStart: Int?
@@ -76,7 +103,7 @@ enum JIKAProtocolSDP {
             text.getLineStart(nil, end: &end, contentsEnd: &contentEnd, for: NSRange(location: start, length: 0))
             let line = text.substring(with: NSRange(location: start, length: contentEnd - start))
             if mediaStart == nil, line.hasPrefix("m=") { mediaStart = start }
-            if line.hasPrefix(offerAttribute) || line.hasPrefix(answerAttribute) {
+            if names.contains(where: { line.hasPrefix($0) }) {
                 guard attribute == nil else { throw JIKAProtocolVersion.Failure.invalidNegotiation }
                 attribute = Attribute(range: NSRange(location: start, length: end - start), line: line)
             }

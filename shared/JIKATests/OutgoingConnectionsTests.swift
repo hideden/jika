@@ -5,6 +5,44 @@ import XCTest
 
 @MainActor
 final class OutgoingConnectionsTests: XCTestCase {
+    func testLeavingRestoredPeerBeforeRouteAppearsCancelsReconnect() async throws {
+        let (phone, preferences) = try device()
+        let (mac, _) = try device()
+        try phone.pair(with: mac.pairingCode)
+        let target = ViewerResumeTarget(fingerprint: mac.fingerprint, tool: .screen, source: Date(),
+                                        terminalTabID: nil, connectionID: UUID())
+        preferences.set(try JSONEncoder().encode(target), forKey: "viewer.visibleRegisteredTool.v1")
+        let setup = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: preferences, pushRouteStore: TestPushRoutes())
+        var routeAttempts = 0
+        let refreshing = expectation(description: "LAN lookup started")
+        var finishRefresh: CheckedContinuation<Void, Never>?
+        let discovery = OutgoingConnections.LocalDiscovery(availableRoutes: { [.sameNetwork] }, connect: { _, _ in
+            routeAttempts += 1
+            return false
+        }, refreshLAN: {
+            await withCheckedContinuation { continuation in
+                finishRefresh = continuation
+                refreshing.fulfill()
+            }
+        })
+        let home = OutgoingConnections(setup: setup, localDiscovery: discovery, resumePreferences: preferences)
+        XCTAssertEqual(home.restoreVisibleTool(), target)
+        XCTAssertEqual(home.retryingVisibleToolFor, mac.fingerprint)
+        await fulfillment(of: [refreshing], timeout: 2)
+        home.forgetVisibleTool(for: mac.fingerprint)
+        finishRefresh?.resume()
+        XCTAssertNil(home.retryingVisibleToolFor)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while home.startingLocalRoute(mac.fingerprint) != nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(home.startingLocalRoute(mac.fingerprint))
+        XCTAssertEqual(routeAttempts, 0)
+        let relaunched = OutgoingConnections(setup: setup, localDiscovery: discovery, resumePreferences: preferences)
+        XCTAssertNil(relaunched.restoreVisibleTool())
+    }
+
     func testHotspotPreferenceDefaultsOnForEachDeviceAndKeepsAnExplicitOptOut() throws {
         let (_, first) = try device()
         let (_, second) = try device()

@@ -6,6 +6,7 @@ import XCTest
 import AppKit
 import Network
 #else
+import SwiftUI
 import UIKit
 #endif
 @testable import JIKA
@@ -341,6 +342,67 @@ final class CloudExchangeTests: XCTestCase {
         try await assertDirectDataChannel(route: .sameNetwork, initiatorRole: .mac)
     }
 
+    func testRelaunchedViewerCanHandOffOnlyItsExactSessionAndReattachTheMacTab() async throws {
+        let (setup, host) = try devices(using: TestCloudMailbox())
+        let old = try XCTUnwrap(setup.makeOutgoingSession(for: host.ownFingerprint))
+        let restored = try XCTUnwrap(setup.makeOutgoingSession(for: host.ownFingerprint))
+        let delayed = try XCTUnwrap(setup.makeOutgoingSession(for: host.ownFingerprint))
+        let addresses = try localHotspotFixture()
+        host.enableConcurrentRegisteredReception()
+        host.setReceiverTerminalEnabled(true, for: setup.ownFingerprint)
+        let workspace = TerminalWorkspace(model: host)
+        defer { workspace.closeAll() }
+        let shell = ["SHELL": "/bin/sh", "PATH": "/bin:/usr/bin"]
+        _ = try XCTUnwrap(workspace.createLocalTerminalForPeer(environment: shell))
+        let selectedTab = try XCTUnwrap(workspace.createLocalTerminalForPeer(environment: shell))
+        let tab = try XCTUnwrap(workspace.localTerminals.first { $0.id == selectedTab })
+        try await withLoopbackDevices([host, old, restored, delayed]) {
+            let container = try XCTUnwrap(host.transport.webView.superview)
+            let mount = host.$incomingRegisteredSessions.sink { sessions in
+                for session in sessions where session.transport.webView.superview == nil {
+                    container.addSubview(session.transport.webView)
+                }
+            }
+            defer { mount.cancel() }
+            @MainActor func connect(_ viewer: SessionModel, replacing previous: UUID? = nil) async {
+                viewer.replacingConnectionID = previous
+                _ = await viewer.connectUsingLocal(to: host.ownFingerprint, addresses: addresses) { offer in
+                    try await host.answerLocalOffer(offer, addresses: addresses)
+                }
+            }
+            await connect(old)
+            try await waitUntil { old.remoteTerminalAllowed && old.terminalChannelReady }
+            old.openTerminal(columns: 80, rows: 24)
+            try await waitUntil { old.terminalState == .active }
+            old.selectRemoteTerminalTab(tab.id)
+            try await waitUntil { old.terminalState == .active && old.selectedRemoteTerminalTabID == tab.id }
+            let original = try XCTUnwrap(old.offerID)
+            await connect(delayed, replacing: UUID())
+            XCTAssertEqual(delayed.connectionRejectionReason, .alreadyConnected)
+            XCTAssertEqual(host.incomingRegisteredSession(for: setup.ownFingerprint)?.offerID, original)
+            await delayed.reset()
+
+            host.setReceiverTerminalInputAllowed(false, for: setup.ownFingerprint)
+            restored.preferredTerminalTabOnReconnect = tab.id
+            await connect(restored, replacing: original)
+            try await waitUntil { restored.remoteTerminalAllowed && restored.terminalChannelReady }
+            restored.openTerminal(columns: 80, rows: 24)
+            try await waitUntil { restored.terminalState == .active }
+            XCTAssertEqual(restored.selectedRemoteTerminalTabID, tab.id)
+            XCTAssertFalse(restored.remoteTerminalInputAllowed)
+            XCTAssertEqual(workspace.localTerminals.count, 2)
+            XCTAssertTrue(workspace.localTerminals.last === tab)
+            XCTAssertEqual(host.incomingRegisteredSessions.count, 1)
+
+            await connect(delayed, replacing: original)
+            XCTAssertEqual(delayed.connectionRejectionReason, .alreadyConnected)
+            XCTAssertEqual(host.incomingRegisteredSession(for: setup.ownFingerprint)?.offerID, restored.offerID)
+            await old.reset()
+            await restored.reset()
+            await delayed.reset()
+        }
+    }
+
     private func assertDirectDataChannel(route: LocalDirectRoute, initiatorRole: SessionModel.Role) async throws {
         let store = TestCloudMailbox()
         let (setup, host) = try devices(using: store, initiatorRole: initiatorRole)
@@ -524,6 +586,128 @@ final class CloudExchangeTests: XCTestCase {
             #endif
         }
     }
+
+    #if os(iOS)
+    func testRelaunchedViewerReturnsToPreviouslySelectedTerminalTab() async throws {
+        try await checkRelaunchedViewer(tool: .terminal)
+    }
+
+    func testRelaunchedViewerRequiresFreshScreenGrant() async throws {
+        try await checkRelaunchedViewer(tool: .screen)
+    }
+
+    private func checkRelaunchedViewer(tool: ViewerResumeTarget.Tool) async throws {
+        let mailbox = TestCloudMailbox(sharesAppleAccount: true)
+        let (phone, preferences) = try device()
+        let (mac, hostPreferences) = try device()
+        try phone.pair(with: mac.pairingCode)
+        try mac.pair(with: phone.pairingCode)
+        let directory = InMemoryPersonalDirectory()
+        let targetMac = PersonalDevice(id: mac.fingerprint, name: "Mac", kind: .mac)
+        _ = try await directory.register(targetMac)
+        func newViewer() -> OutgoingConnections {
+            let setup = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: mailbox,
+                                     cloudPollInterval: .milliseconds(25), cloudPreferences: preferences,
+                                     personalDirectoryFactory: { directory },
+                                     pushRouteStore: TestPushRoutes())
+            setup.personalDevices = [targetMac]
+            return OutgoingConnections(setup: setup, localDiscovery: nil, resumePreferences: preferences)
+        }
+        let host = SessionModel(role: .mac, identityProvider: { mac }, cloudStore: mailbox,
+                                cloudPollInterval: .milliseconds(25), cloudPreferences: hostPreferences)
+        var first: OutgoingConnections? = newViewer()
+        let originalSetup = try XCTUnwrap(first?.setup)
+        let tabs = [TerminalTabInfo(id: UUID(), number: 1, title: "First"),
+                    TerminalTabInfo(id: UUID(), number: 2, title: "Second")]
+
+        try await withLoopbackDevices([originalSetup, host]) {
+            let container = try XCTUnwrap(originalSetup.transport.webView.superview)
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            let before = try XCTUnwrap(first?.connect(to: mac.fingerprint))
+            before.model.transport.webView.frame = CGRect(x: 0, y: 0, width: 80, height: 60)
+            container.addSubview(before.model.transport.webView)
+            try await waitUntil({ before.model.terminalChannelReady && host.terminalChannelReady }, timeout: .seconds(25))
+            let originalConnection = try XCTUnwrap(before.model.connectedAt)
+            if tool == .terminal {
+                try await host.transport.sendTerminal(.permission(true))
+                try await host.transport.sendTerminal(.tabs(tabs))
+                try await waitUntil { before.model.remoteTerminalAllowed && before.model.remoteTerminalTabs == tabs }
+                before.model.openTerminal(columns: 80, rows: 24)
+                XCTAssertEqual(before.model.selectedRemoteTerminalTabID, tabs[0].id)
+            } else {
+                try await host.transport.setRegisteredScreenGrant(UUID())
+                try await waitUntil { before.model.remoteScreenAvailable }
+            }
+            first?.rememberVisibleTool(tool, for: mac.fingerprint)
+            if tool == .terminal { before.model.selectRemoteTerminalTab(tabs[1].id) }
+            first?.clientWillResignActive()
+            first?.clientDidEnterBackground()
+            // Lose the old controller before tearing down its transport, as happens on process exit.
+            first = nil
+            await before.model.reset()
+            try await waitUntil { host.phase == .ended }
+
+            let relaunched = newViewer()
+            relaunched.setup.stunAddress = originalSetup.stunAddress
+            relaunched.setup.personalDevices = [] // A new process has not yet received the directory snapshot.
+            relaunched.clientDidEnterBackground()
+            XCTAssertNil(relaunched.restoreVisibleTool())
+            XCTAssertTrue(relaunched.links.isEmpty, "A push or background launch must not reconnect")
+            relaunched.clientDidBecomeActive()
+            let root = ContentView(connections: relaunched, lifecycle: PhoneConnectionLifecycle(connections: relaunched))
+                .environmentObject(JIKAWindowSceneDelegate())
+                .environment(\.scenePhase, .active)
+            let controller = UIHostingController(rootView: root)
+            let window = UIWindow(windowScene: try XCTUnwrap(container.window?.windowScene))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                relaunched.setup.stopPersonalDiscovery()
+            }
+            try await waitUntil { relaunched.link(for: mac.fingerprint) != nil }
+            let after = try XCTUnwrap(relaunched.link(for: mac.fingerprint))
+            XCTAssertNil(relaunched.restoreVisibleTool(), "Duplicate foreground notifications must not start another offer")
+            try await waitUntil({ after.model.terminalChannelReady && host.terminalChannelReady }, timeout: .seconds(25))
+            XCTAssertEqual(mailbox.offers.count, 2)
+            XCTAssertNotEqual(mailbox.offers.first?.id, mailbox.offers.last?.id)
+            XCTAssertNil(after.model.authorizedTerminalReturn)
+            XCTAssertNil(after.model.authorizedScreenReturn)
+            XCTAssertNil(controller.presentedViewController, "The root must wait for a fresh grant")
+
+            if tool == .terminal {
+                try await host.transport.sendTerminal(.permission(true, allowsInput: false))
+                try await waitUntil { after.model.authorizedTerminalReturn?.mayReturn(to: originalConnection) == true }
+                XCTAssertFalse(after.model.remoteTerminalInputAllowed)
+                try await host.transport.sendTerminal(.tabs(tabs))
+                try await waitUntil { controller.presentedViewController != nil && after.model.selectedRemoteTerminalTabID == tabs[1].id }
+                XCTAssertNil(after.model.registeredScreen)
+                await relaunched.disconnect(mac.fingerprint)
+                XCTAssertNil(newViewer().restoreVisibleTool(), "An explicit disconnect must survive a later launch")
+            } else {
+                try await host.transport.setRegisteredScreenGrant(UUID())
+                try await waitUntil { after.model.authorizedScreenReturn?.mayReturn(to: originalConnection) == true }
+                try await waitUntil { controller.presentedViewController != nil && after.model.registeredScreen != nil }
+                XCTAssertNil(after.model.authorizedTerminalReturn)
+                try await host.transport.setRegisteredScreenGrant(nil)
+                try await waitUntil { !after.model.remoteScreenAvailable }
+                XCTAssertNil(newViewer().restoreVisibleTool(), "A Mac's revocation must clear even the saved intent")
+                try await host.transport.setRegisteredScreenGrant(UUID())
+                try await waitUntil { after.model.remoteScreenAvailable }
+                relaunched.rememberVisibleTool(tool, for: mac.fingerprint)
+                relaunched.forgetVisibleTool(for: mac.fingerprint)
+                XCTAssertNil(newViewer().restoreVisibleTool(), "Returning home must cancel restoration")
+                relaunched.rememberVisibleTool(tool, for: mac.fingerprint)
+                phone.forgetPeer(mac.fingerprint, announceToAccount: false)
+                let unpaired = newViewer()
+                XCTAssertNil(unpaired.restoreVisibleTool())
+                XCTAssertTrue(unpaired.links.isEmpty)
+                await relaunched.disconnect(mac.fingerprint)
+            }
+        }
+    }
+    #endif
 
     func testBackgroundedRegisteredLinkReauthenticatesOnlyAfterTransportLoss() async throws {
         let store = TestCloudMailbox(sharesAppleAccount: true)

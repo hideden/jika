@@ -80,7 +80,8 @@ final class PhoneConnectionLifecycle {
         checkActivity()
     }
 
-    private func becameActive() {
+    // Scene activation can precede the matching UIApplication notification on a background launch.
+    func becameActive() {
         guard leavingForeground else { return }
         leavingForeground = false
         requestedThisTransition = false

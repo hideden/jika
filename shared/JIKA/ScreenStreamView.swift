@@ -154,6 +154,7 @@ struct ScreenStreamView: View {
 @MainActor
 struct PhoneScreenViewerLayout<Content: View>: View {
     let screen: GuestConnectionModel?
+    var onReturn: (() -> Void)? = nil
     @ViewBuilder let content: () -> Content
     @AppStorage(JIKAStyle.appearancePreferenceKey) private var appAppearance = JIKAAppearance.system
     @Environment(\.dismiss) private var dismiss
@@ -221,7 +222,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                             ScreenFloatingMenu(page: $menuPage, screen: screen, receivedSize: stream.imageSize,
                                                supportsDirectSwipes: stream.supportsDirectSwipes,
                                                inputTarget: scenePhase == .active ? stream.inputTarget : nil,
-                                               onReturn: { dismiss() })
+                                               onReturn: { if let onReturn { onReturn() } else { dismiss() } })
                         }
                     }
             }

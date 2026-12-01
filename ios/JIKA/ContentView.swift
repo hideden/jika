@@ -11,8 +11,13 @@ struct ContentView: View {
 
     private enum Destination: Hashable {
         case settings
-        case peer(String, PhonePeerTool?)
+        case peer(String, PhonePeerTool?, previousConnection: Date? = nil)
         case guest(UUID, PhonePeerTool?)
+
+        var registeredPeer: String? {
+            if case .peer(let id, _, _) = self { return id }
+            return nil
+        }
     }
 
     var body: some View {
@@ -33,14 +38,10 @@ struct ContentView: View {
                         } else {
                             ContentUnavailableView("transport.connection.ended.status", systemImage: "network.slash")
                         }
-                    case .peer(let id, let tool):
+                    case .peer(let id, let tool, let previousConnection):
                         if let link = connections.link(for: id) {
-                            PhonePeerDetail(name: link.name, model: link.model, initialTool: tool,
-                                            startingLocalRoute: connections.startingLocalRoute(id), retry: {
-                                connections.connect(to: id)
-                            }) {
-                                await connections.disconnect(id)
-                            }
+                            PhonePeerDetail(link: link, connections: connections, initialTool: tool,
+                                            previousConnection: previousConnection)
                         } else {
                             ContentUnavailableView("transport.connection.ended.status", systemImage: "network.slash")
                         }
@@ -64,10 +65,20 @@ struct ContentView: View {
         }
         .modifier(CloudInvitationReceiver(model: connections.setup, cloudInvitationInbox: sceneDelegate.cloudInvitationInbox))
         .onAppear { lifecycle.observeGuests(guests) }
+        .onChange(of: path) { previous, current in
+            if let id = previous.last?.registeredPeer, id != current.last?.registeredPeer {
+                connections.forgetVisibleTool(for: id)
+            }
+        }
         .onChange(of: scenePhase, initial: true) { _, phase in
             if phase == .active {
                 GuestDiagnostics.record("viewer.app.active")
+                lifecycle.becameActive()
                 connections.setup.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
+                if path.isEmpty, sceneDelegate.cloudInvitationInbox.invitations.isEmpty,
+                   let target = connections.restoreVisibleTool() {
+                    path.append(.peer(target.fingerprint, target.tool, previousConnection: target.source))
+                }
             } else if phase == .background {
                 GuestDiagnostics.record("viewer.app.background")
                 connections.setup.stopPersonalDiscovery()
@@ -84,29 +95,32 @@ struct ContentView: View {
 
 @MainActor
 private struct PhonePeerDetail: View {
-    let name: String
+    let link: OutgoingConnections.Link
+    @ObservedObject var connections: OutgoingConnections
     @ObservedObject var model: SessionModel
-    let disconnect: () async -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var tool: PhonePeerTool?
     @State private var displayedTerminalConnection: Date?
     @State private var displayedScreenConnection: Date?
-    let retry: () -> Void
-    let startingLocalRoute: LocalDirectRoute?
+    private var startingLocalRoute: LocalDirectRoute? { connections.startingLocalRoute(link.id) }
 
-    init(name: String, model: SessionModel, initialTool: PhonePeerTool?, startingLocalRoute: LocalDirectRoute?, retry: @escaping () -> Void,
-         disconnect: @escaping () async -> Void) {
-        self.name = name
-        self.model = model
-        self.retry = retry
-        self.startingLocalRoute = startingLocalRoute
-        self.disconnect = disconnect
-        _tool = State(initialValue: initialTool)
-        _displayedTerminalConnection = State(initialValue: initialTool == .terminal ? model.connectedAt : nil)
-        _displayedScreenConnection = State(initialValue: initialTool == .screen ? model.connectedAt : nil)
+    init(link: OutgoingConnections.Link, connections: OutgoingConnections, initialTool: PhonePeerTool?, previousConnection: Date?) {
+        self.link = link
+        self.connections = connections
+        self.model = link.model
+        // A cold launch shows connection progress until the new Mac session grants the requested tool.
+        _tool = State(initialValue: previousConnection == nil ? initialTool : nil)
+        let source = previousConnection ?? link.model.connectedAt
+        _displayedTerminalConnection = State(initialValue: initialTool == .terminal ? source : nil)
+        _displayedScreenConnection = State(initialValue: initialTool == .screen ? source : nil)
     }
 
-    private var displayName: String { model.peerDisplayName ?? name }
+    private var displayName: String { link.name }
+
+    private var waitingToReconnect: Bool {
+        connections.retryingVisibleToolFor == link.id &&
+            (model.phase == .idle || model.connectionRejectionReason == .alreadyConnected)
+    }
 
     private var progressStatus: String {
         if model.usesLocalSignaling { return model.statusText }
@@ -123,6 +137,8 @@ private struct PhonePeerDetail: View {
         displayedTerminalConnection = next == .terminal ? model.connectedAt : nil
         displayedScreenConnection = next == .screen ? model.connectedAt : nil
         tool = next
+        if let next { connections.rememberVisibleTool(next, for: link.id) }
+        else { connections.forgetVisibleTool(for: link.id) }
     }
 
     private var presentedTool: Binding<PhonePeerTool?> {
@@ -141,7 +157,7 @@ private struct PhonePeerDetail: View {
                                  showTerminal: { show(.terminal) },
                                  showScreen: { show(.screen) })
                 ConnectionStatusSections(model: model, peerName: displayName, isVisible: tool == nil)
-            } else if let error = model.error {
+            } else if let error = model.error, !waitingToReconnect {
                 VStack(spacing: 16) {
                     DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: displayName, state: .failed)
                     Text("connection.failed.title").font(.title3.bold())
@@ -152,7 +168,7 @@ private struct PhonePeerDetail: View {
                             .accessibilityIdentifier("peer.connection.rejectionReason")
                     }
                     if model.phase == .idle || model.phase == .ended {
-                        Button("action.try.again") { show(nil); retry() }.buttonStyle(JIKAPrimaryButtonStyle())
+                        Button("action.try.again") { connections.connect(to: link.id) }.buttonStyle(JIKAPrimaryButtonStyle())
                     }
                     if model.connectionRejectionReason == nil {
                         DisclosureGroup("connection.technical.details") {
@@ -169,8 +185,8 @@ private struct PhonePeerDetail: View {
                     .accessibilityIdentifier("peer.connection.progress")
             } else {
                 HStack(spacing: 12) {
-                    if startingLocalRoute != nil || (model.phase != .ended && model.phase != .idle) { ProgressView() }
-                    Text(progressStatus)
+                    if waitingToReconnect || startingLocalRoute != nil || (model.phase != .ended && model.phase != .idle) { ProgressView() }
+                    Text(waitingToReconnect ? L("connection.restoring") : progressStatus)
                         .font(.callout.weight(.medium))
                         .foregroundStyle(JIKAStyle.ink)
                         .fixedSize(horizontal: false, vertical: true)
@@ -185,7 +201,7 @@ private struct PhonePeerDetail: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             PhoneDisconnectButton(title: model.phase == .connected ? "connection.disconnect" : "connection.close") {
                 show(nil)
-                Task { await disconnect(); dismiss() }
+                Task { await connections.disconnect(link.id); dismiss() }
             }
             .accessibilityIdentifier("peer.disconnect")
         }
@@ -197,8 +213,11 @@ private struct PhonePeerDetail: View {
                 TerminalPage(model: model, display: model.terminalDisplay, peerName: displayName,
                              onReturn: { show(nil) })
             case .screen:
-                RegisteredPeerScreenContent(model: model)
+                RegisteredPeerScreenContent(model: model, onReturn: { show(nil) })
             }
+        }
+        .onChange(of: model.selectedRemoteTerminalTabID, initial: true) { _, _ in
+            if let tool { connections.rememberVisibleTool(tool, for: link.id) }
         }
         .onChange(of: model.phase) { _, phase in
             if phase != .connected { tool = nil }
@@ -209,7 +228,7 @@ private struct PhonePeerDetail: View {
                 tool = nil
             }
         }
-        .onChange(of: model.authorizedTerminalReturn) { _, permission in
+        .onChange(of: model.authorizedTerminalReturn, initial: true) { _, permission in
             if let permission, tool != .screen, model.phase == .connected,
                permission.mayReturn(to: displayedTerminalConnection), TerminalLaunchButton.open(model) {
                 show(.terminal)
@@ -221,7 +240,7 @@ private struct PhonePeerDetail: View {
                 tool = nil
             }
         }
-        .onChange(of: model.authorizedScreenReturn) { _, permission in
+        .onChange(of: model.authorizedScreenReturn, initial: true) { _, permission in
             if let permission, tool != .terminal, model.remoteScreenAvailable,
                permission.mayReturn(to: displayedScreenConnection) {
                 show(.screen)

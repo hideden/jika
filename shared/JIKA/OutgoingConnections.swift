@@ -2,6 +2,17 @@ import CloudKit
 import Combine
 import Foundation
 
+/// Only describes a previously visible tool. The next connection must authenticate
+/// again and obtain its own screen or terminal grant before displaying it.
+struct ViewerResumeTarget: Codable, Hashable {
+    enum Tool: String, Codable { case screen, terminal }
+    let fingerprint: String
+    let tool: Tool
+    let source: Date
+    var terminalTabID: UUID?
+    let connectionID: UUID?
+}
+
 @MainActor
 final class OutgoingConnections: ObservableObject {
     struct Target: Identifiable {
@@ -53,7 +64,7 @@ final class OutgoingConnections: ObservableObject {
     private var setupChanges: AnyCancellable?
     private var accountChanges: AnyCancellable?
     private var lanChanges: AnyCancellable?
-    private var linkChanges: [String: AnyCancellable] = [:]
+    private var linkChanges: [String: Set<AnyCancellable>] = [:]
     private var verifiedHosts: [String: AnyCancellable] = [:]
     @Published private var scheduledStarts: [String: SessionModel.OutgoingSignalingMethod] = [:]
     private var startTasks: [String: Task<Void, Never>] = [:]
@@ -63,15 +74,45 @@ final class OutgoingConnections: ObservableObject {
         let terminalTabID: UUID?
         let terminalConnectionStart: Date?
         let screenConnectionStart: Date?
+        let connectionID: UUID?
         var attemptedTerminalRepair = false
+        var visibleTarget: ViewerResumeTarget?
+
+        @MainActor func prepare(_ model: SessionModel) {
+            model.preferredTerminalTabOnReconnect = terminalTabID
+            model.pendingTerminalReturn = terminalConnectionStart.map { PeerToolReturnPermission(source: $0) }
+            model.pendingScreenReturn = screenConnectionStart.map { PeerToolReturnPermission(source: $0) }
+            model.replacingConnectionID = connectionID
+        }
     }
     private var backgroundLinks: [String: BackgroundLink] = [:]
     private var clientAway = false
     private var resumeDeadline: ContinuousClock.Instant?
+    private static let visibleToolKey = "viewer.visibleRegisteredTool.v1"
+    private let resumePreferences: UserDefaults?
+    private var savedTool: ViewerResumeTarget? {
+        didSet {
+            guard savedTool != oldValue, let resumePreferences else { return }
+            if let savedTool, let data = try? JSONEncoder().encode(savedTool) {
+                resumePreferences.set(data, forKey: Self.visibleToolKey)
+            } else {
+                resumePreferences.removeObject(forKey: Self.visibleToolKey)
+            }
+        }
+    }
+    private var checkedColdStart = false
+    private var restoringTool: ViewerResumeTarget?
+    private var restoreRetry: Task<Void, Never>?
+    @Published private(set) var retryingVisibleToolFor: String?
 
-    init(setup: SessionModel? = nil, localDiscovery: LocalDiscovery? = .current) {
+    init(setup: SessionModel? = nil, localDiscovery: LocalDiscovery? = .current,
+         resumePreferences: UserDefaults? = nil) {
         self.setup = setup ?? SessionModel()
         self.localDiscovery = localDiscovery
+        self.resumePreferences = resumePreferences
+        if let data = resumePreferences?.data(forKey: Self.visibleToolKey) {
+            savedTool = try? JSONDecoder().decode(ViewerResumeTarget.self, from: data)
+        }
         lanChanges = LANConnectionMonitor.shared.$allowedInterfaces
             .removeDuplicates().dropFirst().receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
@@ -142,6 +183,7 @@ final class OutgoingConnections: ObservableObject {
     }
 
     func resetPairings() async {
+        if let savedTool { forgetVisibleTool(for: savedTool.fingerprint) }
         let fingerprints = setup.registeredPeerFingerprints
         for fingerprint in fingerprints {
             await setup.unregisterDevice(fingerprint)
@@ -156,6 +198,8 @@ final class OutgoingConnections: ObservableObject {
     func clientWillResignActive() {
         guard !clientAway else { return }
         clientAway = true
+        saveCurrentTab()
+        cancelRestoreRetry()
         // UIKit can briefly report active between two app switches while WebKit
         // is still bringing back the terminal channel. Keep that tab's identity.
         let returning = resumeDeadline.map { ContinuousClock.now <= $0 } ?? false
@@ -169,6 +213,7 @@ final class OutgoingConnections: ObservableObject {
     }
 
     func clientDidEnterBackground() {
+        saveCurrentTab()
         if clientAway {
             // A second Mac can finish connecting between the two UIKit notifications.
             rememberConnectedLinks()
@@ -184,7 +229,8 @@ final class OutgoingConnections: ObservableObject {
             backgroundLinks[link.id] = BackgroundLink(
                 terminalTabID: model.selectedRemoteTerminalTabID,
                 terminalConnectionStart: model.remoteTerminalAllowed ? model.connectedAt : nil,
-                screenConnectionStart: model.remoteScreenAvailable && model.registeredScreen != nil ? model.connectedAt : nil
+                screenConnectionStart: model.remoteScreenAvailable && model.registeredScreen != nil ? model.connectedAt : nil,
+                connectionID: model.offerID
             )
         }
     }
@@ -199,6 +245,110 @@ final class OutgoingConnections: ObservableObject {
             reconnectInterruptedLink(link)
             repairClosedTerminal(link)
         }
+        if let restoringTool, let link = link(for: restoringTool.fingerprint) {
+            beginToolRecovery(restoringTool, on: link)
+        }
+    }
+
+    func rememberVisibleTool(_ tool: ViewerResumeTarget.Tool, for fingerprint: String) {
+        guard resumePreferences != nil, let link = link(for: fingerprint), isCurrent(link),
+              link.model.phase == .connected, let source = link.model.connectedAt,
+              tool == .terminal ? link.model.remoteTerminalAllowed : link.model.remoteScreenAvailable else { return }
+        checkedColdStart = true
+        let priorTab = savedTool.flatMap { $0.fingerprint == fingerprint && $0.tool == .terminal ? $0.terminalTabID : nil }
+        let tab = tool == .terminal ? link.model.selectedRemoteTerminalTabID ?? priorTab : nil
+        savedTool = ViewerResumeTarget(fingerprint: fingerprint, tool: tool, source: source, terminalTabID: tab,
+                                      connectionID: link.model.offerID)
+        cancelRestoreRetry()
+        restoringTool = nil
+    }
+
+    private func saveCurrentTab() {
+        guard let target = savedTool, target.tool == .terminal, let link = link(for: target.fingerprint),
+              isCurrent(link), link.model.connectedAt == target.source, link.model.remoteTerminalAllowed,
+              let tab = link.model.selectedRemoteTerminalTabID, tab != target.terminalTabID else { return }
+        savedTool?.terminalTabID = tab
+    }
+
+    func forgetVisibleTool(for fingerprint: String) {
+        guard let target = savedTool, target.fingerprint == fingerprint else { return }
+        cancelRestoreRetry()
+        restoringTool = nil
+        savedTool = nil
+    }
+
+    private func cancelRestoreRetry() {
+        restoreRetry?.cancel()
+        restoreRetry = nil
+        if retryingVisibleToolFor != nil { retryingVisibleToolFor = nil }
+    }
+
+    /// Called by the first foreground scene, after its navigation stack exists.
+    /// Push delivery can construct this object without opening any transport.
+    func restoreVisibleTool() -> ViewerResumeTarget? {
+        guard !clientAway, !checkedColdStart, let target = savedTool else { return nil }
+        if setup.identityError != nil { setup.loadIdentity() }
+        guard setup.identityError == nil else { return nil }
+        checkedColdStart = true
+        guard let link = selectLink(to: target.fingerprint) else {
+            forgetVisibleTool(for: target.fingerprint)
+            return nil
+        }
+        restoringTool = target
+        beginToolRecovery(target, on: link)
+        return target
+    }
+
+    private func beginToolRecovery(_ target: ViewerResumeTarget, on link: Link) {
+        cancelRestoreRetry()
+        guard isCurrent(link), !clientAway, link.model.phase != .connected else { return }
+        retryingVisibleToolFor = link.id
+        let recovery = BackgroundLink(terminalTabID: target.terminalTabID,
+                                      terminalConnectionStart: target.tool == .terminal ? target.source : nil,
+                                      screenConnectionStart: target.tool == .screen ? target.source : nil,
+                                      connectionID: target.connectionID, visibleTarget: target)
+        var started = scheduledStarts[link.id] != nil || link.model.cloudBusy || link.model.pushBusy ||
+            (link.model.phase != .ended && link.model.phase != .idle)
+        if !started { started = startToolRecovery(link, recovering: recovery) }
+        // The directory and local interfaces may not be ready at launch. Older
+        // hosts also retain the dead connection during their ICE recovery window.
+        let deadline = ContinuousClock.now + .seconds(45)
+        restoreRetry = Task { [weak self] in
+            defer {
+                if !Task.isCancelled {
+                    self?.retryingVisibleToolFor = nil
+                    self?.restoreRetry = nil
+                }
+            }
+            var retryAfter = ContinuousClock.now + .seconds(5)
+            while ContinuousClock.now < deadline {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                guard let self, !self.clientAway, self.restoringTool == target, self.isCurrent(link),
+                      link.model.phase != .connected else { return }
+                if !started || (link.model.phase == .idle && self.scheduledStarts[link.id] == nil &&
+                                !link.model.cloudBusy && !link.model.pushBusy) {
+                    started = self.startToolRecovery(link, recovering: recovery)
+                } else if self.scheduledStarts[link.id] == nil, link.model.phase == .ended {
+                    guard link.model.connectionRejectionReason == .alreadyConnected else { return }
+                    if ContinuousClock.now >= retryAfter {
+                        started = self.startToolRecovery(link, recovering: recovery)
+                        retryAfter = .now + .seconds(5)
+                    }
+                }
+            }
+            if !started { link.model.reportLocalSignalingFailure(URLError(.notConnectedToInternet)) }
+        }
+    }
+
+    private func startToolRecovery(_ link: Link, recovering: BackgroundLink) -> Bool {
+        guard let method = automaticMethod(for: link.id) else { return false }
+        return startConnection(to: link.id, using: method, recovering: recovering) != nil
+    }
+
+    private func mayStart(_ link: Link, recovering: BackgroundLink?) -> Bool {
+        guard !Task.isCancelled, isCurrent(link) else { return false }
+        guard let target = recovering?.visibleTarget else { return true }
+        return !clientAway && target == restoringTool
     }
 
     private func repairClosedTerminal(_ link: Link) {
@@ -245,6 +395,10 @@ final class OutgoingConnections: ObservableObject {
     @discardableResult
     func connect(to fingerprint: String) -> Link? {
         if let existing = link(for: fingerprint), isCurrent(existing), existing.model.phase == .connected { return existing }
+        if let target = restoringTool, target.fingerprint == fingerprint, let existing = link(for: fingerprint) {
+            beginToolRecovery(target, on: existing)
+            return existing
+        }
         guard let method = automaticMethod(for: fingerprint) else { return nil }
         return startConnection(to: fingerprint, using: method)
     }
@@ -268,6 +422,7 @@ final class OutgoingConnections: ObservableObject {
               link.model.phase == .idle || link.model.phase == .ended else { return link }
         backgroundLinks.removeValue(forKey: fingerprint)
         if method == .cloud, link.model.phase == .idle {
+            recovering?.prepare(link.model)
             startCloud(link)
             return link
         }
@@ -281,25 +436,19 @@ final class OutgoingConnections: ObservableObject {
                     self.startTasks.removeValue(forKey: fingerprint)
                 }
             }
-            guard self.isCurrent(link) else { return }
+            guard self.mayStart(link, recovering: recovering) else { return }
             if link.model.phase == .ended { await link.model.reset() }
-            guard self.isCurrent(link), link.model.phase == .idle else { return }
-            @MainActor func prepareRecovery() {
-                link.model.preferredTerminalTabOnReconnect = recovering?.terminalTabID
-                link.model.pendingTerminalReturn = recovering?.terminalConnectionStart.map { PeerToolReturnPermission(source: $0) }
-                link.model.pendingScreenReturn = recovering?.screenConnectionStart.map { PeerToolReturnPermission(source: $0) }
-            }
-            prepareRecovery()
+            guard self.mayStart(link, recovering: recovering), link.model.phase == .idle else { return }
             var selected = method
             var fallbackFrom: LocalDirectRoute?
             if let route = method.localRoute {
-                guard let fallback = await self.fallbackAfterLocalAttempts(link, first: route),
-                      !Task.isCancelled, self.isCurrent(link), link.model.phase == .idle else { return }
+                guard let fallback = await self.fallbackAfterLocalAttempts(link, first: route, recovering: recovering),
+                      self.mayStart(link, recovering: recovering), link.model.phase == .idle else { return }
                 selected = fallback.method
                 fallbackFrom = fallback.attempted
                 self.scheduledStarts[fingerprint] = selected
-                prepareRecovery()
             }
+            recovering?.prepare(link.model)
             switch selected {
             case .push:
                 link.model.useSTUN = self.setup.useSTUN
@@ -319,21 +468,22 @@ final class OutgoingConnections: ObservableObject {
         return link
     }
 
-    private func fallbackAfterLocalAttempts(_ link: Link, first: LocalDirectRoute) async
+    private func fallbackAfterLocalAttempts(_ link: Link, first: LocalDirectRoute, recovering: BackgroundLink?) async
         -> (method: SessionModel.OutgoingSignalingMethod, attempted: LocalDirectRoute?)? {
         guard let localDiscovery else { return nil }
         if first == .sameNetwork { await localDiscovery.refreshLAN() }
         var attempted: LocalDirectRoute?
         var discoveryError: Error?
         for route in [first] + availableLocalRoutes.filter({ $0 != first }) {
-            guard !Task.isCancelled, isCurrent(link) else { return nil }
+            guard mayStart(link, recovering: recovering) else { return nil }
             guard availableLocalRoutes.contains(route) else {
                 discoveryError = URLError(.notConnectedToInternet)
                 GuestDiagnostics.record("direct.skipped route=\(route.rawValue) reason=network-not-eligible")
                 continue
             }
             if link.model.phase == .ended { await link.model.reset() }
-            guard !Task.isCancelled, isCurrent(link), link.model.phase == .idle else { return nil }
+            guard mayStart(link, recovering: recovering), link.model.phase == .idle else { return nil }
+            recovering?.prepare(link.model)
             scheduledStarts[link.id] = .local(route)
             attempted = route
             GuestDiagnostics.record("direct.attempt route=\(route.rawValue)")
@@ -344,7 +494,7 @@ final class OutgoingConnections: ObservableObject {
                 GuestDiagnostics.record("direct.attempt.failed route=\(route.rawValue) code=\((error as NSError).code)")
             }
         }
-        guard !Task.isCancelled, isCurrent(link),
+        guard mayStart(link, recovering: recovering),
               link.model.phase == .idle || link.model.phase == .ended else { return nil }
         guard let fallback = setup.preferredOutgoingSignaling(for: link.id) else {
             if let discoveryError { link.model.reportLocalSignalingFailure(discoveryError) }
@@ -358,6 +508,7 @@ final class OutgoingConnections: ObservableObject {
     }
 
     func disconnect(_ fingerprint: String) async {
+        forgetVisibleTool(for: fingerprint)
         guard let link = link(for: fingerprint), disconnecting.insert(fingerprint).inserted else { return }
         startTasks.removeValue(forKey: fingerprint)?.cancel()
         backgroundLinks.removeValue(forKey: fingerprint)
@@ -375,6 +526,11 @@ final class OutgoingConnections: ObservableObject {
         if let existing = link(for: fingerprint) { return existing }
         guard let model = setup.makeOutgoingSession(for: fingerprint) else { return nil }
         let link = Link(id: target.id, fallbackName: target.name, model: model)
+        model.onViewerToolDenied = { [weak self, weak model] tool in
+            guard let self, self.link(for: fingerprint)?.model === model,
+                  self.savedTool?.tool == tool else { return }
+            self.forgetVisibleTool(for: fingerprint)
+        }
         model.onConnectionInterrupted = { [weak self, weak model] in
             guard let self, let current = self.link(for: fingerprint), current.model === model else { return }
             self.reconnectInterruptedLink(current)
@@ -383,7 +539,18 @@ final class OutgoingConnections: ObservableObject {
             guard let self, let current = self.link(for: fingerprint), current.model === model else { return }
             self.repairClosedTerminal(current)
         }
-        linkChanges[fingerprint] = model.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        var changes = Set<AnyCancellable>()
+        model.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &changes)
+        if resumePreferences != nil {
+            // @Published supplies the new phase before updating the old one. A
+            // deliberate end while viewing should not reopen on the next launch.
+            model.$phase.sink { [weak self, weak model] next in
+                guard let self, let model, !self.clientAway, next == .ended, model.phase == .connected,
+                      !model.transport.connectionWasInterrupted else { return }
+                self.forgetVisibleTool(for: fingerprint)
+            }.store(in: &changes)
+        }
+        linkChanges[fingerprint] = changes
         links.append(link)
         return link
     }
@@ -416,6 +583,9 @@ final class OutgoingConnections: ObservableObject {
             guard let self else { return }
             self.reconciling = false
             let registered = Set(self.setup.registeredPeerFingerprints)
+            if let target = self.savedTool, self.setup.identityError == nil, !registered.contains(target.fingerprint) {
+                self.forgetVisibleTool(for: target.fingerprint)
+            }
             let names = Dictionary(self.setup.personalDevices.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
             for index in self.links.indices {
                 let link = self.links[index]

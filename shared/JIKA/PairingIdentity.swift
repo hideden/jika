@@ -368,7 +368,7 @@ final class PairingIdentity {
         BrowserBookmarks.forget(fingerprint, defaults: defaults)
     }
 
-    func makeOffer(sdp: String, to fingerprint: String? = nil) throws -> (token: String, id: UUID, deadline: Date) {
+    func makeOffer(sdp: String, to fingerprint: String? = nil, replacing previous: UUID? = nil) throws -> (token: String, id: UUID, deadline: Date) {
         let registry = registry()
         let recipient = if let fingerprint {
             registry.peers.first { $0.fingerprint == fingerprint }
@@ -379,16 +379,23 @@ final class PairingIdentity {
         let id = UUID()
         let created = now()
         let versions = supportedProtocolVersions
-        let description = try JIKAProtocolSDP.offer(sdp, supported: versions)
+        let description = try JIKAProtocolSDP.registeredOffer(sdp, supported: versions, replacing: previous)
         let token = try seal(.init(kind: .offer, id: id, issuedAt: created, sdp: description), to: peer)
         let deadline = created.addingTimeInterval(Self.ttl)
         pending = (id, deadline, peer, versions)
         return (token, id, deadline)
     }
 
+    struct VerifiedOffer {
+        let sdp: String
+        let id: UUID
+        let deadline: Date
+        let replacing: UUID?
+    }
+
     func readOffer(_ token: String, matching expectedID: UUID? = nil,
                    from expectedFingerprint: String? = nil,
-                   allowedFingerprints: Set<String>? = nil) throws -> (sdp: String, id: UUID, deadline: Date) {
+                   allowedFingerprints: Set<String>? = nil) throws -> VerifiedOffer {
         let registry = registry()
         let peers = registry.peers.filter { peer in
             (expectedFingerprint == nil || peer.fingerprint == expectedFingerprint) &&
@@ -404,7 +411,7 @@ final class PairingIdentity {
         guard consumed[id] == nil, legacyDeadline <= now().timeIntervalSince1970 else { throw PairingError.replay }
         guard consumed.count < Self.maximumConsumedOffers else { throw PairingError.offerLimit }
         let deadline = offer.issuedAt.addingTimeInterval(Self.ttl)
-        let details = try JIKAProtocolSDP.readOffer(offer.sdp)
+        let details = try JIKAProtocolSDP.readRegisteredOffer(offer.sdp)
         let selected: Int
         do {
             selected = try JIKAProtocolVersion.negotiate(details.supported, local: supportedProtocolVersions)
@@ -422,7 +429,7 @@ final class PairingIdentity {
         saveConsumedOffers(consumed)
         select(peer, in: registry)
         verifiedSignalingKeys = signalingKeys(for: peer)
-        return (details.sdp, offer.id, deadline)
+        return VerifiedOffer(sdp: details.sdp, id: offer.id, deadline: deadline, replacing: details.replacing)
     }
 
     private func consumedOffers() -> [String: ConsumedOffer] {

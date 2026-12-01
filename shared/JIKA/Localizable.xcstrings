@@ -3843,6 +3843,23 @@
         }
       }
     },
+    "connection.restoring": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnecting to the Mac…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macに再接続しています…"
+          }
+        }
+      }
+    },
     "connection.retrying": {
       "extractionState": "manual",
       "localizations": {

@@ -30,7 +30,7 @@ struct JIKAApp: App {
 }
 
 final class JIKAAppDelegate: UIResponder, UIApplicationDelegate {
-    lazy var connections = OutgoingConnections()
+    lazy var connections = OutgoingConnections(resumePreferences: .standard)
     lazy var connectionLifecycle = PhoneConnectionLifecycle(connections: connections)
 
     func application(_ application: UIApplication,

@@ -1,6 +1,8 @@
 # JIKA for iOS
 
-iPhone・iPadから、登録したMacや招待を受けたMacのターミナルと画面共有を利用するクライアントです。このソースは TestFlight 0.8.0（ビルド146）に対応します。アプリ本体は `ios/JIKA/`、Macと共通の実装は `shared/JIKA/` にあります。
+iPhone・iPadから、登録したMacや招待を受けたMacのターミナルと画面共有を利用するクライアントです。このソースは TestFlight 0.8.0（ビルド147）に対応します。アプリ本体は `ios/JIKA/`、Macと共通の実装は `shared/JIKA/` にあります。
+
+登録済みの Mac との通信中に iOS がアプリを終了した場合、次にアプリを開くと同じセッションへの再接続を試みます。ターミナルでは選択していたタブに戻り、画面共有では Mac 側の現在の許可を確認してから映像を再開します。[再接続処理](../shared/JIKA/OutgoingConnections.swift)
 
 ## シミュレータ向けのビルド
 

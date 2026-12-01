@@ -99,6 +99,24 @@ final class RegisteredSignalDescriptionTests: XCTestCase {
         XCTAssertEqual(try JIKAProtocolSDP.readAnswer(answer).selected, 2)
     }
 
+    func testRegisteredSessionHandoffRoundTripsAndRemainsReadableByEarlierHosts() throws {
+        let previous = UUID()
+        let sdp = "v=0\r\no=- 12345 1 IN IP4 127.0.0.1\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n"
+        let wire = try JIKAProtocolSDP.registeredOffer(sdp, supported: [1], replacing: previous)
+        let current = try JIKAProtocolSDP.readRegisteredOffer(wire)
+        XCTAssertEqual(current.replacing, previous)
+        XCTAssertEqual(current.sdp, sdp)
+        XCTAssertEqual(current.supported, [1])
+        // The v1 reader strips only version negotiation and leaves other SDP attributes for WebRTC.
+        let legacy = try JIKAProtocolSDP.readOffer(wire)
+        XCTAssertTrue(legacy.sdp.contains("a=x-jika-replaces:" + previous.uuidString))
+        XCTAssertEqual(legacy.supported, [1])
+        let field = "a=x-jika-replaces:" + previous.uuidString + "\r\n"
+        XCTAssertThrowsError(try JIKAProtocolSDP.readRegisteredOffer(field + field + sdp))
+        XCTAssertThrowsError(try JIKAProtocolSDP.readRegisteredOffer(sdp + field))
+        XCTAssertThrowsError(try JIKAProtocolSDP.readRegisteredOffer("a=x-jika-replaces:other\r\n" + sdp))
+    }
+
     func testRejectsMalformedNegotiationBeforePassingDescriptionToWebRTC() throws {
         let prefix = "a=x-jika-supported-protocol-versions"
         for field in [prefix, prefix + ":", prefix + ":1,1", prefix + ":0", prefix + ":01",
