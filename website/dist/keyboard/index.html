@@ -1,0 +1,1278 @@
+<!doctype html>
+<html lang="ja"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-en="JIKA · iOS Keyboard">JIKA · iOSキーボード</title>
+<style>
+:root { color-scheme: dark; --text: #e4e9e8; --muted: #a2aba7; --accent: #72ec7a; --line: #ffffff18; font: 14px -apple-system, BlinkMacSystemFont, "Hiragino Sans", sans-serif; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0,1fr); background: #0e1211; color: var(--text); }
+header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; padding: 12px clamp(12px,3vw,40px); border-bottom: 1px solid var(--line); background: #101513; }
+h1 { display: flex; align-items: center; gap: 10px; margin: 0; font-size: 15px; font-weight: 600; }
+h1 svg { width: 26px; height: 26px; }
+.demo-nav {display:flex;gap:14px;align-items:center} .demo-nav a {color:#a7edaf;font-weight:650;text-underline-offset:3px;white-space:nowrap} .controls { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 10px; }
+[hidden] { display: none !important; }
+fieldset { display: flex; margin: 0; padding: 2px; border: 1px solid var(--line); border-radius: 9px; background: #0c100e; }
+label { position: relative; cursor: pointer; }
+label input { position: absolute; opacity: 0; inset: 0; width: 100%; margin: 0; cursor: pointer; }
+label span { display: block; padding: 5px 10px; border-radius: 6px; font-weight: 550; font-size: 12px; color: var(--muted); white-space: nowrap; }
+input:checked + span { background: #28342c; color: var(--accent); }
+input:focus-visible + span { outline: 2px solid var(--accent); }
+main { min-height: 0; min-width: 0; display: grid; place-items: center; overflow: hidden; background: radial-gradient(ellipse at center,#1b211e 0%,#0e1211 73%); }
+#frame { position: relative; }
+
+#frame { overflow: hidden; border-radius: var(--corners, 24px); box-shadow: 0 0 0 2px #39413b,0 0 0 6px #080a09,0 12px 35px #0006; }
+iframe { border: 0; display: block; transform-origin: top left; }
+.preference-label { color: var(--muted); font-size: 12px; }
+.repeat-setting { display: flex; align-items: center; gap: 6px; }
+.repeat-setting select { padding: 4px; color: var(--text); background: #0c100e; border: 1px solid var(--line); border-radius: 6px; font: inherit; }
+@media (max-width: 600px) { header {justify-content:center;padding:8px;gap:7px} h1 {display:none} .controls {gap:5px} label span {padding:4px 8px} }
+</style>
+</head><body>
+<header><nav class="demo-nav" aria-label="ナビゲーション" data-en-label="Navigation"><a class="home-link" href="/" data-en="JIKA home">JIKA ホーム</a><a id="language-link" href="?lang=en" lang="en" hreflang="en">English</a></nav><h1><svg aria-hidden="true" viewBox="0 0 28 28"><rect x=".5" y=".5" width="27" height="27" rx="7" fill="#161b18" stroke="#39413b"/><path d="m7 10 5 4-5 4m8-9h5v6a3 3 0 0 1-3 3h-2" fill="none" stroke="#72ec7a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="keyboard-title" data-en="JIKA Keyboard">JIKA キーボード</span></h1><div class="controls">
+<fieldset aria-label="端末と画面" data-en-label="Device and display">
+  <label><input type="radio" name="display" value="outer" checked><span data-en="Duo outer">Duo 外側</span></label>
+  <label><input type="radio" name="display" value="inner"><span data-en="Duo inner">Duo 内側</span></label>
+  <label><input type="radio" name="display" value="iphone"><span>iPhone</span></label>
+  <label><input type="radio" name="display" value="iphone-max"><span>iPhone 18 Pro Max</span></label>
+</fieldset>
+<fieldset id="orientation-options" aria-label="画面の向き" data-en-label="Orientation">
+  <label><input type="radio" name="orientation" value="portrait" checked><span data-en="Portrait">縦向き</span></label>
+  <label><input type="radio" name="orientation" value="landscape"><span data-en="Landscape">横向き</span></label>
+</fieldset>
+<fieldset aria-label="用途" data-en-label="Workspace">
+  <label><input type="radio" name="tool" value="terminal" checked><span data-en="Terminal">ターミナル</span></label>
+  <label><input type="radio" name="tool" value="screen"><span data-en="Screen sharing">画面共有</span></label>
+</fieldset>
+<fieldset aria-label="キーボードの外観" data-en-label="Keyboard appearance">
+  <label><input type="radio" name="theme" value="auto" checked><span data-en="Auto">自動</span></label>
+  <label><input type="radio" name="theme" value="light"><span data-en="Light">ライト</span></label>
+  <label><input type="radio" name="theme" value="dark"><span data-en="Dark">ダーク</span></label>
+</fieldset>
+<span class="preference-label" id="default-caption" data-en="Default layout">初期設定</span>
+<fieldset aria-labelledby="default-caption">
+  <label><input type="radio" name="size" value="full"><span data-en="Full">フル</span></label>
+  <label><input type="radio" name="size" value="compact" checked><span data-en="Compact">コンパクト</span></label>
+</fieldset>
+<label class="preference-label repeat-setting"><span data-en="Key repeat delay">リピート開始まで</span><select id="repeat-delay"></select></label>
+</div>
+</header>
+<main><div id="frame"><iframe id="device" title="キーボードを試す" data-en-title="Try the keyboard"></iframe></div></main>
+
+<!-- The preview runs at the device's point dimensions. Scaling the iframe leaves
+     the app's pointer coordinates, preview bubbles and safe-area geometry intact.
+     Refresh inline app assets using python3 design/sync-keyboard-mock.py. -->
+<template id="preview">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style data-asset="terminal-keyboard-layout.css">
+:root {
+    --kb-label-font: 450 20px/1 -apple-system, system-ui, sans-serif;
+    --kb-deck: #0b0e0d;
+    --kb-key: #1c2120;
+    --kb-function: #333a37;
+    --kb-ink: #eef2f0;
+    --kb-muted: #a2aba7;
+    --kb-border: rgb(255 255 255 / 7%);
+    --kb-separator: rgb(255 255 255 / 12%);
+    --kb-switch: #284536;
+    --kb-switch-ink: #bde8ca;
+    --kb-accent: #72ec7a;
+    --kb-on-accent: #062a10;
+    --kb-accent-text: #72ec7a;
+    --kb-preview: #334d3b;
+    --kb-preview-edge: #78a984;
+    --kb-preview-ink: #effff1;
+}
+@media (prefers-color-scheme: light) {
+    :root {
+        --kb-deck: #f3f4f1;
+        --kb-key: #fff;
+        --kb-function: #d9ded9;
+        --kb-ink: #0e1411;
+        --kb-muted: #515b56;
+        --kb-border: rgb(12 20 16 / 9%);
+        --kb-separator: rgb(12 20 16 / 15%);
+        --kb-switch: #d5e9db;
+        --kb-switch-ink: #29583b;
+        --kb-accent: #dbeadf;
+        --kb-on-accent: #0d7137;
+        --kb-accent-text: #0d7137;
+        --kb-preview: #dcf0e1;
+        --kb-preview-edge: #75a186;
+        --kb-preview-ink: #173825;
+    }
+}
+#terminal-keyboard {
+    flex: none;
+    min-width: 0;
+    color-scheme: light dark;
+    color: var(--kb-ink);
+    background: var(--kb-deck);
+    border-top: 1px solid var(--kb-separator);
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    touch-action: none;
+}
+#terminal-keyboard[hidden], #terminal-keyboard [hidden] { display: none; }
+#terminal-custom-keys, #terminal-closed-keys {
+    padding: var(--key-top, 6px) var(--key-right, 4px) var(--key-bottom, 0px) var(--key-left, 4px);
+}
+#terminal-custom-keys {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--key-row-gap);
+}
+.terminal-keyboard-row, #terminal-closed-keys { display: flex; gap: var(--key-gap); }
+#terminal-keyboard button {
+    --key-fill: var(--kb-key);
+    --label-width: calc(var(--key-pitch) * var(--key-units, 1) - var(--key-gap) - 4px);
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    appearance: none;
+    border: 1px solid var(--kb-border);
+    border-radius: 10px;
+    background: var(--key-fill);
+    color: inherit;
+    font: var(--kb-label-font);
+    font-size: min(22px, calc(var(--key-height) * .57), calc(var(--label-width) * 1.55 / var(--label-length, 1)));
+    touch-action: none;
+}
+#terminal-custom-keys button {
+    flex: none;
+    width: calc(var(--key-units, 1) * var(--key-pitch) - var(--key-gap));
+    height: calc(var(--row-height, 1) * var(--key-height));
+}
+#terminal-custom-keys .keyboard-block-start { margin-inline-start: var(--key-block-gap); }
+#terminal-custom-keys[data-family="c19"] .terminal-keyboard-row { align-self: stretch; }
+#terminal-custom-keys[data-family="c19"] [data-key="Backspace"] { margin-inline-start: auto; }
+#terminal-closed-keys button {
+    flex: 1 1 0;
+    height: var(--key-height, 44px);
+}
+#terminal-keyboard button.function-key { --key-fill: var(--kb-function); }
+#terminal-keyboard button.keyboard-switch { --key-fill: var(--kb-switch); color: var(--kb-switch-ink); }
+#terminal-keyboard button:active { background: color-mix(in srgb, var(--kb-ink) 20%, var(--key-fill)); }
+#terminal-keyboard button[aria-pressed="true"] { background: var(--kb-accent); color: var(--kb-on-accent); }
+#terminal-keyboard button[data-key="NumberRow"][aria-pressed="true"] { background: var(--key-fill); color: var(--kb-accent-text); }
+#terminal-keyboard button[data-hold="Shortcuts"] > svg {
+    position: absolute;
+    left: 3px;
+    bottom: 2px;
+    width: 11px;
+    height: 10px;
+    pointer-events: none;
+}
+#terminal-keyboard button[data-hold="Shortcuts"] .key-label { transform: translateY(-1px); }
+#terminal-keyboard button[aria-expanded="true"] { color: var(--kb-accent-text); }
+#terminal-keyboard button[data-locked="true"]::after {
+    content: "";
+    position: absolute;
+    inset-inline: 22%;
+    bottom: 3px;
+    border-radius: 2px;
+    height: 2px;
+    background: currentColor;
+}
+#terminal-keyboard button:disabled { opacity: .5; }
+#terminal-keyboard .key-down, #terminal-keyboard .key-up {
+    position: absolute;
+    right: 2px;
+    font: 600 8px/1 ui-monospace, monospace;
+    opacity: .72;
+}
+#terminal-keyboard .key-down { top: 2px; }
+#terminal-keyboard .key-up { bottom: 2px; }
+#terminal-keyboard button:not([data-down]) .key-up { top: 2px; bottom: auto; }
+#terminal-keyboard button > span { pointer-events: none; }
+#terminal-keyboard .key-label svg {
+    display: block;
+    width: min(30px, calc(var(--key-height) * .72), var(--label-width));
+    height: auto;
+}
+#terminal-keyboard button:is([data-key="System"], [data-key="OpenSystem"]) .key-label svg {
+    width: min(21px, var(--label-width));
+}
+/* The open-box space glyph sits at the font's baseline. Center its visible stroke. */
+#terminal-keyboard button[data-key="Space"] .key-label { position: relative; bottom: .18em; }
+#terminal-keyboard button[data-key="ShiftTab"] {
+    font-size: min(18px, calc(var(--label-width) * .32));
+}
+/* Keep printable legends on one optical baseline. Tall keys clear corner
+   hints vertically; wide keys have room for the hints beside the legend. */
+#terminal-keyboard .character-key .key-label {
+    position: relative;
+    top: 1px;
+    font-size: min(1em, max(calc((var(--key-height) * var(--row-height, 1) - 22px) / 1.2),
+                            calc(var(--label-width) - 14px)));
+}
+/* A navigation or modifier key can have a whole word in its hint, like PgUp. */
+#terminal-keyboard .function-key:has(.key-down, .key-up) .key-label {
+    position: relative;
+    top: clamp(1px, calc(18px - var(--key-height) * .38), 5px);
+    font-size: min(1em, calc(var(--key-height) * .48));
+}
+#terminal-keyboard button[data-down-pressed="true"] .key-down {
+    color: var(--kb-accent-text);
+    opacity: 1;
+}
+#terminal-keyboard button[data-down-pressed="true"][aria-pressed="true"] .key-down {
+    color: var(--kb-on-accent);
+}
+#terminal-keyboard button[data-down-locked="true"] .key-down {
+    text-decoration: underline;
+}
+
+#terminal-custom-keys button[data-preview] {
+    --flick-fill: var(--kb-preview);
+    --flick-border: var(--kb-preview-edge);
+    z-index: 2;
+    overflow: visible;
+    background: var(--flick-fill);
+    border-color: var(--flick-border);
+    color: var(--kb-preview-ink);
+}
+#terminal-custom-keys button[data-flick-preview] .key-label {
+    translate: var(--uncovered-label-offset) 0;
+}
+#terminal-custom-keys .key-flick-preview {
+    position: fixed;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--flick-border);
+    border-radius: inherit;
+    background: var(--flick-fill);
+    color: var(--kb-preview-ink);
+    white-space: nowrap;
+    font: 600 25px/1 system-ui;
+    pointer-events: none;
+}
+#terminal-custom-keys .key-flick-preview::before {
+    position: absolute;
+    content: "";
+    background: var(--flick-fill);
+}
+#terminal-custom-keys .key-flick-preview:is([data-side="Up"], [data-side="Down"])::before {
+    left: 20%;
+    width: 60%;
+    height: var(--bridge);
+    border-inline: 1px solid var(--flick-border);
+}
+#terminal-custom-keys .key-flick-preview[data-side="Up"]::before { top: calc(100% - 1px); }
+#terminal-custom-keys .key-flick-preview[data-side="Down"]::before { bottom: calc(100% - 1px); }
+#terminal-custom-keys .key-flick-preview:is([data-side="Left"], [data-side="Right"])::before {
+    top: 20%;
+    height: 60%;
+    width: var(--bridge);
+    border-block: 1px solid var(--flick-border);
+}
+#terminal-custom-keys .key-flick-preview[data-side="Left"]::before { left: calc(100% - 1px); }
+#terminal-custom-keys .key-flick-preview[data-side="Right"]::before { right: calc(100% - 1px); }
+</style>
+<style>
+* { box-sizing: border-box; }
+html, body { margin:0; height:100%; overflow:hidden; color-scheme: light dark; }
+body { display:flex; flex-direction:column; background:#101416; color:#e4e9e8; font:15px -apple-system,system-ui,sans-serif; }
+[hidden] {display:none!important}
+.tabs { flex:none; background:#161b19; padding:14px 18px 8px; font-size:13px; font-weight:600; border-bottom:1px solid #ffffff15; }
+#work { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; padding:12px max(12px,var(--edge)); gap:7px; }
+body[data-screen="iphone-portrait"] .tabs { padding-top:42px; }
+body[data-screen="duo-outer-portrait"] .tabs { padding-top:20px; }
+#prompt {color:#9dcfb0;font:13px ui-monospace,Menlo,monospace}
+textarea { flex:1; min-height:0; width:100%; resize:none; background:transparent; color:inherit; border:0; outline:0; padding:0; font:14px/1.55 ui-monospace,Menlo,monospace; caret-color:#72ec7a; }
+body[data-tool="screen"] #work {background:#1c2430}
+#feedback { min-height:1.25em; color:#bcc9c0; font:12px ui-monospace,monospace; }
+#shortcut-list {position:absolute; z-index:3; bottom:4px; right:8px; width:min(280px,95%); max-height:95%; overflow:auto; overscroll-behavior:contain; background:#242b27; border:1px solid #58605a; border-radius:10px; padding:4px}
+#shortcut-list button {display:flex;justify-content:space-between;align-items:center;gap:12px;width:100%;min-height:38px;border:0;border-radius:6px;background:transparent;color:#eff4f0;text-align:left;font:14px system-ui}
+#shortcut-list button:is(:hover,:focus-visible) {background:#38473d}
+#system-controls {display:flex;gap:4px;padding:4px 8px max(8px,var(--bottom));background:var(--kb-deck)}
+#system-controls button {padding:8px 12px;border:1px solid var(--kb-border);border-radius:8px;background:var(--kb-switch);color:var(--kb-switch-ink)}
+</style>
+<div class="tabs" id="title"></div>
+<div id="work">
+  <div id="prompt"></div>
+  <textarea id="editor" aria-label="入力を試す" data-en-label="Try typing" inputmode="none" spellcheck="false" autocapitalize="off" autocomplete="off">git status
+git diff
+git log</textarea>
+  <output id="feedback" aria-live="off"></output>
+  <div id="shortcut-list" role="group" aria-label="ショートカット" data-en-label="Shortcuts" hidden></div>
+</div>
+<div id="terminal-keyboard">
+  <div id="terminal-custom-keys" role="group"></div>
+  <div id="terminal-closed-keys" role="group" hidden></div>
+</div>
+<div id="system-controls" hidden><button type="button" data-action="Hide" data-en="Hide">閉じる</button><button type="button" data-action="OpenCustom" data-en="Custom keyboard">独自キーボード</button><button type="button" data-action="Dictation" aria-label="音声入力下書き" data-en-label="Dictation draft"><svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-linecap="round" stroke-width="1.7"><path d="M19.5 6V5.75A2.75 2.75 0 0 0 16.75 3h-12A2.75 2.75 0 0 0 2 5.75v8.5A2.75 2.75 0 0 0 4.75 17H10m-4-9h6m-6 3.75h3"/><rect x="15.5" y="8.75" width="5" height="8.5" rx="2.5" fill="currentColor" stroke="none"/><path d="M13.25 14a4.75 4.75 0 0 0 9.5 0M18 18.75V22m-2.5 0h5"/></svg></button></div>
+<dialog id="preview-draft" aria-labelledby="draft-title">
+    <form method="dialog">
+        <label id="draft-title" for="draft-value" data-en="Dictation draft">音声入力下書き</label>
+        <input id="draft-value" type="text">
+        <button value="cancel" autofocus data-en="Cancel">キャンセル</button><button value="insert" data-en="Insert">挿入</button>
+    </form>
+</dialog>
+<script data-asset="keyboard-spec.js">
+// Layout data from the spec script in ios-keyboard.html.
+window.jikaKeyboardSpec = {
+  "modes": {"full": "数字の段あり", "compact": "数字の段なし（fullOnly の段を出さない）"},
+  "defaults": {"portrait": "compact", "landscape": "compact"},
+  "familyByWidth": [{"max": 449, "family": "c10"}, {"max": 559, "family": "c12"}, {"max": 899, "family": "c16"}, {"family": "c20"}],
+  "namedKeys": {"Hide": "独自キーボードを閉じる", "System": "標準キーボードへ切り替える", "Menu": "今のキー列の ≡ と同じ", "OpenCustom": "独自キーボードを開く", "OpenSystem": "標準キーボードを開く", "Dictation": "音声入力下書き", "Shift": "修飾キー", "Ctrl": "修飾キー", "Alt": "修飾キー", "NumberRow": "今回のキーボードの数字段を表示・非表示", "CursorPad": "フリックした方向の矢印。押し続けると繰り返す", "PagePad": "上で PageUp、下で PageDown、左で Home、右で End", "Shortcuts": "ターミナルのショートカット一覧"},
+  "closedRow": ["OpenCustom", "OpenSystem", "Dictation", "Esc", "Tab", "ShiftTab", "Left", "Down", "Up", "Right", "Enter"],
+  "families": {
+    "c10": {"columns": 10, "usedBy": ["iPhone 縦"], "rows": [
+      {"fullOnly": true, "keys": ["Esc", {"k": "Tab", "d": "ShiftTab"}, "~", "@", "|", "&", "<", ">", {"k": "/", "d": "?"}, {"k": "-", "d": "_"}]},
+      {"fullOnly": true, "keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]},
+      {"keys": [{"k": "q", "d": "!", "compactUp": "1"}, {"k": "w", "d": "@", "compactUp": "2"}, {"k": "e", "d": "#", "compactUp": "3"}, {"k": "r", "d": "$", "compactUp": "4"}, {"k": "t", "d": "%", "compactUp": "5"}, {"k": "y", "d": "^", "compactUp": "6"}, {"k": "u", "d": "&", "compactUp": "7"}, {"k": "i", "d": "*", "compactUp": "8"}, {"k": "o", "d": "(", "compactUp": "9"}, {"k": "p", "d": ")", "compactUp": "0"}]},
+      {"keys": [{"k": "a", "d": ";", "u": "-"}, {"k": "s", "d": ":", "u": "_"}, {"k": "d", "d": "'", "u": "/"}, {"k": "f", "d": "\"", "u": "?"}, {"k": "g", "d": "<"}, {"k": "h", "d": ">"}, {"k": "j", "d": "["}, {"k": "k", "d": "]", "u": ","}, {"k": "l", "d": "\\", "u": "."}, "Backspace"]},
+      {"keys": [{"k": "z", "d": "`"}, {"k": "x", "d": "~"}, {"k": "c", "d": "="}, {"k": "v", "d": "+"}, {"k": "b", "d": "{"}, {"k": "n", "d": "}"}, {"k": "m", "d": "|"}, {"k": "Up", "d": "PageUp", "compact": "CursorPad"}, {"k": "Enter", "w": 2}]},
+      {"keys": ["Hide", "System", {"k": "Ctrl", "d": "Alt"}, {"k": "Space", "w": 2}, "Shift", {"k": "Left", "d": "Home"}, {"k": "Down", "d": "PageDown"}, {"k": "Right", "d": "End"}, "NumberRow"], "compactKeys": ["Hide", "System", "Esc", {"k": "Tab", "d": "ShiftTab"}, {"k": "Space", "w": 2}, {"k": "Ctrl", "d": "Alt"}, "Shift", "PagePad", "NumberRow"]}
+    ]},
+    "c12": {"columns": 12, "usedBy": ["Duo 外側・縦"], "rows": [
+      {"fullOnly": true, "keys": ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", {"k": "=", "d": "+"}]},
+      {"keys": [{"k": "`", "d": "~", "compact": "Esc"}, {"k": "q", "d": "!", "compactUp": "1"}, {"k": "w", "d": "@", "compactUp": "2"}, {"k": "e", "d": "#", "compactUp": "3"}, {"k": "r", "d": "$", "compactUp": "4"}, {"k": "t", "d": "%", "compactUp": "5"}, {"k": "y", "d": "^", "compactUp": "6"}, {"k": "u", "d": "&", "compactUp": "7"}, {"k": "i", "d": "*", "compactUp": "8"}, {"k": "o", "d": "(", "compactUp": "9"}, {"k": "p", "d": ")", "compactUp": "0"}, "Backspace"]},
+      {"keys": [{"k": "Tab", "d": "ShiftTab"}, {"k": "a", "d": ";"}, {"k": "s", "d": ":"}, {"k": "d", "d": "'"}, {"k": "f", "d": "\""}, {"k": "g", "d": "<"}, {"k": "h", "d": ">"}, {"k": "j", "d": "["}, {"k": "k", "d": "]"}, {"k": "l", "d": "\\"}, {"k": "-", "d": "_"}, {"k": "/", "d": "?"}]},
+      {"keys": ["Shift", {"k": "z", "d": "`"}, {"k": "x", "d": "~"}, {"k": "c", "d": "="}, {"k": "v", "d": "+"}, {"k": "b", "d": "{"}, {"k": "n", "d": "}"}, {"k": "m", "d": "|"}, {"k": ".", "d": ","}, {"k": "Up", "d": "PageUp"}, {"k": "Enter", "w": 2}]},
+      {"keys": ["Hide", "System", {"k": "Ctrl", "d": "Alt"}, {"k": "Space", "w": 4}, {"k": "Ctrl", "d": "Alt"}, {"k": "Left", "d": "Home"}, {"k": "Down", "d": "PageDown"}, {"k": "Right", "d": "End"}, "NumberRow"]}
+    ]},
+    "c15": {"columns": 15, "usedBy": ["Duo 外側・横", "Duo 内側・縦"], "rows": [
+      {"fullOnly": true, "keys": ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", {"k": "=", "d": "+"}, {"k": "|", "d": "\\"}, {"k": "Backspace", "w": 2}]},
+      {"keys": [{"k": "Tab", "d": "ShiftTab", "compact": "Esc"}, {"k": "`", "d": "~", "compact": {"k": "Tab", "d": "ShiftTab"}}, {"k": "q", "d": "!", "compactUp": "1"}, {"k": "w", "d": "@", "compactUp": "2"}, {"k": "e", "d": "#", "compactUp": "3"}, {"k": "r", "d": "$", "compactUp": "4"}, {"k": "t", "d": "%", "compactUp": "5"}, {"k": "y", "d": "^", "compactUp": "6"}, {"k": "u", "d": "&", "compactUp": "7"}, {"k": "i", "d": "*", "compactUp": "8"}, {"k": "o", "d": "(", "compactUp": "9"}, {"k": "p", "d": ")", "compactUp": "0"}, {"k": "/", "d": "?"}, {"k": "-", "d": "_"}, {"k": "'", "d": "\"", "compact": "Backspace"}]},
+      {"keys": ["Shift", {"k": "Ctrl", "d": "Alt"}, {"k": "a", "d": ";"}, {"k": "s", "d": ":"}, {"k": "d", "d": "'"}, {"k": "f", "d": "\""}, {"k": "g", "d": "<"}, {"k": "h", "d": ">"}, {"k": "j", "d": "["}, {"k": "k", "d": "]"}, {"k": "l", "d": "\\"}, {"k": ".", "d": ","}, {"k": "Up", "d": "PageUp"}, {"k": "Enter", "w": 2}]},
+      {"keys": ["Hide", "System", {"k": "z", "d": "`"}, {"k": "x", "d": "~"}, {"k": "c", "d": "="}, {"k": "v", "d": "+"}, {"k": "b", "d": "{"}, {"k": "n", "d": "}"}, {"k": "m", "d": "|"}, {"k": "Space", "w": 2}, {"k": "Left", "d": "Home"}, {"k": "Down", "d": "PageDown"}, {"k": "Right", "d": "End"}, "NumberRow"]}
+    ]},
+    "c16": {"columns": 16, "usedBy": ["iPhone 横"], "rows": [
+      {"fullOnly": true, "keys": [{"k": "`", "d": "~"}, "ShiftTab", "@", {"k": "1", "d": "!", "gap": true}, {"k": "2", "d": "@"}, {"k": "3", "d": "#"}, {"k": "4", "d": "$"}, {"k": "5", "d": "%"}, {"k": "6", "d": "^"}, {"k": "7", "d": "&"}, {"k": "8", "d": "*"}, {"k": "9", "d": "("}, {"k": "0", "d": ")"}, {"k": "=", "d": "+", "gap": true}, {"k": "|", "d": "\\"}, {"k": "'", "d": "\""}]},
+      {"keys": ["Esc", {"k": "Tab", "d": "ShiftTab"}, "Menu", {"k": "q", "d": "1", "u": "!", "c": true, "gap": true}, {"k": "w", "d": "2", "u": "@", "c": true}, {"k": "e", "d": "3", "u": "#", "c": true}, {"k": "r", "d": "4", "u": "$", "c": true}, {"k": "t", "d": "5", "u": "%", "c": true}, {"k": "y", "d": "6", "u": "^", "c": true}, {"k": "u", "d": "7", "u": "&", "c": true}, {"k": "i", "d": "8", "u": "*", "c": true}, {"k": "o", "d": "9", "u": "(", "c": true}, {"k": "p", "d": "0", "u": ")", "c": true}, {"k": "/", "d": "?", "gap": true}, {"k": "-", "d": "_"}, "Backspace"]},
+      {"keys": ["Shift", "Hide", "System", {"k": "a", "d": ";", "gap": true}, {"k": "s", "d": ":"}, {"k": "d", "d": "'"}, {"k": "f", "d": "\""}, {"k": "g", "d": "<"}, {"k": "h", "d": ">"}, {"k": "j", "d": "["}, {"k": "k", "d": "]"}, {"k": "l", "d": "\\"}, {"k": ".", "d": ","}, {"k": "Ctrl", "d": "Alt", "gap": true}, {"k": "Enter", "w": 2}]},
+      {"keys": [{"k": "Ctrl", "d": "Alt", "w": 1.5}, {"k": "Space", "w": 1.5}, {"k": "z", "d": "`", "gap": true}, {"k": "x", "d": "~"}, {"k": "c", "d": "="}, {"k": "v", "d": "+"}, {"k": "b", "d": "{"}, {"k": "n", "d": "}"}, {"k": "m", "d": "|"}, {"k": "Space", "w": 2}, {"k": "Left", "d": "Home", "gap": true}, {"k": "Down", "d": "PageDown"}, {"k": "Up", "d": "PageUp"}, {"k": "Right", "d": "End"}]}
+    ]},
+    "c19": {"columns": 19, "usedBy": ["Duo 内側・横"], "rows": [
+      {"fullOnly": true, "keys": ["Esc", {"k": "`", "d": "~"}, "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "~", "@", "|", "&", "<", ">", "Shortcuts"]},
+      {"keys": [{"k": "Tab", "compact": "Esc"}, {"k": "ShiftTab", "compact": {"k": "Tab", "d": "ShiftTab"}}, {"k": "q", "d": "!", "compactUp": "1"}, {"k": "w", "d": "@", "compactUp": "2"}, {"k": "e", "d": "#", "compactUp": "3"}, {"k": "r", "d": "$", "compactUp": "4"}, {"k": "t", "d": "%", "compactUp": "5"}, {"k": "y", "d": "^", "compactUp": "6"}, {"k": "u", "d": "&", "compactUp": "7"}, {"k": "i", "d": "*", "compactUp": "8"}, {"k": "o", "d": "(", "compactUp": "9"}, {"k": "p", "d": ")", "compactUp": "0"}, {"k": "[", "d": "{"}, {"k": "]", "d": "}"}, {"k": "\\", "d": "|"}, {"k": "-", "d": "_"}, {"k": "=", "d": "+"}, {"k": "Backspace", "w": 2}]},
+      {"keys": ["Shift", "Ctrl", "Alt", {"k": "a", "d": ";"}, {"k": "s", "d": ":"}, {"k": "d", "d": "'"}, {"k": "f", "d": "\""}, {"k": "g", "d": "<"}, {"k": "h", "d": ">"}, {"k": "j", "d": "["}, {"k": "k", "d": "]"}, {"k": "l", "d": "\\"}, {"k": ";", "d": ":"}, {"k": "'", "d": "\""}, {"k": "Enter", "w": 2}, "Ctrl", {"k": "Up", "d": "PageUp"}, "NumberRow"]},
+      {"keys": ["Hide", "System", {"k": "Space", "w": 2}, {"k": "z", "d": "`"}, {"k": "x", "d": "~"}, {"k": "c", "d": "="}, {"k": "v", "d": "+"}, {"k": "b", "d": "{"}, {"k": "n", "d": "}"}, {"k": "m", "d": "|"}, {"k": ",", "d": "<"}, {"k": ".", "d": ">"}, {"k": "/", "d": "?"}, {"k": "Space", "w": 2}, {"k": "Left", "d": "Home"}, {"k": "Down", "d": "PageDown"}, {"k": "Right", "d": "End"}]}
+    ]},
+    "c20": {"columns": 20, "usedBy": ["その他の広い画面"], "rows": [
+      {"fullOnly": true, "keys": [{"k": "ShiftTab", "w": 2}, "@", "~", {"k": "1", "d": "!", "gap": true}, {"k": "2", "d": "@"}, {"k": "3", "d": "#"}, {"k": "4", "d": "$"}, {"k": "5", "d": "%"}, {"k": "6", "d": "^"}, {"k": "7", "d": "&"}, {"k": "8", "d": "*"}, {"k": "9", "d": "("}, {"k": "0", "d": ")"}, {"k": "|", "gap": true}, "Home", "End", "PageUp", "PageDown", "Delete"]},
+      {"keys": ["Esc", {"k": "Tab", "d": "ShiftTab"}, "Menu", {"k": "`", "d": "~"}, {"k": "q", "d": "1", "u": "!", "c": true, "gap": true}, {"k": "w", "d": "2", "u": "@", "c": true}, {"k": "e", "d": "3", "u": "#", "c": true}, {"k": "r", "d": "4", "u": "$", "c": true}, {"k": "t", "d": "5", "u": "%", "c": true}, {"k": "y", "d": "6", "u": "^", "c": true}, {"k": "u", "d": "7", "u": "&", "c": true}, {"k": "i", "d": "8", "u": "*", "c": true}, {"k": "o", "d": "9", "u": "(", "c": true}, {"k": "p", "d": "0", "u": ")", "c": true}, {"k": "[", "d": "{", "gap": true}, {"k": "]", "d": "}"}, {"k": "\\", "d": "|"}, {"k": "-", "d": "_"}, {"k": "=", "d": "+"}, "Backspace"]},
+      {"keys": [{"k": "Ctrl", "w": 2}, "Hide", "System", {"k": "a", "gap": true}, "s", "d", "f", "g", "h", "j", "k", "l", {"k": ";", "d": ":"}, {"k": "'", "d": "\"", "gap": true}, {"k": "Enter", "w": 2}, "Alt", "Shift", "Ctrl"]},
+      {"keys": [{"k": "Shift", "w": 2}, {"k": "Space", "w": 2}, {"k": "z", "gap": true}, "x", "c", "v", "b", "n", "m", {"k": ",", "d": "<"}, {"k": ".", "d": ">"}, {"k": "/", "d": "?"}, {"k": "Space", "w": 2, "gap": true}, {"k": "Left", "d": "Home"}, {"k": "Down", "d": "PageDown"}, {"k": "Up", "d": "PageUp"}, {"k": "Right", "d": "End"}]}
+    ]}
+  },
+  "screens": [
+    {"id": "iphone-portrait", "name": "iPhone 縦", "width": 402, "height": 874, "orientation": "portrait", "family": "c10", "keyH": 42, "gap": 5, "rowGap": 7, "blockGap": 0, "pad": {"top": 8, "side": 4, "bottom": 34}, "frame": "phone", "notes": ["フルは数字とシェル記号を直接入力", "コンパクトは矢印とページ移動を4方向のフリックで入力"]},
+    {"id": "duo-outer-portrait", "name": "Duo 外側・縦", "width": 466, "height": 678, "orientation": "portrait", "family": "c12", "keyH": 40, "gap": 5, "rowGap": 6, "blockGap": 0, "pad": {"top": 8, "side": 4, "bottom": 34}, "padProvisional": true, "frame": "phone duo-o", "notes": ["左端に Esc、バッククォート、Tab、Shift、⌨。コンパクトでは Q の左が Esc"]},
+    {"id": "duo-inner-portrait", "name": "Duo 内側・縦", "width": 669, "height": 951, "orientation": "portrait", "family": "c15", "keyH": 44, "gap": 5, "rowGap": 5, "blockGap": 0, "pad": {"top": 8, "side": 10, "bottom": 24}, "padProvisional": true, "frame": "phone duo-i tall", "notes": ["外側の横向きと同じ15列。キーの高さは44 pt"], "widthFallback": {"family": "c16", "rowGap": 6, "blockGap": 6}},
+    {"id": "duo-outer-landscape", "name": "Duo 外側・横", "width": 678, "height": 466, "orientation": "landscape", "family": "c15", "widthFallback": {"family": "c16", "rowGap": 5, "blockGap": 6}, "keyH": 38, "gap": 4, "rowGap": 4, "blockGap": 0, "pad": {"top": 6, "side": 50, "bottom": 21}, "padProvisional": true, "frame": "phone duo-o land", "notes": ["右下の 123 で数字段を一時的に切り替える"]},
+    {"id": "iphone-landscape", "name": "iPhone 横", "width": 874, "height": 402, "orientation": "landscape", "family": "c16", "keyH": 32, "gap": 4, "rowGap": 4, "blockGap": 6, "pad": {"top": 6, "side": 59, "bottom": 21}, "frame": "phone land", "notes": ["空白キーは z の段の両端。右にも ctrl", "矢印は 1 列。⇧Tab は Tab、alt は ctrl の下フリック"]},
+    {"id": "duo-inner-landscape", "name": "Duo 内側・横", "width": 951, "height": 669, "orientation": "landscape", "family": "c19", "keyH": 44, "gap": 4, "rowGap": 6, "blockGap": 0, "pad": {"top": 8, "side": 14, "bottom": 21}, "padProvisional": true, "frame": "phone duo-i", "notes": ["分割スペースと逆T字の矢印", "フルでは右上からショートカットを開く"], "widthFallback": {"family": "c20", "gap": 6, "rowGap": 6, "blockGap": 8}}
+  ]
+};
+</script>
+<script>
+// Preview the proposed iPhone portrait modifier positions in both keyboard modes.
+const portraitBottomRow = window.jikaKeyboardSpec.families.c10.rows.at(-1);
+for (const keys of [portraitBottomRow.keys, portraitBottomRow.compactKeys]) {
+    const name = key => typeof key === "string" ? key : key.k;
+    const ctrl = keys.findIndex(key => name(key) === "Ctrl");
+    const shift = keys.findIndex(key => name(key) === "Shift");
+    if (ctrl >= 0 && ctrl < shift) [keys[ctrl], keys[shift]] = [keys[shift], keys[ctrl]];
+}
+</script>
+<script data-asset="terminal-keyboard-layout.js">
+"use strict";
+
+(() => {
+    const spec = window.jikaKeyboardSpec;
+    const labels = {
+        Menu: "≡", NumberRow: "123",
+        Shift: "⇧", Ctrl: "Ctrl", Alt: "Alt", Command: "⌘", Space: "␣", Backspace: "⌫", Delete: "Del",
+        Enter: "⏎", ShiftTab: "⇧Tab", Left: "←", Down: "↓", Up: "↑", Right: "→",
+        PageUp: "PgUp", PageDown: "PgDn"
+    };
+    const accessibilityLabels = {
+        Hide: ["キーボードを隠す", "Hide keyboard"], System: ["標準キーボードを開く", "Open system keyboard"],
+        OpenCustom: ["独自キーボードを開く", "Open custom keyboard"],
+        Dictation: ["音声入力下書き", "Dictation Draft"],
+        Menu: ["ターミナルメニュー", "Terminal menu"], NumberRow: ["数字段", "Number row"],
+        Shortcuts: ["ショートカット", "Shortcuts"], Command: ["コマンド", "Command"], Space: ["スペース", "Space"],
+        CursorPad: ["上下左右にフリックしてカーソルを移動", "Flick in any direction to move the cursor"],
+        PagePad: ["上はPage Up、下はPage Down、左はHome、右はEnd", "Flick up for Page Up, down for Page Down, left for Home, or right for End"]
+    };
+    accessibilityLabels.OpenSystem = accessibilityLabels.System;
+    const iconTemplates = {
+        Dictation: "dictation-mic-icon", Hide: "hide-keyboard-icon", OpenCustom: "custom-keyboard-icon",
+        System: "system-keyboard-globe", OpenSystem: "system-keyboard-globe",
+        Shift: "shift-key-icon", Enter: "return-key-icon", Backspace: "backspace-key-icon",
+        CursorPad: "cursor-pad-icon", PagePad: "page-pad-icon", Shortcuts: "keyboard-shortcuts-icon"
+    };
+    const icons = document.createElement("template");
+    icons.innerHTML = `
+<template id="shift-key-icon">
+    <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round">
+        <path d="M12 3.75 3.5 12.5h4.75v7.75h7.5V12.5h4.75Z"/>
+    </svg>
+</template>
+<template id="return-key-icon">
+    <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M20.5 5.25v5.5a3.5 3.5 0 0 1-3.5 3.5H3.5m4.75-4.75L3.5 14.25 8.25 19"/>
+    </svg>
+</template>
+<template id="backspace-key-icon">
+    <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 5.25h11a1.75 1.75 0 0 1 1.75 1.75v10A1.75 1.75 0 0 1 20 18.75H9L2.25 12Z"/>
+        <path d="m11.5 9.5 5 5m0-5-5 5"/>
+    </svg>
+</template>
+<template id="cursor-pad-icon">
+    <svg aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 9V2.5m-3 3 3-3 3 3M12 15v6.5m-3-3 3 3 3-3M9 12H2.5m3-3-3 3 3 3M15 12h6.5m-3-3 3 3-3 3"/>
+    </svg>
+</template>
+<template id="page-pad-icon">
+    <svg aria-hidden="true" focusable="false" width="26" height="26" viewBox="0 0 26 26"
+         fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round">
+        <path d="m10.5 6 2.5-2.5L15.5 6m-5 14 2.5 2.5 2.5-2.5M2 10.5v5m4-5L3.5 13 6 15.5M24 10.5v5m-4-5 2.5 2.5-2.5 2.5"/>
+        <text x="13" y="16.1" fill="currentColor" stroke="none" text-anchor="middle" font-size="9.5" font-weight="650">Pg</text>
+    </svg>
+</template>
+<template id="keyboard-shortcuts-icon">
+    <svg aria-hidden="true" focusable="false" width="22" height="20" viewBox="0 0 24 22"
+         fill="none" stroke="currentColor" stroke-width="1.65" stroke-linejoin="round" stroke-linecap="round">
+        <path d="m12 2 9.5 6.25L12 14.5 2.5 8.25Z" fill="currentColor" fill-opacity=".16"/>
+        <path d="m6.1 10.65-3.6 2.4L12 19.3l9.5-6.25-3.6-2.4"/>
+    </svg>
+</template>
+<template id="dictation-mic-icon">
+    <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M19.5 6V5.75A2.75 2.75 0 0 0 16.75 3h-12A2.75 2.75 0 0 0 2 5.75v8.5A2.75 2.75 0 0 0 4.75 17H10m-4-9h6m-6 3.75h3"/>
+        <rect x="15.5" y="8.75" width="5" height="8.5" rx="2.5" fill="currentColor" stroke="none"/>
+        <path d="M13.25 14a4.75 4.75 0 0 0 9.5 0M18 18.75V22m-2.5 0h5"/>
+    </svg>
+</template>
+<template id="system-keyboard-globe">
+    <svg aria-hidden="true" focusable="false" width="18" height="18" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.6">
+        <circle cx="12" cy="12" r="9.5"/>
+        <ellipse cx="12" cy="12" rx="4" ry="9.5"/>
+        <path d="M3.7 7.5h16.6M2.5 12h19M3.7 16.5h16.6"/>
+    </svg>
+</template>
+<template id="custom-keyboard-icon">
+    <svg aria-hidden="true" focusable="false" width="22" height="20" viewBox="0 0 24 22"
+         fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="1.5" y="3" width="21" height="16" rx="3"/>
+        <path d="m6.5 7 2.8 2.5-2.8 2.5m5.2 0h4.3M6 15.6h1.3m2.5 0h7.8"/>
+    </svg>
+</template>
+<template id="hide-keyboard-icon">
+    <svg aria-hidden="true" focusable="false" width="22" height="20" viewBox="0 0 24 22"
+         fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="1.5" y="1.5" width="21" height="12" rx="2.6"/>
+        <path d="M5.5 5.5h.6m3.4 0h.6m3.4 0h.6m3.4 0h.6M7.6 9.5h8.8m-8.6 7.2 4.2 3.5 4.2-3.5"/>
+    </svg>
+</template>
+`;
+    function appendIcon(element, key) {
+        element.append(icons.content.getElementById(iconTemplates[key]).content.cloneNode(true));
+    }
+    document.querySelectorAll("#keys [data-icon]").forEach(button => appendIcon(button, button.dataset.icon));
+    const modifiers = new Set(["Shift", "Ctrl", "Alt", "Command"]);
+    const keyboardSwitches = new Set(["Hide", "System", "OpenSystem", "OpenCustom", "Dictation"]);
+    const normalize = key => typeof key === "string" ? {k: key} : key;
+    const blockCounts = Object.fromEntries(Object.entries(spec.families).map(([id, family]) => [
+        id, Math.max(...family.rows.map(row => row.keys.filter(key => key.gap).length))
+    ]));
+
+    function localized(ja, en) {
+        const strings = window.jikaTerminalLabels || {};
+        return strings[ja] ?? (document.documentElement.lang.startsWith("ja") ? ja : en);
+    }
+
+    function closestScreen(screens, width) {
+        return screens.reduce((nearest, screen) =>
+            Math.abs(screen.width - width) < Math.abs(nearest.width - width) ? screen : nearest);
+    }
+
+    function sidePadding(screen, safeInset) {
+        if (!Number.isFinite(safeInset)) return screen.pad.side;
+        // The wide landscape margins in the reference already include the camera.
+        const widthFamily = screen.widthFallback?.family ?? screen.family;
+        const layoutMargin = screen.orientation === "landscape" && widthFamily === "c16"
+            ? 4 : screen.pad.side;
+        return Math.max(layoutMargin, safeInset);
+    }
+
+    function geometry(options) {
+        const {width, height, safeInsets = {}} = options;
+        const viewportWidth = options.viewportWidth ?? width;
+        const orientation = width > height ? "landscape" : "portrait";
+        const screens = spec.screens.filter(screen => screen.orientation === orientation);
+        const reference = closestScreen(screens, width);
+        const left = sidePadding(reference, safeInsets.left);
+        const right = sidePadding(reference, safeInsets.right);
+        const availableWidth = viewportWidth - left - right;
+        let family = spec.familyByWidth.find(rule => rule.max === undefined || availableWidth <= rule.max).family;
+        const sameFamily = screens.filter(screen => (screen.widthFallback?.family ?? screen.family) === family);
+        let screen = sameFamily.length ? closestScreen(sameFamily, width) : reference;
+        if (screen.widthFallback) {
+            // A Duo display has its own layout when both the window dimensions
+            // and the available keyboard width match its reference screen.
+            if (screen.widthFallback.family === family &&
+                Math.abs(screen.width - width) <= 1 && Math.abs(screen.height - height) <= 1) {
+                family = screen.family;
+            } else {
+                screen = {...screen, ...screen.widthFallback};
+            }
+        }
+        const bottom = Number.isFinite(safeInsets.bottom) ? Math.max(0, safeInsets.bottom) : screen.pad.bottom;
+        const pitch = (availableWidth - blockCounts[family] * screen.blockGap + screen.gap) / spec.families[family].columns;
+        return {family, screen, pitch, left, right, bottom};
+    }
+
+    function shiftedValue(button) {
+        const {key, down} = button.dataset;
+        return down ?? (/^[0-9]$/.test(key) ? ")!@#$%^&*("[Number(key)] : undefined);
+    }
+
+    function paintShiftLabels(root, active) {
+        for (const button of root.querySelectorAll("button[data-key]")) {
+            const key = button.dataset.key;
+            if (key.length !== 1) continue;
+            let value = key;
+            if (active) value = /^[a-z]$/.test(key) ? key.toUpperCase() : shiftedValue(button) ?? key;
+            const label = button.querySelector(".key-label");
+            if (label.textContent === value) continue;
+            label.textContent = value;
+            button.setAttribute("aria-label", value);
+        }
+    }
+
+    function createKey(key, full, shortcutHold = false, screenSharing = false) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.tabIndex = -1;
+        button.dataset.key = key.k;
+        if (keyboardSwitches.has(key.k)) button.classList.add("keyboard-switch");
+        else button.classList.add(key.k.length === 1 ? "character-key" : "function-key");
+        const label = document.createElement("span");
+        label.className = "key-label";
+        const visualKey = screenSharing && key.k === "Menu" ? "Shortcuts" : key.k;
+        if (Object.hasOwn(iconTemplates, visualKey)) {
+            appendIcon(label, visualKey);
+        } else {
+            label.textContent = labels[key.k] ?? key.k;
+            if (label.textContent.length > 1) button.style.setProperty("--label-length", label.textContent.length);
+        }
+        button.append(label);
+        const accessible = accessibilityLabels[visualKey];
+        button.setAttribute("aria-label", accessible ? localized(...accessible) : key.k);
+        if (modifiers.has(key.k)) button.setAttribute("aria-pressed", "false");
+        if (key.k === "NumberRow") button.setAttribute("aria-pressed", String(full));
+        if (visualKey === "Shortcuts" || (key.k === "NumberRow" && shortcutHold)) {
+            if (screenSharing) {
+                button.setAttribute("aria-haspopup", "menu");
+            } else {
+                button.setAttribute("aria-controls", "shortcut-list");
+                button.setAttribute("aria-expanded", "false");
+            }
+            if (key.k === "NumberRow") {
+                button.dataset.hold = "Shortcuts";
+                button.setAttribute("aria-description", localized("長押しでショートカットを開きます。", "Hold to open shortcuts."));
+                appendIcon(button, "Shortcuts");
+            }
+        }
+        if (key.w) button.style.setProperty("--key-units", key.w);
+        if (key.gap) button.classList.add("keyboard-block-start");
+        if (key.c && full) return button;
+
+        const down = full ? key.d : key.compactDown ?? key.d;
+        const up = full ? key.u : key.compactUp ?? key.u;
+        for (const [property, action] of [["down", down], ["up", up]]) {
+            if (!action) continue;
+            button.dataset[property] = action;
+            if (property === "up" && action === down) continue;
+            const hint = document.createElement("span");
+            hint.className = "key-" + property;
+            hint.setAttribute("aria-hidden", "true");
+            hint.textContent = labels[action] ?? action;
+            button.append(hint);
+        }
+        return button;
+    }
+
+    const previews = new Map();
+    const opposite = {Up: "Down", Down: "Up", Left: "Right", Right: "Left"};
+    const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
+    const previewText = document.createElement("canvas").getContext("2d");
+    previewText.font = "600 25px system-ui";
+
+    function adjacentKey(button, direction, centerX) {
+        if (direction === "Left") return button.previousElementSibling;
+        if (direction === "Right") return button.nextElementSibling;
+        const row = direction === "Up" ? button.parentElement.previousElementSibling : button.parentElement.nextElementSibling;
+        return row && Array.from(row.children).find(key => {
+            const bounds = key.getBoundingClientRect();
+            return bounds.left <= centerX && centerX < bounds.right;
+        });
+    }
+
+    function updateCoveredKey(target) {
+        if (!target) return;
+        // Several fingers can point at the same key. Releasing the latest one
+        // restores the label placement of whichever preview is still visible.
+        const pending = [...previews.values()].reverse().find(preview => preview.target === target);
+        if (pending) {
+            target.dataset.flickPreview = pending.tile.textContent;
+            target.style.setProperty("--uncovered-label-offset", pending.labelOffset + "px");
+        } else {
+            delete target.dataset.flickPreview;
+            target.style.removeProperty("--uncovered-label-offset");
+        }
+    }
+
+    function clearFlickPreview(button) {
+        const preview = previews.get(button);
+        if (!preview) return;
+        preview.tile.remove();
+        delete button.dataset.preview;
+        delete button.dataset.previewDirection;
+        previews.delete(button);
+        updateCoveredKey(preview.target);
+    }
+
+    function showFlickPreview(button, direction, action) {
+        clearFlickPreview(button);
+        const root = button.closest("#terminal-custom-keys");
+        if (!root || !action || !opposite[direction]) return;
+        const style = getComputedStyle(root);
+        const metric = name => parseFloat(style.getPropertyValue("--key-" + name));
+        const rect = button.getBoundingClientRect();
+        const centerX = (rect.left + rect.right) / 2;
+        const width = metric("pitch") - metric("gap");
+        const horizontal = direction === "Left" || direction === "Right";
+        const gap = metric(horizontal ? "gap" : "row-gap");
+        const viewport = window.visualViewport;
+        const minX = viewport?.offsetLeft ?? 0;
+        const minY = viewport?.offsetTop ?? 0;
+        const maxX = minX + (viewport?.width ?? window.innerWidth);
+        const maxY = minY + (viewport?.height ?? window.innerHeight);
+        const room = {Up: rect.top - minY, Down: maxY - metric("bottom") - rect.bottom,
+                      Left: rect.left - minX, Right: maxX - rect.right};
+        let side = direction;
+        let target = adjacentKey(button, side, centerX);
+        const required = gap + (horizontal ? width : rect.height);
+        if (!target && room[side] < required && room[opposite[side]] > room[side]) {
+            side = opposite[side];
+            target = adjacentKey(button, side, centerX);
+        }
+        const bounds = target?.getBoundingClientRect();
+        const height = bounds?.height ?? rect.height;
+        let x = centerX - width / 2;
+        let y = rect.top;
+        if (horizontal) {
+            x = side === "Left" ? (bounds?.right ?? rect.left - gap) - width : (bounds?.left ?? rect.right + gap);
+        } else {
+            if (bounds) x = clamp(x, bounds.left, bounds.right - width);
+            y = bounds?.top ?? (side === "Up" ? rect.top - gap - height : rect.bottom + gap);
+        }
+        x = clamp(x, minX, maxX - width);
+        y = clamp(y, minY, maxY - height);
+        const tile = document.createElement("span");
+        tile.className = "key-flick-preview";
+        tile.setAttribute("aria-hidden", "true");
+        tile.dataset.side = side;
+        tile.textContent = labels[action] ?? action;
+        tile.style.left = x + "px";
+        tile.style.top = y + "px";
+        tile.style.width = width + "px";
+        tile.style.height = height + "px";
+        const textWidth = previewText.measureText(tile.textContent).width;
+        tile.style.fontSize = Math.min(25, 25 * (width - 6) / textWidth) + "px";
+        const bridge = {Left: rect.left - (x + width), Right: x - rect.right,
+                        Up: rect.top - (y + height), Down: y - rect.bottom};
+        tile.style.setProperty("--bridge", Math.max(0, bridge[side]) + 3 + "px");
+
+        // Keep the underlying label centered in the larger uncovered part of
+        // wide keys (for example, Enter to the right of the direction pad).
+        let labelOffset = 0;
+        if (bounds && bounds.width > width * 1.5) {
+            const before = x - bounds.left;
+            const after = bounds.right - (x + width);
+            labelOffset = before > after ? (before - bounds.width) / 2 : (bounds.width - after) / 2;
+        }
+        button.dataset.preview = tile.textContent;
+        button.dataset.previewDirection = direction;
+        button.append(tile);
+        previews.set(button, {tile, target, labelOffset});
+        updateCoveredKey(target);
+    }
+
+    function render(custom, closed, options) {
+        const {family, screen, pitch, left, right, bottom} = geometry(options);
+        const temporary = options.numberRowOverride;
+        const full = temporary?.family === family && temporary.orientation === screen.orientation
+            ? temporary.full : options.full ?? (spec.defaults[screen.orientation] === "full");
+        custom.dataset.orientation = screen.orientation;
+        const wrapper = custom.parentElement;
+        const metrics = {
+            "key-left": left, "key-right": right, "key-bottom": bottom, "key-top": screen.pad.top,
+            "key-gap": screen.gap, "key-row-gap": screen.rowGap, "key-block-gap": screen.blockGap,
+            "key-pitch": pitch, "key-height": screen.keyH
+        };
+        for (const [name, value] of Object.entries(metrics)) {
+            wrapper.style.setProperty("--" + name, value + "px");
+        }
+        // Keep captured pointers (and focus) when only the available width changes.
+        const screenSharing = options.screenSharing === true;
+        if (custom.dataset.family !== family || custom.dataset.full !== String(full) ||
+            custom.dataset.screenSharing !== String(screenSharing)) {
+            for (const button of previews.keys()) clearFlickPreview(button);
+            const rows = spec.families[family].rows.filter(row => full || !row.fullOnly).map(row => {
+                const keys = full ? row.keys : row.compactKeys ?? row.keys;
+                return {height: row.h, keys: keys.map(raw => normalize(!full && raw.compact ? raw.compact : raw))};
+            });
+            if (screenSharing) {
+                // Split a single wide space, retaining its block boundary and total pitch.
+                for (const {keys} of rows) {
+                    const index = keys.findIndex(key => key.k === "Space" && key.w >= 2);
+                    if (index < 0) continue;
+                    const space = keys[index];
+                    keys.splice(index, 1, {k: "Command", gap: space.gap}, {...space, w: space.w - 1, gap: false});
+                    break;
+                }
+            }
+            const shortcutHold = !rows.some(row => row.keys.some(key => key.k === "Shortcuts"));
+            const elements = rows.map(row => {
+                const element = document.createElement("div");
+                element.className = "terminal-keyboard-row";
+                if (row.height) element.style.setProperty("--row-height", row.height);
+                for (const key of row.keys) element.append(createKey(key, full, shortcutHold, screenSharing));
+                return element;
+            });
+            custom.replaceChildren(...elements);
+            custom.dataset.family = family;
+            custom.dataset.full = String(full);
+            custom.dataset.screenSharing = String(screenSharing);
+            custom.setAttribute("aria-label", localized("独自キーボード", "Custom keyboard"));
+        }
+        if (closed && !closed.childElementCount) {
+            closed.replaceChildren(...spec.closedRow.map(key => createKey({k: key}, false)));
+            closed.setAttribute("aria-label", localized("ターミナルの操作キー", "Terminal keys"));
+        }
+        return {family, screen: screen.id};
+    }
+
+    window.TerminalKeyboardLayout = {render, showFlickPreview, clearFlickPreview, paintShiftLabels, shiftedValue};
+})();
+</script>
+<script data-asset="terminal-keyboard-touch.js">
+function terminalKeyboardRepeatDelayMs(value) {
+    return Number.isFinite(value) ? Math.min(2000, Math.max(100, value)) : 1000;
+}
+
+// Pointer capture keeps a flick on its original key, including at the edge of a row.
+// Each finger owns a timer so a modifier can stay down while another key repeats.
+function terminalKeyboardTouches(root, {enabled, send, modifiersChanged, repeatDelayMs}) {
+    const contacts = new Map();
+    const modifiers = new Set(["Shift", "Ctrl", "Alt", "Command"]);
+    const repeatable = new Set(["Space", "Backspace", "Delete", "Left", "Down", "Up", "Right",
+        "Home", "End", "PageUp", "PageDown", "Esc", "Tab"]);
+    const pageActions = {Left: "Home", Right: "End", Up: "PageUp", Down: "PageDown"};
+    const previewOwners = new WeakMap();
+    function held(markUsed = false) {
+        const names = new Set();
+        for (const touch of contacts.values()) {
+            if (!modifiers.has(touch.key)) continue;
+            names.add(touch.key);
+            if (markUsed) {
+                touch.chorded = true;
+                preview(touch);
+            }
+        }
+        return names;
+    }
+    function usable(button) {
+        return enabled() && button && button.isConnected && !button.disabled && !button.closest("[hidden]");
+    }
+    function preview(touch, direction, action) {
+        if (touch.previewDirection === direction) return;
+        touch.previewDirection = direction;
+        if (direction) {
+            previewOwners.set(touch.button, touch);
+            window.TerminalKeyboardLayout.showFlickPreview(touch.button, direction, action);
+        } else if (previewOwners.get(touch.button) === touch) {
+            previewOwners.delete(touch.button);
+            window.TerminalKeyboardLayout.clearFlickPreview(touch.button);
+        }
+    }
+    function release(id) {
+        const touch = contacts.get(id);
+        if (!touch) return;
+        clearTimeout(touch.timer);
+        preview(touch);
+        contacts.delete(id);
+        if (modifiers.has(touch.key)) modifiersChanged();
+    }
+    function cancel() {
+        for (const id of contacts.keys()) release(id);
+    }
+    function stroke(touch, value) {
+        // Releasing Ctrl slightly before the letter still completes that chord.
+        const heldForStroke = new Set([...touch.heldAtPress, ...held(true)]);
+        touch.heldAtPress.clear();
+        send(value, value === touch.key ? window.TerminalKeyboardLayout.shiftedValue(touch.button) : undefined,
+             heldForStroke, touch.button);
+    }
+    function repeat(touch, key) {
+        if (contacts.get(touch.id) !== touch) return;
+        if (!usable(touch.button)) { release(touch.id); return; }
+        touch.didRepeat = true;
+        touch.repeatedDirection = touch.direction;
+        stroke(touch, key);
+        if (contacts.get(touch.id) === touch) touch.timer = setTimeout(() => repeat(touch, key), 50);
+    }
+    function startRepeat(touch, key) {
+        const delay = terminalKeyboardRepeatDelayMs(repeatDelayMs?.());
+        touch.timer = setTimeout(() => repeat(touch, key), delay);
+    }
+    function padDirection(touch, event) {
+        const dx = event.clientX - touch.x;
+        const dy = event.clientY - touch.y;
+        if (Math.abs(dx) > Math.abs(dy)) {
+            if (Math.abs(dx) >= touch.horizontalThreshold) return dx < 0 ? "Left" : "Right";
+        } else if (Math.abs(dy) >= touch.threshold) {
+            return dy < 0 ? "Up" : "Down";
+        }
+    }
+    function flickDirection(touch, event) {
+        if (touch.key === "CursorPad" || touch.key === "PagePad") return padDirection(touch, event);
+        if (!touch.button.dataset.down && !touch.button.dataset.up) return;
+        const dy = event.clientY - touch.y;
+        if (Math.abs(dy) >= touch.threshold) return dy < 0 ? "Up" : "Down";
+    }
+    function flickValue(touch, direction) {
+        if (touch.key === "CursorPad") return direction;
+        if (touch.key === "PagePad") return pageActions[direction];
+        const {down, up} = touch.button.dataset;
+        return direction === "Up" ? up ?? down : down ?? up;
+    }
+    function selectDirection(touch, direction) {
+        if (touch.direction === direction) return;
+        clearTimeout(touch.timer);
+        touch.direction = direction;
+        touch.repeatedDirection = undefined;
+        const action = direction && flickValue(touch, direction);
+        preview(touch, direction, action);
+        // Only keystrokes repeat. For example, repeating a flick to Alt would toggle its lock.
+        if (action && (action.length === 1 || repeatable.has(action) || action === "ShiftTab")) {
+            startRepeat(touch, action);
+        }
+    }
+    root.addEventListener("pointerdown", event => {
+        const button = event.target.closest("button[data-key]");
+        if (event.button !== 0 || !usable(button)) return;
+        // With the editor blurred, the system keyboard needs a native click.
+        // In custom mode keep focus on the editor until its inputmode changes.
+        if (button.dataset.key === "OpenSystem") return;
+        event.preventDefault();
+        release(event.pointerId);
+        const key = button.dataset.key;
+        if (key === "CursorPad" && [...contacts.values()].some(touch => touch.key === key)) return;
+        const rect = button.getBoundingClientRect();
+        const touch = {id: event.pointerId, key, button, x: event.clientX, y: event.clientY,
+            threshold: Math.max(1, rect.height / 3), horizontalThreshold: Math.max(1, rect.width / 3),
+            heldAtPress: modifiers.has(key) ? new Set() : held(true)};
+        contacts.set(touch.id, touch);
+        // Pointer capture is available for live touches, but not synthesized accessibility events.
+        if (button.hasPointerCapture?.(touch.id) === false) {
+            try { button.setPointerCapture(touch.id); } catch {}
+        }
+        if (modifiers.has(key)) modifiersChanged();
+        else if (button.dataset.hold) {
+            touch.timer = setTimeout(() => {
+                if (!usable(button)) { release(touch.id); return; }
+                touch.heldAction = true;
+                send(button.dataset.hold, undefined, undefined, button);
+            }, 450);
+        } else if (key.length === 1 || repeatable.has(key)) {
+            startRepeat(touch, key);
+        }
+    });
+    root.addEventListener("pointermove", event => {
+        const touch = contacts.get(event.pointerId);
+        if (!touch) return;
+        if (!usable(touch.button)) { release(touch.id); return; }
+        if (touch.button.dataset.hold && Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 10) {
+            clearTimeout(touch.timer);
+            touch.cancelTap = true;
+        } else if (!touch.chorded) {
+            selectDirection(touch, flickDirection(touch, event));
+        }
+    });
+    root.addEventListener("pointerup", event => {
+        const touch = contacts.get(event.pointerId);
+        if (!touch) return;
+        release(touch.id);
+        if (touch.heldAction || touch.cancelTap || touch.chorded || !usable(touch.button)) return;
+        const direction = flickDirection(touch, event);
+        if (direction && direction === touch.repeatedDirection) return;
+        if (!direction && (touch.didRepeat || touch.key === "CursorPad" || touch.key === "PagePad")) return;
+        const key = direction ? flickValue(touch, direction) : touch.key;
+        if (modifiers.has(key)) send(key);
+        else stroke(touch, key);
+    });
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+        root.addEventListener(type, event => release(event.pointerId));
+    }
+    root.addEventListener("click", event => {
+        const button = event.target.closest("button[data-key]");
+        if (!usable(button)) return;
+        // All other touch keys already fired on release. VoiceOver/keyboard
+        // activations still come through here without a preceding touch.
+        if (button.dataset.key !== "OpenSystem" && (event.detail !== 0 || event.pointerType)) return;
+        if (button.dataset.key === "CursorPad" || button.dataset.key === "PagePad") return;
+        send(button.dataset.key, window.TerminalKeyboardLayout.shiftedValue(button), held(true), button);
+    });
+    root.addEventListener("contextmenu", event => event.preventDefault());
+    window.addEventListener("blur", cancel);
+    window.addEventListener("pagehide", cancel);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) cancel(); });
+    return {cancel, held};
+}
+</script>
+<script>
+"use strict";
+const custom = document.getElementById("terminal-custom-keys");
+const closed = document.getElementById("terminal-closed-keys");
+const deck = document.getElementById("terminal-keyboard");
+const editor = document.getElementById("editor");
+const feedback = document.getElementById("feedback");
+const palette = document.getElementById("shortcut-list");
+const modifiers = new Set(["Shift", "Ctrl", "Alt", "Command"]);
+const active = new Map();
+const english = document.documentElement.lang === "en";
+const ctrlShortcuts = [["C","割り込み","Interrupt"],["D","入力の終端（EOF）","End of input (EOF)"],["Z","ジョブを一時停止","Suspend job"],["L","画面をクリア","Clear screen"],
+                       ["A","行頭へ移動","Start of line"],["E","行末へ移動","End of line"],["R","履歴を逆検索","Search command history"],["W","手前の単語を削除","Delete previous word"]];
+const macShortcuts = [["⌘C","コピー","Copy"],["⌘V","ペースト","Paste"],["⌘X","カット","Cut"],["⌘Z","取り消す","Undo"],["⇧⌘Z","やり直す","Redo"],
+                      ["⌘A","すべて選択","Select all"],["⌘Tab","アプリ切替","Switch apps"],["⌘Space","Spotlight","Spotlight"],["⌃↑","Mission Control","Mission Control"],
+                      ["⌘W","ウインドウを閉じる","Close window"],["⌘Q","アプリを終了","Quit app"],["⌥⌘Esc","強制終了","Force quit"]];
+let options, sizeOverride, lastModifier, clipboard = "", keyboard = "custom";
+const touches = terminalKeyboardTouches(deck, {
+    enabled: () => Boolean(options) && keyboard !== "system", send, modifiersChanged: paintModifiers,
+    repeatDelayMs: () => options.getRepeatDelayMs()
+});
+
+function paintModifiers() {
+    const held = touches.held();
+    TerminalKeyboardLayout.paintShiftLabels(custom, held.has("Shift") || active.has("Shift"));
+    for (const button of custom.querySelectorAll("[aria-pressed]")) {
+        const {key, down} = button.dataset;
+        if (!modifiers.has(key)) continue;
+        button.setAttribute("aria-pressed", String(held.has(key) || active.has(key)));
+        button.dataset.locked = String(active.get(key) === "locked");
+        if (modifiers.has(down)) {
+            button.dataset.downPressed = String(held.has(down) || active.has(down));
+            button.dataset.downLocked = String(active.get(down) === "locked");
+        }
+    }
+}
+
+function moveCommandToLeftSpace() {
+    const [leftSpace, rightSpace] = custom.querySelectorAll('button[data-key="Space"]');
+    const command = custom.querySelector('button[data-key="Command"]');
+    if (!leftSpace || !rightSpace || !command) return;
+    const units = button => Number(button.style.getPropertyValue("--key-units")) || 1;
+    rightSpace.style.setProperty("--key-units", units(command) + units(rightSpace));
+    command.style.setProperty("--key-units", units(leftSpace));
+    leftSpace.replaceWith(command);
+}
+
+function render() {
+    const {screen, full, sharing} = options;
+    const {width, height, pad} = screen;
+    document.body.dataset.tool = sharing ? "screen" : "terminal";
+    document.body.dataset.screen = screen.id;
+    document.body.style.setProperty("--edge", pad.side + "px");
+    document.body.style.setProperty("--bottom", pad.bottom + "px");
+    document.getElementById("title").textContent = sharing ? (english ? "Screen sharing · TextEdit" : "画面共有　·　テキストエディタ") : "1　zsh　　 2　codex";
+    document.getElementById("prompt").textContent = sharing ? (english ? "Notes" : "メモ") : "demo@mac  ~/work/jika  %";
+    TerminalKeyboardLayout.render(custom, closed, {width, height, full, screenSharing:sharing,
+        safeInsets:{left:pad.side, right:pad.side, bottom:pad.bottom}, numberRowOverride:sizeOverride});
+    if (sharing && screen.id === "iphone-landscape") moveCommandToLeftSpace();
+    deck.hidden = keyboard === "system";
+    custom.hidden = keyboard !== "custom";
+    closed.hidden = keyboard !== "closed";
+    document.getElementById("system-controls").hidden = keyboard !== "system";
+    editor.inputMode = keyboard === "system" ? "text" : "none";
+    paintModifiers();
+}
+
+function configure(next) {
+    touches.cancel();
+    sizeOverride = undefined;
+    lastModifier = undefined;
+    active.clear();
+    palette.hidden = true;
+    options = next;
+    render();
+}
+
+function setKeyboard(next) {
+    keyboard = next;
+    configure(options);
+    editor.focus({preventScroll:true});
+    if (next !== "system") editor.blur();
+    feedback.textContent = next === "system" ? (english ? "Type with the system keyboard" : "標準キーボードで入力") : "";
+}
+
+function move(key) {
+    const text = editor.value, start = editor.selectionStart, end = editor.selectionEnd;
+    let caret = start;
+    const lines = text.split("\n"), before = text.slice(0, start);
+    const row = before.split("\n").length - 1;
+    const lineStart = before.lastIndexOf("\n") + 1;
+    if (key === "Left") caret = start === end ? Math.max(0, start - 1) : start;
+    else if (key === "Right") caret = start === end ? Math.min(text.length, end + 1) : end;
+    else if (key === "Home") caret = lineStart;
+    else if (key === "End") caret = lineStart + lines[row].length;
+    else {
+        const rows = key.startsWith("Page") ? Math.max(1,Math.floor(editor.clientHeight / parseFloat(getComputedStyle(editor).lineHeight))) : 1;
+        const target = Math.max(0, Math.min(lines.length - 1, row + (key.endsWith("Up") ? -rows : rows)));
+        caret = lines.slice(0,target).reduce((offset,line) => offset + line.length + 1,0) + Math.min(start-lineStart,lines[target].length);
+    }
+    editor.setSelectionRange(caret,caret);
+}
+
+function insert(text) {
+    editor.setRangeText(text, editor.selectionStart, editor.selectionEnd, "end");
+}
+
+function macAction(chord) {
+    if (chord === "⌘A") editor.select();
+    if (chord === "⌘C" || chord === "⌘X") {
+        clipboard = editor.value.slice(editor.selectionStart,editor.selectionEnd);
+        if (chord === "⌘X") insert("");
+    }
+    if (chord === "⌘V") insert(clipboard);
+    feedback.textContent = chord;
+}
+
+function toggleShortcuts() {
+    palette.hidden = !palette.hidden;
+    if (palette.hidden) return;
+    const entries = [...(options.sharing ? macShortcuts : []), ...ctrlShortcuts.map(([letter,ja,en]) => ["Ctrl + " + letter,ja,en])];
+    palette.replaceChildren(...entries.map(([chord,ja,en]) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        const legend = document.createElement("kbd");
+        legend.textContent = chord;
+        button.append(english ? en : ja, legend);
+        button.onclick = () => {
+            palette.hidden = true;
+            if (chord.startsWith("Ctrl + ")) send(chord.at(-1).toLowerCase(), undefined, new Set(["Ctrl"]));
+            else macAction(chord);
+        };
+        return button;
+    }));
+    palette.querySelector("button").focus({preventScroll:true});
+}
+
+const previewDraft = document.getElementById("preview-draft");
+const draftValue = document.getElementById("draft-value");
+previewDraft.onclose = () => {
+    if (previewDraft.returnValue === "insert") insert(draftValue.value);
+    draftValue.value = "";
+};
+
+function send(key, shifted, held = new Set()) {
+    if (key === "Dictation") {
+        previewDraft.returnValue = "";
+        previewDraft.showModal();
+        if (keyboard === "system") draftValue.focus();
+        return;
+    }
+    if (modifiers.has(key)) {
+        const now = performance.now(), state = active.get(key);
+        const lock = state === "once" && lastModifier?.key === key && now - lastModifier.time < 350;
+        if (lock) active.set(key, "locked");
+        else if (state) active.delete(key);
+        else active.set(key, "once");
+        lastModifier = {key, time:now};
+        paintModifiers();
+        return;
+    }
+    if (key === "Shortcuts" || key === "Menu") { toggleShortcuts(); return; }
+    if (key === "NumberRow") {
+        touches.cancel();
+        sizeOverride = {family:custom.dataset.family,orientation:custom.dataset.orientation,full:custom.dataset.full !== "true"};
+        palette.hidden = true;
+        render();
+        return;
+    }
+    const next = {Hide:"closed",System:"system",OpenSystem:"system",OpenCustom:"custom"}[key];
+    if (next) { setKeyboard(next); return; }
+    const modes = new Set([...active.keys(), ...held]);
+    if (modes.has("Shift")) {
+        if (/^[a-z]$/.test(key)) key = key.toUpperCase();
+        else if (key === "Tab") key = "ShiftTab";
+        else if (key.length === 1 && shifted) key = shifted;
+    }
+    lastModifier = undefined;
+    for (const [name, state] of active) if (state === "once") active.delete(name);
+    paintModifiers();
+    palette.hidden = true;
+    editor.focus({preventScroll:true});
+    const prefix = (modes.has("Ctrl") ? "Ctrl+" : "") + (modes.has("Alt") ? "Alt+" : "");
+    if (modes.has("Command")) { macAction((modes.has("Shift") ? "⇧" : "") + "⌘" + (key.length === 1 ? key.toUpperCase() : key)); return; }
+    feedback.textContent = prefix + key;
+    if (modes.has("Ctrl") && key.length === 1) {
+        const code = key.toUpperCase().charCodeAt(0);
+        if (code >= 64 && code <= 95) { insert("^" + String.fromCharCode(code)); return; }
+    }
+    if (modes.has("Alt")) insert("^[");
+    if (["Left","Right","Up","Down","Home","End","PageUp","PageDown"].includes(key)) { move(key); return; }
+    if (key === "Backspace" || key === "Delete") {
+        let start = editor.selectionStart, end = editor.selectionEnd;
+        if (start === end) {
+            if (key === "Backspace") start = Math.max(0,start-1);
+            else end = Math.min(editor.value.length,end+1);
+        }
+        editor.setRangeText("", start, end, "end");
+        return;
+    }
+    const value = {Space:" ",Enter:"\n",Tab:"\t",ShiftTab:"^[[Z",Esc:"^["}[key];
+    if (value !== undefined || key.length === 1) insert(value ?? key);
+}
+
+document.getElementById("system-controls").onclick = event => {
+    const target = event.target.closest("[data-action]");
+    if (target) send(target.dataset.action);
+};
+document.addEventListener("pointerdown", event => {
+    if (!palette.contains(event.target)) palette.hidden = true;
+});
+document.addEventListener("keydown", event => { if (event.key === "Escape") palette.hidden = true; });
+editor.setSelectionRange(15,15);
+window.mockKeyboard = {configure, screens:window.jikaKeyboardSpec.screens};
+</script>
+</template>
+<script>
+"use strict";
+const query = new URL(location.href).searchParams;
+const language = query.get("lang") === "en" ? "en" : "ja";
+const languageLink = document.getElementById("language-link");
+const preview = document.getElementById("preview");
+
+function useEnglish(root) {
+    for (const node of root.querySelectorAll("[data-en]")) node.textContent = node.dataset.en;
+    for (const node of root.querySelectorAll("[data-en-label]")) node.setAttribute("aria-label", node.dataset.enLabel);
+    for (const node of root.querySelectorAll("[data-en-title]")) node.title = node.dataset.enTitle;
+}
+
+function updateLanguageLink() {
+    const alternate = new URL(location.href);
+    if (language === "en") alternate.searchParams.delete("lang");
+    else alternate.searchParams.set("lang", "en");
+    languageLink.href = alternate.href;
+}
+
+document.documentElement.lang = language;
+if (language === "en") {
+    useEnglish(document);
+    useEnglish(preview.content);
+    document.querySelector(".home-link").href = "/en/";
+    languageLink.textContent = "日本語";
+    languageLink.lang = languageLink.hreflang = "ja";
+}
+updateLanguageLink();
+const device = document.getElementById("device");
+const frame = document.getElementById("frame");
+const stage = document.querySelector("main");
+const controls = document.querySelector(".controls");
+const delaySelect = document.getElementById("repeat-delay");
+for (let tenths = 1; tenths <= 20; tenths++) {
+    delaySelect.add(new Option((tenths / 10).toFixed(1) + (language === "en" ? " s" : " 秒"), String(tenths)));
+}
+function delayStorageKey() { return "jika.keyboard.mock." + checked("tool") + ".repeatDelayTenths"; }
+function loadRepeatDelay() {
+    delaySelect.value = "10";
+    try {
+        const saved = localStorage.getItem(delayStorageKey());
+        if (Array.from(delaySelect.options).some(option => option.value === saved)) delaySelect.value = saved;
+    } catch {}
+}
+const getRepeatDelayMs = () => Number(delaySelect.value) * 100;
+const media = matchMedia("(prefers-color-scheme: dark)");
+const checked = name => controls.querySelector('input[name="' + name + '"]:checked').value;
+function choose(name, value) {
+    const button = Array.from(controls.querySelectorAll('input[name="' + name + '"]')).find(input => input.value === value);
+    if (button) button.checked = true;
+}
+function sizeKey() { return "jika.keyboard.mock.default." + checked("orientation"); }
+function savedSize() {
+    try { return localStorage.getItem(sizeKey()) ?? "compact"; } catch { return "compact"; }
+}
+for (const name of ["display","orientation","tool","theme"]) choose(name,query.get(name));
+loadRepeatDelay();
+choose("size", query.get("size") ?? savedSize());
+let screen;
+function fit() {
+    if (!screen) return;
+    const scale = Math.max(.05,Math.min((stage.clientWidth-20)/screen.width,(stage.clientHeight-20)/screen.height,1.12));
+    device.style.width = screen.width + "px";
+    device.style.height = screen.height + "px";
+    device.style.transform = "scale(" + scale + ")";
+    frame.style.width = screen.width * scale + "px";
+    frame.style.height = screen.height * scale + "px";
+    const corner = (screen.id.includes("outer") ? 24 : 42) * scale;
+    frame.style.setProperty("--corners", corner + "px");
+}
+function theme() {
+    device.style.colorScheme = checked("theme") === "auto" ? (media.matches ? "dark" : "light") : checked("theme");
+}
+function update() {
+    theme();
+    const api = device.contentWindow.mockKeyboard;
+    if (!api) return;
+    const display = checked("display");
+    const prefix = {outer:"duo-outer",inner:"duo-inner",iphone:"iphone","iphone-max":"iphone"}[display];
+    screen = api.screens.find(item => item.id === prefix + "-" + checked("orientation"));
+    if (display === "iphone-max") {
+        const landscape = checked("orientation") === "landscape";
+        screen = {...screen, width:landscape ? 956 : 440, height:landscape ? 440 : 956};
+    }
+    fit();
+    api.configure({screen,full:checked("size")==="full",sharing:checked("tool")==="screen",getRepeatDelayMs});
+}
+controls.addEventListener("change", event => {
+    if (event.target === delaySelect) {
+        try { localStorage.setItem(delayStorageKey(),delaySelect.value); } catch {}
+        return;
+    }
+    if (event.target.name === "tool") loadRepeatDelay();
+    if (event.target.name === "size") {
+        try { localStorage.setItem(sizeKey(),checked("size")); } catch {}
+    } else if (event.target.name === "orientation") choose("size",savedSize());
+    const url = new URL(location.href);
+    for (const name of ["display","orientation","tool","theme","size"]) url.searchParams.set(name,checked(name));
+    try { history.replaceState(null,"",url); } catch {}
+    updateLanguageLink();
+    if (event.target.name === "theme") theme();
+    else update();
+});
+media.addEventListener("change",theme);
+new ResizeObserver(fit).observe(stage);
+device.addEventListener("load",update);
+theme();
+device.srcdoc = '<!doctype html><html lang="' + language + '">' + preview.innerHTML + "</html>";
+</script>
+</body></html>

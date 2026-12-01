@@ -1,0 +1,16 @@
+{
+  "name": "jika-web",
+  "compatibility_date": "2026-11-28",
+  "assets": {
+    "directory": "./dist"
+  },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    {
+      "pattern": "jika.hideden.dev",
+      "zone_name": "hideden.dev",
+      "custom_domain": true
+    }
+  ]
+}

@@ -2,6 +2,8 @@
 
 **[JIKA 公式サイト・ダウンロード — jika.hideden.dev](https://jika.hideden.dev/)**
 
+[公式サイトのソースと公開手順](website/)
+
 JIKA は、許可した iPhone・iPad または Mac から、別の Mac のターミナルや画面を操作できるアプリです。ファイルの送受信や、接続先の Mac を経由した Web 閲覧もできます。
 
 このリポジトリには macOS 版 0.8.0（ビルド 120）、iOS 版 0.8.0（ビルド 145）のアプリ実装と、APNs 通知を中継する Cloudflare Worker を収録しています。両アプリは [shared/](shared/) の同じ通信実装をビルドします。
