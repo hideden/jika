@@ -18,7 +18,7 @@ struct MacScreenCaptureAccess {
     }
 
     static var recoveryInstructions: String {
-        L("\(JIKABrand.name) に画面収録が許可されていません。設定でオンにしてアプリを開き直してください。すでにオンでも続く場合は、一覧から古い登録を外し、使用中のアプリを追加し直してください。")
+        L(.permissionScreenRecordingReopenHint(JIKABrand.name))
     }
 }
 
@@ -216,8 +216,8 @@ final class GuestScreenCapture {
         id != kCGNullDirectDisplay && CGDisplayIsActive(id) != 0 && CGDisplayIsAsleep(id) == 0
     }
 
-    private static let displayUnavailable = L("選んだディスプレイを共有できません。接続を確認して選び直してください。")
-    private static let noStartupFrame = L("選んだディスプレイから映像が届きませんでした。画面共有をもう一度開始してください。")
+    private static let displayUnavailable = L("screen.display.share.failed")
+    private static let noStartupFrame = L("screen.display.video.missing")
 
     private static func hasUsableBounds(_ bounds: CGRect) -> Bool {
         bounds.origin.x.isFinite && bounds.origin.y.isFinite && bounds.width.isFinite && bounds.height.isFinite &&
@@ -228,7 +228,7 @@ final class GuestScreenCapture {
         guard runID == nil else { return }
         guard environment.sessionActive() else {
             GuestDiagnostics.record("host.capture.stop.session-inactive")
-            onStop(L("Mac のユーザーセッションが有効な状態で画面を共有してください。"))
+            onStop(L("screen.sharing.session.hint"))
             return
         }
         let requested = displayID ?? CGMainDisplayID()
@@ -267,10 +267,10 @@ final class GuestScreenCapture {
                 self.waitForQuartzSleepUntil = nil
                 self.reconcileDisplay()
             case NSWorkspace.willSleepNotification:
-                self.finish(reason: L("Mac がシステムスリープに入ったため、画面共有を終了しました。"),
+                self.finish(reason: L("screen.sharing.ended.sleep"),
                             diagnostic: "host.capture.stop.workspace-system-sleep")
             default:
-                self.finish(reason: L("Mac のユーザーセッションが切り替わったため、画面共有を終了しました。"),
+                self.finish(reason: L("screen.sharing.ended.user.switch"),
                             diagnostic: "host.capture.stop.workspace-session-resigned")
             }
         }
@@ -360,7 +360,7 @@ final class GuestScreenCapture {
     private func activeDisplayForCapture() -> GuestScreenDisplay? {
         guard let requestedDisplayID else { return nil }
         guard environment.sessionActive() else {
-            finish(reason: L("Mac のユーザーセッションが切り替わったため、画面共有を終了しました。"),
+            finish(reason: L("screen.sharing.ended.user.switch"),
                    diagnostic: "host.capture.stop.session-inactive")
             return nil
         }
@@ -414,7 +414,7 @@ final class GuestScreenCapture {
         var assertion = IOPMAssertionID()
         let result = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleSystemSleep as CFString,
                                                  IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                                 L("JIKA でディスプレイを共有中") as CFString, &assertion)
+                                                 L("screen.sharing.active") as CFString, &assertion)
         if result == kIOReturnSuccess {
             idleSleepAssertion = assertion
         } else {
@@ -609,7 +609,7 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
               CGDisplayIsActive(displayID) != 0, CGDisplayIsAsleep(displayID) == 0,
               CGDisplayBounds(displayID) == expectedBounds,
               let input = AVCaptureScreenInput(displayID: displayID) else {
-            throw Failure(L("選んだディスプレイの画面収録を開始できませんでした。"))
+            throw Failure(L("screen.display.capture.start.failed"))
         }
         input.minFrameDuration = CMTime(value: 1, timescale: GuestVideoQuality.high.framesPerSecond)
         input.capturesCursor = capturesCursor
@@ -624,7 +624,7 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
         guard !state.withLock({ $0.stopped }) else { throw CancellationError() }
         session.startRunning()
         guard session.isRunning, acceptsFrames else {
-            throw Failure(L("macOS が画面収録を開始できませんでした。"))
+            throw Failure(L("screen.capture.start.failed"))
         }
     }
 
@@ -632,11 +632,11 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
         session.beginConfiguration()
         defer { session.commitConfiguration() }
         guard session.canAddInput(input) else {
-            throw Failure(L("macOS が選んだディスプレイの画面入力を受け付けませんでした。"))
+            throw Failure(L("screen.capture.display.failed"))
         }
         session.addInput(input)
         guard session.canAddOutput(output) else {
-            throw Failure(L("macOS の画面収録から画像を取り出せませんでした。"))
+            throw Failure(L("screen.capture.frame.unreadable"))
         }
         session.addOutput(output)
         output.setSampleBufferDelegate(self, queue: sampleQueue)
@@ -649,15 +649,15 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
                 let error = note.userInfo?[AVCaptureSessionErrorKey] as? NSError
                 let diagnostic = error.map { "host.capture.stop.avf-runtime-error code=\($0.code)" }
                     ?? "host.capture.stop.avf-runtime-error"
-                self?.end(report: true, reason: error?.localizedDescription ?? L("macOS の画面収録でエラーが起きました。"),
+                self?.end(report: true, reason: error?.localizedDescription ?? L("screen.capture.error"),
                           diagnostic: diagnostic)
             },
             center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: session, queue: nil) { [weak self] _ in
-                self?.end(report: true, reason: L("macOS が画面収録を中断したため、共有を終了しました。"),
+                self?.end(report: true, reason: L("screen.capture.interrupted"),
                           diagnostic: "host.capture.stop.avf-interrupted")
             },
             center.addObserver(forName: AVCaptureSession.didStopRunningNotification, object: session, queue: nil) { [weak self] _ in
-                self?.end(report: true, reason: L("macOS の画面収録が終了しました。"), diagnostic: "host.capture.stop.avf-stopped")
+                self?.end(report: true, reason: L("screen.capture.ended"), diagnostic: "host.capture.stop.avf-stopped")
             }
         ]
     }
@@ -689,7 +689,7 @@ final class DisplayRecorder: NSObject, GuestDisplayRecording, AVCaptureVideoData
         guard acceptsFrames else { return }
         guard let frame = Frame(sampleBuffer) else {
             if hasVisibleContent {
-                end(report: true, reason: L("画面収録から有効な画像が届かなかったため、共有を終了しました。"),
+                end(report: true, reason: L("screen.sharing.frames.missing"),
                     diagnostic: "host.capture.stop.invalid-sample")
             } else {
                 reportSampleOnce("host.capture.sample.invalid-during-start", flag: \.reportedInvalidStartupSample)

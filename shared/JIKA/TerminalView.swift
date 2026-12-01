@@ -222,7 +222,7 @@ final class TerminalDisplay: ObservableObject {
     }
 
     private func failBacklog() {
-        fail(L("ターミナルの表示が追いつかないため、この画面での操作を終了しました。"))
+        fail(L("terminal.output.backpressure"))
     }
 
     fileprivate func fail(_ message: String) {
@@ -262,7 +262,7 @@ final class TerminalDisplay: ObservableObject {
 
 private enum TerminalSnapshotError: LocalizedError {
     case unavailable
-    var errorDescription: String? { L("ターミナル画面を同期できませんでした。再度接続してください。") }
+    var errorDescription: String? { L("terminal.sync.failed") }
 }
 
 @MainActor
@@ -307,27 +307,30 @@ private final class MobileTerminalWebView: WKWebView {
 #endif
 
 @MainActor
-private final class TerminalSurface: NSObject, WKNavigationDelegate {
-    private static let accessibilityLocalization: WKUserScript = {
+enum TerminalKeyboardLocalization {
+    static let script: WKUserScript = {
         let keys = [
-            "ターミナルの操作キー", "キーボードを表示", "キーボードを隠す", "ショートカット", "Mac のターミナル",
-            "独自キーボードを開く", "標準キーボードを開く", "ターミナルメニュー", "独自キーボード", "数字段",
-            "、ロック中", "、次の1キーに適用",
-            "音声入力下書き",
-            "エスケープ", "タブキー", "シフト＋タブ", "リターン", "バックスペース",
-            "左矢印", "右矢印", "上矢印", "下矢印",
-            "タップで次の1キーに適用してショートカット一覧を開きます。ダブルタップでロックします。",
-            "タップで次の1キーに適用し、ダブルタップでロックします。"
+            "keyboard.backspace", "keyboard.command", "keyboard.control.hint", "keyboard.cursor.pad",
+            "keyboard.custom.open", "keyboard.custom.title", "keyboard.dictation", "keyboard.down",
+            "keyboard.escape", "keyboard.hide", "keyboard.left", "keyboard.menu",
+            "keyboard.modifier.hint", "keyboard.modifier.locked.suffix",
+            "keyboard.modifier.once.suffix", "keyboard.number.row", "keyboard.page.pad",
+            "keyboard.return", "keyboard.right", "keyboard.shift.tab", "keyboard.shortcuts",
+            "keyboard.shortcuts.hold", "keyboard.show", "keyboard.space", "keyboard.system.open",
+            "keyboard.tab", "keyboard.terminal.keys", "keyboard.up", "terminal.mac.title"
         ]
         var labels = Dictionary(uniqueKeysWithValues: keys.map {
-            ($0, Bundle.main.localizedString(forKey: $0, value: $0, table: nil))
+            ($0, Bundle.main.localizedString(forKey: $0, value: nil, table: nil))
         })
-        labels["lang"] = Bundle.main.preferredLocalizations.first ?? "ja"
+        labels["lang"] = Bundle.main.preferredLocalizations.first ?? "en"
         let data = (try? JSONEncoder().encode(labels)) ?? Data("{}".utf8)
         return WKUserScript(source: "window.jikaTerminalLabels = " + String(decoding: data, as: UTF8.self),
                             injectionTime: .atDocumentStart, forMainFrameOnly: true)
     }()
+}
 
+@MainActor
+private final class TerminalSurface: NSObject, WKNavigationDelegate {
     let webView: WKWebView
     private weak var display: TerminalDisplay?
     private let isHost: Bool
@@ -361,7 +364,7 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         page = Bundle.main.url(forResource: "TerminalAssets", withExtension: "bundle")?
             .appendingPathComponent("terminal.html")
         let configuration = WKWebViewConfiguration()
-        configuration.userContentController.addUserScript(Self.accessibilityLocalization)
+        configuration.userContentController.addUserScript(TerminalKeyboardLocalization.script)
         configuration.websiteDataStore = .nonPersistent()
         #if os(iOS)
         configuration.userContentController.addUserScript(ProgrammingAccessory.terminalScript)
@@ -773,7 +776,7 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     private func reportFailure() {
         guard valid else { return }
         invalidate()
-        display?.fail(L("ターミナル画面を読み込めませんでした。シェルを開き直してください。"))
+        display?.fail(L("terminal.load.failed"))
     }
 }
 
@@ -816,7 +819,7 @@ struct ShellTerminalPane: View {
             if let error = display.renderError {
                 Text(error).font(.callout).padding(8)
             } else if case let .closed(reason) = terminal.state {
-                Text(reason).font(.callout).padding(8)
+                Text(TerminalFrame.localizedEndReason(reason)).font(.callout).padding(8)
             }
             TerminalWebView(display: display, isSelected: isSelected)
                 .id(display.revision)
@@ -855,7 +858,7 @@ struct RemoteTerminalPane: View {
             .id(display.revision)
             .overlay(alignment: .topTrailing) {
                 if model.canFitTerminalToThisDevice {
-                    Button("この端末にサイズを合わせる", systemImage: "arrow.up.left.and.arrow.down.right") {
+                    Button("terminal.fit.to.device", systemImage: "arrow.up.left.and.arrow.down.right") {
                         model.fitTerminalToThisDevice()
                     }
                     .controlSize(.small)
@@ -1001,7 +1004,7 @@ private struct RemoteTerminalHeader: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("タブ \(tab.number)、\(tab.title)")
+                        .accessibilityLabel(L(.terminalTabNumberTitle(tab.number, tab.title)))
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
@@ -1010,18 +1013,18 @@ private struct RemoteTerminalHeader: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("共有ターミナル")
+            .accessibilityLabel("terminal.shared.title")
         }
 
         if let renderError {
             Text(renderError).font(.callout).padding(8)
         } else {
             switch model.terminalState {
-            case .opening: ProgressView("Mac のシェルに接続中").padding(8)
+            case .opening: ProgressView("terminal.shell.connecting").padding(8)
             case .closed(let reason): Text(reason).font(.callout).padding(8)
             case .idle, .active:
                 if hasCatalog && model.remoteTerminalTabs.isEmpty {
-                    Text("接続先に共有中のターミナルがありません。").font(.callout).padding(8)
+                    Text("terminal.remote.sessions.empty").font(.callout).padding(8)
                 }
             }
         }
@@ -1046,7 +1049,7 @@ struct TerminalLaunchButton: View {
     }
 
     var body: some View {
-        Button("ターミナルを開く", systemImage: "terminal") {
+        Button("terminal.open", systemImage: "terminal") {
             if Self.open(model) { showTerminal() }
         }
         .disabled(!model.terminalChannelReady || !model.remoteTerminalAllowed)
@@ -1092,7 +1095,7 @@ struct TerminalPage: View {
                 .allowsHitTesting(display.dictationDraft == nil)
                 .overlay { terminalStatus.environment(\.colorScheme, .dark) }
                 .overlay {
-                    MovableViewerMenuButton(label: "ターミナルメニュー", identifier: "terminal.tabs.menu",
+                    MovableViewerMenuButton(label: "keyboard.menu", identifier: "terminal.tabs.menu",
                                             avoidsDisplayOcclusions: !cameraEdge.isEmpty, open: openMenu) { button in
                         button.popover(isPresented: $showsMenu) { menu }
                     }
@@ -1140,10 +1143,10 @@ struct TerminalPage: View {
         .onChange(of: model.remoteTabClosureError) { _, error in
             if let error { tabError = error }
         }
-        .alert("タブの操作を完了できませんでした", isPresented: Binding(
+        .alert("terminal.tab.action.failed", isPresented: Binding(
             get: { tabError != nil }, set: { if !$0 { tabError = nil } }
         ), presenting: tabError) { _ in
-            Button("閉じる", role: .cancel) {}
+            Button("action.close", role: .cancel) {}
         } message: { message in
             Text(verbatim: message)
         }
@@ -1156,28 +1159,28 @@ struct TerminalPage: View {
     }
 
     var menu: some View {
-        ViewerMenuPanel(title: showsSettings ? "ターミナル設定" : "ターミナル",
-                        backLabel: "ターミナルメニューに戻る", backID: "terminal.settings.back",
+        ViewerMenuPanel(title: showsSettings ? "terminal.settings.title" : "terminal.title",
+                        backLabel: "terminal.menu.back", backID: "terminal.settings.back",
                         closeID: "terminal.menu.close", height: showsSettings ? 460 : (model.canFitTerminalToThisDevice ? 268 : 224),
                         back: showsSettings ? { showsSettings = false } : nil,
                         close: { showsMenu = false }) {
             if showsSettings {
                 CustomKeyboardSettings(scope: .terminal)
                 Divider()
-                ViewerMenuAction("補助キーをカスタマイズ", icon: "keyboard", id: "terminal.settings.accessory") {
+                ViewerMenuAction("keyboard.accessory.customize", icon: "keyboard", id: "terminal.settings.accessory") {
                     showsAccessorySettings = true
                 }
                 .sheet(isPresented: $showsAccessorySettings) { TerminalAccessorySettings() }
                 Divider()
-                Text("外観").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("appearance.title").font(.headline).accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 appearanceSettings()
             } else {
-                ViewerMenuAction("ターミナル設定", icon: "slider.horizontal.3", id: "terminal.settings") {
+                ViewerMenuAction("terminal.settings.title", icon: "slider.horizontal.3", id: "terminal.settings") {
                     showsSettings = true
                 }
                 if model.canFitTerminalToThisDevice {
-                    ViewerMenuAction("この端末にサイズを合わせる", icon: "arrow.up.left.and.arrow.down.right",
+                    ViewerMenuAction("terminal.fit.to.device", icon: "arrow.up.left.and.arrow.down.right",
                                      id: "terminal.fitToDevice") {
                         model.fitTerminalToThisDevice()
                         showsMenu = false
@@ -1186,7 +1189,7 @@ struct TerminalPage: View {
                 Divider()
                 connectionSummary
                 Divider()
-                ViewerMenuAction("接続画面に戻る", icon: "chevron.backward", id: "terminal.menu.return") {
+                ViewerMenuAction("terminal.connection.back", icon: "chevron.backward", id: "terminal.menu.return") {
                     showsMenu = false
                     if let onReturn { onReturn() } else { dismiss() }
                 }
@@ -1201,7 +1204,7 @@ struct TerminalPage: View {
         } else {
             switch model.terminalState {
             case .opening:
-                ProgressView("Mac のシェルに接続中")
+                ProgressView("terminal.shell.connecting")
                     .padding(12)
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
                     .allowsHitTesting(false)
@@ -1250,11 +1253,11 @@ struct TerminalPage: View {
 
     private var connectionSummary: some View {
         VStack(alignment: .leading, spacing: 8) {
-            LabeledContent("接続先") {
+            LabeledContent("connection.destination") {
                 Text(verbatim: model.peerDisplayName ?? peerName ?? model.peerFingerprint.flatMap(model.rememberedDisplayName(for:)) ?? "Mac")
             }
             .accessibilityIdentifier("terminal.settings.peer")
-            LabeledContent("往復遅延") {
+            LabeledContent("statistics.round.trip.time") {
                 if model.phase == .connected {
                     ConnectionLatencyLabel(transport: model.transport)
                 } else {
@@ -1293,15 +1296,15 @@ struct TerminalTabCloseButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("タブ \(tab.number)「\(tab.title)」を閉じる")
+        .accessibilityLabel(L(.terminalTabCloseNumberTitle(tab.number, tab.title)))
         .accessibilityIdentifier("terminal.tabs.close." + tab.id.uuidString)
-        .alert("タブ \(tab.number)「\(tab.title)」を閉じますか？", isPresented: $confirming) {
-            Button("キャンセル", role: .cancel) {}
+        .alert(L(.terminalTabCloseConfirm(tab.number, tab.title)), isPresented: $confirming) {
+            Button("action.cancel", role: .cancel) {}
                 .accessibilityIdentifier("terminal.tabs.close.cancel")
-            Button("タブを閉じる", role: .destructive, action: close)
+            Button("terminal.tab.close", role: .destructive, action: close)
                 .accessibilityIdentifier("terminal.tabs.close.confirm")
         } message: {
-            Text("接続先の Mac でこのタブのシェルと実行中のプロセスを終了します。")
+            Text("terminal.remote.tab.close.warning")
         }
     }
 }
@@ -1323,44 +1326,44 @@ private struct TerminalAppearanceSettings: View {
             sample
                 .padding(.vertical, 10)
             if hostAvailable {
-                Toggle("Macの文字サイズに合わせる", isOn: $followHostFontSize)
+                Toggle("terminal.font.match.mac", isOn: $followHostFontSize)
                     .accessibilityIdentifier("terminal.settings.host-font")
             }
             Stepper(value: $fontSize, in: TerminalAppearance.fontSizeRange) {
                 HStack {
-                    Text("文字サイズ")
+                    Text("terminal.text.size")
                     Spacer(minLength: 4)
                     Text(verbatim: String(appearance.fontSize))
                         .monospacedDigit()
                         .foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("文字サイズ")
+                .accessibilityLabel("terminal.text.size")
                 .accessibilityValue(Text(verbatim: String(appearance.fontSize)))
             }
             .frame(minHeight: 44)
             .accessibilityIdentifier("terminal.settings.font-size")
             Divider()
             if hostAvailable {
-                Toggle("Macの配色に合わせる", isOn: $followHostColors)
+                Toggle("terminal.colors.match.mac", isOn: $followHostColors)
                     .accessibilityIdentifier("terminal.settings.host-colors")
             }
-            Picker("テーマ", selection: $theme) {
+            Picker("terminal.theme", selection: $theme) {
                 ForEach(TerminalTheme.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.menu)
             .disabled(hostAvailable && followHostColors)
-            ColorPicker("文字色", selection: $foreground, supportsOpacity: false)
+            ColorPicker("terminal.text.color", selection: $foreground, supportsOpacity: false)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("terminal.settings.foreground")
                 .disabled(hostAvailable && followHostColors)
             Divider()
-            ColorPicker("背景色", selection: $background, supportsOpacity: false)
+            ColorPicker("terminal.background.color", selection: $background, supportsOpacity: false)
                 .frame(minHeight: 44)
                 .accessibilityIdentifier("terminal.settings.background")
                 .disabled(hostAvailable && followHostColors)
             Divider()
-            Button("初期設定に戻す", action: reset)
+            Button("settings.restore.defaults", action: reset)
                 .frame(minHeight: 44, alignment: .leading)
                 .accessibilityIdentifier("terminal.settings.reset")
         }
@@ -1378,7 +1381,7 @@ private struct TerminalAppearanceSettings: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 6).strokeBorder(.primary.opacity(0.15))
             }
-            .accessibilityLabel("文字と背景の見本")
+            .accessibilityLabel("terminal.colors.preview")
     }
 }
 

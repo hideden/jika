@@ -10,9 +10,9 @@ enum JIKAProtocolVersion {
 
         var errorDescription: String? {
             switch self {
-            case .updateLocal: return L("接続先は新しい通信方式を使用しています。この端末のJIKAをアップデートしてください。")
-            case .updatePeer: return L("接続先の通信方式が古いため接続できません。相手の端末のJIKAをアップデートしてください。")
-            case .invalidNegotiation: return L("通信バージョンの情報が正しくないため、接続を中断しました。")
+            case .updateLocal: return L("connection.protocol.peer.newer")
+            case .updatePeer: return L("connection.protocol.peer.older")
+            case .invalidNegotiation: return L("connection.protocol.version.invalid")
             }
         }
     }

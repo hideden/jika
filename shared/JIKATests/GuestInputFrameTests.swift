@@ -10,7 +10,7 @@ final class GuestInputFrameTests: XCTestCase {
             .click(x: 0, y: 1), .doubleClick(x: 0.5, y: 0.2), .secondaryClick(x: 1, y: 0),
             .beginDrag(x: 0.25, y: 0.75), .moveDrag(x: 0.5, y: 0.5), .endDrag(x: 0.8, y: 0.2),
             .scroll(x: 0.5, y: 0.5, deltaX: -120, deltaY: 120),
-            .text("日本語と👩‍💻"), .key(.returnKey, modifiers: []),
+            .text("Café 👩‍💻"), .key(.returnKey, modifiers: []),
             .key(.leftArrow, modifiers: [.shift, .control, .option, .command])
         ]
         for input in inputs {
@@ -45,7 +45,7 @@ final class GuestInputFrameTests: XCTestCase {
             XCTAssertEqual(GuestInputFrame.Key.fromASCII(text)?.key, key)
             XCTAssertEqual(GuestInputFrame.Key.fromASCII(text)?.shifted, shifted)
         }
-        for text in ["", "ab", "あ", "\n"] { XCTAssertNil(GuestInputFrame.Key.fromASCII(text)) }
+        for text in ["", "ab", JapaneseSample.text("kana.single"), "\n"] { XCTAssertNil(GuestInputFrame.Key.fromASCII(text)) }
     }
 
     func testFreeMovementCoalescesOnlyAdjacentFreePositions() {

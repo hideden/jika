@@ -6,6 +6,21 @@ final class TerminalFrameTests: XCTestCase {
         case openTab(id: UUID, tabID: UUID, columns: Int, rows: Int)
     }
 
+    func testEndReasonIsLocalizedByTheViewerAndShellDiagnosticsStayVerbatim() throws {
+        for (reason, expected) in [
+            ("terminal.remote.closed", L("terminal.remote.closed")),
+            ("zsh exited with status 7", "zsh exited with status 7"),
+        ] {
+            let frame = TerminalFrame.ended(id: UUID(), reason: reason)
+            let data = try JSONEncoder().encode(frame)
+            guard case let .ended(_, received)? = TerminalFrame.decode(String(decoding: data, as: UTF8.self)) else {
+                return XCTFail("Expected a terminal end frame")
+            }
+            XCTAssertEqual(received, reason)
+            XCTAssertEqual(TerminalFrame.localizedEndReason(received), expected)
+        }
+    }
+
     func testLimitsAreEnforcedOnTheReceivingSide() throws {
         let id = UUID()
         let good = TerminalFrame.output(id: id, bytes: Data(repeating: 0xff, count: TerminalFrame.maxChunk))
@@ -17,8 +32,8 @@ final class TerminalFrameTests: XCTestCase {
         XCTAssertNil(try decode(.output(id: id, bytes: Data(repeating: 0, count: TerminalFrame.maxChunk + 1))))
         XCTAssertNil(try decode(.grid(id: id, columns: 80, rows: 301)))
         XCTAssertNil(TerminalFrame.decode("plain text from the message channel"))
-        let tab = TerminalTabInfo(id: UUID(), number: 8, title: "作業\nタブ")
-        XCTAssertEqual(tab.title, "作業タブ")
+        let tab = TerminalTabInfo(id: UUID(), number: 8, title: "Café\nTab")
+        XCTAssertEqual(tab.title, "CaféTab")
         XCTAssertEqual(try decode(.tabs([tab], more: true)), .tabs([tab], more: true))
         XCTAssertEqual(try decode(.openTab(id: id, tabID: tab.id, columns: 80, rows: 24)),
                        .openTab(id: id, tabID: tab.id, columns: 80, rows: 24))

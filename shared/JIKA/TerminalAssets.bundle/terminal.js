@@ -3,7 +3,6 @@
 (() => {
     const labels = window.jikaTerminalLabels || {};
     const label = key => labels[key] ?? key;
-    document.documentElement.lang = labels.lang ?? "ja";
     for (const attribute of ["aria-label", "aria-description"]) {
         document.querySelectorAll(`#keys[${attribute}], #keys [${attribute}], #shortcut-list[${attribute}]`).forEach(element => {
             element.setAttribute(attribute, label(element.getAttribute(attribute)));
@@ -68,7 +67,7 @@
     terminal.textarea.setAttribute("autocapitalize", "none");
     terminal.textarea.setAttribute("autocorrect", "off");
     terminal.textarea.setAttribute("spellcheck", "false");
-    terminal.textarea.setAttribute("aria-label", label("Mac のターミナル"));
+    terminal.textarea.setAttribute("aria-label", label("terminal.mac.title"));
     function showKeyboard() {
         if (!active) return;
         terminal.focus();
@@ -204,7 +203,7 @@
         const name = key === "ctrl" ? "Control" : "Alt";
         button.setAttribute("aria-pressed", String(Boolean(mode)));
         button.dataset.locked = String(mode === "locked");
-        button.setAttribute("aria-label", name + (mode === "locked" ? label("、ロック中") : mode === "once" ? label("、次の1キーに適用") : ""));
+        button.setAttribute("aria-label", name + (mode === "locked" ? label("keyboard.modifier.locked.suffix") : mode === "once" ? label("keyboard.modifier.once.suffix") : ""));
     }
     function tapModifier(key, withShortcuts = true) {
         const now = performance.now();
@@ -682,7 +681,7 @@
         }
         renderKeyboardRows();
         updateReturnButtons();
-        keyboardButton.setAttribute("aria-label", label(visible ? "キーボードを隠す" : "キーボードを表示"));
+        keyboardButton.setAttribute("aria-label", label(visible ? "keyboard.hide" : "keyboard.show"));
         keyboardButton.setAttribute("aria-pressed", String(visible));
     }
     keys.addEventListener("pointerdown", event => {

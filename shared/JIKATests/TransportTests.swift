@@ -297,7 +297,7 @@ final class TransportTests: XCTestCase {
                 phoneConnected = true
                 both.fulfill()
             case .failed(let reason): XCTFail(reason)
-            case .message(let value) where value == "返信 👋": receivedByPhone.fulfill()
+            case .message(let value) where value == "Reply 👋": receivedByPhone.fulfill()
             case .terminalReady: terminalReady.fulfill()
             case .terminal(let frame) where frame == reply: receivedOutput.fulfill()
             default: break
@@ -309,7 +309,7 @@ final class TransportTests: XCTestCase {
                 macConnected = true
                 both.fulfill()
             case .failed(let reason): XCTFail(reason)
-            case .message(let value) where value == "こんにちは": receivedByMac.fulfill()
+            case .message(let value) where value == "Olá": receivedByMac.fulfill()
             case .terminalReady: terminalReady.fulfill()
             case .terminal(let frame) where frame == request: receivedRequest.fulfill()
             default: break
@@ -382,9 +382,9 @@ final class TransportTests: XCTestCase {
             try await mac.sendTerminal(reply)
             await fulfillment(of: [receivedRequest, receivedOutput], timeout: 5)
             await phone.closeTerminalChannel()
-            try await phone.send("こんにちは")
+            try await phone.send("Olá")
             await fulfillment(of: [receivedByMac], timeout: 5)
-            try await mac.send("返信 👋")
+            try await mac.send("Reply 👋")
             await fulfillment(of: [receivedByPhone], timeout: 5)
             let deadline = ContinuousClock.now + .seconds(4)
             var updated = try await phone.connectionStatistics(since: stats)

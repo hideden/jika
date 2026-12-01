@@ -15,6 +15,7 @@ enum JIKAAppearance: String, CaseIterable {
 enum JIKAStyle {
     static let appearancePreferenceKey = "jika.appearance.scheme"
     static let canvas = color(light: 0xF3F4F1, dark: 0x0B0E0D)
+    static let browserStartBackground = color(light: 0xE7E8EA, dark: 0x252729)
     static let sidebar = color(light: 0xE9EBE7, dark: 0x101312)
     static let surface = color(light: 0xFFFFFF, dark: 0x141817)
     static let raised = color(light: 0xECEEEA, dark: 0x1C2120)
@@ -101,19 +102,19 @@ struct JIKAAppearancePicker: View {
     private var title: some View {
         HStack(spacing: 8) {
             Image(systemName: "circle.lefthalf.filled").foregroundStyle(.tint).accessibilityHidden(true)
-            Text("テーマ").fixedSize(horizontal: true, vertical: false)
+            Text("terminal.theme").fixedSize(horizontal: true, vertical: false)
         }
     }
 
     private var choices: some View {
-        Picker("テーマ", selection: $appearance) {
-            Text("自動").tag(JIKAAppearance.system)
-            Text("ライト").tag(JIKAAppearance.light)
-            Text("ダーク").tag(JIKAAppearance.dark)
+        Picker("terminal.theme", selection: $appearance) {
+            Text("appearance.auto").tag(JIKAAppearance.system)
+            Text("appearance.light").tag(JIKAAppearance.light)
+            Text("appearance.dark").tag(JIKAAppearance.dark)
         }
         .labelsHidden()
         .pickerStyle(.segmented)
-        .accessibilityHint("自動ではシステムの外観に合わせます。")
+        .accessibilityHint("appearance.auto.hint")
         .accessibilityIdentifier("appearance.scheme")
     }
 }

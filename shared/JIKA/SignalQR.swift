@@ -10,13 +10,13 @@ enum SignalQR {
             switch self {
             case .offer: "Offer"
             case .answer: "Answer"
-            case .guestInvitation: L("ゲスト招待")
-            case .guestOffer: L("ゲストの接続リクエスト")
-            case .guestAnswer: L("ゲスト接続の返答")
-            case .pushPhone: L("iPhone の登録")
-            case .pushMac: L("Mac の登録")
-            case .keyRegistration: L("Mac の登録")
-            case .keyGuest: L("ゲスト招待")
+            case .guestInvitation: L("guest.invitation.title")
+            case .guestOffer: L("guest.connection.request")
+            case .guestAnswer: L("guest.connection.reply")
+            case .pushPhone: L("pairing.iphone.title")
+            case .pushMac: L("pairing.mac.title")
+            case .keyRegistration: L("pairing.mac.title")
+            case .keyGuest: L("guest.invitation.title")
             }
         }
 
@@ -58,10 +58,10 @@ enum SignalQR {
 
         var errorDescription: String? {
             switch self {
-            case .invalid: return L("JIKA の接続用 QR をカメラに映してください。")
-            case .wrongKind(let expected): return L("\(expected.title) の QR をカメラに映してください。")
-            case .differentTransfer: return L("別の接続の QR です。先ほどと同じ QR を映すか、読み取りを開き直してください。")
-            case .corrupt: return L("QR の内容が一致しません。もう一度同じ QR を映してください。")
+            case .invalid: return L("qr.scan.connection.hint")
+            case .wrongKind(let expected): return L(.qrScanNamedInstructions(expected.title))
+            case .differentTransfer: return L("qr.scan.connection.mismatch")
+            case .corrupt: return L("qr.scan.data.mismatch")
             }
         }
     }

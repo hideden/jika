@@ -11,9 +11,9 @@ struct ScreenQualitySettings: View {
             ScreenCursorPicker()
             #endif
         } header: {
-            Text("画面共有")
+            Text("screen.sharing.title")
         } footer: {
-            Text("回線が混み合うと、最低フレームレートまでコマ数を下げてから解像度を下げます。低くすると文字の読みやすさを、高くすると動きの滑らかさを優先します。")
+            Text("screen.quality.minimum.frame.rate.hint")
         }
     }
 }
@@ -23,9 +23,9 @@ struct ScreenCursorPicker: View {
     @AppStorage(ScreenCursorPreferences.key) private var mode: GuestCursorMode = .embedded
 
     var body: some View {
-        Picker("カーソル表示", selection: Binding(get: { mode }, set: { ScreenCursorPreferences.save($0) })) {
-            Text("Macのカーソルをそのまま表示").tag(GuestCursorMode.embedded)
-            Text("iOSで描画").tag(GuestCursorMode.local)
+        Picker("terminal.cursor.title", selection: Binding(get: { mode }, set: { ScreenCursorPreferences.save($0) })) {
+            Text("screen.cursor.use.mac").tag(GuestCursorMode.embedded)
+            Text("screen.cursor.draw.on.ios").tag(GuestCursorMode.local)
         }
         .pickerStyle(.menu)
         .accessibilityIdentifier("screen.cursor.mode")
@@ -61,7 +61,7 @@ struct ScreenQualityPicker: View {
         } else {
             VStack(alignment: .leading, spacing: 5) {
                 picker.pickerStyle(.menu)
-                Text(verbatim: L("最大 \(quality.maximumSize.long) × \(quality.maximumSize.short) px · 最大 \(Int(quality.framesPerSecond)) fps"))
+                Text(verbatim: L(.screenQualityLimitFormat(quality.maximumSize.long, quality.maximumSize.short, Int(quality.framesPerSecond))))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if direction == .receive { ScreenMinimumFrameRatePicker() }
@@ -72,9 +72,9 @@ struct ScreenQualityPicker: View {
         Button {
             showsQualitySettings.toggle()
         } label: {
-            Label("画質", systemImage: "slider.horizontal.3")
+            Label("screen.quality.title", systemImage: "slider.horizontal.3")
         }
-        .accessibilityLabel("受信画質")
+        .accessibilityLabel("screen.quality.receive")
         .accessibilityValue(quality.title)
         .accessibilityIdentifier("screen.quality.menu")
         .popover(isPresented: $showsQualitySettings) {
@@ -83,7 +83,7 @@ struct ScreenQualityPicker: View {
                 ScreenMinimumFrameRatePicker()
                 if let receivedSize {
                     Divider()
-                    Text(verbatim: L("受信中 \(Int(receivedSize.width)) × \(Int(receivedSize.height)) px"))
+                    Text(verbatim: L(.screenVideoReceivedSize(Int(receivedSize.width), Int(receivedSize.height))))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -93,11 +93,11 @@ struct ScreenQualityPicker: View {
     }
 
     private var picker: some View {
-        Picker(direction == .receive ? L("受信画質") : L("送信画質の上限"),
+        Picker(direction == .receive ? L("screen.quality.receive") : L("screen.quality.send.limit"),
                selection: Binding(get: { quality }, set: { ScreenQualityPreferences.save($0, for: direction) })) {
             ForEach(GuestVideoQuality.allCases, id: \.self) { option in
                 let megabits = Double(option.maximumBitRate) / 1_000_000
-                Text("\(option.title)（\(megabits.formatted(.number.precision(.fractionLength(0...2)))) Mbps）")
+                Text(.screenQualityBitrate(option.title, megabits.formatted(.number.precision(.fractionLength(0...2)))))
                     .tag(option)
             }
         }
@@ -118,7 +118,7 @@ private struct ScreenMinimumFrameRatePicker: View {
         let value = "\(displayedFPS.formatted(.number.precision(.fractionLength(0...1)))) fps"
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("最低フレームレート")
+                Text("screen.quality.minimum.frame.rate")
                 Spacer()
                 Text(verbatim: value).monospacedDigit()
             }
@@ -127,7 +127,7 @@ private struct ScreenMinimumFrameRatePicker: View {
                 if draftFPS != nil { draftFPS = fps }
                 else { ScreenQualityPreferences.saveMinimumFPS(fps) }
             }), in: ScreenQualityPreferences.minimumFPSRange, step: ScreenQualityPreferences.minimumFPSStep) {
-                Text("最低フレームレート")
+                Text("screen.quality.minimum.frame.rate")
             } onEditingChanged: { editing in
                 if editing { draftFPS = displayedFPS }
                 else if let draftFPS {
@@ -145,9 +145,9 @@ private struct ScreenMinimumFrameRatePicker: View {
 private extension GuestVideoQuality {
     var title: String {
         switch self {
-        case .high: L("高画質")
-        case .medium: L("標準")
-        case .low: L("通信量を節約")
+        case .high: L("screen.quality.high")
+        case .medium: L("screen.quality.standard")
+        case .low: L("screen.quality.data.saver")
         }
     }
 }

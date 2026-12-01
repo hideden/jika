@@ -175,7 +175,7 @@ extension SessionModel {
         if let previous, previous.id != current?.id {
             let approved = state.approvedID == previous.id
             clearPersonalPrompt()
-            personalDeviceStatus = approved ? L("確認した端末の鍵を保存しました。") : L("この登録は終了しました。")
+            personalDeviceStatus = approved ? L("pairing.device.key.saved") : L("pairing.ended")
             return
         }
         guard var exchange = current else { return }
@@ -238,7 +238,7 @@ extension SessionModel {
                 String(format: "%02X%02X", digest[$0], digest[$0 + 1])
             }.joined(separator: " ")
         }
-        let name = personalDevices.first { $0.id == otherID }?.name ?? (incoming ? L("接続元の端末") : "Mac")
+        let name = personalDevices.first { $0.id == otherID }?.name ?? (incoming ? L("connection.initiating.device") : "Mac")
         return PersonalPairingPrompt(peerName: name, comparisonCode: comparison,
                                     approved: personalDiscovery.approvedID == exchange.id, isIncoming: incoming)
     }
@@ -273,7 +273,7 @@ extension SessionModel {
             self.personalDiscovery.approvedID = exchange.id
             if acknowledged.sourceApproved && acknowledged.targetApproved {
                 self.clearPersonalPrompt()
-                self.personalDeviceStatus = L("端末を登録しました。")
+                self.personalDeviceStatus = L("pairing.device.completed")
             } else {
                 try self.presentPersonalExchange(acknowledged)
             }
@@ -286,7 +286,7 @@ extension SessionModel {
             try await store.cancel(exchange, by: self.ownFingerprint)
             try Task.checkCancellation()
             self.clearPersonalPrompt()
-            self.personalDeviceStatus = L("登録の確認を終了しました。")
+            self.personalDeviceStatus = L("pairing.confirmation.ended")
         }
     }
 

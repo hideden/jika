@@ -19,10 +19,10 @@ struct MacBrowserPermissionControl: View {
     let peer: String
 
     var body: some View {
-        MacPermissionPicker(title: L("ブラウザ"), options: [(false, L("オフ")), (true, L("有効"))],
+        MacPermissionPicker(title: L("browser.title"), options: [(false, L("setting.off")), (true, L("setting.enabled"))],
                             selection: Binding(get: { model.browserAllowed(for: peer) },
                                                set: { model.setBrowserAllowed($0, for: peer) }))
-        .help("この端末のJIKAブラウザが、このMacのlocalhostやネットワーク上のサイトを開けます。")
+        .help("browser.permission.hint")
         .accessibilityIdentifier("receive.browser")
     }
 }

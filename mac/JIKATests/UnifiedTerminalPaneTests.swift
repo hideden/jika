@@ -63,13 +63,13 @@ final class UnifiedTerminalPaneTests: XCTestCase {
         let otherDisplay = bounds.offsetBy(dx: bounds.width, dy: 0)
         XCTAssertNil(GuestScreenInput.keyboardDestination(in: otherDisplay, application: .current,
                                                          keyWindow: window, modalWindow: nil))
-        XCTAssertEqual(input.handle(.text("共有🐈X")), .applied)
+        XCTAssertEqual(input.handle(.text("Café🐈X")), .applied)
         XCTAssertEqual(input.handle(.key(.backspace, modifiers: [])), .applied)
-        XCTAssertEqual(editor.string, "共有🐈")
+        XCTAssertEqual(editor.string, "Café🐈")
         defaults.set(true, forKey: blockKey)
         XCTAssertEqual(input.handle(.text("rejected")), .temporarilyUnavailable(.jikaControlBlocked))
         XCTAssertEqual(input.handle(.key(.one, modifiers: [.command])), .temporarilyUnavailable(.jikaControlBlocked))
-        XCTAssertEqual(editor.string, "共有🐈")
+        XCTAssertEqual(editor.string, "Café🐈")
         XCTAssertEqual(navigation.page, .settings)
         defaults.set(false, forKey: blockKey)
         // This is the real workspace shortcut that selects its first tab.
@@ -82,19 +82,19 @@ final class UnifiedTerminalPaneTests: XCTestCase {
         XCTAssertEqual(input.handle(.key(.returnKey, modifiers: [])), .temporarilyUnavailable(.jikaControlBlocked))
         XCTAssertEqual(input.handle(.text("rejected")), .temporarilyUnavailable(.jikaControlBlocked))
         defaults.set(false, forKey: blockKey)
-        XCTAssertEqual(input.handle(.text("printf '%s%s\\n' SCREEN_ 日本語X")), .applied)
+        XCTAssertEqual(input.handle(.text("printf '%s%s\\n' SCREEN_ caféX")), .applied)
         XCTAssertEqual(input.handle(.key(.backspace, modifiers: [])), .applied)
         XCTAssertEqual(input.handle(.key(.returnKey, modifiers: [])), .applied)
         let deadline = ContinuousClock.now + .seconds(5)
         var output = ""
         repeat {
             output = String(decoding: try await shell.display.snapshot(), as: UTF8.self)
-            if output.contains("SCREEN_日本語") { break }
+            if output.contains("SCREEN_café") { break }
             try await Task.sleep(for: .milliseconds(30))
         } while ContinuousClock.now < deadline
-        XCTAssertEqual(received, Data("printf '%s%s\\n' SCREEN_ 日本語X\u{7F}\r".utf8))
-        XCTAssertTrue(output.contains("SCREEN_日本語"), output)
-        XCTAssertFalse(output.contains("SCREEN_日本語X"), output)
+        XCTAssertEqual(received, Data("printf '%s%s\\n' SCREEN_ caféX\u{7F}\r".utf8))
+        XCTAssertTrue(output.contains("SCREEN_café"), output)
+        XCTAssertFalse(output.contains("SCREEN_caféX"), output)
         // Command-W opens the workspace's normal confirmation from a focused terminal.
         XCTAssertEqual(input.handle(.key(.w, modifiers: [.command])), .applied)
         let confirmation = try XCTUnwrap(window.attachedSheet)

@@ -35,7 +35,7 @@ final class OutgoingConnectionsTests: XCTestCase {
         }
         let setup = SessionModel(role: .current, identityProvider: { phone }, cloudPreferences: preferences,
                                  pushRouteStore: routes)
-        setup.personalDevices = [PersonalDevice(id: personal.fingerprint, name: "自分のMac", kind: .mac)]
+        setup.personalDevices = [PersonalDevice(id: personal.fingerprint, name: "My Mac", kind: .mac)]
         let home = OutgoingConnections(setup: setup)
 
         XCTAssertEqual(Set(home.targets.filter(\.canConnectUsingCloud).map(\.id)),

@@ -11,6 +11,6 @@
         <true/>
     </dict>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>ゲストに画面を共有するとき、選んだディスプレイの画面全体を直接送信します。</string>
+    <string>This app captures the display you choose to share it directly with your guest.</string>
 </dict>
 </plist>

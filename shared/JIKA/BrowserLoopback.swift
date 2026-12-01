@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import WebKit
 
-struct BrowserLoopbackOrigin: Equatable {
+struct BrowserLoopbackOrigin: Hashable {
     let host: String
     let port: UInt16
     var authority: String { (host == "::1" ? "[::1]" : host) + ":" + String(port) }
@@ -74,10 +74,9 @@ final class BrowserLoopbackGrant {
         if let cookie, let store { Task { await store.deleteCookie(cookie) } }
     }
 
-    func readRequest(from socket: BrowserSocket) async throws -> BrowserForwardedRequest {
-        let reader = BrowserHTTPReader()
-        let header = try await reader.through(Data("\r\n\r\n".utf8), maximum: 64 * 1024, from: socket)
-        return try BrowserForwardedRequest(header, reader: reader, origin: origin, cookieName: name, token: token)
+    func authenticatedRequest(_ header: Data, reader: BrowserHTTPReader) -> BrowserForwardedRequest? {
+        guard !retired else { return nil }
+        return try? BrowserForwardedRequest(header, reader: reader, origin: origin, cookieName: name, token: token)
     }
 }
 

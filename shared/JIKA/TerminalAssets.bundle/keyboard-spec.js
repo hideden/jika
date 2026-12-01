@@ -1,12 +1,10 @@
-// Layout data from the spec script in ios-keyboard.html.
+// Shared by the app keyboards and the standalone layout previews.
 window.jikaKeyboardSpec = {
-  "modes": {"full": "数字の段あり", "compact": "数字の段なし（fullOnly の段を出さない）"},
   "defaults": {"portrait": "compact", "landscape": "compact"},
   "familyByWidth": [{"max": 449, "family": "c10"}, {"max": 559, "family": "c12"}, {"family": "c15"}],
-  "namedKeys": {"Hide": "独自キーボードを閉じる", "System": "標準キーボードへ切り替える", "Menu": "今のキー列の ≡ と同じ", "OpenCustom": "独自キーボードを開く", "OpenSystem": "標準キーボードを開く", "Dictation": "音声入力下書き", "Shift": "修飾キー", "Ctrl": "修飾キー", "Alt": "修飾キー", "NumberRow": "今回のキーボードの数字段を表示・非表示", "CursorPad": "フリックした方向の矢印。押し続けると繰り返す", "PagePad": "上で PageUp、下で PageDown、左で Home、右で End", "Shortcuts": "ターミナルのショートカット一覧"},
   "closedRow": ["OpenCustom", "OpenSystem", "Dictation", "Esc", "Tab", "ShiftTab", "Left", "Down", "Up", "Right", "Enter"],
   "families": {
-    "c10": {"columns": 10, "usedBy": ["iPhone 縦"], "rows": [
+    "c10": {"columns": 10, "rows": [
       {"fullOnly": true, "keys": ["Esc", {"k": "Tab", "d": "ShiftTab"}, "~", "@", "|", "&", "<", ">", {"k": "/", "d": "?"}, {"k": "-", "d": "_"}]},
       {"fullOnly": true, "keys": ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]},
       {"keys": [{"k": "q", "d": "!", "compactUp": "1"}, {"k": "w", "d": "@", "compactUp": "2"}, {"k": "e", "d": "#", "compactUp": "3"}, {"k": "r", "d": "$", "compactUp": "4"}, {"k": "t", "d": "%", "compactUp": "5"}, {"k": "y", "d": "^", "compactUp": "6"}, {"k": "u", "d": "&", "compactUp": "7"}, {"k": "i", "d": "*", "compactUp": "8"}, {"k": "o", "d": "(", "compactUp": "9"}, {"k": "p", "d": ")", "compactUp": "0"}]},
@@ -14,20 +12,20 @@ window.jikaKeyboardSpec = {
       {"keys": [{"k": "z", "d": "`"}, {"k": "x", "d": "~"}, {"k": "c", "d": "="}, {"k": "v", "d": "+"}, {"k": "b", "d": "{"}, {"k": "n", "d": "}"}, {"k": "m", "d": "|"}, {"k": "Up", "d": "PageUp", "compact": "CursorPad"}, {"k": "Enter", "w": 2}]},
       {"keys": ["Hide", "System", {"k": "Ctrl", "d": "Alt"}, {"k": "Space", "w": 2}, "Shift", {"k": "Left", "d": "Home"}, {"k": "Down", "d": "PageDown"}, {"k": "Right", "d": "End"}, "NumberRow"], "compactKeys": ["Hide", "System", "Esc", {"k": "Tab", "d": "ShiftTab"}, {"k": "Space", "w": 2}, {"k": "Ctrl", "d": "Alt"}, "Shift", "PagePad", "NumberRow"]}
     ]},
-    "c12": {"columns": 12, "usedBy": ["Duo 外側・縦"], "rows": [
+    "c12": {"columns": 12, "rows": [
       {"fullOnly": true, "keys": ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", {"k": "=", "d": "+"}]},
       {"keys": [{"k": "`", "d": "~", "compact": "Esc"}, {"k": "q", "d": "!", "compactUp": "1"}, {"k": "w", "d": "@", "compactUp": "2"}, {"k": "e", "d": "#", "compactUp": "3"}, {"k": "r", "d": "$", "compactUp": "4"}, {"k": "t", "d": "%", "compactUp": "5"}, {"k": "y", "d": "^", "compactUp": "6"}, {"k": "u", "d": "&", "compactUp": "7"}, {"k": "i", "d": "*", "compactUp": "8"}, {"k": "o", "d": "(", "compactUp": "9"}, {"k": "p", "d": ")", "compactUp": "0"}, "Backspace"]},
       {"keys": [{"k": "Tab", "d": "ShiftTab"}, {"k": "a", "d": ";"}, {"k": "s", "d": ":"}, {"k": "d", "d": "'"}, {"k": "f", "d": "\""}, {"k": "g", "d": "<"}, {"k": "h", "d": ">"}, {"k": "j", "d": "["}, {"k": "k", "d": "]"}, {"k": "l", "d": "\\"}, {"k": "-", "d": "_"}, {"k": "/", "d": "?"}]},
       {"keys": ["Shift", {"k": "z", "d": "`"}, {"k": "x", "d": "~"}, {"k": "c", "d": "="}, {"k": "v", "d": "+"}, {"k": "b", "d": "{"}, {"k": "n", "d": "}"}, {"k": "m", "d": "|"}, {"k": ".", "d": ","}, {"k": "Up", "d": "PageUp"}, {"k": "Enter", "w": 2}]},
       {"keys": ["Hide", "System", {"k": "Ctrl", "d": "Alt"}, {"k": "Space", "w": 4}, {"k": "Ctrl", "d": "Alt"}, {"k": "Left", "d": "Home"}, {"k": "Down", "d": "PageDown"}, {"k": "Right", "d": "End"}, "NumberRow"]}
     ]},
-    "c15": {"columns": 15, "usedBy": ["Duo 外側・横", "Duo 内側・縦", "iPhone 横", "iPad 縦"], "rows": [
+    "c15": {"columns": 15, "rows": [
       {"fullOnly": true, "keys": ["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", {"k": "=", "d": "+"}, {"k": "|", "d": "\\"}, {"k": "Backspace", "w": 2}]},
       {"keys": [{"k": "Tab", "d": "ShiftTab", "compact": "Esc"}, {"k": "`", "d": "~", "compact": {"k": "Tab", "d": "ShiftTab"}}, {"k": "q", "d": "!", "compactUp": "1"}, {"k": "w", "d": "@", "compactUp": "2"}, {"k": "e", "d": "#", "compactUp": "3"}, {"k": "r", "d": "$", "compactUp": "4"}, {"k": "t", "d": "%", "compactUp": "5"}, {"k": "y", "d": "^", "compactUp": "6"}, {"k": "u", "d": "&", "compactUp": "7"}, {"k": "i", "d": "*", "compactUp": "8"}, {"k": "o", "d": "(", "compactUp": "9"}, {"k": "p", "d": ")", "compactUp": "0"}, {"k": "/", "d": "?"}, {"k": "-", "d": "_"}, {"k": "'", "d": "\"", "compact": "Backspace"}]},
       {"keys": ["Shift", {"k": "Ctrl", "d": "Alt"}, {"k": "a", "d": ";"}, {"k": "s", "d": ":"}, {"k": "d", "d": "'"}, {"k": "f", "d": "\""}, {"k": "g", "d": "<"}, {"k": "h", "d": ">"}, {"k": "j", "d": "["}, {"k": "k", "d": "]"}, {"k": "l", "d": "\\"}, {"k": ".", "d": ","}, {"k": "Up", "d": "PageUp"}, {"k": "Enter", "w": 2}]},
       {"keys": ["Hide", "System", {"k": "z", "d": "`"}, {"k": "x", "d": "~"}, {"k": "c", "d": "="}, {"k": "v", "d": "+"}, {"k": "b", "d": "{"}, {"k": "n", "d": "}"}, {"k": "m", "d": "|"}, {"k": "Space", "w": 2}, {"k": "Left", "d": "Home"}, {"k": "Down", "d": "PageDown"}, {"k": "Right", "d": "End"}, "NumberRow"]}
     ]},
-    "c19": {"columns": 19, "usedBy": ["Duo 内側・横", "iPad 横"], "rows": [
+    "c19": {"columns": 19, "rows": [
       {"fullOnly": true, "keys": ["Esc", {"k": "`", "d": "~"}, "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "~", "@", "|", "&", "<", ">", "Shortcuts"]},
       {"keys": [{"k": "Tab", "compact": "Esc"}, {"k": "ShiftTab", "compact": {"k": "Tab", "d": "ShiftTab"}}, {"k": "q", "d": "!", "compactUp": "1"}, {"k": "w", "d": "@", "compactUp": "2"}, {"k": "e", "d": "#", "compactUp": "3"}, {"k": "r", "d": "$", "compactUp": "4"}, {"k": "t", "d": "%", "compactUp": "5"}, {"k": "y", "d": "^", "compactUp": "6"}, {"k": "u", "d": "&", "compactUp": "7"}, {"k": "i", "d": "*", "compactUp": "8"}, {"k": "o", "d": "(", "compactUp": "9"}, {"k": "p", "d": ")", "compactUp": "0"}, {"k": "[", "d": "{"}, {"k": "]", "d": "}"}, {"k": "\\", "d": "|"}, {"k": "-", "d": "_"}, {"k": "=", "d": "+"}, {"k": "Backspace", "w": 2}]},
       {"keys": ["Shift", "Ctrl", "Alt", {"k": "a", "d": ";"}, {"k": "s", "d": ":"}, {"k": "d", "d": "'"}, {"k": "f", "d": "\""}, {"k": "g", "d": "<"}, {"k": "h", "d": ">"}, {"k": "j", "d": "["}, {"k": "k", "d": "]"}, {"k": "l", "d": "\\"}, {"k": ";", "d": ":"}, {"k": "'", "d": "\""}, {"k": "Enter", "w": 2}, "Ctrl", {"k": "Up", "d": "PageUp"}, "NumberRow"]},
@@ -35,13 +33,13 @@ window.jikaKeyboardSpec = {
     ]}
   },
   "screens": [
-    {"id": "iphone-portrait", "name": "iPhone 縦", "width": 402, "height": 874, "orientation": "portrait", "family": "c10", "keyH": 42, "gap": 5, "rowGap": 7, "blockGap": 0, "pad": {"top": 8, "side": 4, "bottom": 34}, "frame": "phone", "notes": ["フルは数字とシェル記号を直接入力", "コンパクトは矢印とページ移動を4方向のフリックで入力"]},
-    {"id": "duo-outer-portrait", "name": "Duo 外側・縦", "width": 466, "height": 678, "orientation": "portrait", "family": "c12", "keyH": 40, "gap": 5, "rowGap": 6, "blockGap": 0, "pad": {"top": 8, "side": 4, "bottom": 34}, "padProvisional": true, "frame": "phone duo-o", "notes": ["左端に Esc、バッククォート、Tab、Shift、⌨。コンパクトでは Q の左が Esc"]},
-    {"id": "duo-inner-portrait", "name": "Duo 内側・縦", "width": 669, "height": 951, "orientation": "portrait", "family": "c15", "keyH": 44, "gap": 5, "rowGap": 5, "blockGap": 0, "pad": {"top": 8, "side": 10, "bottom": 24}, "padProvisional": true, "frame": "phone duo-i tall", "notes": ["外側の横向きと同じ15列。キーの高さは44 pt"]},
-    {"id": "duo-outer-landscape", "name": "Duo 外側・横", "width": 678, "height": 466, "orientation": "landscape", "family": "c15", "keyH": 38, "gap": 4, "rowGap": 4, "blockGap": 0, "pad": {"top": 6, "side": 50, "bottom": 21}, "padProvisional": true, "frame": "phone duo-o land", "notes": ["右下の 123 で数字段を一時的に切り替える"]},
-    {"id": "iphone-landscape", "name": "iPhone 横", "width": 874, "height": 402, "orientation": "landscape", "family": "c15", "keyH": 32, "gap": 4, "rowGap": 4, "blockGap": 0, "pad": {"top": 6, "side": 59, "bottom": 21}, "frame": "phone land", "notes": ["Duo 内側・縦と同じ15列", "右下の 123 で数字段を一時的に切り替える"]},
-    {"id": "duo-inner-landscape", "name": "Duo 内側・横", "width": 951, "height": 669, "orientation": "landscape", "family": "c19", "keyH": 44, "gap": 4, "rowGap": 6, "blockGap": 0, "pad": {"top": 8, "side": 14, "bottom": 21}, "padProvisional": true, "frame": "phone duo-i", "notes": ["分割スペースと逆T字の矢印", "フルでは右上からショートカットを開く"]},
-    {"id": "ipad-portrait", "name": "iPad 縦", "width": 834, "height": 1194, "orientation": "portrait", "family": "c15", "keyH": 44, "gap": 5, "rowGap": 5, "blockGap": 0, "pad": {"top": 8, "side": 10, "bottom": 20}, "frame": "phone tablet tall", "notes": ["Duo 内側・縦と同じ15列"]},
-    {"id": "ipad-landscape", "name": "iPad 横", "width": 1194, "height": 834, "orientation": "landscape", "family": "c19", "keyH": 44, "gap": 4, "rowGap": 6, "blockGap": 0, "pad": {"top": 8, "side": 14, "bottom": 20}, "frame": "phone tablet", "notes": ["Duo 内側・横と同じ19列"]}
+    {"id": "iphone-portrait", "width": 402, "height": 874, "orientation": "portrait", "family": "c10", "keyH": 42, "gap": 5, "rowGap": 7, "blockGap": 0, "pad": {"top": 8, "side": 4, "bottom": 34}, "frame": "phone"},
+    {"id": "duo-outer-portrait", "width": 466, "height": 678, "orientation": "portrait", "family": "c12", "keyH": 40, "gap": 5, "rowGap": 6, "blockGap": 0, "pad": {"top": 8, "side": 4, "bottom": 34}, "padProvisional": true, "frame": "phone duo-o"},
+    {"id": "duo-inner-portrait", "width": 669, "height": 951, "orientation": "portrait", "family": "c15", "keyH": 44, "gap": 5, "rowGap": 5, "blockGap": 0, "pad": {"top": 8, "side": 10, "bottom": 24}, "padProvisional": true, "frame": "phone duo-i tall"},
+    {"id": "duo-outer-landscape", "width": 678, "height": 466, "orientation": "landscape", "family": "c15", "keyH": 38, "gap": 4, "rowGap": 4, "blockGap": 0, "pad": {"top": 6, "side": 50, "bottom": 21}, "padProvisional": true, "frame": "phone duo-o land"},
+    {"id": "iphone-landscape", "width": 874, "height": 402, "orientation": "landscape", "family": "c15", "keyH": 32, "gap": 4, "rowGap": 4, "blockGap": 0, "pad": {"top": 6, "side": 59, "bottom": 21}, "frame": "phone land"},
+    {"id": "duo-inner-landscape", "width": 951, "height": 669, "orientation": "landscape", "family": "c19", "keyH": 44, "gap": 4, "rowGap": 6, "blockGap": 0, "pad": {"top": 8, "side": 14, "bottom": 21}, "padProvisional": true, "frame": "phone duo-i"},
+    {"id": "ipad-portrait", "width": 834, "height": 1194, "orientation": "portrait", "family": "c15", "keyH": 44, "gap": 5, "rowGap": 5, "blockGap": 0, "pad": {"top": 8, "side": 10, "bottom": 20}, "frame": "phone tablet tall"},
+    {"id": "ipad-landscape", "width": 1194, "height": 834, "orientation": "landscape", "family": "c19", "keyH": 44, "gap": 4, "rowGap": 6, "blockGap": 0, "pad": {"top": 8, "side": 14, "bottom": 20}, "frame": "phone tablet"}
   ]
 };

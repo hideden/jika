@@ -92,7 +92,7 @@ struct GuestRemoteControlBar: View {
                     keyboardControlIcon(keyboardVisible ? ScreenKeyboardIcon.hide : ScreenKeyboardIcon.system)
                 }
                 .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
-                .accessibilityLabel(keyboardVisible ? L("画面キーボードを隠す") : L("画面キーボードを表示"))
+                .accessibilityLabel(keyboardVisible ? L("screen.keyboard.hide") : L("screen.keyboard.show"))
                 .accessibilityIdentifier("screen.controls.keyboard")
 
                 Button {
@@ -102,7 +102,7 @@ struct GuestRemoteControlBar: View {
                     keyboardControlIcon(prefersLetterRepeat ? ScreenKeyboardIcon.system : ScreenKeyboardIcon.custom)
                 }
                 .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
-                .accessibilityLabel(prefersLetterRepeat ? L("標準キーボードに戻す") : L("英字連射キーボードに切り替える"))
+                .accessibilityLabel(prefersLetterRepeat ? L("screen.keyboard.system.switch") : L("screen.keyboard.repeat.switch"))
                 .accessibilityIdentifier("screen.controls.letterRepeat")
 
                 if !prefersLetterRepeat {
@@ -116,21 +116,21 @@ struct GuestRemoteControlBar: View {
                         modifier(.shift, "⇧", "Shift")
                         modifier(.option, "⌥", "Option")
                         modifier(.control, "⌃", "Control")
-                        key("Esc", L("エスケープ"), .escape)
-                        key("Tab", L("タブキー"), .tab)
-                        key("←", L("左矢印"), .leftArrow)
-                        key("↓", L("下矢印"), .downArrow)
-                        key("↑", L("上矢印"), .upArrow)
-                        key("→", L("右矢印"), .rightArrow)
+                        key("Esc", L("keyboard.escape"), .escape)
+                        key("Tab", L("keyboard.tab"), .tab)
+                        key("←", L("keyboard.left"), .leftArrow)
+                        key("↓", L("keyboard.down"), .downArrow)
+                        key("↑", L("keyboard.up"), .upArrow)
+                        key("→", L("keyboard.right"), .rightArrow)
                     }
                 }
                 .scrollIndicators(.hidden)
                 .frame(maxWidth: .infinity)
                 if !keyboardVisible {
-                    key("⏎", L("リターン"), .returnKey)
+                    key("⏎", L("keyboard.return"), .returnKey)
                 }
             } else {
-                Text(hasControlGrant ? L("操作許可中") : L("閲覧のみ"))
+                Text(hasControlGrant ? L("control.permission.active") : L("control.view.only"))
                     .font(.caption)
                     .foregroundStyle(JIKAStyle.muted)
                     .padding(.leading, 8)
@@ -198,13 +198,13 @@ struct ScreenClosedRow: View {
             let width = max(0, (geometry.size.width - CGFloat(slots - 1) * gap) / CGFloat(slots))
             HStack(spacing: gap) {
                 if let hideSystemKeyboard {
-                    keyboardSwitch(ScreenKeyboardIcon.hide, label: L("キーボードを隠す"),
+                    keyboardSwitch(ScreenKeyboardIcon.hide, label: L("keyboard.hide"),
                                    id: identifierPrefix + ".hideKeyboard", width: width, open: hideSystemKeyboard)
                 }
-                keyboardSwitch(ScreenKeyboardIcon.custom, label: L("独自キーボードを開く"),
+                keyboardSwitch(ScreenKeyboardIcon.custom, label: L("keyboard.custom.open"),
                                id: identifierPrefix + ".keyboard", width: width, open: openCustom)
                 if hideSystemKeyboard == nil {
-                    keyboardSwitch(ScreenKeyboardIcon.system, label: L("標準キーボードを開く"),
+                    keyboardSwitch(ScreenKeyboardIcon.system, label: L("keyboard.system.open"),
                                    id: identifierPrefix + ".systemKeyboard", width: width, open: openSystem)
                 }
                 if count > capacity {
@@ -277,7 +277,7 @@ private struct ScreenDictationKey: View {
         )
         .accessibilityHidden(true)
         .overlay {
-            ScreenKeyHitTarget(label: L("音声入力下書き"), id: id, tap: { _ in action() }, highlight: { pressed = $0 })
+            ScreenKeyHitTarget(label: L("keyboard.dictation"), id: id, tap: { _ in action() }, highlight: { pressed = $0 })
         }
     }
 }
@@ -301,7 +301,7 @@ private struct ScreenModifierKey: View {
         )
         .accessibilityHidden(true)
         .overlay {
-            ScreenKeyHitTarget(label: label, id: id, value: state == .locked ? L("ロック中") : state == .once ? L("次の1入力") : L("オフ"),
+            ScreenKeyHitTarget(label: label, id: id, value: state == .locked ? L("keyboard.modifier.locked") : state == .once ? L("keyboard.modifier.next.only") : L("setting.off"),
                                tap: tap, highlight: { pressed = $0 })
         }
     }
@@ -339,7 +339,7 @@ private struct ScreenKeyHitTarget: UIViewRepresentable {
         view.addTarget(view, action: #selector(Control.activate(_:event:)), for: .touchUpInside)
         if value != nil {
             view.accessibilityCustomActions = [
-                UIAccessibilityCustomAction(name: L("ロック"), target: view, selector: #selector(Control.lock))
+                UIAccessibilityCustomAction(name: L("keyboard.modifier.lock"), target: view, selector: #selector(Control.lock))
             ]
         }
         return view
@@ -362,7 +362,7 @@ struct ScreenViewerSettings: View {
         VStack(alignment: .leading, spacing: 8) {
             ScreenQualityPicker(direction: .receive)
             if let receivedSize {
-                Text(verbatim: L("受信中 \(Int(receivedSize.width)) × \(Int(receivedSize.height)) px"))
+                Text(verbatim: L(.screenVideoReceivedSize(Int(receivedSize.width), Int(receivedSize.height))))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -429,20 +429,20 @@ struct GuestRemoteControlBar: View {
             HStack {
                 if let onReturn {
                     Button(action: onReturn) { Image(systemName: "chevron.backward") }
-                        .accessibilityLabel("接続画面に戻る").keyboardShortcut(.cancelAction)
+                        .accessibilityLabel("terminal.connection.back").keyboardShortcut(.cancelAction)
                 }
-                Text(verbatim: screen.peerDisplayName ?? L("画面共有"))
+                Text(verbatim: screen.peerDisplayName ?? L("screen.sharing.title"))
                     .font(.headline).lineLimit(1)
                 HStack(spacing: 5) {
                     Circle().fill(screen.canSendRemoteControl ? JIKAStyle.accent : JIKAStyle.muted)
                         .frame(width: 6, height: 6)
-                    Text(screen.canSendRemoteControl ? L("操作を許可") : L("閲覧のみ"))
+                    Text(screen.canSendRemoteControl ? L("control.allow") : L("control.view.only"))
                 }
                 .font(.caption.weight(.medium)).foregroundStyle(JIKAStyle.muted)
                 Spacer(minLength: 0)
                 ScreenQualityPicker(compact: true, screen: screen)
                 if allowsInput {
-                    Button(isEnteringText ? L("文字入力を閉じる") : L("文字入力"), systemImage: "keyboard") {
+                    Button(isEnteringText ? L("control.text.close") : L("control.text.enter"), systemImage: "keyboard") {
                         isEnteringText.toggle()
                         if !isEnteringText { textFocused = false }
                     }
@@ -450,9 +450,9 @@ struct GuestRemoteControlBar: View {
                     Menu {
                         keys
                     } label: {
-                        Label("キー", systemImage: "command")
+                        Label("keyboard.keys", systemImage: "command")
                     }
-                    .accessibilityLabel("Mac にキーを送る")
+                    .accessibilityLabel("control.send.key")
                     .accessibilityIdentifier("guest.control.keys")
                 }
             }
@@ -460,17 +460,17 @@ struct GuestRemoteControlBar: View {
             .buttonStyle(.bordered)
             if isEnteringText && allowsInput {
                 HStack {
-                    TextField("Mac に入力する文字", text: $draft)
+                    TextField("control.text.to.send", text: $draft)
                         .textFieldStyle(.roundedBorder)
                         .focused($textFocused)
                         .onAppear { textFocused = true }
                         .onSubmit(sendText)
-                    Button("送信", action: sendText)
+                    Button("action.send", action: sendText)
                         .buttonStyle(JIKAPrimaryButtonStyle())
                         .disabled(!isValidText)
                 }
                 if !draft.isEmpty && !isValidText {
-                    Text("改行を含まない\(GuestInputFrame.maximumTextBytes)バイト以内の文字を送信できます。")
+                    Text(.controlTextByteLimit(GuestInputFrame.maximumTextBytes))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -492,12 +492,12 @@ struct GuestRemoteControlBar: View {
         key("Esc", .escape)
         key("Backspace", .backspace)
         key("Delete", .delete)
-        key(L("スペース"), .space)
+        key(L("keyboard.space"), .space)
         Divider()
-        key(L("左矢印"), .leftArrow)
-        key(L("右矢印"), .rightArrow)
-        key(L("上矢印"), .upArrow)
-        key(L("下矢印"), .downArrow)
+        key(L("keyboard.left"), .leftArrow)
+        key(L("keyboard.right"), .rightArrow)
+        key(L("keyboard.up"), .upArrow)
+        key(L("keyboard.down"), .downArrow)
         key("Page Up", .pageUp)
         key("Page Down", .pageDown)
     }

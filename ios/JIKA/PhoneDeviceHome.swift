@@ -40,13 +40,13 @@ struct PhoneDeviceHome: View {
             if !presented && setup.personalPairing != nil { setup.cancelPersonalPairing() }
         })) {
             if let prompt = setup.personalPairing {
-                PhoneQRExchangeSheet(title: L("コードを照合"), onClose: setup.cancelPersonalPairing) {
+                PhoneQRExchangeSheet(title: L("exchange.codes.compare"), onClose: setup.cancelPersonalPairing) {
                     PersonalPairingConfirmation(model: setup, prompt: prompt)
                 }
             }
         }
         .sheet(item: $sharedRegistration) { target in
-            PhoneQRExchangeSheet(title: L("\(target.name) を登録"), onClose: { sharedRegistration = nil }) {
+            PhoneQRExchangeSheet(title: L(.pairingPairWith(target.name)), onClose: { sharedRegistration = nil }) {
                 CloudKeyExchangeControls(model: setup, expectedPeer: target.id)
                     .disabled(setup.cloudSharingBusy)
                 if let message = setup.cloudSharingStatus { Text(message).font(.callout) }
@@ -66,13 +66,13 @@ struct PhoneDeviceHome: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
-                        Text("マイ Mac").phoneSectionHeading()
+                        Text("device.personal.macs").phoneSectionHeading()
                         Spacer()
-                        Button(action: addMac) { Label("追加", systemImage: "plus") }
+                        Button(action: addMac) { Label("action.add", systemImage: "plus") }
                             .font(.footnote.weight(.semibold))
                             .foregroundStyle(JIKAStyle.accentText)
                             .frame(minHeight: 44)
-                            .accessibilityLabel("接続先の Mac を追加")
+                            .accessibilityLabel("device.add.mac")
                             .accessibilityIdentifier("phone.push.add")
                     }
                     .padding(.horizontal, 4)
@@ -107,7 +107,7 @@ struct PhoneDeviceHome: View {
             if let reason = setup.identityError {
                 VStack(alignment: .leading, spacing: 8) {
                     Label(reason, systemImage: "exclamationmark.circle")
-                    Button("端末の鍵を読み込み直す") { setup.loadIdentity() }
+                    Button("pairing.device.keys.reload") { setup.loadIdentity() }
                 }
                 .font(.callout)
             }
@@ -119,14 +119,14 @@ struct PhoneDeviceHome: View {
             if !firstLaunch {
                 Spacer(minLength: 0)
                 Button { connections.refresh() } label: {
-                    Text("下に引いて更新")
+                    Text("device.refresh.pull")
                         .font(.caption)
                         .foregroundStyle(JIKAStyle.tertiary)
                         .frame(maxWidth: .infinity, minHeight: 44)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("端末一覧を更新")
+                .accessibilityLabel("device.refresh")
                 .accessibilityIdentifier("pair.personal.refresh")
             }
         }
@@ -134,30 +134,30 @@ struct PhoneDeviceHome: View {
 
     private var welcome: some View {
         VStack(spacing: 12) {
-            DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: L("あなたの Mac"), state: .waiting)
+            DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: L("device.your.mac"), state: .waiting)
                 .padding(.bottom, 16)
-            Text("Mac に、じかにつなぐ。")
+            Text("connection.mac.direct.hint")
                 .font(.title.bold())
                 .foregroundStyle(JIKAStyle.ink)
                 .accessibilityAddTraits(.isHeader)
-            Text("画面共有とターミナル。通信は端末どうしで直接。")
+            Text("connection.direct.sharing.hint")
                 .font(.subheadline)
                 .foregroundStyle(JIKAStyle.muted)
                 .lineSpacing(3)
                 .padding(.bottom, 12)
             Button(action: addMac) {
-                Text("Mac を追加").frame(maxWidth: .infinity)
+                Text("pairing.add.mac").frame(maxWidth: .infinity)
             }
                 .buttonStyle(JIKAPrimaryButtonStyle())
                 .accessibilityIdentifier("phone.push.add")
             Button { openGuestExchange(.qr) } label: {
-                Text("ゲストとして接続").frame(maxWidth: .infinity)
+                Text("guest.connect.action").frame(maxWidth: .infinity)
             }
                 .buttonStyle(JIKASecondaryButtonStyle())
                 .accessibilityIdentifier("offer.qr.create")
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "icloud").accessibilityHidden(true)
-                Text("iCloud にサインインすると、自分の Mac が自動で並びます。")
+                Text("cloud.devices.sign.in.hint")
                     .fixedSize(horizontal: false, vertical: true)
             }
             .font(.footnote)
@@ -188,10 +188,10 @@ struct PhoneDeviceHome: View {
         let state = item.state
         let offline = item.offline
         let source: String? = switch state {
-        case .connected: connections.link(for: target.id)?.model.usesPushSignaling == true ? L("プッシュ通知") : "iCloud"
+        case .connected: connections.link(for: target.id)?.model.usesPushSignaling == true ? L("connection.push.title") : "iCloud"
         case .ready where target.canConnectUsingCloud:
-            item.hasPush && connections.setup.preferredOutgoingSignaling(for: target.id) == .push ? L("プッシュ通知") : "iCloud"
-        case .ready where item.hasPush: L("プッシュ通知")
+            item.hasPush && connections.setup.preferredOutgoingSignaling(for: target.id) == .push ? L("connection.push.title") : "iCloud"
+        case .ready where item.hasPush: L("connection.push.title")
         default: nil
         }
         let row = Button {
@@ -209,15 +209,15 @@ struct PhoneDeviceHome: View {
         .buttonStyle(.plain)
         .disabled(offline || (state == .unregistered && !connections.canRegister))
         .accessibilityLabel(Text(verbatim: target.name))
-        .accessibilityValue(Text(verbatim: [offline ? L("オフライン") : state.title, source].compactMap { $0 }.formatted(.list(type: .and, width: .standard))))
+        .accessibilityValue(Text(verbatim: [offline ? L("connection.offline") : state.title, source].compactMap { $0 }.formatted(.list(type: .and, width: .standard))))
         .accessibilityIdentifier("phone.device.row")
         if state == .ready && target.canConnectUsingCloud && item.hasPush {
             row.contextMenu {
-                Button("iCloud で接続") { open(connections.connectUsingCloud(to: target.id)) }
-                Button("プッシュ通知で接続") { open(connections.connectUsingPush(to: target.id)) }
+                Button("cloud.connect.action") { open(connections.connectUsingCloud(to: target.id)) }
+                Button("connection.push.connect") { open(connections.connectUsingPush(to: target.id)) }
             }
-            .accessibilityAction(named: "iCloud で接続") { open(connections.connectUsingCloud(to: target.id)) }
-            .accessibilityAction(named: "プッシュ通知で接続") { open(connections.connectUsingPush(to: target.id)) }
+            .accessibilityAction(named: "cloud.connect.action") { open(connections.connectUsingCloud(to: target.id)) }
+            .accessibilityAction(named: "connection.push.connect") { open(connections.connectUsingPush(to: target.id)) }
         } else { row }
     }
 
@@ -257,7 +257,7 @@ private struct PhoneDeviceRow: View {
             }
             Spacer(minLength: 3)
             if state == .unregistered || (state == .ready && !offline) {
-                Text(verbatim: state == .ready ? L("接続") : L("登録"))
+                Text(verbatim: state == .ready ? L("connection.connect") : L("pairing.action"))
                     .font(.subheadline.bold())
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(JIKAStyle.primaryButtonInk)
@@ -278,10 +278,10 @@ private struct PhoneDeviceRow: View {
     }
     private var status: String {
         switch state {
-        case .connected: L("接続中")
-        case .ready: offline ? L("オフライン") : L("登録済み")
-        case .working: L("接続準備中")
-        case .unregistered: L("登録すると使えます")
+        case .connected: L("connection.active")
+        case .ready: offline ? L("connection.offline") : L("pairing.state.paired")
+        case .working: L("connection.state.connecting")
+        case .unregistered: L("pairing.ready")
         }
     }
     private var statusColor: Color {
@@ -301,7 +301,7 @@ private struct PhoneGuestHomeCard: View {
     var body: some View {
         VStack(spacing: 0) {
             Button { open(nil) } label: {
-                PhoneDeviceRow(name: guest.name, state: .connected, source: L("ゲスト · \(guest.method.sourceTitle)"))
+                PhoneDeviceRow(name: guest.name, state: .connected, source: L(.guestNamed(guest.method.sourceTitle)))
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(guest.method.connectedID)
@@ -333,27 +333,27 @@ private struct PhoneQuickTools: View {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: columns), spacing: 10) {
                 if model.remoteTerminalAllowed {
                     TerminalLaunchButton(model: model) { open(.terminal) }
-                        .labelStyle(PhoneQuickToolStyle(title: "ターミナル"))
+                        .labelStyle(PhoneQuickToolStyle(title: "terminal.title"))
                 }
                 if screenAvailable {
-                    Button("画面共有", systemImage: "display") { open(.screen) }
-                        .labelStyle(PhoneQuickToolStyle(title: "画面共有"))
+                    Button("screen.sharing.title", systemImage: "display") { open(.screen) }
+                        .labelStyle(PhoneQuickToolStyle(title: "screen.sharing.title"))
                         .accessibilityIdentifier(screenID)
                 }
                 if files.access != .off {
-                    Button("ファイル転送", systemImage: "folder") { showingFiles = true }
-                        .labelStyle(PhoneQuickToolStyle(title: "ファイル転送"))
+                    Button("files.transfer.title", systemImage: "folder") { showingFiles = true }
+                        .labelStyle(PhoneQuickToolStyle(title: "files.transfer.title"))
                         .accessibilityIdentifier("peer.files.open")
                 }
                 if browser.allowed {
-                    Button("ブラウザ", systemImage: "globe") { showingBrowser = true }
-                        .labelStyle(PhoneQuickToolStyle(title: "ブラウザ"))
+                    Button("browser.title", systemImage: "globe") { showingBrowser = true }
+                        .labelStyle(PhoneQuickToolStyle(title: "browser.title"))
                         .accessibilityIdentifier("peer.browser.open")
                 }
             }
             .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
             .fullScreenCover(isPresented: $showingBrowser) {
-                RemoteBrowserView(session: browser, peerName: model.peerDisplayName ?? L("接続先の Mac"))
+                RemoteBrowserView(session: browser, peerName: model.peerDisplayName ?? L("connection.remote.mac"))
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 14)

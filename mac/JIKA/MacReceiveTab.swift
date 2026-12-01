@@ -80,7 +80,7 @@ struct MacReceiveTab: View {
             if let reason = model.identityError {
                 HStack {
                     Text(reason).font(.callout).foregroundStyle(JIKAStyle.danger)
-                    Button("端末の鍵を読み込み直す") { model.loadIdentity() }
+                    Button("pairing.device.keys.reload") { model.loadIdentity() }
                 }
             }
             if let reason = model.cloudListenerIssue {
@@ -89,7 +89,7 @@ struct MacReceiveTab: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if alertsDisabled {
-                Text("システム設定の「通知」で JIKA の通知を許可すると、端末登録や接続に関する通知を表示できます。")
+                Text("push.notifications.permission.hint")
                     .font(.caption).foregroundStyle(JIKAStyle.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 16).padding(.vertical, 8)
@@ -109,32 +109,32 @@ struct MacReceiveTab: View {
         }
         .sheet(item: $detail) { ConnectionDetailsView(model: $0.model, peerName: $0.name) }
         .sheet(item: $outgoingGuest) { guest in
-            MacGuestDetail(guest: guest, workspace: connections.terminalWorkspace, screenWindows: connections.screenWindows,
+            MacGuestDetail(guest: guest, workspace: connections.terminalWorkspace, peerWindows: connections.peerWindows,
                            close: { outgoingGuest = nil }, openTerminal: openTerminal)
         }
         .confirmationDialog(
-            L("「\(removing?.displayName ?? "")」の登録を解除しますか？"),
+            L(.pairingUnpairNamedPrompt(removing?.displayName ?? "")),
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing
         ) { device in
-            Button("登録を解除", role: .destructive) {
+            Button("pairing.unpair", role: .destructive) {
                 Task {
                     await model.unregisterDevice(device.id)
                     await connections.registered.disconnect(device.id)
                 }
             }
-            Button("キャンセル", role: .cancel) {}
+            Button("action.cancel", role: .cancel) {}
         } message: { device in
-            Text("指紋 \(device.id.prefix(8)) の端末を切断し、サービスの許可を解除します。次回の接続には再登録が必要です。")
+            Text(.pairingUnpairFingerprintWarning(String(device.id.prefix(8))))
         }
         .sheet(item: $renaming) { person in
             VStack(alignment: .leading, spacing: 14) {
-                Text("相手の名前").font(.headline)
-                TextField("名前", text: $name)
+                Text("person.connection.name").font(.headline)
+                TextField("field.name", text: $name)
                 HStack {
                     Spacer()
-                    Button("キャンセル") { renaming = nil }.keyboardShortcut(.cancelAction)
-                    Button("保存") { model.renameTerminalPerson(person.id, to: name); renaming = nil }
+                    Button("action.cancel") { renaming = nil }.keyboardShortcut(.cancelAction)
+                    Button("action.save") { model.renameTerminalPerson(person.id, to: name); renaming = nil }
                         .disabled(TerminalPerson.normalizedName(name) == nil)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -159,9 +159,9 @@ struct MacReceiveTab: View {
         let inlineSearch = width >= 540
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
-                Text("アクセス許可").font(.system(size: 15, weight: .semibold)).foregroundStyle(JIKAStyle.ink)
+                Text("permissions.title").font(.system(size: 15, weight: .semibold)).foregroundStyle(JIKAStyle.ink)
                     .fixedSize()
-                Text(query.isEmpty ? L("\(total) 台") : L("\(matching) / \(total) 台"))
+                Text(query.isEmpty ? L(.deviceCount(total)) : L(.deviceCountLimit(matching, total)))
                     .font(.system(size: 12)).monospacedDigit().foregroundStyle(JIKAStyle.muted)
                     .fixedSize()
                 Spacer(minLength: 0)
@@ -169,11 +169,11 @@ struct MacReceiveTab: View {
                 Button {
                     showingRegistration = true
                 } label: {
-                    Label("デバイスを追加", systemImage: "plus")
+                    Label("device.add", systemImage: "plus")
                 }
                 .buttonStyle(JIKAPrimaryButtonStyle(toolbar: true))
-                .help("登録用 QR を表示")
-                .accessibilityLabel("デバイスを追加")
+                .help("pairing.qr.show")
+                .accessibilityLabel("device.add")
                 .accessibilityIdentifier("receive.device.add")
             }
             .padding(.horizontal, 18).frame(height: 52)
@@ -183,12 +183,12 @@ struct MacReceiveTab: View {
             }
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
-                    Text("デバイス").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("device.title").frame(maxWidth: .infinity, alignment: .leading)
                     if columns.inline {
-                        Text("ターミナル").frame(width: columns.service, alignment: .leading)
-                        Text("画面共有").frame(width: columns.service, alignment: .leading)
-                        Text("ファイル共有").frame(width: columns.service, alignment: .leading)
-                        Text("ブラウザ").frame(width: columns.service, alignment: .leading)
+                        Text("terminal.title").frame(width: columns.service, alignment: .leading)
+                        Text("screen.sharing.title").frame(width: columns.service, alignment: .leading)
+                        Text("files.sharing.title").frame(width: columns.service, alignment: .leading)
+                        Text("browser.title").frame(width: columns.service, alignment: .leading)
                         Color.clear.frame(width: Columns.more, height: 1)
                     }
                 }
@@ -205,7 +205,7 @@ struct MacReceiveTab: View {
                             if row.id != matches.last?.id { Divider() }
                         }
                         if matching == 0 {
-                            Text(query.isEmpty ? L("追加済みのデバイスはありません") : L("一致するデバイスはありません"))
+                            Text(query.isEmpty ? L("device.list.empty") : L("device.search.no.matches"))
                                 .foregroundStyle(JIKAStyle.muted)
                                 .padding(.vertical, 10)
                         }
@@ -226,12 +226,12 @@ struct MacReceiveTab: View {
     private var searchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").accessibilityHidden(true)
-            TextField("デバイスを検索", text: $search)
+            TextField("device.search", text: $search)
                 .textFieldStyle(.plain).foregroundStyle(JIKAStyle.ink)
                 .accessibilityIdentifier("receive.device.search")
             if !search.isEmpty {
                 Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).accessibilityLabel("検索をクリア")
+                    .buttonStyle(.plain).accessibilityLabel("search.clear")
             }
         }
         .font(.system(size: 13)).foregroundStyle(JIKAStyle.muted)
@@ -244,7 +244,7 @@ struct MacReceiveTab: View {
         let incoming = guests.connected.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
         let outgoing = connectedOutgoingGuests.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
         if !incoming.isEmpty || !outgoing.isEmpty {
-            Text("接続中のゲスト").font(.subheadline.weight(.semibold)).foregroundStyle(JIKAStyle.muted)
+            Text("guest.connected.devices").font(.subheadline.weight(.semibold)).foregroundStyle(JIKAStyle.muted)
             ForEach(incoming) { entry in
                 guestRow(id: entry.rowID, name: entry.name, method: entry.method, model: entry.model, invitation: entry.services) { guests.remove(entry) }
             }
@@ -279,7 +279,7 @@ struct MacReceiveTab: View {
         let outgoing = outgoingModel?.phase == .connected
         let known = model.personalDevices.first { $0.id == device.id }
         let fingerprint = String(device.id.prefix(8))
-        let fallbackName = L("端末 \(fingerprint)")
+        let fallbackName = L(.deviceGeneratedName(fingerprint))
         let subtitle: String?
         if person.name != displayName && person.name != fallbackName {
             subtitle = displayName == fallbackName ? person.name : "\(person.name) · \(fingerprint)"
@@ -302,8 +302,8 @@ struct MacReceiveTab: View {
                 HStack(spacing: 5) {
                     Circle().fill(issue != nil ? JIKAStyle.danger : incoming || outgoing ? JIKAStyle.accent : JIKAStyle.muted.opacity(0.5))
                         .frame(width: 6, height: 6)
-                    Text(issue != nil ? L("接続に失敗") : incoming && outgoing ? L("双方向で接続中") :
-                            incoming ? L("この Mac に接続中") : outgoing ? L("この Mac から接続中") : L("未接続"))
+                    Text(issue != nil ? L("connection.failed.status") : incoming && outgoing ? L("connection.bidirectional") :
+                            incoming ? L("connection.incoming.mac.title") : outgoing ? L("connection.outgoing.mac.title") : L("connection.state.disconnected"))
                 }
                 .font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
                 if let subtitle { Text(verbatim: subtitle).font(.caption2).foregroundStyle(JIKAStyle.muted) }
@@ -315,30 +315,30 @@ struct MacReceiveTab: View {
         let controls = MacReceiverServices(model: model, fingerprint: device.id, columnWidth: columns.service,
                                            columnCount: columns.serviceCount, showsColumnLabels: !columns.inline)
         let menu = Menu {
-            Button("相手の名前を変更") { name = person.name; renaming = person }
+            Button("person.rename") { name = person.name; renaming = person }
             if people.count > 1 {
-                Menu("端末を割り当てる相手") {
+                Menu("person.assign.device") {
                     ForEach(people.filter { $0.id != person.id }) { destination in
                         Button(destination.name) { model.moveTerminalDevice(device.id, to: destination.id) }
                     }
                 }
             }
             if person.devices.count > 1 {
-                Button("別の人として分ける") { model.moveTerminalDevice(device.id, to: nil) }
+                Button("person.move.separate") { model.moveTerminalDevice(device.id, to: nil) }
             }
             if let incomingSession, incoming {
-                Button(outgoing ? L("接続情報（この Mac に接続）") : L("接続情報")) {
+                Button(outgoing ? L("connection.details.incoming") : L("connection.info")) {
                     detail = IncomingDetail(model: incomingSession, name: displayName)
                 }
             }
             if let outgoingModel, outgoing {
-                Button(incoming ? L("接続情報（この Mac から接続）") : L("接続情報")) {
+                Button(incoming ? L("connection.details.outgoing") : L("connection.info")) {
                     detail = IncomingDetail(model: outgoingModel, name: displayName)
                 }
             }
             Divider()
             if incoming || outgoing {
-                Button("強制切断", role: .destructive) {
+                Button("connection.force.disconnect", role: .destructive) {
                     Task {
                         if incoming { await model.disconnectRegisteredDevice(device.id) }
                         if outgoing { await connections.registered.disconnect(device.id) }
@@ -346,10 +346,10 @@ struct MacReceiveTab: View {
                 }
                 .accessibilityIdentifier("receive.device.disconnect")
             }
-            Button("登録を解除", role: .destructive) { removing = device }
+            Button("pairing.unpair", role: .destructive) { removing = device }
                 .accessibilityIdentifier("receive.device.unregister")
         } label: { Image(systemName: "ellipsis").frame(width: Columns.more, height: 24) }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("\(displayName)の管理")
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(L(.deviceManageNamed(displayName)))
         .tint(JIKAStyle.muted)
         return VStack(alignment: .leading, spacing: 4) {
             if columns.inline {
@@ -366,7 +366,7 @@ struct MacReceiveTab: View {
             if incoming, let issue = incomingSession?.registeredScreenError {
                 Text(issue).font(.caption).foregroundStyle(JIKAStyle.danger)
             } else if incoming, device.screenDisplayUUID != nil, incomingSession?.registeredScreenDisplayID == nil {
-                Text("ディスプレイの復帰待ち").font(.caption).foregroundStyle(JIKAStyle.muted)
+                Text("screen.display.waiting").font(.caption).foregroundStyle(JIKAStyle.muted)
             }
         }
         .padding(.vertical, columns.inline ? 6 : 10)
@@ -376,18 +376,18 @@ struct MacReceiveTab: View {
     private func guestRow(id: String, name: String, method: GuestExchangeMethod, model: GuestConnectionModel,
                           invitation: MacGuestReception.InvitationServices? = nil,
                           showTools: (() -> Void)? = nil, disconnect: @escaping () -> Void) -> some View {
-        ReceiveDeviceRow(id: id, name: name, subtitle: L("ゲスト · \(method.sourceTitle)"),
+        ReceiveDeviceRow(id: id, name: name, subtitle: L(.guestNamed(method.sourceTitle)),
                          icon: method.symbol, incoming: model.isHost,
                          outgoing: !model.isHost, expanded: $expanded) {
             if model.isHost {
                 MacGuestServices(guest: model, invitation: invitation)
             }
             if let showTools {
-                Button("接続先を開く", systemImage: "laptopcomputer", action: showTools)
+                Button("connection.open", systemImage: "laptopcomputer", action: showTools)
             }
             ConnectionDetailsButton { ConnectionDetailsView(guest: model, peerName: name) }
             Divider()
-            Button("強制切断", systemImage: "bolt.slash", role: .destructive, action: disconnect)
+            Button("connection.force.disconnect", systemImage: "bolt.slash", role: .destructive, action: disconnect)
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .accessibilityIdentifier("receive.guest.disconnect")
@@ -441,7 +441,7 @@ private struct ReceiveDeviceRow<Controls: View>: View {
                         Image(systemName: incoming && outgoing ? "arrow.left.arrow.right" : incoming ? "arrow.down.left" : "arrow.up.right")
                             .foregroundStyle(JIKAStyle.accent)
                             .accessibilityHidden(true)
-                        Text(incoming && outgoing ? L("双方向で接続中") : incoming ? L("このMacに接続中") : L("このMacから接続中"))
+                        Text(incoming && outgoing ? L("connection.bidirectional") : incoming ? L("connection.incoming.mac.badge") : L("connection.outgoing.mac.badge"))
                     }
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 8)
@@ -450,9 +450,9 @@ private struct ReceiveDeviceRow<Controls: View>: View {
                     .background(JIKAStyle.accentSoft, in: Capsule())
                     .fixedSize()
                 } else if issue != nil {
-                    Text("接続に失敗").font(.caption).foregroundStyle(JIKAStyle.danger)
+                    Text("connection.failed.status").font(.caption).foregroundStyle(JIKAStyle.danger)
                 } else {
-                    Text("未接続").font(.caption).foregroundStyle(.secondary)
+                    Text("connection.state.disconnected").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(.vertical, 4)

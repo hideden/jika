@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja"><meta charset="utf-8"><title>JIKA</title>
+<html lang="en"><meta charset="utf-8"><title>JIKA</title>
 <script>
 "use strict";
 
@@ -179,7 +179,7 @@
         // An overdue timer is normal after suspension. Supersede any pre-suspension stats
         // lookup and give WebKit a bounded chance to report the currently selected pair.
         recovery.timer = setTimeout(() => {
-            if (active === session && session.recovery === recovery) fail(session, "直結経路が復旧しませんでした。", true);
+            if (active === session && session.recovery === recovery) fail(session, "transport.route.recovery.failed", true);
         }, finalRouteProbeMilliseconds);
         return updateRoute(session, true);
     }
@@ -210,12 +210,12 @@
     }
 
     function openSession(token, stunURL, mode, role) {
-        if (token < latestToken) throw Error("接続が更新されました。");
+        if (token < latestToken) throw Error("transport.connection.changed");
         latestToken = token;
         dispose(active);
-        if (typeof RTCPeerConnection === "undefined") throw Error("この端末では WebRTC を利用できません。");
+        if (typeof RTCPeerConnection === "undefined") throw Error("transport.webrtc.unavailable");
         if (stunURL && !/^stun:(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]{1,5})?$/.test(stunURL)) {
-            throw Error("外部アドレスを調べるための接続先が無効です。");
+            throw Error("transport.address.lookup.invalid");
         }
         const pc = new RTCPeerConnection({
             iceServers: stunURL ? [{ urls: stunURL }] : [],
@@ -244,7 +244,7 @@
             session.routeGeneration++;
             if (pc.connectionState === "failed") {
                 guestDiagnostic(session, "peer.failed");
-                const reason = "UDP の直結に失敗しました。回線を確認し、新しい Offer で再試行してください。";
+                const reason = "transport.udp.connection.failed";
                 fail(session, guestRTCErrorMessage(reason, session.guestDTLSError),
                      pc.iceConnectionState === "failed" && !indicatesAuthenticationFailure(session.guestDTLSError));
             }
@@ -345,12 +345,12 @@
 
     // Exchange just one completed, data-only SDP. WebKit may also gather ICE-TCP.
     function directSDP(sdp, isLocal) {
-        if (typeof sdp !== "string" || sdp.length > 65536 || sdp.includes("\0")) throw Error("SDP の形式を確認してください。");
+        if (typeof sdp !== "string" || sdp.length > 65536 || sdp.includes("\0")) throw Error("transport.sdp.format.invalid");
         const lines = sdp.trimEnd().split(/\r?\n/);
         const media = lines.filter(line => line.startsWith("m="));
         if (media.length !== 1 || !/^m=application \d+ UDP\/DTLS\/SCTP webrtc-datachannel$/i.test(media[0]) ||
             !lines.some(line => /^a=fingerprint:sha-256 /i.test(line))) {
-            throw Error("このアプリの DataChannel 用 SDP を読み込んでください。");
+            throw Error("transport.sdp.channel.invalid");
         }
         let candidates = 0;
         const kept = [];
@@ -360,14 +360,14 @@
                 const usable = fields[1] === "1" && fields[2]?.toLowerCase() === "udp" &&
                     fields[6]?.toLowerCase() === "typ" && directTypes.includes(fields[7]?.toLowerCase());
                 if (!usable) {
-                    if (!isLocal) throw Error("UDP 直結以外の候補が含まれています。");
+                    if (!isLocal) throw Error("transport.udp.candidate.unsupported");
                     continue;
                 }
-                if (++candidates > 64) throw Error("ICE 候補が多すぎます。");
+                if (++candidates > 64) throw Error("transport.ice.candidates.limit");
             }
             kept.push(line);
         }
-        if (!candidates) throw Error("UDP の接続候補がありません。ネットワーク接続とローカルネットワークの許可を確認してください。");
+        if (!candidates) throw Error("transport.udp.candidates.unavailable");
         return kept.join("\r\n") + "\r\n";
     }
 
@@ -407,10 +407,10 @@
                     directSDP(pc.localDescription?.sdp, true);
                     finish();
                 } catch {
-                    finish(Error("UDP の候補を取得できませんでした。ネットワーク接続とローカルネットワークの許可を確認してください。"));
+                    finish(Error("transport.udp.candidates.lookup.failed"));
                 }
             }, 8000);
-            session.cancelGather = () => finish(Error("接続を終了しました。"));
+            session.cancelGather = () => finish(Error("transport.connection.ended"));
             pc.addEventListener("icegatheringstatechange", changed);
             pc.addEventListener("icecandidate", candidate);
             candidate();
@@ -440,7 +440,7 @@
         const remote = report.get(pair.remoteCandidateId);
         if ([local, remote].some(candidate => (candidate?.protocol && candidate.protocol.toLowerCase() !== "udp") ||
             (candidate?.candidateType && !directTypes.includes(candidate.candidateType)))) {
-            throw Error("UDP 直結以外の経路が選択されました。");
+            throw Error("transport.udp.route.unsupported");
         }
         if (!path) return "";
         return "UDP · " + local.candidateType + " ↔ " + remote.candidateType;
@@ -661,7 +661,7 @@
         const pc = session.pc;
         const previousPath = session.lanPath;
         const report = await pc.getStats();
-        if (current(token) !== session) throw Error("接続が更新されました。");
+        if (current(token) !== session) throw Error("transport.connection.changed");
         const { transport, pair } = selectedPath(report);
         const dtls = pc.sctp?.transport;
         const tlsVersions = { FEFF: "DTLS 1.0", FEFD: "DTLS 1.2", FEFC: "DTLS 1.3" };
@@ -1262,7 +1262,7 @@
     function connectChannel(session, channel) {
         const opened = () => {
             if (active !== session || session.monitor) return;
-            deadline(session, 12000, "接続経路が UDP 直結か確認できませんでした。");
+            deadline(session, 12000, "transport.udp.route.unverified");
             session.monitor = setInterval(() => updateRoute(session), 1000);
             updateRoute(session);
         };
@@ -1276,14 +1276,14 @@
             if (session.mode === "registered" && session.role === "offer" && (session.route || session.recovery) &&
                 (ice === "failed" || ice === "disconnected") && session.pc.sctp?.transport?.state !== "failed" &&
                 !indicatesAuthenticationFailure(session.guestDTLSError)) {
-                fail(session, "DataChannel で通信エラーが発生しました。", true);
+                fail(session, "transport.channel.error", true);
                 return;
             }
             emit(session, "disconnected");
             dispose(session);
         };
         channel.onerror = event => {
-            const reason = "DataChannel で通信エラーが発生しました。";
+            const reason = "transport.channel.error";
             const snapshot = rtcErrorSnapshot(event?.error);
             guestDiagnostic(session, "video.error", snapshot);
             const report = snapshot.detail || snapshot.sctp !== undefined ? snapshot : session.guestDTLSError;
@@ -1312,7 +1312,7 @@
             }
             if (typeof data !== "string" || data.length > exchangeChunkSize + 1 ||
                 !/^[+.][A-Za-z0-9_-]+$/.test(data) || frame.length + data.length - 1 > exchangeLimit || received >= 24) {
-                fail(session, "受信したメッセージが制限を超えています。");
+                fail(session, "transport.message.too.large");
                 return;
             }
             frame += data.slice(1);
@@ -1346,12 +1346,12 @@
                 }
             }
             if (typeof event.data !== "string" || size > maxMessageBytes) {
-                fail(session, "受信したメッセージが制限を超えています。");
+                fail(session, "transport.message.too.large");
                 return;
             }
             if (session.route) emit(session, "message", event.data);
             else if (session.pending.length < 8) session.pending.push(event.data);
-            else fail(session, "接続確認前のメッセージ数が制限を超えました。");
+            else fail(session, "transport.message.unverified.limit");
         };
     }
 
@@ -1739,7 +1739,7 @@
     function sendGuestControlPacket(session, payload) {
         const channel = session.guestControl;
         const sequence = session.guestInputSequence + 1;
-        if (!Number.isSafeInteger(sequence)) throw Error("操作の許可を更新してください。");
+        if (!Number.isSafeInteger(sequence)) throw Error("transport.control.permission.renew");
         if (session.guestInputAcks && sequence - session.acknowledgedGuestInput > maxUnacknowledgedGuestInputs) return "busy";
         // Negotiate acknowledgements per grant. Older peers use the existing packet format.
         const requestAck = session.guestInputAcks && sequence % guestInputAckInterval === 0;
@@ -1776,7 +1776,7 @@
 
     function sendViewerControl(session, payload) {
         if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "offer" ||
-            !validGuestGrant(payload.grant)) throw Error("操作は許可されていません。");
+            !validGuestGrant(payload.grant)) throw Error("transport.control.permission.denied");
         // Native callbacks can trail a revoke, channel close or grant replacement in WebKit.
         if (payload.grant !== session.guestControlGrant || !session.route || session.recovery ||
             session.guestControl?.readyState !== "open") return "discarded";
@@ -1955,7 +1955,7 @@
     function guestVideoChannel(session, role) {
         const channel = session.guestScreen;
         if (session.role !== role || !session.route || channel?.readyState !== "open") {
-            throw Error("画面共有の接続がありません。");
+            throw Error("transport.screen.connection.missing");
         }
         return channel;
     }
@@ -2013,9 +2013,9 @@
 
     async function describe(token, { sdp, stunURL, mode = "registered", quality = "high", codec = "h264", waitForAllCandidates = false,
                                      deferRemoteCandidates = "0" }, role) {
-        if (!["registered", "guestScreen", "keyExchange"].includes(mode)) throw Error("接続方式を確認してください。");
-        if (mode === "guestScreen" && !validVideoQuality(quality)) throw Error("画面共有の画質を確認してください。");
-        if (mode === "guestScreen" && !validVideoCodec(codec)) throw Error("画面共有の映像形式を確認してください。");
+        if (!["registered", "guestScreen", "keyExchange"].includes(mode)) throw Error("transport.connection.method.invalid");
+        if (mode === "guestScreen" && !validVideoQuality(quality)) throw Error("transport.screen.quality.invalid");
+        if (mode === "guestScreen" && !validVideoCodec(codec)) throw Error("transport.screen.codec.invalid");
         const session = openSession(token, stunURL, mode, role);
         const pc = session.pc;
         try {
@@ -2048,11 +2048,11 @@
             await pc.setLocalDescription(local);
             observeGuestDTLSErrors(session);
             await gather(session, waitForAllCandidates);
-            if (active !== session) throw Error("接続を終了しました。");
+            if (active !== session) throw Error("transport.connection.ended");
             const result = directSDP(pc.localDescription.sdp, true);
             session.localCandidates = readSignaledCandidates(result);
             if (!session.route && connectionChannel(session)?.readyState !== "open") {
-                deadline(session, 300000, "手動交換がタイムアウトしました。新しい Offer で再試行してください。");
+                deadline(session, 300000, "transport.exchange.timeout");
             }
             return result;
         } catch (error) {
@@ -2062,7 +2062,7 @@
     }
 
     function current(token) {
-        if (!active || active.token !== token) throw Error("有効な接続がありません。");
+        if (!active || active.token !== token) throw Error("transport.connection.inactive");
         return active;
     }
 
@@ -2118,7 +2118,7 @@
             if (!session.browserReady || session.browser?.readyState !== "open" || !text.length ||
                 payloadSize(text) > maxBrowserFrameBytes || session.browser.bufferedAmount > 4 * 1024 * 1024) {
                 session.browser?.close();
-                throw Error("接続が終了しました");
+                throw Error("transport.connection.ended.status");
             }
             sendData(session, session.browser, text);
         },
@@ -2135,12 +2135,12 @@
             const session = current(token);
             if (!session.fileReady || session.files?.readyState !== "open" ||
                 !text.length || payloadSize(text) > maxFileFrameBytes ||
-                session.files.bufferedAmount > 2 * maxFileFrameBytes) throw Error("ファイル転送の通信が終了しました。");
+                session.files.bufferedAmount > 2 * maxFileFrameBytes) throw Error("transport.file.channel.closed");
             sendData(session, session.files, text);
         },
         sendDisplayName(token, { name }) {
             const session = current(token);
-            if (!session.route || !name || payloadSize(name) > maxDisplayNameBytes) throw Error("端末名を送信できません。");
+            if (!session.route || !name || payloadSize(name) > maxDisplayNameBytes) throw Error("transport.device.name.send.failed");
             session.localDisplayName = name;
             if (session.role === "offer" && !session.displayNames) {
                 attachDisplayNames(session, session.pc.createDataChannel(displayNameLabel, { ordered: true }));
@@ -2155,13 +2155,13 @@
             }
         },
         checkScreenScope(token, id) {
-            if ((current(token).registeredScreenID || "") !== id) throw Error("画面共有が終了しました。");
+            if ((current(token).registeredScreenID || "") !== id) throw Error("transport.screen.ended");
         },
         setRegisteredScreenGrant(token, { grant }) {
             const session = current(token);
             if (session.mode !== "registered" || session.role !== "answer" || (!session.route && !session.recovery) ||
                 session.channel?.readyState !== "open" || (grant && !validGuestGrant(grant))) {
-                throw Error("画面共有の許可を送信できません。");
+                throw Error("transport.screen.permission.send.failed");
             }
             session.localScreenGrant = grant;
             if (session.registeredScreenID && session.subscriptionGrant !== grant) {
@@ -2173,7 +2173,7 @@
             const session = current(token);
             if (session.mode !== "registered" || session.role !== "offer" || !session.route || !validVideoQuality(quality) || !validGuestGrant(id) ||
                 !validVideoCodec(codec) || !validGuestGrant(grant) || session.remoteScreenGrant !== grant) {
-                throw Error("接続先の画面共有を開けません。");
+                throw Error("transport.screen.open.failed");
             }
             if (session.registeredScreenID) closeRegisteredScreen(session, session.registeredScreenID);
             attachRegisteredScreen(session, session.pc.createDataChannel(registeredScreenPrefix + grant + "/" + id,
@@ -2184,7 +2184,7 @@
             const session = current(token);
             if (session.mode !== "registered" || session.role !== "answer" || !session.route ||
                 session.registeredScreenID !== id || session.guestControl || session.localScreenGrant !== grant ||
-                session.subscriptionGrant !== grant) throw Error("画面共有の許可が終了しました。");
+                session.subscriptionGrant !== grant) throw Error("transport.screen.permission.expired");
             attachGuestControl(session, session.pc.createDataChannel(registeredControlPrefix + id));
             publishCursorMode(session);
             publishViewerActivity(session);
@@ -2200,7 +2200,7 @@
             const channel = session.guestScreen;
             if (!validVideoQuality(quality) || session.role !== "offer" ||
                 !channel || !["open", "connecting"].includes(channel.readyState)) {
-                throw Error("画面共有の画質を変更できません。");
+                throw Error("transport.screen.quality.change.failed");
             }
             session.requestedVideoQuality = quality;
             publishVideoQuality(session);
@@ -2210,7 +2210,7 @@
             const channel = session.guestScreen;
             if (!validVideoViewport(viewport) || session.role !== "offer" ||
                 !channel || !["open", "connecting"].includes(channel.readyState)) {
-                throw Error("画面共有の画質を変更できません。");
+                throw Error("transport.screen.quality.change.failed");
             }
             session.requestedVideoViewport = viewport;
             publishVideoViewport(session);
@@ -2218,7 +2218,7 @@
         setGuestVideoCodec(token, {codec}) {
             const session = current(token);
             if (!validVideoCodec(codec) || session.role !== "offer" || !session.videoCodec) {
-                throw Error("画面共有の映像形式を変更できません。");
+                throw Error("transport.screen.codec.change.failed");
             }
             session.videoCodec.requested = codec;
             publishVideoCodec(session);
@@ -2227,7 +2227,7 @@
             const session = current(token);
             if ((mode !== "embedded" && mode !== "local") || session.role !== "offer" ||
                 !session.cursor || !["open", "connecting"].includes(session.guestScreen?.readyState)) {
-                throw Error("画面共有のカーソル表示を変更できません。");
+                throw Error("transport.screen.cursor.change.failed");
             }
             session.cursor.mode = mode;
             publishCursorMode(session);
@@ -2251,19 +2251,19 @@
                 const candidate = line === "a=end-of-candidates" ? "" : line.slice(2);
                 // directSDP validates that the Offer contains exactly one media section.
                 await session.pc.addIceCandidate({ candidate, sdpMLineIndex: 0 });
-                if (active !== session) throw Error("接続を終了しました。");
+                if (active !== session) throw Error("transport.connection.ended");
             }
         },
         async acceptAnswer(token, { sdp }) {
             const session = current(token);
-            if (session.pc.signalingState !== "have-local-offer") throw Error("この接続では Answer を受け付けられません。");
+            if (session.pc.signalingState !== "have-local-offer") throw Error("transport.answer.unexpected");
             const answer = directSDP(sdp, false);
             await session.pc.setRemoteDescription({ type: "answer", sdp: answer });
             session.remoteCandidates = readSignaledCandidates(answer);
-            if (active !== session) throw Error("接続を終了しました。");
+            if (active !== session) throw Error("transport.connection.ended");
             observeGuestDTLSErrors(session);
             if (!session.route && connectionChannel(session)?.readyState !== "open") {
-                deadline(session, 30000, "UDP の直結がタイムアウトしました。");
+                deadline(session, 30000, "transport.udp.connection.timeout");
                 emit(session, "connecting");
             }
         },
@@ -2271,12 +2271,12 @@
             const session = current(token);
             const channel = session.channel;
             if (session.mode !== "keyExchange" || !session.route || channel?.readyState !== "open" ||
-                session.exchangeAck || !text || text.length > exchangeLimit) throw Error("有効な接続がありません。");
+                session.exchangeAck || !text || text.length > exchangeLimit) throw Error("transport.connection.inactive");
             const ack = {done: false};
             session.exchangeAck = ack;
             const expires = Date.now() + 15000;
             const wait = async () => {
-                if (active !== session || channel.readyState !== "open" || Date.now() >= expires) throw Error("接続を終了しました。");
+                if (active !== session || channel.readyState !== "open" || Date.now() >= expires) throw Error("transport.connection.ended");
                 await new Promise(resolve => setTimeout(resolve, 10));
             };
             try {
@@ -2290,21 +2290,21 @@
         },
         send(token, { text }) {
             const session = current(token);
-            if (!session.route || session.channel?.readyState !== "open") throw Error("接続が確立していません。");
+            if (!session.route || session.channel?.readyState !== "open") throw Error("transport.connection.unestablished");
             const size = payloadSize(text);
-            if (!text || size > maxMessageBytes) throw Error("メッセージは 1〜2048 バイトで入力してください。");
-            if (session.channel.bufferedAmount > 65536) throw Error("送信待ちです。少し待ってから再送してください。");
+            if (!text || size > maxMessageBytes) throw Error("transport.message.size.invalid");
+            if (session.channel.bufferedAmount > 65536) throw Error("transport.message.send.wait");
             sendData(session, session.channel, text, size);
         },
         async sendTerminal(token, { text }) {
             const session = current(token);
             const channel = session.terminal;
             const size = payloadSize(text);
-            if (!text || size > maxTerminalFrameBytes) throw Error("端末データが大きすぎます。");
+            if (!text || size > maxTerminalFrameBytes) throw Error("transport.terminal.data.too.large");
             const generation = session.routeGeneration;
             const limit = Date.now() + terminalSendTimeoutMilliseconds;
             while (session.terminal === channel && session.terminalReady && channel.readyState === "open") {
-                if (current(token) !== session) throw Error("接続が更新されました。");
+                if (current(token) !== session) throw Error("transport.connection.changed");
                 const interrupted = Boolean(session.recovery) || generation !== session.routeGeneration;
                 if (interrupted || session.terminalOutbound.frames.length) {
                     const result = holdTerminal(session, session.terminalOutbound, text, size, session.role === "offer", interrupted);
@@ -2318,20 +2318,20 @@
             }
             if (session.terminal !== channel || (session.terminalWasOpen &&
                 (channel?.readyState === "closing" || channel?.readyState === "closed"))) return "discarded";
-            throw Error("ターミナル用の接続が閉じました。");
+            throw Error("transport.terminal.channel.closed");
         },
         setGuestControlGrant(token, { grant }) {
             const session = current(token);
             if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "answer" ||
                 (grant !== "" && (!validGuestGrant(grant) || (!session.route && !(session.recovery && session.guestControlGrant)) ||
                     ["closing", "closed"].includes(session.guestControl?.readyState)))) {
-                throw Error("操作を許可できる接続がありません。");
+                throw Error("transport.control.connection.missing");
             }
             if (grant === session.guestControlGrant) return;
             if (grant) {
                 session.guestUsedGrants ??= new Set();
                 const identifier = grant.toUpperCase();
-                if (session.guestUsedGrants.has(identifier)) throw Error("操作の許可を更新してください。");
+                if (session.guestUsedGrants.has(identifier)) throw Error("transport.control.permission.renew");
                 session.guestUsedGrants.add(identifier);
             }
             session.guestControlGrant = grant;
@@ -2340,7 +2340,7 @@
             announceGuestControl(session);
         },
         sendGuestInput(token, { grant, input }) {
-            if (!validGuestInput(input)) throw Error("操作は許可されていません。");
+            if (!validGuestInput(input)) throw Error("transport.control.permission.denied");
             return sendViewerControl(current(token), { type: "input", grant, input });
         },
         cancelGuestInput(token, { grant }) {
@@ -2349,7 +2349,7 @@
         closeGuestControlChannel(token, { grant } = {}) {
             const session = current(token);
             if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "offer") {
-                throw Error("ゲストの操作用接続を確認してください。");
+                throw Error("transport.guest.control.invalid");
             }
             if ((!grant || grant === session.guestControlGrant) && session.guestControl) {
                 closeGuestChannel(session, session.guestControl, "control.local-close");
@@ -2359,11 +2359,11 @@
             const session = current(token);
             if (typeof packet !== "string" || packet.length > 4 * Math.ceil(maxGuestVideoPacketBytes / 3) ||
                 (keyFrame !== "0" && keyFrame !== "1")) {
-                throw Error("画面のデータ形式を確認してください。");
+                throw Error("transport.screen.data.format");
             }
             const data = atob(packet);
             if (data.length < 4 || data.length > maxGuestVideoPacketBytes) {
-                throw Error("画面のデータサイズを確認してください。");
+                throw Error("transport.screen.data.size");
             }
             if (session.recovery && session.role === "answer" && session.guestScreen?.readyState === "open") return "congested";
             const channel = guestVideoChannel(session, "answer");
@@ -2400,7 +2400,7 @@
                 // An interrupted unit cannot be retried on the ordered stream.
                 const snapshot = rtcErrorSnapshot(error);
                 closeGuestChannel(session, channel, "video.local-send-error", snapshot);
-                throw Error(guestRTCErrorMessage("画面共有の送信に失敗しました。", snapshot));
+                throw Error(guestRTCErrorMessage("transport.screen.send.failed", snapshot));
             }
             session.guestVideoSequence = id;
             session.guestVideoNeedsKeyframe = false;
@@ -2412,16 +2412,16 @@
         },
         confirmManualGuestPeer(token) {
             const session = current(token);
-            if (session.mode !== "guestScreen") throw Error("ゲスト接続を確認してください。");
+            if (session.mode !== "guestScreen") throw Error("transport.guest.connection.invalid");
             const confirmation = session.role === "offer" ? guestManualViewerReady : guestManualHostConfirmation;
             sendData(session, guestVideoChannel(session, session.role), confirmation);
         },
         setGuestScreenAvailable(token, { available }) {
             const session = current(token);
             if (session.mode !== "guestScreen" || !["0", "1"].includes(available)) {
-                throw Error("ゲストの画面共有状態を確認してください。");
+                throw Error("transport.guest.screen.state.invalid");
             }
-            if (session.role !== "answer") throw Error("ゲストの画面共有状態を確認してください。");
+            if (session.role !== "answer") throw Error("transport.guest.screen.state.invalid");
             session.screenAvailable = available === "1";
             if (!session.screenAvailable) {
                 session.displayAsleep = undefined;
@@ -2435,7 +2435,7 @@
             const session = current(token);
             if (session.role !== "answer" || session.guestScreen?.readyState !== "open" ||
                 (!session.route && !session.recovery) || !["0", "1"].includes(asleep)) {
-                throw Error("画面共有の接続がありません。");
+                throw Error("transport.screen.connection.missing");
             }
             session.displayAsleep = asleep === "1";
             if (session.displayAsleep) discardCursorPosition(session);
@@ -2450,7 +2450,7 @@
         setGuestVideoViewerPaused(token, { paused }) {
             const session = current(token);
             if (session.role !== "offer" || !session.guestScreen || !["0", "1"].includes(paused)) {
-                throw Error("画面共有の接続がありません。");
+                throw Error("transport.screen.connection.missing");
             }
             session.viewerPaused = paused === "1";
             session.guestVideoNeedsKeyframe = true;

@@ -10,7 +10,7 @@ struct MacConnectTab: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("ゲストとして接続").font(.title2.bold())
+            Text("guest.connect.action").font(.title2.bold())
             ForEach(GuestExchangeMethod.allCases, id: \.self) { method in
                 let pending = connections.guests.sessions.first {
                     $0.method == method && $0.phase != .connected && $0.phase != .ended
@@ -24,7 +24,7 @@ struct MacConnectTab: View {
                         Text(pending == nil ? method.startTitle : method.continueTitle).fontWeight(.semibold)
                         Spacer()
                         if let deadline = pending?.deadline {
-                            GuestExchangeCountdown(deadline: deadline, accessibilityName: "ゲスト接続の残り時間",
+                            GuestExchangeCountdown(deadline: deadline, accessibilityName: "guest.connection.time.remaining",
                                                    identifier: method.remainingID)
                         }
                         Image(systemName: "chevron.right").foregroundStyle(JIKAStyle.muted)
@@ -54,9 +54,9 @@ struct MacOutgoingRegistrationSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 ConnectionGlyph(systemName: "qrcode.viewfinder", tint: JIKAStyle.accent)
-                Text("接続先の Mac を追加").font(.title3.weight(.semibold))
+                Text("device.add.mac").font(.title3.weight(.semibold))
                 Spacer()
-                Button("閉じる", action: close).keyboardShortcut(.cancelAction)
+                Button("action.close", action: close).keyboardShortcut(.cancelAction)
             }
             .padding(16)
             .background(JIKAStyle.surface)
@@ -77,7 +77,7 @@ struct MacOutgoingRegistrationSheet: View {
 struct MacGuestDetail: View {
     let guest: OutgoingGuest
     let workspace: TerminalWorkspace
-    let screenWindows: MacPeerScreenWindows
+    let peerWindows: MacPeerWindows
     @State private var liveName: String?
     let close: () -> Void
     let openTerminal: (SessionModel, String) -> Void
@@ -85,7 +85,7 @@ struct MacGuestDetail: View {
     var body: some View {
         Group {
             if let terminal = guest.model.terminalSession {
-                MacPeerTools(name: liveName ?? guest.name, model: terminal, files: terminal.files, browser: terminal.browser, guest: guest.model, workspace: workspace, screenWindows: screenWindows,
+                MacPeerTools(name: liveName ?? guest.name, model: terminal, files: terminal.files, browser: terminal.browser, guest: guest.model, workspace: workspace, peerWindows: peerWindows,
                              close: close, openTerminal: openTerminal, disconnect: { guest.model.stop() })
             }
         }
@@ -99,14 +99,14 @@ struct MacRegisteredDetail: View {
     let link: OutgoingConnections.Link
     @ObservedObject var model: SessionModel
     let workspace: TerminalWorkspace
-    let screenWindows: MacPeerScreenWindows
+    let peerWindows: MacPeerWindows
     let close: () -> Void
     let openTerminal: (SessionModel, String) -> Void
     let disconnect: () async -> Void
 
     var body: some View {
         if model.phase == .connected {
-            MacPeerTools(name: model.peerDisplayName ?? link.name, model: model, files: model.files, browser: model.browser, guest: nil, workspace: workspace, screenWindows: screenWindows,
+            MacPeerTools(name: model.peerDisplayName ?? link.name, model: model, files: model.files, browser: model.browser, guest: nil, workspace: workspace, peerWindows: peerWindows,
                          close: close, openTerminal: openTerminal,
                          disconnect: disconnect)
         } else {
@@ -124,13 +124,13 @@ struct MacRegisteredDetail: View {
                     .accessibilityIdentifier("peer.connection.progress")
                 }
                 else if model.phase == .ended || (model.phase == .idle && !model.pushBusy && !model.cloudBusy) {
-                    Text("接続が終了しました")
+                    Text("transport.connection.ended.status")
                 }
                 else { ProgressView(model.usesPushSignaling ? (model.pushStatus ?? model.statusText) : (model.cloudStatus ?? model.statusText)) }
                 HStack {
-                    Button("接続を閉じる") { Task { await disconnect(); close() } }
+                    Button("connection.close") { Task { await disconnect(); close() } }
                     Spacer()
-                    Button("戻る", action: close).keyboardShortcut(.cancelAction)
+                    Button("action.back", action: close).keyboardShortcut(.cancelAction)
                 }
             }
             .padding(20)
@@ -146,11 +146,10 @@ private struct MacPeerTools: View {
     @ObservedObject var model: SessionModel
     @ObservedObject var files: FileTransferSession
     @ObservedObject var browser: BrowserTunnelSession
-    @State private var showingBrowser = false
     @State private var showingFiles = false
     let guest: GuestConnectionModel?
     @ObservedObject var workspace: TerminalWorkspace
-    let screenWindows: MacPeerScreenWindows
+    let peerWindows: MacPeerWindows
     let close: () -> Void
     let openTerminal: (SessionModel, String) -> Void
     let disconnect: () async -> Void
@@ -175,7 +174,7 @@ private struct MacPeerTools: View {
                 HStack(alignment: .top, spacing: 16) {
                     if model.remoteTerminalAllowed {
                         let hasRoom = workspace.hasRoomToOpenRemote(model)
-                        toolCard(L("ターミナル"), subtitle: L("新しいタブで開く"), symbol: "terminal",
+                        toolCard(L("terminal.title"), subtitle: L("terminal.open.new.tab"), symbol: "terminal",
                                  identifier: "peer.terminal.open") {
                             guard workspace.hasRoomToOpenRemote(model) else { return }
                             GuestDiagnostics.record("viewer.terminal.tapped")
@@ -184,25 +183,27 @@ private struct MacPeerTools: View {
                         .disabled(!hasRoom || !model.canOpenRemoteTerminal || !model.terminalChannelReady)
                     }
                     if files.access != .off {
-                        toolCard(L("ファイル転送"), subtitle: files.rootName,
+                        toolCard(L("files.transfer.title"), subtitle: files.rootName,
                                  symbol: "folder", identifier: "peer.files.open") { showingFiles = true }
                     }
                     if browser.allowed {
-                        toolCard(L("ブラウザ"), subtitle: L("接続先のMac経由"),
-                                 symbol: "globe", identifier: "peer.browser.open") { showingBrowser = true }
+                        toolCard(L("browser.title"), subtitle: L("browser.via.connected.mac"),
+                                 symbol: "globe", identifier: "peer.browser.open") {
+                            peerWindows.showBrowser(session: browser, name: name)
+                        }
                     }
                     if showsScreen {
-                        toolCard(L("画面共有"), subtitle: L("別ウインドウで開く"), symbol: "display",
+                        toolCard(L("screen.sharing.title"), subtitle: L("action.open.new.window"), symbol: "display",
                                  identifier: "peer.screen.open") {
-                            screenWindows.show(model: model, guest: guest, name: name)
+                            peerWindows.showScreen(model: model, guest: guest, name: name)
                         }
                     }
                 }
                 if model.remoteTerminalAllowed && !workspace.hasRoomToOpenRemote(model) {
-                    Text("タブは最大 \(TerminalTabInfo.maximumOpenTabs) 枚です。この Mac でタブを 1 枚閉じてください。")
+                    Text(.terminalTabLimitHint(TerminalTabInfo.maximumOpenTabs))
                         .font(.callout).foregroundStyle(JIKAStyle.muted)
                 } else if !model.remoteTerminalAllowed && !showsScreen && files.access == .off && !browser.allowed {
-                    Label("Mac の許可を待っています", systemImage: "clock").foregroundStyle(JIKAStyle.muted)
+                    Label("connection.mac.permission.pending", systemImage: "clock").foregroundStyle(JIKAStyle.muted)
                 }
                 if let guest {
                     ConnectionStatusSections(guest: guest, peerName: name, showsDetailsLink: false)
@@ -216,7 +217,6 @@ private struct MacPeerTools: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(JIKAStyle.canvas)
         .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
-        .sheet(isPresented: $showingBrowser) { RemoteBrowserView(session: browser, peerName: name) }
         .onReceive(guest?.$remoteScreenAvailable.eraseToAnyPublisher() ?? Just(false).eraseToAnyPublisher()) {
             guestScreenAvailable = $0
         }
@@ -229,7 +229,7 @@ private struct MacPeerTools: View {
                 Text(verbatim: name).font(.system(size: 24, weight: .bold)).lineLimit(2)
                 HStack(spacing: 6) {
                     Circle().fill(JIKAStyle.accent).frame(width: 6, height: 6)
-                    Text("接続中")
+                    Text("connection.active")
                     Text("·")
                     ConnectionLatencyLabel(transport: guest?.transport ?? model.transport, includePath: true)
                 }
@@ -240,11 +240,11 @@ private struct MacPeerTools: View {
 
     private var connectionActions: some View {
         HStack(spacing: 8) {
-            ConnectionDetailsButton(title: L("接続の詳細")) {
+            ConnectionDetailsButton(title: L("connection.details.title")) {
                 if let guest { ConnectionDetailsView(guest: guest, peerName: name) }
                 else { ConnectionDetailsView(model: model, peerName: name) }
             }
-            Button("切断", role: .destructive) { Task { await disconnect(); close() } }
+            Button("connection.disconnect", role: .destructive) { Task { await disconnect(); close() } }
                 .accessibilityIdentifier("peer.disconnect")
         }
         .buttonStyle(MacDashboardToolbarButton()).fixedSize()

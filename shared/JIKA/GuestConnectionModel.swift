@@ -205,13 +205,13 @@ final class GuestConnectionModel: ObservableObject {
             try await startViewer(invitationCode: guestCode, source: source, method: invite.method, stunURL: stunURL)
         } catch APNSGatewayError.invalidQR where method == .code {
             if value.hasPrefix(KeyRegistrationMethod.code.prefix(for: .registration)) {
-                errorMessage = L("これは端末登録用のコードです。「Mac を追加」で「招待コード」を選んで貼り付けてください。")
+                errorMessage = L("pairing.code.paste.hint")
             } else {
-                errorMessage = L("ゲストコードを読み取れません。ホストが発行したゲストコードをすべて貼り付けてください。")
+                errorMessage = L("guest.code.unreadable")
             }
             return
         } catch APNSGatewayError.expired where method == .code {
-            errorMessage = L("ゲストコードの有効期限が切れました。ホストで新しいコードを発行してください。")
+            errorMessage = L("guest.code.expired")
             return
         } catch {
             errorMessage = error.localizedDescription
@@ -828,7 +828,7 @@ final class GuestConnectionModel: ObservableObject {
         }, onStop: { [weak self] reason in
             guard let self, self.generation == attempt else { return }
             if self.registeredScreenID != nil {
-                let message = reason ?? L("Macの画面収録が終了しました。画面共有をもう一度許可してください。")
+                let message = reason ?? L("screen.capture.permission.ended")
                 self.registeredCaptureFailure = message
                 self.finish(message)
                 return
@@ -1020,7 +1020,7 @@ final class GuestConnectionModel: ObservableObject {
                 if let last = self.lastWakeRequest, now - last < 1 { return }
                 self.lastWakeRequest = now
                 if !capture.wakeSelectedDisplay() {
-                    self.remoteControlStatus = L("macOS にディスプレイの点灯を要求できませんでした。")
+                    self.remoteControlStatus = L("screen.display.wake.failed")
                 }
                 return
             }
@@ -1046,20 +1046,20 @@ final class GuestConnectionModel: ObservableObject {
                     if heldBeforeInput || Self.requestsModifierLock(frame) {
                         self.waitForInputTarget(grant: grant)
                     }
-                    let message = L("このMacの設定で、画面共有からのJIKAの操作を禁止しています。")
+                    let message = L("control.app.blocked")
                     if self.remoteControlStatus != message { self.remoteControlStatus = message }
                 case .inputInUse:
                     self.waitForInputTarget(grant: grant)
-                    self.remoteControlStatus = L("別の接続相手が操作中です。")
+                    self.remoteControlStatus = L("control.device.busy")
                 default:
                     if heldBeforeInput || Self.requestsModifierLock(frame) {
                         self.waitForInputTarget(grant: grant)
                     } else {
-                        self.remoteControlStatus = L("操作の許可はオンです。この入力は送信されませんでした。")
+                        self.remoteControlStatus = L("control.input.send.failed")
                     }
                 }
             case .revoked:
-                self.remoteControlStatus = L("操作を停止しました。共有中のディスプレイとアクセシビリティの許可を確認してください。")
+                self.remoteControlStatus = L("control.stopped")
                 self.revokeHostControl()
             }
         }
@@ -1075,7 +1075,7 @@ final class GuestConnectionModel: ObservableObject {
     private func waitForInputTarget(grant: UUID) {
         guard inputRecovery == nil else { return }
         GuestDiagnostics.record("host.control.held")
-        remoteControlStatus = L("操作の許可はオンです。操作できるウインドウに戻ると再開します。")
+        remoteControlStatus = L("control.input.window.unsupported")
         inputRecovery = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(400)) }
@@ -1088,7 +1088,7 @@ final class GuestConnectionModel: ObservableObject {
                     _ = self.screenInput.grant(on: display)
                 }
                 guard self.screenInput.grantStillValid else {
-                    self.remoteControlStatus = L("操作を停止しました。共有中のディスプレイとアクセシビリティの許可を確認してください。")
+                    self.remoteControlStatus = L("control.stopped")
                     self.revokeHostControl()
                     return
                 }
@@ -1121,7 +1121,7 @@ final class GuestConnectionModel: ObservableObject {
             grantConfiguredControl()
         }
         if isSharing && sharedDisplay == nil && !isRemoteDisplayAsleep {
-            remoteControlStatus = L("操作するディスプレイを特定できないため、閲覧のみで共有しています。")
+            remoteControlStatus = L("control.display.unknown")
         }
     }
 
@@ -1173,12 +1173,12 @@ final class GuestConnectionModel: ObservableObject {
             if rejection == .accessibilityDenied {
                 guestControlRequested = false
                 if registeredScreenID == nil { GuestScreenInput.requestAccessibility() }
-                remoteControlStatus = L("システム設定の「プライバシーとセキュリティ」→「アクセシビリティ」で \(JIKABrand.name) を許可してから、もう一度操作を許可してください。")
+                remoteControlStatus = L(.permissionAccessibilitySettingsHint(JIKABrand.name))
                 return
             }
             guard screenInput.grant(on: sharedDisplay) else {
                 guestControlRequested = false
-                remoteControlStatus = L("共有中のディスプレイを確認できません。")
+                remoteControlStatus = L("screen.display.unknown")
                 return
             }
         }

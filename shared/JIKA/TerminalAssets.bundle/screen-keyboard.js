@@ -115,10 +115,6 @@
             lastModifierTap = undefined;
         }
         if (changedSession) lastHeight = undefined;
-        if (options.language && document.documentElement.lang !== options.language) {
-            document.documentElement.lang = options.language;
-            delete rows.dataset.family;
-        }
         config = options;
         modifiers = options.modifiers ?? modifiers;
         render();

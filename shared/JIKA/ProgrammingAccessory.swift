@@ -23,16 +23,16 @@ enum ProgrammingAccessory {
     ]
 
     static let shortcuts = [
-        Shortcut(.c, L("割り込み")),
-        Shortcut(.d, L("入力の終端（EOF）")),
-        Shortcut(.z, L("ジョブを一時停止")),
-        Shortcut(.l, L("画面をクリア")),
-        Shortcut(.r, L("履歴を逆検索")),
-        Shortcut(.a, L("行頭へ移動")),
-        Shortcut(.e, L("行末へ移動")),
-        Shortcut(.u, L("行頭まで削除")),
-        Shortcut(.k, L("行末まで削除")),
-        Shortcut(.w, L("手前の単語を削除"))
+        Shortcut(.c, L("terminal.job.interrupt")),
+        Shortcut(.d, L("terminal.input.eof")),
+        Shortcut(.z, L("terminal.job.suspend")),
+        Shortcut(.l, L("terminal.screen.clear")),
+        Shortcut(.r, L("terminal.history.search")),
+        Shortcut(.a, L("terminal.line.move.start")),
+        Shortcut(.e, L("terminal.line.move.end")),
+        Shortcut(.u, L("terminal.line.delete.start")),
+        Shortcut(.k, L("terminal.line.delete.end")),
+        Shortcut(.w, L("terminal.word.delete.previous"))
     ]
 
     static let terminalShortcuts: [Shortcut] = {

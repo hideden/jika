@@ -11,7 +11,7 @@ final class MacTerminalMenuTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let delegate = JIKAAppDelegate(preferences: defaults)
         let menu = delegate.makeStatusMenu()
-        let item = try XCTUnwrap(menu.item(withTitle: L("画面ロックを防止する")))
+        let item = try XCTUnwrap(menu.item(withTitle: L("screen.lock.prevent")))
         let action = try XCTUnwrap(item.action)
 
         for legacy in [nil, "system", "whileSharing", "whileRunning"] {
@@ -55,16 +55,16 @@ final class MacTerminalMenuTests: XCTestCase {
         let application = try XCTUnwrap(bar.items.first?.submenu)
         let appName = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String)
         XCTAssertEqual(application.title, appName)
-        XCTAssertNotNil(application.item(withTitle: L("\(appName)について")))
-        let preferences = try XCTUnwrap(application.item(withTitle: L("設定…")))
+        XCTAssertNotNil(application.item(withTitle: L(.menuAboutApp(appName))))
+        let preferences = try XCTUnwrap(application.item(withTitle: L("menu.settings")))
         XCTAssertEqual(preferences.keyEquivalent, ",")
-        let shell = try XCTUnwrap(bar.item(withTitle: L("シェル"))?.submenu)
-        let newTab = try XCTUnwrap(shell.item(withTitle: L("新しいターミナルタブ")))
+        let shell = try XCTUnwrap(bar.item(withTitle: L("terminal.shell"))?.submenu)
+        let newTab = try XCTUnwrap(shell.item(withTitle: L("terminal.tab.new.terminal")))
         XCTAssertEqual(newTab.keyEquivalent, "t")
-        let view = try XCTUnwrap(bar.item(withTitle: L("表示"))?.submenu)
-        XCTAssertEqual(view.item(withTitle: L("文字を小さくする"))?.keyEquivalent, "-")
-        let edit = try XCTUnwrap(bar.item(withTitle: L("編集"))?.submenu)
-        let search = try XCTUnwrap(edit.item(withTitle: L("検索…")))
+        let view = try XCTUnwrap(bar.item(withTitle: L("menu.view"))?.submenu)
+        XCTAssertEqual(view.item(withTitle: L("terminal.text.smaller"))?.keyEquivalent, "-")
+        let edit = try XCTUnwrap(bar.item(withTitle: L("action.edit"))?.submenu)
+        let search = try XCTUnwrap(edit.item(withTitle: L("search.find")))
         XCTAssertFalse(delegate.validateMenuItem(search))
 
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(preferences.action), to: preferences.target, from: preferences))
@@ -157,7 +157,7 @@ final class MacTerminalMenuTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         let fieldEditor = try XCTUnwrap(terminal.firstResponder as? NSTextView,
-                                        "検索欄にフォーカスしませんでした: \(String(describing: terminal.firstResponder))")
+                                        "Search field did not receive focus: \(String(describing: terminal.firstResponder))")
         fieldEditor.insertText("JIKA-search-probe", replacementRange: fieldEditor.selectedRange())
         let matchDeadline = ContinuousClock.now + .seconds(4)
         while !display.hasTextSelection && ContinuousClock.now < matchDeadline {
@@ -180,7 +180,7 @@ final class MacTerminalMenuTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertFalse(display.hasTextSelection)
-        XCTAssertTrue(terminalHasFocus(), "検索を閉じた後の入力先: \(String(describing: terminal.firstResponder))")
+        XCTAssertTrue(terminalHasFocus(), "Input target after closing search: \(String(describing: terminal.firstResponder))")
         let commandComma = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
                                                          timestamp: 0, windowNumber: terminal.windowNumber, context: nil,
                                                          characters: ",", charactersIgnoringModifiers: ",",
@@ -195,6 +195,41 @@ final class MacTerminalMenuTests: XCTestCase {
         XCTAssertEqual(terminal.navigation.page, .terminal)
         XCTAssertEqual(workspace.selectedTabID, tab)
         XCTAssertEqual(workspace.localTerminals.first?.state, .active)
+    }
+
+    func testBrowserTabCommandsApplyToTheKeyWindow() throws {
+        let delegate = try isolatedDelegate()
+        let policy = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(policy) }
+        delegate.openHomePage()
+        let home = try workspaceWindow(of: delegate)
+        defer { home.close() }
+        let window = MacBrowserWindow(session: home.workspace.model.browser)
+        window.isReleasedWhenClosed = false
+        window.setContentSize(NSSize(width: 500, height: 320))
+        delegate.presentPeerWindow(window)
+        defer {
+            if window.isVisible { window.close() }
+            delegate.peerWindowDidClose(window)
+        }
+        let newTab = NSMenuItem(title: "", action: #selector(delegate.newTerminalTab), keyEquivalent: "t")
+        let close = NSMenuItem(title: "", action: NSSelectorFromString("closeTabOrWindow"), keyEquivalent: "w")
+        func send(_ item: NSMenuItem) throws {
+            XCTAssertTrue(delegate.validateMenuItem(item))
+            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: delegate, from: item))
+        }
+
+        let first = window.browserTabs.selectedTab
+        try send(newTab)
+        XCTAssertEqual(newTab.title, L("browser.tab.new"))
+        XCTAssertEqual(window.browserTabs.tabs.count, 2)
+        try send(close)
+        XCTAssertEqual(close.title, L("browser.tab.close"))
+        XCTAssertTrue(window.browserTabs.selectedTab === first)
+        XCTAssertTrue(window.isVisible)
+        try send(close)
+        XCTAssertFalse(window.isVisible)
+        XCTAssertFalse(home.workspace.hasTabs)
     }
 
     func testUserLaunchOpensOneLocalShellRegardlessOfPairingAndWindowCloseKeepsShells() async throws {

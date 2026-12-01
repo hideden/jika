@@ -15,19 +15,19 @@ struct MacTerminalFindBar: View {
             if isPresented {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(JIKAStyle.accent)
-                    TextField("ターミナル内を検索", text: $query)
+                    TextField("terminal.find", text: $query)
                         .textFieldStyle(.plain)
                         .frame(width: 148)
                         .focused($fieldFocused)
                         .onSubmit { find() }
                         .accessibilityIdentifier("terminal.find.field")
-                    if noMatch { Text("一致なし").font(.caption).foregroundStyle(.secondary) }
+                    if noMatch { Text("search.no.matches").font(.caption).foregroundStyle(.secondary) }
                     Button { find(previous: true) } label: { Image(systemName: "chevron.up") }
-                        .accessibilityLabel("前を検索").disabled(query.isEmpty)
+                        .accessibilityLabel("search.previous").disabled(query.isEmpty)
                     Button { find() } label: { Image(systemName: "chevron.down") }
-                        .accessibilityLabel("次を検索").disabled(query.isEmpty)
+                        .accessibilityLabel("search.next").disabled(query.isEmpty)
                     Button { close() } label: { Image(systemName: "xmark") }
-                        .accessibilityLabel("検索を閉じる")
+                        .accessibilityLabel("search.close")
                 }
                 .buttonStyle(.borderless)
                 .padding(10)

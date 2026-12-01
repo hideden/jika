@@ -6,17 +6,17 @@ enum PairingError: LocalizedError {
     case invalidCode, ownCode, peerLimit, missingPeer, withdrawnPairing, invalidToken, expired, replay, offerLimit, wrongSession, keychain(OSStatus)
     var errorDescription: String? {
         switch self {
-        case .invalidCode: return L("端末の公開鍵を読み取れません。登録をやり直してください。")
-        case .ownCode: return L("この端末自身は登録できません。")
-        case .peerLimit: return L("端末の登録数が上限に達しました。使用していない端末の登録を解除してください。")
-        case .missingPeer: return L("先に相手の端末を登録してください。")
-        case .withdrawnPairing: return L("この登録は解除済みです。もう一度公開鍵を交換してください。")
-        case .invalidToken: return L("接続コードを検証できません。登録した相手の最新のコードを確認してください。")
-        case .expired: return L("接続コードの期限を過ぎたか、端末の時計に差があります。Offer を作り直してください。")
-        case .replay: return L("この Offer は使用済みです。新しい Offer を作成してください。")
-        case .offerLimit: return L("接続コードの使用数が上限に達しました。しばらく待ってからやり直してください。")
-        case .wrongSession: return L("この Answer は、待機中の Offer に対応していません。")
-        case let .keychain(status): return L("端末鍵をキーチェーンから利用できません（\(status)）。")
+        case .invalidCode: return L("pairing.device.public.key.unreadable")
+        case .ownCode: return L("pairing.self.invalid")
+        case .peerLimit: return L("pairing.device.limit")
+        case .missingPeer: return L("pairing.peer.required")
+        case .withdrawnPairing: return L("pairing.device.unpaired")
+        case .invalidToken: return L("connection.code.unverified")
+        case .expired: return L("connection.code.expired")
+        case .replay: return L("exchange.offer.already.used")
+        case .offerLimit: return L("connection.code.limit")
+        case .wrongSession: return L("exchange.answer.offer.mismatch")
+        case let .keychain(status): return L(.pairingKeychainError(status))
         }
     }
 }
@@ -89,9 +89,9 @@ final class PairingIdentity {
         var errorDescription: String? {
             switch self {
             case .capacity:
-                return L("接続先のMacは同時接続の上限に達しています。1台切断してからやり直してください。")
+                return L("connection.mac.limit")
             case .alreadyConnected:
-                return L("この端末からの接続がMacにすでにあります。その接続を閉じてからやり直してください。")
+                return L("connection.mac.duplicate")
             }
         }
     }
@@ -167,6 +167,16 @@ final class PairingIdentity {
     var fingerprint: String { ConnectionPublicKeys.fingerprint(of: publicKeys) }
     var peerFingerprint: String? { selectedPeer(in: registry())?.fingerprint }
     var registeredPeerFingerprints: [String] { registry().peers.map(\.fingerprint) }
+
+    func browserBookmarks(for fingerprint: String) -> BrowserBookmarks {
+        guard let registrationID = registry().peers.first(where: { $0.fingerprint == fingerprint })?.registration.id else {
+            return BrowserBookmarks()
+        }
+        // An open sheet from an old pairing must not recreate bookmarks after removal and re-pairing.
+        return BrowserBookmarks(peer: fingerprint, defaults: defaults) {
+            self.registry().peers.contains { $0.fingerprint == fingerprint && $0.registration.id == registrationID }
+        }
+    }
 
     func registeredPushSigningKey(for fingerprint: String) -> String? {
         registry().peers.first { $0.fingerprint == fingerprint }.map {
@@ -355,6 +365,7 @@ final class PairingIdentity {
             registry.selection = registry.peers.isEmpty ? nil : registry.peers[index % registry.peers.count].fingerprint
         }
         saveRegistry(registry)
+        BrowserBookmarks.forget(fingerprint, defaults: defaults)
     }
 
     func makeOffer(sdp: String, to fingerprint: String? = nil) throws -> (token: String, id: UUID, deadline: Date) {

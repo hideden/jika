@@ -9,18 +9,18 @@ struct ScreenCommand: Identifiable {
     let modifiers: [GuestInputFrame.Modifier]
 
     static let macCommands = [
-        Self(id: "copy", title: L("コピー"), chord: "⌘C", key: .c, modifiers: [.command]),
-        Self(id: "paste", title: L("ペースト"), chord: "⌘V", key: .v, modifiers: [.command]),
-        Self(id: "cut", title: L("カット"), chord: "⌘X", key: .x, modifiers: [.command]),
-        Self(id: "undo", title: L("取り消す"), chord: "⌘Z", key: .z, modifiers: [.command]),
-        Self(id: "redo", title: L("やり直す"), chord: "⇧⌘Z", key: .z, modifiers: [.shift, .command]),
-        Self(id: "selectAll", title: L("すべて選択"), chord: "⌘A", key: .a, modifiers: [.command]),
-        Self(id: "switchApp", title: L("アプリ切替"), chord: "⌘Tab", key: .tab, modifiers: [.command]),
+        Self(id: "copy", title: L("action.copy"), chord: "⌘C", key: .c, modifiers: [.command]),
+        Self(id: "paste", title: L("action.paste"), chord: "⌘V", key: .v, modifiers: [.command]),
+        Self(id: "cut", title: L("action.cut"), chord: "⌘X", key: .x, modifiers: [.command]),
+        Self(id: "undo", title: L("action.undo"), chord: "⌘Z", key: .z, modifiers: [.command]),
+        Self(id: "redo", title: L("menu.edit.redo"), chord: "⇧⌘Z", key: .z, modifiers: [.shift, .command]),
+        Self(id: "selectAll", title: L("action.select.all"), chord: "⌘A", key: .a, modifiers: [.command]),
+        Self(id: "switchApp", title: L("shortcut.switch.apps"), chord: "⌘Tab", key: .tab, modifiers: [.command]),
         Self(id: "spotlight", title: "Spotlight", chord: "⌘Space", key: .space, modifiers: [.command]),
         Self(id: "missionControl", title: "Mission Control", chord: "⌃↑", key: .upArrow, modifiers: [.control]),
-        Self(id: "closeWindow", title: L("ウインドウを閉じる"), chord: "⌘W", key: .w, modifiers: [.command]),
-        Self(id: "quit", title: L("アプリを終了"), chord: "⌘Q", key: .q, modifiers: [.command]),
-        Self(id: "forceQuit", title: L("強制終了"), chord: "⌥⌘Esc", key: .escape, modifiers: [.option, .command])
+        Self(id: "closeWindow", title: L("menu.window.close"), chord: "⌘W", key: .w, modifiers: [.command]),
+        Self(id: "quit", title: L("shortcut.quit.app"), chord: "⌘Q", key: .q, modifiers: [.command]),
+        Self(id: "forceQuit", title: L("shortcut.force.quit"), chord: "⌥⌘Esc", key: .escape, modifiers: [.option, .command])
     ]
     static let controlCommands = ProgrammingAccessory.terminalShortcuts.map {
         Self(id: "control." + $0.letter.rawValue, title: $0.description, chord: $0.title,
@@ -67,7 +67,7 @@ struct ScreenCommandPalette: View {
         .clipShape(RoundedRectangle(cornerRadius: 10))
         .padding(4)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Mac のショートカット")
+        .accessibilityLabel("control.mac.shortcuts")
         .accessibilityAction(.escape) { input.dismissCommands() }
     }
 }

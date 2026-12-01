@@ -39,20 +39,20 @@ enum CloudSignalStoreError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .account: return L("JIKA で iCloud を使うため、Apple Account にサインインしてください。")
-        case .restricted: return L("この端末では iCloud の利用が制限されています。")
-        case .invalidRecord: return L("iCloud の接続コードを読み取れません。新しい接続を作成してください。")
-        case .expired: return L("iCloud の接続コードの期限が切れました。新しい接続を作成してください。")
-        case .replaced: return L("この iCloud 接続は終了したか、新しい接続に切り替わりました。")
-        case .network: return L("iCloud に接続できません。ネットワークを確認して再試行してください。")
-        case .busy: return L("iCloud が混み合っています。しばらく待ってから再試行してください。")
-        case .configuration: return L("JIKA 用の iCloud コンテナにアクセスできません。アプリの署名と iCloud 設定を確認してください。")
-        case .storage: return L("iCloud の空き容量を確認して再試行してください。")
-        case .invalidInvitation: return L("このリンクは JIKA の接続用の招待ではありません。Mac で招待を確認してください。")
-        case .accountChanged: return L("iCloud の Apple Account が変更されました。接続をやり直してください。")
-        case .sharedAccountChanged: return L("共有を設定した Apple Account で iCloud にサインインしてください。")
-        case .sharedUnavailable: return L("JIKA の共有を利用できません。Mac で招待と編集権限を確認してください。")
-        case let .service(description): return L("iCloud の交換に失敗しました。\(description)")
+        case .account: return L("cloud.account.sign.in.required")
+        case .restricted: return L("cloud.access.restricted")
+        case .invalidRecord: return L("cloud.connection.code.unreadable")
+        case .expired: return L("cloud.connection.code.expired")
+        case .replaced: return L("cloud.connection.ended")
+        case .network: return L("cloud.connection.failed")
+        case .busy: return L("cloud.busy")
+        case .configuration: return L("cloud.container.unavailable")
+        case .storage: return L("cloud.storage.insufficient")
+        case .invalidInvitation: return L("cloud.invitation.link.invalid")
+        case .accountChanged: return L("cloud.account.changed")
+        case .sharedAccountChanged: return L("cloud.share.account.hint")
+        case .sharedUnavailable: return L("cloud.share.unavailable")
+        case let .service(description): return L(.cloudExchangeError(description))
         }
     }
 }

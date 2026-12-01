@@ -1,6 +1,6 @@
 # JIKA for iOS
 
-iPhone・iPadから、登録したMacや招待を受けたMacのターミナルと画面共有を利用するクライアントです。TestFlight 0.8.0（ビルド144）のソースをもとにしています。アプリ本体は `ios/JIKA/`、Macと共通の実装は `shared/JIKA/` にあります。
+iPhone・iPadから、登録したMacや招待を受けたMacのターミナルと画面共有を利用するクライアントです。TestFlight 0.8.0（ビルド145）のソースをもとにしています。アプリ本体は `ios/JIKA/`、Macと共通の実装は `shared/JIKA/` にあります。
 
 ## シミュレータ向けのビルド
 

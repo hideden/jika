@@ -11,10 +11,10 @@ struct ScreenStreamLiveStats: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            metric("映像の受信帯域", bandwidth, id: "bandwidth")
-            metric("表示フレームレート", frameRate, id: "fps")
-            metric("受信解像度", resolution, id: "resolution")
-            metric("映像コーデック", codec, id: "codec")
+            metric("statistics.video.incoming.bitrate", bandwidth, id: "bandwidth")
+            metric("screen.video.display.frame.rate", frameRate, id: "fps")
+            metric("screen.video.resolution", resolution, id: "resolution")
+            metric("screen.video.codec", codec, id: "codec")
         }
         .font(.footnote)
         .task(id: screen.map(ObjectIdentifier.init)) {

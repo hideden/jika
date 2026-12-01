@@ -16,9 +16,9 @@ final class ConnectionEndpointTests: XCTestCase {
             let json = try JSONEncoder().encode(report)
             return try JSONDecoder().decode(ConnectionStatistics.self, from: json).connectionPath
         }
-        XCTAssertEqual(try path(local: "host", remote: "host"), L("端末間で直接") + " · UDP")
-        XCTAssertEqual(try path(local: "srflx", remote: "prflx"), L("直接（外部アドレス）") + " · UDP")
-        XCTAssertEqual(try path(local: "relay", remote: "host"), L("中継") + " · UDP")
+        XCTAssertEqual(try path(local: "host", remote: "host"), L("connection.route.direct") + " · UDP")
+        XCTAssertEqual(try path(local: "srflx", remote: "prflx"), L("connection.route.direct.external") + " · UDP")
+        XCTAssertEqual(try path(local: "relay", remote: "host"), L("connection.route.relayed") + " · UDP")
         XCTAssertNil(try path(local: "host", remote: nil))
         XCTAssertNil(try path(local: "host", remote: "unknown"))
     }

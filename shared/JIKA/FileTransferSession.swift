@@ -49,11 +49,11 @@ enum FileTransferError: LocalizedError {
     case remote(String)
     var errorDescription: String? {
         switch self {
-        case .unavailable: return L("ファイル共有を利用できません。")
-        case .busy: return L("ほかのファイル操作が進行中です。")
-        case .invalidResponse: return L("ファイル転送のデータを確認できません。")
-        case .timeout: return L("ファイル転送の応答がタイムアウトしました。")
-        case .tooManyEntries: return L("このフォルダの項目数が表示上限を超えています。")
+        case .unavailable: return L("files.sharing.unavailable")
+        case .busy: return L("files.operation.busy")
+        case .invalidResponse: return L("files.transfer.data.invalid")
+        case .timeout: return L("files.transfer.timeout")
+        case .tooManyEntries: return L("files.folder.item.limit")
         case .remote(let text): return text
         }
     }

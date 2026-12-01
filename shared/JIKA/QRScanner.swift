@@ -34,17 +34,17 @@ struct QRScanner: View {
                         #endif
                 }
             case .starting:
-                ProgressView("カメラを準備中")
+                ProgressView("camera.starting")
                     .tint(.white)
             case .requestingPermission:
-                Text("カメラへのアクセス許可を待っています。").padding()
+                Text("camera.permission.waiting").padding()
             case .interrupted:
-                Text("カメラが一時停止しています。利用可能になると読み取りを再開します。")
+                Text("camera.paused")
                     .padding()
             case .failed(let reason):
                 VStack(spacing: 12) {
                     Text(reason)
-                    Button("カメラを再試行") { retryCount += 1 }
+                    Button("camera.retry") { retryCount += 1 }
                         .buttonStyle(.bordered)
                 }
                 .padding()
@@ -74,9 +74,9 @@ struct QRScanner: View {
             guard !Task.isCancelled else { return }
             guard authorized else {
                 #if os(macOS)
-                status = .failed(L("システム設定の「プライバシーとセキュリティ」→「カメラ」で \(JIKABrand.name) を許可してください。"))
+                status = .failed(L(.permissionCameraSystemSettingsHint(JIKABrand.name)))
                 #else
-                status = .failed(L("設定の「プライバシーとセキュリティ」→「カメラ」で \(JIKABrand.name) を許可してください。"))
+                status = .failed(L(.permissionCameraAppSettingsHint(JIKABrand.name)))
                 #endif
                 return
             }
@@ -95,7 +95,7 @@ struct QRScanner: View {
             do { try await Task.sleep(for: .seconds(12)) }
             catch { return }
             if camera === reader, case .starting = status {
-                status = .failed(L("カメラが起動しませんでした。カメラを再試行してください。"))
+                status = .failed(L("camera.start.retry"))
                 stop()
             }
         }
@@ -244,7 +244,7 @@ private final class QRCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
                     deliver(.state(.ready))
                 }
             } catch {
-                deliver(.state(.failed(L("カメラを起動できません。\(error.localizedDescription)"))))
+                deliver(.state(.failed(L(.cameraStartError(error.localizedDescription)))))
             }
         }
     }
@@ -257,12 +257,12 @@ private final class QRCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
         #endif
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: position)
                 ?? AVCaptureDevice.default(for: .video) else {
-            return L("利用できるカメラがありません。")
+            return L("camera.none.available")
         }
         let input = try AVCaptureDeviceInput(device: device)
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        guard session.canAddInput(input) else { return L("カメラを使用できません。") }
+        guard session.canAddInput(input) else { return L("camera.unavailable") }
         session.addInput(input)
         if let preset = [AVCaptureSession.Preset.hd1920x1080, .hd1280x720].first(where: session.canSetSessionPreset) {
             session.sessionPreset = preset
@@ -277,7 +277,7 @@ private final class QRCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
             session.removeOutput(metadata)
         }
         // Some USB webcams supply only video frames. Use Vision to read those.
-        guard session.canAddOutput(output) else { return L("カメラの映像を取得できません。") }
+        guard session.canAddOutput(output) else { return L("camera.capture.failed") }
         session.addOutput(output)
         output.alwaysDiscardsLateVideoFrames = true
         if output.availableVideoPixelFormatTypes.contains(kCVPixelFormatType_32BGRA) {
@@ -306,7 +306,7 @@ private final class QRCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
             deliver(.state(session.isRunning ? .ready : .starting))
         case AVCaptureSession.runtimeErrorNotification:
             let detail = (update.userInfo?[AVCaptureSessionErrorKey] as? NSError)?.localizedDescription ?? ""
-            deliver(.state(.failed(L("カメラを使用できません。\(detail)"))))
+            deliver(.state(.failed(L(.cameraUnavailableReason(detail)))))
         default: break
         }
     }
@@ -343,7 +343,7 @@ private final class QRCamera: NSObject, AVCaptureMetadataOutputObjectsDelegate, 
         } catch {
             consecutiveDecodeErrors += 1
             if consecutiveDecodeErrors == 10 {
-                deliver(.state(.failed(L("カメラ映像を解析できませんでした。再試行するか、画面を閉じて接続コードを貼り付けてください。"))))
+                deliver(.state(.failed(L("camera.image.unreadable"))))
             }
         }
     }

@@ -5,26 +5,44 @@ import WebKit
 @testable import JIKA
 
 final class LocalizationTests: XCTestCase {
+    func testCompiledCatalogContainsBothTranslationsForEveryKey() throws {
+        func entries(in language: String) throws -> [String: String] {
+            let url = try XCTUnwrap(Bundle.main.url(forResource: "Localizable", withExtension: "strings",
+                                                    subdirectory: nil, localization: language))
+            let plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil)
+            return try XCTUnwrap(plist as? [String: String])
+        }
+        let english = try entries(in: "en")
+        let japanese = try entries(in: "ja")
+        XCTAssertFalse(english.isEmpty)
+        XCTAssertEqual(Set(english.keys), Set(japanese.keys))
+        for (key, value) in english {
+            XCTAssertNotNil(key.range(of: #"^[a-z]+(?:\.[a-z]+)+$"#, options: .regularExpression), key)
+            XCTAssertFalse(value.isEmpty, key)
+            XCTAssertFalse(japanese[key, default: ""].isEmpty, key)
+        }
+    }
+
     func testBothAppLanguagesIncludeInterfaceAndPermissionText() throws {
         for (language, region, action, cameraPhrase) in [
             ("en", "en-GB", "Disconnect", "camera"),
-            ("ja", "ja-JP", "切断", "カメラ")
+            ("ja", "ja-JP", JapaneseSample.text("action.disconnect"), JapaneseSample.text("permission.camera"))
         ] {
             XCTAssertEqual(Bundle.preferredLocalizations(from: Bundle.main.localizations, forPreferences: [region]).first, language)
             let directory = try XCTUnwrap(Bundle.main.url(forResource: language, withExtension: "lproj"))
             let bundle = try XCTUnwrap(Bundle(url: directory))
-            XCTAssertEqual(bundle.localizedString(forKey: "切断", value: "切断", table: nil), action)
+            XCTAssertEqual(bundle.localizedString(forKey: "connection.disconnect", value: nil, table: nil), action)
             XCTAssertTrue(bundle.localizedString(forKey: "NSCameraUsageDescription", value: "", table: "InfoPlist").contains(cameraPhrase))
         }
     }
 
     func testTabConfirmationFormatsNumberAndPreservesUserSuppliedTitle() throws {
-        let title = "作業用 zsh"
+        let title = "Café 100% zsh"
         let number = 42
-        let message = L("タブ \(number)「\(title)」を閉じますか？")
+        let message = L(.terminalTabCloseConfirm(number, title))
         switch Bundle.main.preferredLocalizations.first {
-        case "en": XCTAssertEqual(message, "Close tab 42 “作業用 zsh”?")
-        case "ja": XCTAssertEqual(message, "タブ 42「作業用 zsh」を閉じますか？")
+        case "en": XCTAssertEqual(message, "Close tab 42 “Café 100% zsh”?")
+        case "ja": XCTAssertEqual(message, JapaneseSample.text("tab.close.confirmation"))
         default: XCTFail("Unexpected app language")
         }
     }
@@ -33,7 +51,7 @@ final class LocalizationTests: XCTestCase {
     func testConnectionSummaryTranslatesEveryWebRTCState() {
         let states = ["new", "connecting", "connected", "disconnected", "failed", "closed"]
         let expected = Bundle.main.preferredLocalizations.first == "ja"
-            ? ["接続を準備中", "端末間で接続中", "接続済み", "未接続", "接続できませんでした", "接続が終了しました"]
+            ? states.map { JapaneseSample.text("connection." + $0) }
             : ["Preparing to connect", "Connecting the devices", "Connected", "Disconnected", "Couldn’t Connect", "Connection ended"]
         XCTAssertEqual(states.map { ConnectionDetailsView.connectionStateLabel($0) }, expected)
         XCTAssertEqual(ConnectionDetailsView.connectionStateLabel("future-state"), "future-state")
@@ -56,18 +74,18 @@ final class LocalizationTests: XCTestCase {
             return names;
             """, arguments: [:], in: nil, contentWorld: .page)
         let names = try XCTUnwrap(result as? [String])
-        let expected = Bundle.main.preferredLocalizations.first == "ja"
-            ? ["エスケープ", "タブキー", "シフト＋タブ", "左矢印", "下矢印", "上矢印", "右矢印", "リターン", "バックスペース", "リターン"]
-            : ["Escape", "Tab key", "Shift+Tab", "Left arrow", "Down arrow", "Up arrow", "Right arrow", "Return", "Backspace", "Return"]
+        let keys = ["keyboard.escape", "keyboard.tab", "keyboard.shift.tab", "keyboard.left", "keyboard.down",
+                    "keyboard.up", "keyboard.right", "keyboard.return", "keyboard.backspace", "keyboard.return"]
+        let expected = keys.map { Bundle.main.localizedString(forKey: $0, value: nil, table: nil) }
+        XCTAssertTrue(zip(keys, expected).allSatisfy { $0 != $1 })
         XCTAssertEqual(names, expected)
     }
 
     func testSavedDeviceNamesUseTheCurrentLanguageOnlyForGeneratedNames() {
         let id = "0123456789ABCDEF"
-        let fallback = L("端末 \(String(id.prefix(8)))")
+        let fallback = L(.deviceGeneratedName(String(id.prefix(8))))
         XCTAssertEqual(TerminalPerson.Device(id: id, name: "").displayName, fallback)
-        XCTAssertEqual(TerminalPerson.Device(id: id, name: "端末 01234567").displayName, fallback)
-        XCTAssertEqual(TerminalPerson.Device(id: id, name: "作業用 Mac").displayName, "作業用 Mac")
+        XCTAssertEqual(TerminalPerson.Device(id: id, name: "Café Mac").displayName, "Café Mac")
     }
     #endif
 }

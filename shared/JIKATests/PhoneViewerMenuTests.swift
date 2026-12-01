@@ -8,12 +8,12 @@ import XCTest
 final class PhoneViewerMenuTests: XCTestCase {
     func testTerminalMenuShowsSettingsConnectionDetailsAndReturn() async throws {
         let model = SessionModel(role: .phone)
-        let terminal = TerminalPage(model: model, display: model.terminalDisplay, peerName: "studio-mac")
+        let terminal = TerminalPage(model: model, display: model.terminalDisplay, peerName: "test-macbook")
         let rows = try await renderedRows(terminal.menu, height: 270, named: "Terminal menu")
         try assertOrder(["Terminal", "Terminal settings", "Connected to", "Round-trip time",
                          "Back to connection"], in: rows)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Dictation") }, rows.description)
-        XCTAssertTrue(rows.contains { $0.contains("studio-mac") }, rows.description)
+        XCTAssertTrue(rows.contains { $0.contains("test-macbook") }, rows.description)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Open Screen Sharing") })
     }
 

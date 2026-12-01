@@ -50,7 +50,7 @@ struct ScreenStreamView: View {
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("消灯中のMacのディスプレイを点灯")
+                        .accessibilityLabel("screen.display.wake")
                         .accessibilityIdentifier("screen.wake")
                         #if os(macOS)
                         .focused($wakeButtonFocused)
@@ -75,17 +75,17 @@ struct ScreenStreamView: View {
                                             didPresentImage: model.didPresentScreenImage,
                                             didChangeZoom: { zoom = (screen, $0) },
                                             send: model.accessoryInput.send)
-                        .accessibilityLabel("Mac の共有画面")
+                        .accessibilityLabel("screen.sharing.mac.display")
                         .accessibilityIdentifier("screen.image")
                         .id(screen)
                     #else
                     MacRemoteControlSurface(image: image, controlEnabled: model.canSendRemoteControl,
                                             send: model.enqueueRemoteControl)
-                        .accessibilityLabel("Mac の共有画面")
+                        .accessibilityLabel("screen.sharing.mac.display")
                         .accessibilityIdentifier("screen.image")
                     #endif
                 } else {
-                    ProgressView("Mac からの映像を待っています")
+                    ProgressView("screen.video.waiting")
                         .tint(.white)
                         .foregroundStyle(.white)
                         .padding()
@@ -125,16 +125,16 @@ struct ScreenStreamView: View {
             Image(systemName: "moon.zzz")
                 .font(.title2)
                 .accessibilityHidden(true)
-            Text("Macのディスプレイは消灯中です")
+            Text("screen.display.asleep")
                 .font(.headline)
             if model.canSendRemoteControl {
                 #if os(iOS)
-                Text("タップまたはキー入力で点灯").font(.subheadline)
+                Text("screen.wake.tap.hint").font(.subheadline)
                 #else
-                Text("クリックまたはキー入力で点灯").font(.subheadline)
+                Text("screen.wake.click.hint").font(.subheadline)
                 #endif
             } else {
-                Text("点灯すると映像が再開します").font(.subheadline)
+                Text("screen.video.resume.on.wake").font(.subheadline)
             }
         }
         .multilineTextAlignment(.center)
@@ -272,7 +272,7 @@ struct ScreenWakeKeyboard: View {
             Button {
                 keyboardRequest = showing ? nil : UUID()
             } label: {
-                Label(showing ? L("画面キーボードを隠す") : L("標準キーボードを開く"), systemImage: "keyboard")
+                Label(showing ? L("screen.keyboard.hide") : L("keyboard.system.open"), systemImage: "keyboard")
                     .font(.callout)
                     .padding(.horizontal, 10)
             }

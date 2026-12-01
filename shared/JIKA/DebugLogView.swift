@@ -13,9 +13,9 @@ struct DebugLogView: View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 8) {
                 #if os(macOS)
-                Text("デバッグログ").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                Text("debug.log.title").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 #endif
-                Text("最新1,000行をこの起動中だけ保持します。保存するファイルにはOSとJIKAのバージョンを含みます。")
+                Text("debug.log.retention.hint")
                     .font(.subheadline)
                     .foregroundStyle(JIKAStyle.muted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -23,7 +23,7 @@ struct DebugLogView: View {
                     document = DebugLogDocument(text: store.exportText())
                     exporting = true
                 } label: {
-                    Label("ログを保存", systemImage: "square.and.arrow.down")
+                    Label("debug.log.save", systemImage: "square.and.arrow.down")
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("debugLog.save")
@@ -31,7 +31,7 @@ struct DebugLogView: View {
             .padding(16)
             Divider()
             if entries.isEmpty {
-                ContentUnavailableView("まだ記録がありません", systemImage: "list.bullet.rectangle")
+                ContentUnavailableView("debug.log.empty", systemImage: "list.bullet.rectangle")
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 8) {
@@ -51,7 +51,7 @@ struct DebugLogView: View {
         .foregroundStyle(JIKAStyle.ink)
         .background(JIKAStyle.canvas)
         #if os(iOS)
-        .navigationTitle("デバッグログ")
+        .navigationTitle("debug.log.title")
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .fileExporter(isPresented: $exporting, document: document, contentType: .plainText,
@@ -61,10 +61,10 @@ struct DebugLogView: View {
                 saveError = error.localizedDescription
             }
         }
-        .alert("ログを保存できませんでした", isPresented: Binding(
+        .alert("debug.log.save.failed", isPresented: Binding(
             get: { saveError != nil }, set: { if !$0 { saveError = nil } }
         )) {
-            Button("閉じる", role: .cancel) {}
+            Button("action.close", role: .cancel) {}
         } message: {
             Text(verbatim: saveError ?? "")
         }

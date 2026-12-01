@@ -2,10 +2,10 @@
 import Darwin
 import Foundation
 
-private struct ShellHostError: LocalizedError {
-    let description: String
-    init(_ description: String) { self.description = description }
-    var errorDescription: String? { description }
+struct ShellHostError: LocalizedError {
+    let key: String
+    init(_ key: String) { self.key = key }
+    var errorDescription: String? { TerminalFrame.localizedEndReason(key) }
 }
 
 @MainActor
@@ -49,11 +49,11 @@ final class ShellHost {
 
     func launch(in directory: URL = FileManager.default.homeDirectoryForCurrentUser,
                 environment: [String: String]? = nil) throws {
-        guard process == nil else { throw ShellHostError(L("ターミナルはすでに起動しています。")) }
+        guard process == nil else { throw ShellHostError("terminal.already.running") }
         guard let executable = Bundle.main.executableURL?.deletingLastPathComponent()
             .appendingPathComponent("jika-shell"),
               FileManager.default.isExecutableFile(atPath: executable.path) else {
-            throw ShellHostError(L("ターミナルヘルパーがアプリ内に見つかりません。"))
+            throw ShellHostError("terminal.helper.missing")
         }
         let toHelper = Pipe()
         let fromHelper = Pipe()
@@ -111,20 +111,20 @@ final class ShellHost {
     }
 
     func open(columns: Int, rows: Int) throws {
-        guard isReady, !terminalOpen else { throw ShellHostError(L("シェルを起動できません。")) }
+        guard isReady, !terminalOpen else { throw ShellHostError("terminal.shell.start.failed") }
         try send(.open, payload: sizePayload(columns: columns, rows: rows))
         terminalOpen = true
     }
 
     func write(_ bytes: Data) throws {
         guard terminalOpen, (1...Self.maximumPayload).contains(bytes.count) else {
-            throw ShellHostError(L("ターミナル入力を受け付けられません。"))
+            throw ShellHostError("terminal.input.unavailable")
         }
         try send(.input, payload: bytes)
     }
 
     func resize(columns: Int, rows: Int) throws {
-        guard terminalOpen else { throw ShellHostError(L("ターミナルが開いていません。")) }
+        guard terminalOpen else { throw ShellHostError("terminal.closed.state") }
         try send(.resize, payload: sizePayload(columns: columns, rows: rows))
     }
 
@@ -194,9 +194,9 @@ final class ShellHost {
                 if done || error != 0 {
                     self.readInFlight = false
                     if error != 0 {
-                        self.readFailure = L("ターミナルの出力を読み取れませんでした。")
+                        self.readFailure = "terminal.output.unreadable"
                     } else if bytesRead != requested {
-                        self.readFailure = L("ターミナルヘルパーとの接続が終了しました。")
+                        self.readFailure = "terminal.helper.disconnected"
                     }
                 }
                 self.pumpOutput()
@@ -215,7 +215,7 @@ final class ShellHost {
             guard (type == .output && terminalOpen && (1...Self.maximumPayload).contains(length)) ||
                   (type == .title && length <= Self.maximumPayload) ||
                   (type == .exit && length <= 512) else {
-                finish(L("ターミナルの応答形式が不正です。"))
+                finish("terminal.response.invalid")
                 return
             }
             guard received.count >= 5 + length else { return }
@@ -231,7 +231,7 @@ final class ShellHost {
             } else if type == .exit {
                 let reason = String(data: payload, encoding: .utf8)
                 let cause: ExitCause = terminalOpen && reason != nil ? .shellExit : .failure
-                finish(reason.flatMap { $0.isEmpty ? nil : $0 } ?? L("ターミナルが終了しました。"), cause: cause)
+                finish(reason.flatMap { $0.isEmpty ? nil : $0 } ?? "terminal.closed.message", cause: cause)
                 return
             } else {
                 onOutput?(payload)
@@ -241,17 +241,17 @@ final class ShellHost {
 
     private func sizePayload(columns: Int, rows: Int) throws -> Data {
         guard (1...500).contains(columns), (1...300).contains(rows) else {
-            throw ShellHostError(L("ターミナルの行数または列数が範囲外です。"))
+            throw ShellHostError("terminal.dimensions.invalid")
         }
         return Data([UInt8(columns >> 8), UInt8(truncatingIfNeeded: columns),
                      UInt8(rows >> 8), UInt8(truncatingIfNeeded: rows)])
     }
 
     private func send(_ type: Frame, payload: Data) throws {
-        guard let input else { throw ShellHostError(L("ターミナルの入力が閉じています。")) }
+        guard let input else { throw ShellHostError("terminal.input.closed") }
         let count = payload.count
         guard writingBytes + pendingInput.count + 5 + count <= 256 * 1024 else {
-            throw ShellHostError(L("ターミナルへの入力が送信待ちの上限を超えました。"))
+            throw ShellHostError("terminal.input.queue.full")
         }
         pendingInput.append(contentsOf: [type.rawValue, 0, 0, UInt8(count >> 8), UInt8(truncatingIfNeeded: count)])
         pendingInput.append(payload)

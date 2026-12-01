@@ -29,7 +29,7 @@ final class ShellHostTests: XCTestCase {
 
         // A resize and two writes travel through the same pipe in order.
         try host.resize(columns: 112, rows: 33)
-        try host.write(Data("value=日本語\n".utf8))
+        try host.write(Data("value=café\n".utf8))
         try host.write(Data("stty size; pwd -P; printf 'FINAL=%s\\n' \"$value\"; exit\n".utf8))
         try await waitFor { !outputAtExit.isEmpty }
         XCTAssertFalse(host.isReady)
@@ -37,7 +37,7 @@ final class ShellHostTests: XCTestCase {
         let transcript = try XCTUnwrap(outputAtExit.first)
         XCTAssertTrue(transcript.contains("33 112\r\n"), transcript)
         XCTAssertTrue(transcript.contains(context.directory.resolvingSymlinksInPath().path), transcript)
-        XCTAssertTrue(transcript.contains("FINAL=日本語\r\n"), transcript)
+        XCTAssertTrue(transcript.contains("FINAL=café\r\n"), transcript)
         XCTAssertThrowsError(try host.write(Data([1])))
     }
 

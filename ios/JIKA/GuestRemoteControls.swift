@@ -92,7 +92,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             isMultipleTouchEnabled = true
             isAccessibilityElement = true
             accessibilityTraits = .image
-            accessibilityLabel = L("Mac の共有画面")
+            accessibilityLabel = L("screen.sharing.mac.display")
             accessibilityIdentifier = "screen.image"
 
             let click = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
@@ -140,8 +140,8 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             if self.controlEnabled && !controlEnabled { endInteraction() }
             if self.controlEnabled != controlEnabled || accessibilityHint == nil {
                 accessibilityHint = controlEnabled
-                    ? L("1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとMacをスクロールし、指の間隔を変えると表示を拡大・縮小します。")
-                    : L("2本指の間隔を変えて表示を拡大・縮小します。拡大中は2本指でなぞって表示範囲を移動できます。")
+                    ? L("screen.gesture.control.hint")
+                    : L("screen.gesture.zoom.hint")
             }
             if self.cursorMode != cursorMode || !controlEnabled { predictedCursor = nil }
             self.controlEnabled = controlEnabled

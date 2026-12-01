@@ -14,14 +14,14 @@ enum TransportEvent {
 
 enum TerminalSendError: LocalizedError {
     case congested
-    var errorDescription: String? { L("ターミナルの送信がタイムアウトしました。") }
+    var errorDescription: String? { L("terminal.send.timeout") }
 }
 
 private struct TransportError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 
-    /// The WebRTC bridge emits a source-language message, optionally followed by an SCTP diagnostic.
+    /// The WebRTC bridge emits a catalog key, optionally followed by an SCTP diagnostic.
     static func bridgeMessage(_ value: String) -> String {
         let split = value.range(of: " (")?.lowerBound ?? value.endIndex
         let key = String(value[..<split])
@@ -126,7 +126,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         ready = false
         loadError = nil
         guard let page = Bundle.main.url(forResource: "transport", withExtension: "html") else {
-            loadError = L("通信モジュールを読み込めません。")
+            loadError = L("transport.module.load.failed")
             return
         }
         webView.loadFileURL(page, allowingReadAccessTo: page)
@@ -150,7 +150,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         let interrupted = connectionWasEstablished
         generation += 1
         connectionWasInterrupted = interrupted
-        onEvent?(.failed(L("通信プロセスが終了しました。新しい接続を作成してください。")))
+        onEvent?(.failed(L("transport.process.stopped")))
         loadPage()
     }
 
@@ -354,14 +354,14 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func sendGuestVideoPacket(_ data: Data, screenID: UUID? = nil) async throws -> GuestVideoDelivery {
         guard !data.isEmpty, data.count <= GuestVideoPacket.maximumPacketBytes else {
-            throw TransportError(message: L("共有する画面のデータサイズを確認してください。"))
+            throw TransportError(message: L("screen.capture.data.size.invalid"))
         }
         let response = try await call("sendGuestVideoPacket", [
             "packet": data.base64EncodedString(),
             "keyFrame": GuestVideoPacket.isKeyFrame(data) ? "1" : "0"
         ], screenScope: screenID?.uuidString ?? "")
         guard let delivery = GuestVideoDelivery(rawValue: response) else {
-            throw TransportError(message: L("画面共有の送信結果を確認できません。"))
+            throw TransportError(message: L("screen.data.send.unconfirmed"))
         }
         return delivery
     }
@@ -427,9 +427,9 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     /// A busy channel hasn't accepted the input yet. Stale grants have already been discarded.
     @discardableResult
     func sendGuestInput(_ frame: GuestInputFrame, grant: UUID, screenID: UUID? = nil) async throws -> Bool {
-        guard frame.isValid else { throw TransportError(message: L("操作の内容を確認してください。")) }
+        guard frame.isValid else { throw TransportError(message: L("control.input.invalid")) }
         let data = try JSONEncoder().encode(frame)
-        guard data.count <= GuestInputFrame.maximumBytes else { throw TransportError(message: L("入力が長すぎます。")) }
+        guard data.count <= GuestInputFrame.maximumBytes else { throw TransportError(message: L("control.input.too.long")) }
         return try await call("sendGuestInput", ["grant": grant.uuidString, "input": String(decoding: data, as: UTF8.self)],
                               screenScope: screenID?.uuidString ?? "") != "busy"
     }
@@ -544,7 +544,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func sendDisplayName(_ name: String) async throws {
-        guard let name = DeviceDisplayName.normalized(name) else { throw TransportError(message: L("端末名が空です。")) }
+        guard let name = DeviceDisplayName.normalized(name) else { throw TransportError(message: L("device.name.empty")) }
         _ = try await call("sendDisplayName", ["name": name])
     }
 
@@ -564,7 +564,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     @discardableResult
     func sendTerminal(_ frame: TerminalFrame) async throws -> Bool {
-        guard frame.isValid else { throw TransportError(message: L("ターミナルのデータ形式を確認してください。")) }
+        guard frame.isValid else { throw TransportError(message: L("terminal.data.invalid")) }
         let data = try JSONEncoder().encode(frame)
         let result = try await call("sendTerminal", ["text": String(decoding: data, as: UTF8.self)])
         if result == "congested" { throw TerminalSendError.congested }
@@ -591,7 +591,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             if let loadError { throw TransportError(message: loadError) }
             guard generation == token else { throw CancellationError() }
             guard ContinuousClock.now < deadline else {
-                throw TransportError(message: L("通信モジュールの準備がタイムアウトしました。"))
+                throw TransportError(message: L("transport.module.start.timeout"))
             }
             try await Task.sleep(nanoseconds: 40_000_000)
         }
@@ -609,7 +609,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         guard generation == token else { throw CancellationError() }
         let response = result as? [String: String]
         if let error = response?["error"] { throw TransportError(message: TransportError.bridgeMessage(error)) }
-        guard let value = response?["value"] else { throw TransportError(message: L("通信モジュールの応答を読み取れません。")) }
+        guard let value = response?["value"] else { throw TransportError(message: L("transport.module.response.invalid")) }
         return value
     }
 }

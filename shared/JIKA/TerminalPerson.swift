@@ -27,10 +27,7 @@ struct TerminalPerson: Codable, Equatable, Identifiable {
         var browserAllowed: Bool?
 
         var displayName: String {
-            let suffix = String(id.prefix(8))
-            // Older records persisted the generated Japanese label as the device name.
-            guard !name.isEmpty, name != "端末 \(suffix)" else { return L("端末 \(suffix)") }
-            return name
+            name.isEmpty ? L(.deviceGeneratedName(String(id.prefix(8)))) : name
         }
 
         static func onlineDisplayID(for savedUUID: String) -> CGDirectDisplayID? {
@@ -55,7 +52,7 @@ struct TerminalPerson: Codable, Equatable, Identifiable {
         case id, customName, permissionOverride, isDefaultSelf, devices
     }
 
-    var name: String { customName ?? (isDefaultSelf && sharesAppleAccount ? L("自分") : devices.first?.displayName ?? L("接続相手")) }
+    var name: String { customName ?? (isDefaultSelf && sharesAppleAccount ? L("person.me") : devices.first?.displayName ?? L("connection.peer")) }
     var terminalAllowed: Bool { permissionOverride ?? sharesAppleAccount }
 
     init(device: Device) {

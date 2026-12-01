@@ -59,15 +59,15 @@ struct SignalQRDisplay: View {
                     .padding(6)
                     .background(.white, in: RoundedRectangle(cornerRadius: 12))
                     .frame(maxWidth: Self.maximumSide, maxHeight: Self.maximumSide)
-                    .accessibilityLabel("\(kind.title) の QR コード")
+                    .accessibilityLabel(L(.qrCodeNamed(kind.title)))
                 if total > 1 {
-                    Text("QR \(part) / \(total) · カメラを向けたままお待ちください")
+                    Text(.qrScanPartProgress(part, total))
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
             } else {
                 ProgressView()
-                    .accessibilityLabel("QR コードを準備中")
+                    .accessibilityLabel("qr.code.preparing")
             }
         }
         .frame(maxWidth: .infinity)
@@ -84,7 +84,7 @@ struct SignalQRDisplay: View {
             var index = 0
             while !Task.isCancelled && !frames.isEmpty {
                 guard let next = SignalQRImage.make(frame: frames[index]) else {
-                    error = L("QR コードを表示できません。接続コードをコピーしてください。")
+                    error = L("qr.code.display.failed")
                     return
                 }
                 image = next

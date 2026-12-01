@@ -124,7 +124,7 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
                 // Hit both sides of the title area so name-dependent sizing cannot pass by coincidence.
                 for fraction: CGFloat in [0.15, 0.85] {
                     try await click(x: strip.minX + strip.width * (CGFloat(index) + fraction) / 3)
-                    XCTAssertEqual(activated, id, "タブ \(index + 1)")
+                    XCTAssertEqual(activated, id, "Tab \(index + 1)")
                 }
             }
         }

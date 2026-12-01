@@ -22,7 +22,7 @@ struct TerminalTabInfo: Codable, Equatable, Identifiable {
             guard shortened.utf8.count + String(character).utf8.count <= Self.maxTitleBytes else { break }
             shortened.append(character)
         }
-        self.title = shortened.isEmpty ? L("ターミナル") : shortened
+        self.title = shortened.isEmpty ? L("terminal.title") : shortened
     }
 
     fileprivate var isValid: Bool {
@@ -83,6 +83,11 @@ enum TerminalFrame: Codable, Equatable {
              .permission, .requestPermission, .sizeControl, .outputFlow:
             return true
         }
+    }
+
+    /// The host sends catalog keys for built-in errors and verbatim text for shell diagnostics.
+    static func localizedEndReason(_ reason: String) -> String {
+        Bundle.main.localizedString(forKey: reason, value: reason, table: nil)
     }
 
     static func decode(_ text: String) -> Self? {

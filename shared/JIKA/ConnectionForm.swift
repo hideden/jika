@@ -9,7 +9,7 @@ import UIKit
 
 @MainActor
 struct ConnectionDetailsButton: View {
-    var title = L("接続情報")
+    var title = L("connection.info")
     let details: () -> ConnectionDetailsView
     @State private var showing = false
 
@@ -55,21 +55,21 @@ struct PairingResetSection: View {
 
     var body: some View {
         Section {
-            Button("すべてのペアリングを解除", role: .destructive) { confirming = true }
+            Button("pairing.remove.all", role: .destructive) { confirming = true }
                 .disabled(resetting || connections.setup.registeredPeerFingerprints.isEmpty ||
                           connections.setup.personalPairing != nil || connections.setup.cloudSharingBusy)
-                .confirmationDialog("すべてのペアリングを解除しますか？", isPresented: $confirming,
+                .confirmationDialog("pairing.remove.all.prompt", isPresented: $confirming,
                                     titleVisibility: .visible) {
-                    Button("すべてのペアリングを解除", role: .destructive) {
+                    Button("pairing.remove.all", role: .destructive) {
                         resetting = true
                         Task {
                             await connections.resetPairings()
                             resetting = false
                         }
                     }
-                    Button("キャンセル", role: .cancel) {}
+                    Button("action.cancel", role: .cancel) {}
                 } message: {
-                    Text("登録済みの端末との接続を終了し、登録と操作の許可を解除します。iCloudで見つかった端末は再登録できます。")
+                    Text("pairing.remove.all.warning")
                 }
         }
     }
@@ -81,16 +81,16 @@ struct RegisteredConnectionSettings: View {
 
     var body: some View {
         Section {
-            Picker("優先する方法", selection: $model.prefersAPNsOverICloud) {
+            Picker("connection.method.preferred", selection: $model.prefersAPNsOverICloud) {
                 Text(verbatim: "iCloud").tag(false)
-                Text("プッシュ通知（APNs）").tag(true)
+                Text("connection.method.push").tag(true)
             }
             .pickerStyle(.menu)
             .accessibilityIdentifier("settings.connection.preferredSignaling")
         } header: {
-            Text("登録済みの Mac への接続")
+            Text("connection.paired.macs.title")
         } footer: {
-            Text("片方だけ利用できる Mac には、その方法で接続要求を送ります。")
+            Text("connection.method.fallback.hint")
         }
     }
 }
@@ -100,37 +100,37 @@ struct CloudSharingSection: View {
     @ObservedObject var model: SessionModel
 
     var body: some View {
-        Section("iCloud 共有") {
+        Section("cloud.sharing.title") {
             #if os(macOS)
-            LabeledContent("別の Apple Account を招待") {
+            LabeledContent("cloud.invite.other.account") {
                 MacCloudInvitationButton(model: model)
             }
             #else
             ShareLink(item: ConnectionInvitation(model: model, share: model.cloudInvitation),
-                      preview: SharePreview("JIKA の iCloud 接続")) {
-                Label("別の Apple Account を招待", systemImage: "person.badge.plus")
+                      preview: SharePreview("cloud.connection.title")) {
+                Label("cloud.invite.other.account", systemImage: "person.badge.plus")
             }
             .accessibilityIdentifier("cloud.share.invite")
             #endif
             if model.hasSharedCloudConnection {
                 CloudKeyExchangeControls(model: model)
-                Button("個人用 iCloud 接続に戻す") { model.usePersonalCloudConnection() }
+                Button("cloud.switch.personal") { model.usePersonalCloudConnection() }
                     .accessibilityIdentifier("cloud.share.personal")
             } else {
                 #if os(macOS)
-                LabeledContent("届いた招待") {
-                    Button("共有を探す") { Task { await model.findSharedCloudConnection() } }
+                LabeledContent("cloud.invitations.incoming") {
+                    Button("cloud.share.find") { Task { await model.findSharedCloudConnection() } }
                         .accessibilityIdentifier("cloud.share.find")
                 }
                 #else
-                Button("承認済みの共有を探す") { Task { await model.findSharedCloudConnection() } }
+                Button("cloud.shares.find.accepted") { Task { await model.findSharedCloudConnection() } }
                     .accessibilityIdentifier("cloud.share.find")
                 #endif
-                Text("相手から招待が届いた場合は、招待リンクを開いてください。")
+                Text("cloud.share.open.invitation.hint")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             if model.cloudSharingBusy {
-                BusyRow(text: model.cloudSharingStatus ?? L("iCloud と通信中"))
+                BusyRow(text: model.cloudSharingStatus ?? L("cloud.contacting"))
             } else if let status = model.cloudSharingStatus {
                 Text(status).font(.callout)
             }
@@ -152,7 +152,7 @@ struct CloudKeyExchangeControls: View {
     }
 
     var body: some View {
-        Button(fingerprint == nil ? L("公開鍵を交換") : L("指紋を照合"), systemImage: "key.horizontal") {
+        Button(fingerprint == nil ? L("pairing.key.exchange.action") : L("pairing.fingerprints.compare"), systemImage: "key.horizontal") {
             if fingerprint != nil {
                 comparing = true
             } else {
@@ -167,12 +167,12 @@ struct CloudKeyExchangeControls: View {
             if let fingerprint {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        Text("指紋を照合").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text("相手の画面に表示された「この端末の指紋」を、下の「相手の指紋」と照合してください。離れているときは通話で読み合わせてください。")
+                        Text("pairing.fingerprints.compare").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                        Text("pairing.remote.fingerprint.hint")
                             .font(.callout).foregroundStyle(JIKAStyle.muted)
-                        Fingerprint(label: L("この端末の指紋"), value: model.ownFingerprint)
-                        Fingerprint(label: L("相手の指紋"), value: fingerprint)
-                        Button("一致している — 登録する") {
+                        Fingerprint(label: L("pairing.fingerprint.local"), value: model.ownFingerprint)
+                        Fingerprint(label: L("pairing.fingerprint.remote"), value: fingerprint)
+                        Button("pairing.codes.match.register") {
                             Task {
                                 guard self.fingerprint == fingerprint else { return }
                                 await model.confirmCloudPairing()
@@ -185,7 +185,7 @@ struct CloudKeyExchangeControls: View {
                         if let error = model.error {
                             Text(error).font(.callout).foregroundStyle(JIKAStyle.danger)
                         }
-                        Button("閉じる") { comparing = false }
+                        Button("action.close") { comparing = false }
                             .buttonStyle(JIKASecondaryButtonStyle())
                     }
                     .frame(maxWidth: 460, alignment: .leading)
@@ -210,7 +210,7 @@ struct PersonalPairingConfirmation: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             if let deadline = model.personalDiscovery.exchange?.expiresAt {
-                GuestExchangeCountdown(deadline: deadline, accessibilityName: "登録の残り時間",
+                GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
                                        identifier: "pair.personal.remaining")
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -219,9 +219,9 @@ struct PersonalPairingConfirmation: View {
                                  peerSymbol: prompt.isIncoming ? "rectangle.connected.to.line.below" : "desktopcomputer",
                                  identifier: "pair.personal.comparison")
                 if prompt.approved {
-                    BusyRow(text: L("相手の確認を待っています"))
+                    BusyRow(text: L("pairing.peer.confirmation.waiting"))
                 } else {
-                    PairingDecisionButtons(title: prompt.isIncoming ? L("一致している — この端末を信頼") : L("一致している — 登録する"),
+                    PairingDecisionButtons(title: prompt.isIncoming ? L("pairing.codes.match.trust") : L("pairing.codes.match.register"),
                                            confirmIdentifier: "pair.personal.confirm", cancelIdentifier: "pair.personal.cancel",
                                            confirm: model.confirmPersonalPairing, cancel: model.cancelPersonalPairing)
                     .disabled(model.personalDiscoveryBusy)
@@ -229,10 +229,10 @@ struct PersonalPairingConfirmation: View {
             } else {
                 DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel,
                                         peerName: prompt.peerName, state: .waiting)
-                BusyRow(text: L("相手の応答を待っています"))
+                BusyRow(text: L("exchange.peer.response.waiting"))
             }
             if prompt.comparisonCode == nil || prompt.approved {
-                Button("登録をキャンセル", role: .cancel) { model.cancelPersonalPairing() }
+                Button("pairing.cancel", role: .cancel) { model.cancelPersonalPairing() }
                     .buttonStyle(JIKASecondaryButtonStyle())
                     .disabled(model.personalDiscoveryBusy)
                     .accessibilityIdentifier("pair.personal.cancel")
@@ -270,27 +270,27 @@ struct RegistrationFingerprintConfirmation: View {
         if let check = model.registrationFingerprintCheck {
             VStack(alignment: .leading, spacing: 16) {
                 if let deadline = model.registrationDeadline {
-                    GuestExchangeCountdown(deadline: deadline, accessibilityName: "登録の残り時間",
+                    GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
                                            identifier: "registration.fingerprint.remaining")
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 let isHost = check.ownerFingerprint == model.ownFingerprint
-                PairingCodePanel(code: check.comparisonCode, peerName: isHost ? L("参加する端末") : L("招待した Mac"),
+                PairingCodePanel(code: check.comparisonCode, peerName: isHost ? L("pairing.guest.device") : L("guest.inviting.mac"),
                                  peerSymbol: isHost ? "rectangle.connected.to.line.below" : "desktopcomputer",
                                  identifier: "registration.fingerprint.comparison")
-                DisclosureGroup("指紋を表示") {
+                DisclosureGroup("pairing.fingerprints.show") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Fingerprint(label: L("招待した Mac の指紋"), value: check.ownerFingerprint)
-                        Fingerprint(label: L("参加する端末の指紋"), value: check.requesterFingerprint)
+                        Fingerprint(label: L("guest.inviting.mac.fingerprint"), value: check.ownerFingerprint)
+                        Fingerprint(label: L("pairing.guest.fingerprint"), value: check.requesterFingerprint)
                     }
                 }
                 if check.approved {
-                    BusyRow(text: L("相手の確認を待っています"))
-                    Button("登録をキャンセル", role: .cancel, action: cancel)
+                    BusyRow(text: L("pairing.peer.confirmation.waiting"))
+                    Button("pairing.cancel", role: .cancel, action: cancel)
                         .buttonStyle(JIKASecondaryButtonStyle())
                         .accessibilityIdentifier("registration.fingerprint.cancel")
                 } else {
-                    PairingDecisionButtons(title: L("一致している — 登録する"),
+                    PairingDecisionButtons(title: L("pairing.codes.match.register"),
                                            confirmIdentifier: "registration.fingerprint.confirm",
                                            cancelIdentifier: "registration.fingerprint.cancel",
                                            confirm: { model.confirmRegistrationFingerprint(check.id) },
@@ -316,10 +316,10 @@ struct DeviceConnectionDiagram: View {
     let state: State
 
     #if os(macOS)
-    static let localDeviceLabel = L("この Mac")
+    static let localDeviceLabel = L("device.this.mac")
     static let localDeviceSymbol = "laptopcomputer"
     #else
-    static var localDeviceLabel: String { UIDevice.current.userInterfaceIdiom == .pad ? L("この iPad") : L("この iPhone") }
+    static var localDeviceLabel: String { UIDevice.current.userInterfaceIdiom == .pad ? L("device.this.ipad") : L("device.this.iphone") }
     static var localDeviceSymbol: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone" }
     #endif
 
@@ -399,24 +399,24 @@ struct PairingCodePanel: View {
         VStack(spacing: 14) {
             DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: peerName,
                                     peerSymbol: peerSymbol, state: .connected)
-            Text("照合コード").font(.caption).tracking(0.8).foregroundStyle(JIKAStyle.muted)
+            Text("pairing.verification.code").font(.caption).tracking(0.8).foregroundStyle(JIKAStyle.muted)
             ViewThatFits(in: .horizontal) {
                 tileRows(columns: 3)
                 tileRows(columns: 2)
                 tileRows(columns: 1)
             }
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("照合コード")
+            .accessibilityLabel("pairing.verification.code")
             .accessibilityValue(groups.joined(separator: " "))
             .accessibilityIdentifier(identifier)
-            Text("\(peerName) の画面にも同じコードが出ていますか？")
+            Text(.pairingCompareDevicePrompt(peerName))
                 #if os(iOS)
                 .font(.title3.weight(.bold))
                 #else
                 .font(.headline)
                 #endif
                 .foregroundStyle(JIKAStyle.ink)
-            Text("離れているときは、通話で読み合わせてください。")
+            Text("pairing.compare.remotely.hint")
                 .font(.footnote).foregroundStyle(JIKAStyle.muted)
         }
         .multilineTextAlignment(.center)
@@ -482,7 +482,7 @@ struct PairingDecisionButtons: View {
 
     private var cancelButton: some View {
         Button(role: .cancel, action: cancel) {
-            Text("一致しない")
+            Text("pairing.codes.mismatch")
                 #if os(iOS)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(JIKAStyle.muted)
@@ -636,7 +636,7 @@ struct TokenInput: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField(showsPasteButton ? L("\(title) を貼り付け") : title, text: $text, axis: .vertical)
+            TextField(showsPasteButton ? L(.actionPasteNamed(title)) : title, text: $text, axis: .vertical)
                 .signalTextEntry()
                 .font(.body.monospaced())
                 .textFieldStyle(.roundedBorder)
@@ -666,7 +666,7 @@ struct CopyButton: View {
             if copied { onCopy?() }
             copyCount += 1
         } label: {
-            Label(copied ? L("コピーしました") : title, systemImage: copied ? "checkmark" : "doc.on.doc")
+            Label(copied ? L("clipboard.copied") : title, systemImage: copied ? "checkmark" : "doc.on.doc")
         }
         .buttonStyle(.bordered)
         .disabled(value.isEmpty)

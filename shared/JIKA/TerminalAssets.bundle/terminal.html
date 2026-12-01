@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ja">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -15,20 +15,20 @@
     <div id="terminal-custom-keys" role="group" hidden></div>
     <div id="terminal-closed-keys" role="group" hidden></div>
 </div>
-<div id="keys" aria-label="ターミナルの操作キー">
-    <button type="button" data-key="keyboard" data-icon="Hide" aria-label="キーボードを表示" aria-pressed="false"></button>
-    <button type="button" data-key="OpenCustom" data-icon="OpenCustom" aria-label="独自キーボードを開く"></button>
-    <button type="button" data-key="Dictation" data-icon="Dictation" aria-label="音声入力下書き"></button>
+<div id="keys" aria-label="keyboard.terminal.keys">
+    <button type="button" data-key="keyboard" data-icon="Hide" aria-label="keyboard.show" aria-pressed="false"></button>
+    <button type="button" data-key="OpenCustom" data-icon="OpenCustom" aria-label="keyboard.custom.open"></button>
+    <button type="button" data-key="Dictation" data-icon="Dictation" aria-label="keyboard.dictation"></button>
     <div class="shortcut-keys">
-        <button type="button" data-key="ctrl" aria-label="Control" aria-description="タップで次の1キーに適用してショートカット一覧を開きます。ダブルタップでロックします。" aria-controls="shortcut-list" aria-expanded="false" aria-pressed="false">Ctrl</button>
-        <button type="button" data-key="alt" aria-label="Alt" aria-description="タップで次の1キーに適用し、ダブルタップでロックします。" aria-pressed="false">Alt</button>
-        <button type="button" data-key="shortcuts" aria-label="ショートカット" aria-controls="shortcut-list" aria-expanded="false" hidden>⌘</button>
+        <button type="button" data-key="ctrl" aria-label="Control" aria-description="keyboard.control.hint" aria-controls="shortcut-list" aria-expanded="false" aria-pressed="false">Ctrl</button>
+        <button type="button" data-key="alt" aria-label="Alt" aria-description="keyboard.modifier.hint" aria-pressed="false">Alt</button>
+        <button type="button" data-key="shortcuts" aria-label="keyboard.shortcuts" aria-controls="shortcut-list" aria-expanded="false" hidden>⌘</button>
     </div>
-    <button type="button" data-key="enter" data-icon="Enter" data-pinned aria-label="リターン"></button>
+    <button type="button" data-key="enter" data-icon="Enter" data-pinned aria-label="keyboard.return"></button>
 </div>
 <div id="shortcut-overlay" hidden>
     <div id="shortcut-backdrop" aria-hidden="true"></div>
-    <div id="shortcut-list" role="group" aria-label="ショートカット" hidden></div>
+    <div id="shortcut-list" role="group" aria-label="keyboard.shortcuts" hidden></div>
 </div>
 <script src="xterm.js"></script>
 <script src="addon-fit.js"></script>

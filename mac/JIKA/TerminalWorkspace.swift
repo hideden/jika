@@ -175,9 +175,9 @@ struct MacWorkspaceBar<Incoming: View>: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            barButton(L("ホーム"), icon: "house", selected: page == .home,
+            barButton(L("home.title"), icon: "house", selected: page == .home,
                       id: "mac.workspace.home", tint: JIKAStyle.brandGreen, action: openHome)
-            barButton(L("設定"), icon: "gearshape", selected: page == .settings,
+            barButton(L("settings.title"), icon: "gearshape", selected: page == .settings,
                       id: "mac.workspace.settings", action: openSettings)
             Rectangle().fill(Color.white.opacity(0.14))
                 .frame(width: 1 / displayScale, height: 16).padding(.horizontal, 5)
@@ -218,8 +218,8 @@ struct MacWorkspaceBar<Incoming: View>: View {
                         }
                     }
                 }
-                barButton(L("新しいターミナルタブを開く"), icon: "plus", selected: false, id: "terminal.workspace.new",
-                          help: workspace.canAddTab ? L("このMacのターミナルを新しいタブで開く（⌘T）") : L("タブは最大 \(TerminalTabInfo.maximumOpenTabs) 枚です"),
+                barButton(L("terminal.tab.open.new"), icon: "plus", selected: false, id: "terminal.workspace.new",
+                          help: workspace.canAddTab ? L("terminal.tab.open.on.mac") : L(.terminalTabLimit(TerminalTabInfo.maximumOpenTabs)),
                           action: newTab)
                     .fixedSize()
                     .disabled(!workspace.canAddTab)
@@ -320,9 +320,9 @@ private struct MacWorkspaceShellTab: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityAction(named: Text("タブを閉じる"), close)
+        .accessibilityAction(named: Text("terminal.tab.close"), close)
         .accessibilityIdentifier("terminal.workspace.tab.\(position)")
-        .help(position <= 9 ? L("\(tab.tooltip)（左から\(position)番目・⌘\(position)）") : tab.tooltip)
+        .help(position <= 9 ? L(.terminalTabPositionShortcut(tab.tooltip, position, position)) : tab.tooltip)
         .overlay(alignment: .trailing) {
             HStack(spacing: 2) {
                 if selected, case let .remote(_, session, name) = tab {
@@ -337,7 +337,7 @@ private struct MacWorkspaceShellTab: View {
                     .foregroundStyle(JIKAStyle.muted)
                     .accessibilityLabel(closeLabel)
                     .accessibilityIdentifier("terminal.workspace.tab.\(position).close")
-                    .help("タブを閉じる")
+                    .help("terminal.tab.close")
                 } else {
                     Color.clear.frame(width: 20, height: 24).allowsHitTesting(false).accessibilityHidden(true)
                 }
@@ -352,8 +352,8 @@ private struct MacWorkspaceShellTab: View {
 
     private var closeLabel: Text {
         switch tab {
-        case let .local(terminal): Text("タブ \(terminal.number) を閉じる")
-        case let .remote(_, _, name): Text("「\(name)」のタブを閉じる")
+        case let .local(terminal): Text(.terminalTabCloseNumber(terminal.number))
+        case let .remote(_, _, name): Text(.terminalTabCloseNamed(name))
         }
     }
 
@@ -428,12 +428,12 @@ private struct WorkspaceRemoteTabs: View {
                 }
                 if model.remoteTerminalInputAllowed {
                     Divider()
-                    Button("リモートにタブを追加", action: model.createRemoteTerminalTab)
+                    Button("terminal.tab.add.remote", action: model.createRemoteTerminalTab)
                         .disabled(!model.canCreateRemoteTerminalTab)
                 }
             } label: { Image(systemName: "chevron.down").frame(width: 18, height: 24) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("\(name)のタブを選択")
+                .accessibilityLabel(L(.terminalTabChooseOn(name)))
         }
     }
 }

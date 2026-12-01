@@ -12,10 +12,10 @@ enum OutgoingDeviceState: Int {
 
     var title: String {
         switch self {
-        case .connected: L("接続中")
-        case .working: L("接続準備中")
-        case .ready: L("接続")
-        case .unregistered: L("登録")
+        case .connected: L("connection.active")
+        case .working: L("connection.state.connecting")
+        case .ready: L("connection.connect")
+        case .unregistered: L("pairing.action")
         }
     }
 }

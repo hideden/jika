@@ -15,7 +15,7 @@ struct MacServicePicker: View {
     let interaction: String
     @Binding var level: MacServiceLevel
     var body: some View {
-        MacPermissionPicker(title: title, options: [(.off, L("オフ")), (.view, L("閲覧")), (.interact, interaction)],
+        MacPermissionPicker(title: title, options: [(.off, L("setting.off")), (.view, L("control.view")), (.interact, interaction)],
                             selection: $level)
     }
 }
@@ -86,13 +86,13 @@ struct MacReceiverServices: View {
 
     var body: some View {
         let services = model.receiverServices(for: fingerprint)
-        let terminal = MacServicePicker(title: L("ターミナル"), interaction: L("入力"), level: Binding(get: {
+        let terminal = MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: Binding(get: {
             MacServiceLevel(enabled: services.terminalEnabled, input: services.terminalInputAllowed)
         }, set: { level in
             model.setReceiverTerminalInputAllowed(level == .interact, for: fingerprint)
             model.setReceiverTerminalEnabled(level != .off, for: fingerprint)
         }))
-        .help("「入力」はキー入力とタブの作成・終了を許可します。")
+        .help("terminal.input.permission.hint")
         .accessibilityIdentifier("receive.terminal")
         let screen = ReceiverScreenControls(enabled: services.screenEnabled, displayID: services.screenDisplayID,
                                             allowsControl: services.screenControlAllowed, showsDisplayPicker: showsDisplayPicker,
@@ -102,21 +102,21 @@ struct MacReceiverServices: View {
         let browser = MacBrowserPermissionControl(model: model, peer: fingerprint)
         if popoverLayout {
             VStack(spacing: 8) {
-                LabeledContent("ターミナル") { terminal }
+                LabeledContent("terminal.title") { terminal }
                 Divider()
-                LabeledContent("画面共有") { screen }
+                LabeledContent("screen.sharing.title") { screen }
                 Divider()
-                LabeledContent("ファイル共有") { files }
+                LabeledContent("files.sharing.title") { files }
                 Divider()
-                LabeledContent("ブラウザ") { browser }
+                LabeledContent("browser.title") { browser }
             }
         } else {
             let column = GridItem(.fixed(columnWidth), spacing: 0, alignment: .topLeading)
             LazyVGrid(columns: Array(repeating: column, count: columnCount), alignment: .leading, spacing: 10) {
-                serviceColumn("ターミナル") { terminal }
-                serviceColumn("画面共有") { screen }
-                serviceColumn("ファイル共有") { files }
-                serviceColumn("ブラウザ") { browser }
+                serviceColumn("terminal.title") { terminal }
+                serviceColumn("screen.sharing.title") { screen }
+                serviceColumn("files.sharing.title") { files }
+                serviceColumn("browser.title") { browser }
             }
             .frame(width: columnWidth * CGFloat(columnCount), alignment: .leading)
         }
@@ -140,7 +140,7 @@ struct MacGuestServices: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let terminal = guest.terminalSession { GuestTerminalControls(model: terminal, willChange: { invitation?.cancelPendingTerminal() }) }
-            LabeledContent("画面共有") {
+            LabeledContent("screen.sharing.title") {
                 ReceiverScreenControls(enabled: guest.isSharing, displayID: guest.sharingDisplayID,
                                        allowsControl: guest.guestControlRequested, showsDisplayPicker: showsDisplayPicker,
                                        preparing: guest.isSelectingScreen,
@@ -166,15 +166,15 @@ private struct GuestTerminalControls: View {
     let willChange: () -> Void
 
     var body: some View {
-        LabeledContent("ターミナル") {
-            MacServicePicker(title: L("ターミナル"), interaction: L("入力"), level: Binding(get: {
+        LabeledContent("terminal.title") {
+            MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: Binding(get: {
                 MacServiceLevel(enabled: model.guestTerminalAllowed, input: model.guestTerminalInputConsent)
             }, set: { level in
                 willChange()
                 model.setGuestTerminalAllowed(level != .off, acceptsInput: level == .interact)
             }))
             .disabled(!model.terminalChannelReady)
-            .help("「入力」はキー入力とタブの作成・終了を許可します。")
+            .help("terminal.input.permission.hint")
             .accessibilityIdentifier("receive.terminal")
         }
     }
@@ -194,7 +194,7 @@ enum ReceiverPermissionIssue {
     var message: String {
         switch self {
         case .screenRecording: MacScreenCaptureAccess.recoveryInstructions
-        case .accessibility: L("システム設定で \(JIKABrand.name) のアクセシビリティを許可してください。")
+        case .accessibility: L(.permissionAccessibilityRequired(JIKABrand.name))
         }
     }
 
@@ -228,33 +228,33 @@ struct ReceiverScreenControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            MacServicePicker(title: L("画面共有"), interaction: L("操作"), level: Binding(get: {
+            MacServicePicker(title: L("screen.sharing.title"), interaction: L("control.title"), level: Binding(get: {
                 MacServiceLevel(enabled: enabled, input: allowsControl)
             }, set: { change($0) }))
             .disabled(changing || preparing || (!enabled && selectedDisplay == nil))
             .accessibilityIdentifier("receive.screen")
             if showsDisplayPicker && (displays.count > 1 || (enabled && selectedDisplay == nil)) {
-                Picker("共有するディスプレイ", selection: Binding(get: { selectedDisplay?.id }, set: { id in
+                Picker("screen.display.select", selection: Binding(get: { selectedDisplay?.id }, set: { id in
                     selection = id
                     if enabled, allowsDisplayChangeWhileSharing, let id { Task { await setDisplay(id) } }
                 })) {
                     if selectedDisplay == nil {
-                        Text(enabled ? L("ディスプレイの復帰待ち") : L("接続されていません")).tag(CGDirectDisplayID?.none)
+                        Text(enabled ? L("screen.display.waiting") : L("screen.host.disconnected")).tag(CGDirectDisplayID?.none)
                     }
                     ForEach(displays) { display in Text(displayName(display)).tag(Optional(display.id)) }
                 }
                 .labelsHidden()
                 .controlSize(.small)
                 .disabled(preparing || changing || (enabled && !allowsDisplayChangeWhileSharing))
-                .accessibilityLabel("共有するディスプレイ")
+                .accessibilityLabel("screen.display.select")
             }
             if let permissionIssue {
                 Text(permissionIssue.message).font(.caption).foregroundStyle(JIKAStyle.danger)
                     .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Button("システム設定を開く") { NSWorkspace.shared.open(permissionIssue.settingsURL) }
+                    Button("settings.system.open") { NSWorkspace.shared.open(permissionIssue.settingsURL) }
                     if permissionIssue == .screenRecording {
-                        Button("\(JIKABrand.name) を Finder に表示") {
+                        Button(L(.appShowInFinder(JIKABrand.name))) {
                             NSWorkspace.shared.activateFileViewerSelecting([Bundle.main.bundleURL])
                         }
                     }
@@ -308,10 +308,10 @@ struct ReceiverScreenControls: View {
     }
 
     private func displayName(_ option: GuestScreenDisplayOption) -> String {
-        if option.isMain { return L("\(option.name)（メイン）") }
+        if option.isMain { return L(.displayMainName(option.name)) }
         let matching = displays.filter { $0.name == option.name && !$0.isMain }
         guard matching.count > 1, let index = matching.firstIndex(of: option) else { return option.name }
-        return L("\(option.name)（\(index + 1)）")
+        return L(.displayNameNumber(option.name, index + 1))
     }
 
     private func refreshDisplays() {

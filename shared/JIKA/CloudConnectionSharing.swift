@@ -147,7 +147,7 @@ enum CloudConnectionSharing {
                 }
                 let newShare = CKShare(recordZoneID: zoneID)
                 newShare.publicPermission = .none
-                newShare[CKShare.SystemFieldKey.title] = L("JIKA の接続")
+                newShare[CKShare.SystemFieldKey.title] = L("connection.notification.title")
                 newShare[CKShare.SystemFieldKey.shareType] = SessionModel.Role.current == .mac
                     ? "dev.hideden.jika.mac" : "dev.hideden.jika.phone"
                 do {

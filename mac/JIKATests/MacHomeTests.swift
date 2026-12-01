@@ -126,7 +126,7 @@ final class MacHomeTests: XCTestCase {
         let studio = try identity(defaults: defaults)
         let air = try identity(defaults: defaults)
         model.personalDevices = [
-            PersonalDevice(id: phone.fingerprint, name: "テスト用iPhone", kind: .phone),
+            PersonalDevice(id: phone.fingerprint, name: "Test iPhone", kind: .phone),
             PersonalDevice(id: studio.fingerprint, name: "Mac Studio", kind: .mac),
             PersonalDevice(id: air.fingerprint, name: "MacBook Air", kind: .mac)
         ]
@@ -150,11 +150,11 @@ final class MacHomeTests: XCTestCase {
         func picker(_ interaction: String) async throws -> NSSegmentedControl {
             try await control(in: window) { $0.segmentCount == 3 && $0.label(forSegment: 2) == interaction }
         }
-        let terminal = try await picker(L("入力"))
-        XCTAssertEqual(terminal.label(forSegment: 0), L("オフ"))
-        XCTAssertEqual(terminal.label(forSegment: 1), L("閲覧"))
+        let terminal = try await picker(L("terminal.input.title"))
+        XCTAssertEqual(terminal.label(forSegment: 0), L("setting.off"))
+        XCTAssertEqual(terminal.label(forSegment: 1), L("control.view"))
         XCTAssertEqual(terminal.selectedSegment, 1)
-        let screen = try await picker(L("操作"))
+        let screen = try await picker(L("control.title"))
         XCTAssertEqual(screen.selectedSegment, 0)
         window.makeKey()
         window.makeMain()
@@ -190,8 +190,8 @@ final class MacHomeTests: XCTestCase {
             content.displayIfNeeded()
             let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
             content.cacheDisplay(in: content.bounds, to: bitmap)
-            let visibleTerminal = try await picker(L("入力"))
-            let visibleScreen = try await picker(L("操作"))
+            let visibleTerminal = try await picker(L("terminal.input.title"))
+            let visibleScreen = try await picker(L("control.title"))
             let terminalFrame = visibleTerminal.convert(visibleTerminal.bounds, to: content)
             let screenFrame = visibleScreen.convert(visibleScreen.bounds, to: content)
             XCTAssertEqual(visibleTerminal.selectedSegment, 2)
@@ -233,7 +233,7 @@ final class MacHomeTests: XCTestCase {
         XCTAssertFalse(model.receiverServices(for: phone.fingerprint).screenEnabled)
 
         let files = try await picker("DL/UL")
-        XCTAssertEqual(files.label(forSegment: 0), L("オフ"))
+        XCTAssertEqual(files.label(forSegment: 0), L("setting.off"))
         XCTAssertEqual(files.label(forSegment: 1), "DL")
         XCTAssertEqual(files.selectedSegment, 0)
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("JIKA-Share-\(UUID())", isDirectory: true)
@@ -254,9 +254,9 @@ final class MacHomeTests: XCTestCase {
         XCTAssertEqual(model.sharedFolder(for: phone.fingerprint)?.name, folder.lastPathComponent)
 
         let browser: NSSegmentedControl = try await control(in: window) {
-            $0.segmentCount == 2 && $0.label(forSegment: 1) == L("有効")
+            $0.segmentCount == 2 && $0.label(forSegment: 1) == L("setting.enabled")
         }
-        XCTAssertEqual(browser.label(forSegment: 0), L("オフ"))
+        XCTAssertEqual(browser.label(forSegment: 0), L("setting.off"))
         XCTAssertEqual(browser.selectedSegment, 0)
         browser.selectedSegment = 1
         XCTAssertTrue(browser.sendAction(browser.action, to: browser.target))
@@ -334,7 +334,7 @@ final class MacHomeTests: XCTestCase {
                 [viewer, sheet, preferences].allSatisfy { $0.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == expected }
         }
         let picker: NSSegmentedControl = try await control(in: preferences) { control in
-            control.segmentCount == 3 && (0..<3).map(control.label(forSegment:)) == [L("自動"), L("ライト"), L("ダーク")]
+            control.segmentCount == 3 && (0..<3).map(control.label(forSegment:)) == [L("appearance.auto"), L("appearance.light"), L("appearance.dark")]
         }
         XCTAssertEqual(picker.selectedSegment, 0)
         try await waitUntil { uses(.darkAqua) }
@@ -375,7 +375,7 @@ final class MacHomeTests: XCTestCase {
             NSWindow.removeFrame(usingName: suite + ".v2")
         }
         window.makeKeyAndOrderFront(nil)
-        model.personalPairing = PersonalPairingPrompt(peerName: "検証用の iPhone", comparisonCode: "123456",
+        model.personalPairing = PersonalPairingPrompt(peerName: "Test iPhone", comparisonCode: "123456",
                                                      approved: false, isIncoming: true)
         try await waitUntil { window.attachedSheet != nil }
         XCTAssertEqual(navigation.page, .terminal)
@@ -426,7 +426,7 @@ final class MacHomeTests: XCTestCase {
         let document = try XCTUnwrap(scroll.documentView)
         window.contentView?.layoutSubtreeIfNeeded()
         let search: NSTextField = try await control(in: window) {
-            $0.window === window && $0.isEditable && $0.placeholderString == L("デバイスを検索") && $0.bounds.width > 80
+            $0.window === window && $0.isEditable && $0.placeholderString == L("device.search") && $0.bounds.width > 80
         }
         let fieldFrame = search.convert(search.bounds, to: nil)
         scroll.contentView.scroll(to: CGPoint(x: 0, y: document.bounds.height - scroll.contentView.bounds.height))
@@ -435,7 +435,7 @@ final class MacHomeTests: XCTestCase {
         XCTAssertNil(search.enclosingScrollView)
         // SwiftUI may replace the field when the window first crosses the compact layout threshold.
         let focusedField: NSTextField = try await control(in: window) { field in
-            guard field.window === window, field.placeholderString == L("デバイスを検索"),
+            guard field.window === window, field.placeholderString == L("device.search"),
                   field.bounds.width > 80, window.makeFirstResponder(field) else { return false }
             field.selectText(nil)
             return field.currentEditor() is NSTextView
@@ -448,7 +448,7 @@ final class MacHomeTests: XCTestCase {
         // At minimum window width the search moves to a separate line so the localized header fits.
         window.setContentSize(NSSize(width: 440, height: 480))
         let compactSearch: NSTextField = try await control(in: window) { field in
-            field.placeholderString == L("デバイスを検索") && field.bounds.width > 250
+            field.placeholderString == L("device.search") && field.bounds.width > 250
         }
         let content = try XCTUnwrap(window.contentView)
         let compactFrame = compactSearch.convert(compactSearch.bounds, to: content)
@@ -524,8 +524,8 @@ final class MacHomeTests: XCTestCase {
         await viewer.receive(entry.model.outboundCode, source: .directCamera, stunURL: stun.url)
         try await waitUntil { guests.connected.map(\.id) == [entry.id] && viewer.phase == .connected }
         try await waitUntil { guests.connected.first?.name == DeviceDisplayName.current }
-        try await viewer.transport.sendDisplayName("テスト用 Duo")
-        try await waitUntil { guests.connected.first?.name == "テスト用 Duo" }
+        try await viewer.transport.sendDisplayName("Test Duo")
+        try await waitUntil { guests.connected.first?.name == "Test Duo" }
         XCTAssertEqual(guests.connected.map(\.id), [entry.id])
         XCTAssertTrue(setup.registeredPeerFingerprints.isEmpty)
         XCTAssertTrue(setup.terminalPeople.isEmpty)
@@ -533,10 +533,10 @@ final class MacHomeTests: XCTestCase {
         try await waitUntil { self.views(of: NSSegmentedControl.self, in: window).filter { $0.segmentCount == 3 }.count == 2 && terminal.terminalChannelReady }
         try await waitUntil { terminal.remoteTerminalAllowed && !terminal.remoteTerminalInputAllowed }
         let terminalPicker: NSSegmentedControl = try await control(in: window) {
-            $0.segmentCount == 3 && $0.label(forSegment: 2) == L("入力") && $0.selectedSegment == 1
+            $0.segmentCount == 3 && $0.label(forSegment: 2) == L("terminal.input.title") && $0.selectedSegment == 1
         }
         let screenPicker: NSSegmentedControl = try await control(in: window) {
-            $0.segmentCount == 3 && $0.label(forSegment: 2) == L("操作")
+            $0.segmentCount == 3 && $0.label(forSegment: 2) == L("control.title")
         }
         XCTAssertEqual(screenPicker.selectedSegment, 0)
         let hostTerminal = try XCTUnwrap(entry.model.terminalSession)

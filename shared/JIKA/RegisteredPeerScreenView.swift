@@ -15,7 +15,7 @@ struct RegisteredPeerScreenContent: View {
             #else
             VStack(spacing: 0) {
                 if (screen == nil || screen?.phase == .ended), let onReturn {
-                    Button("戻る", systemImage: "chevron.backward", action: onReturn)
+                    Button("action.back", systemImage: "chevron.backward", action: onReturn)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
                 }
                 viewer.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -45,9 +45,9 @@ struct RegisteredPeerScreenContent: View {
         if let screen {
             RegisteredScreenContent(screen: screen, retry: openAgain, onReturn: onReturn)
         } else if let failure {
-            ScreenUnavailable(title: L("画面共有を開始できません"), reason: failure, retry: openAgain)
+            ScreenUnavailable(title: L("screen.sharing.start.failed"), reason: failure, retry: openAgain)
         } else {
-            ProgressView("画面共有をリクエスト中")
+            ProgressView("screen.sharing.requesting")
         }
     }
 
@@ -67,7 +67,7 @@ private struct RegisteredScreenContent: View {
 
     var body: some View {
         if screen.phase == .ended {
-            ScreenUnavailable(title: L("画面共有を終了しました"), reason: screen.errorMessage, retry: retry)
+            ScreenUnavailable(title: L("screen.sharing.ended.title"), reason: screen.errorMessage, retry: retry)
         } else {
             ScreenStreamView(model: screen, onReturn: onReturn)
         }
@@ -86,7 +86,7 @@ private struct ScreenUnavailable: View {
         } description: {
             if let reason { Text(reason) }
         } actions: {
-            Button("もう一度リクエスト", action: retry)
+            Button("action.request.again", action: retry)
                 .accessibilityIdentifier("peer.screen.retry")
         }
     }

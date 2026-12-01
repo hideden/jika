@@ -98,8 +98,8 @@ private struct PhoneGuestSheet: View {
         .onReceive(session.model.$phase.removeDuplicates()) { phase in
             if phase == .connected { close() }
         }
-        .alert("ゲスト接続を開始できません", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
-            Button("閉じる", role: .cancel) { failure = nil }
+        .alert("guest.connection.start.failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("action.close", role: .cancel) { failure = nil }
         } message: { Text(failure ?? "") }
     }
 }
@@ -112,17 +112,17 @@ struct PhoneExchangeSections: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("ゲスト接続").phoneSectionHeading().padding(.leading, 4)
+            Text("guest.connection.title").phoneSectionHeading().padding(.leading, 4)
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
             layout {
-                tile(.qr, title: "QR を読み取る", hint: "相手の画面をスキャン", symbol: "qrcode.viewfinder")
-                tile(.code, title: "招待コード", hint: "届いたコードを貼り付け", symbol: "doc.on.clipboard")
+                tile(.qr, title: "qr.scan.action", hint: "qr.scan.other.screen", symbol: "qrcode.viewfinder")
+                tile(.code, title: "invitation.code.title", hint: "exchange.code.placeholder", symbol: "doc.on.clipboard")
             }
             Button { open(.manual) } label: {
                 HStack {
-                    Text("手動で接続")
+                    Text("connection.manual.connect")
                     if let pending = pending(.manual), let deadline = pending.deadline {
-                        GuestExchangeCountdown(deadline: deadline, accessibilityName: "ゲスト接続の残り時間",
+                        GuestExchangeCountdown(deadline: deadline, accessibilityName: "guest.connection.time.remaining",
                                                identifier: GuestExchangeMethod.manual.remainingID)
                     }
                     Image(systemName: "chevron.right").font(.caption2)
@@ -153,7 +153,7 @@ struct PhoneExchangeSections: View {
                     .accessibilityHidden(true)
                 Text(title).fixedSize(horizontal: false, vertical: true).font(.subheadline.weight(.semibold)).foregroundStyle(JIKAStyle.ink)
                 if let deadline = pending(method)?.deadline {
-                    GuestExchangeCountdown(deadline: deadline, accessibilityName: "ゲスト接続の残り時間",
+                    GuestExchangeCountdown(deadline: deadline, accessibilityName: "guest.connection.time.remaining",
                                            identifier: method.remainingID)
                 } else {
                     Text(hint).fixedSize(horizontal: false, vertical: true).font(.caption).foregroundStyle(JIKAStyle.muted)
@@ -195,7 +195,7 @@ struct PhoneGuestPeerDetail: View {
             ConnectionStatusSections(guest: session.model, peerName: displayName, isVisible: tool == nil)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PhoneDisconnectButton(title: "切断", action: session.model.stop)
+            PhoneDisconnectButton(title: "connection.disconnect", action: session.model.stop)
                 .accessibilityIdentifier("guest.disconnect")
         }
         .navigationTitle("")
@@ -254,7 +254,7 @@ struct PhonePeerActions: View {
                                                      allowsInput: model.remoteTerminalInputAllowed))
                 }
                 if screenAvailable {
-                    Button("画面共有を開く", systemImage: "display") {
+                    Button("screen.sharing.open", systemImage: "display") {
                         GuestDiagnostics.record("viewer.screen.tapped")
                         showScreen()
                     }
@@ -263,12 +263,14 @@ struct PhonePeerActions: View {
                     .accessibilityIdentifier(screenID)
                 }
                 if files.access != .off {
-                    Button("ファイル転送", systemImage: "folder") { showingFiles = true }
+                    Button("files.transfer.title", systemImage: "folder") { showingFiles = true }
                         .labelStyle(PhoneToolTileStyle(tool: .files, allowsInput: files.access == .readWrite))
+                        .accessibilityLabel("files.transfer.title")
+                        .accessibilityValue(Text(verbatim: files.access == .readWrite ? L("files.transfer.upload.and.download") : L("files.permission.read.only.title")))
                         .accessibilityIdentifier("peer.files.open")
                 }
                 if browser.allowed {
-                    Button("ブラウザ", systemImage: "globe") { showingBrowser = true }
+                    Button("browser.title", systemImage: "globe") { showingBrowser = true }
                         .labelStyle(PhoneToolTileStyle(tool: .browser, allowsInput: true))
                         .accessibilityIdentifier("peer.browser.open")
                 }
@@ -276,10 +278,10 @@ struct PhonePeerActions: View {
             .buttonStyle(.plain)
             .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
             .fullScreenCover(isPresented: $showingBrowser) {
-                RemoteBrowserView(session: browser, peerName: model.peerDisplayName ?? L("接続先の Mac"))
+                RemoteBrowserView(session: browser, peerName: model.peerDisplayName ?? L("connection.remote.mac"))
             }
         } else {
-            Label("Macの許可を待っています", systemImage: "clock")
+            Label("guest.mac.permission.pending", systemImage: "clock")
                 .font(.callout)
                 .foregroundStyle(JIKAStyle.muted)
                 .padding(.horizontal, 16)
@@ -296,10 +298,10 @@ private struct PhoneToolTileStyle: LabelStyle {
 
         var title: String {
             switch self {
-            case .terminal: L("ターミナル")
-            case .screen: L("画面共有")
-            case .files: L("ファイル転送")
-            case .browser: L("ブラウザ")
+            case .terminal: L("terminal.title")
+            case .screen: L("screen.sharing.title")
+            case .files: L("files.transfer.title")
+            case .browser: L("browser.title")
             }
         }
     }
@@ -312,7 +314,7 @@ private struct PhoneToolTileStyle: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Group {
-                if tool == .terminal {
+                if tool == .terminal && !tabs.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(tabs.prefix(3)) { tab in
                             HStack(spacing: 6) {
@@ -320,7 +322,6 @@ private struct PhoneToolTileStyle: LabelStyle {
                                 Text(verbatim: "\(tab.number)  \(tab.title)").lineLimit(1)
                             }
                         }
-                        if tabs.isEmpty { Image(systemName: "terminal").font(.title2) }
                     }
                     .font(.caption2.monospaced())
                     .foregroundStyle(.white.opacity(0.85))
@@ -349,11 +350,14 @@ private struct PhoneToolTileStyle: LabelStyle {
                 configuration.icon.foregroundStyle(JIKAStyle.accentText)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: tool.title)
-                        .fixedSize(horizontal: false, vertical: true)
                         .font(.subheadline.weight(.semibold))
+                        .lineLimit(1, reservesSpace: true)
+                        .minimumScaleFactor(0.8)
                         .foregroundStyle(JIKAStyle.ink)
                     Text(verbatim: caption)
                         .font(.caption.monospacedDigit())
+                        .lineLimit(1, reservesSpace: true)
+                        .minimumScaleFactor(0.85)
                         .foregroundStyle(JIKAStyle.muted)
                 }
                 Spacer(minLength: 0)
@@ -370,18 +374,18 @@ private struct PhoneToolTileStyle: LabelStyle {
         .contentShape(RoundedRectangle(cornerRadius: 22))
     }
     private var caption: String {
-        if tool == .browser { return L("接続先のMac経由") }
+        if tool == .browser { return L("browser.via.connected.mac") }
         if tool == .terminal {
-            if tabs.isEmpty { return allowsInput ? L("操作可能") : L("閲覧のみ") }
-            return tabs.count == 1 ? L("1 タブ") : L("\(tabs.count) タブ")
+            if tabs.isEmpty { return allowsInput ? L("control.available") : L("control.view.only") }
+            return tabs.count == 1 ? L("terminal.tab.single") : L(.terminalTabsCount(tabs.count))
         }
         if tool == .files {
-            return allowsInput ? L("アップロード・ダウンロード") : L("読み取り専用")
+            return allowsInput ? "UP/DOWN" : "DOWN"
         }
         if let preview {
             return "\(preview.sourceWidth) × \(preview.sourceHeight)"
         }
-        return allowsInput ? L("操作可能") : L("ディスプレイ")
+        return allowsInput ? L("control.available") : L("display.title")
     }
 
 }
@@ -398,10 +402,10 @@ private struct PhoneGuestConfigurationError: View {
                     .listRowBackground(JIKAStyle.surface)
             }
             .phoneGroupedSurface()
-            .navigationTitle("ゲスト接続")
+            .navigationTitle("guest.connection.title")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる") { dismiss() }
+                    Button("action.close") { dismiss() }
                 }
             }
         }
@@ -415,7 +419,7 @@ private struct PhoneManualGuestExchange: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        PhoneQRExchangeSheet(title: L("ゲストとして接続"), onClose: { dismiss() }) {
+        PhoneQRExchangeSheet(title: L("guest.connect.action"), onClose: { dismiss() }) {
             ManualGuestViewerSteps(model: model, stunURL: stunURL)
         }
     }

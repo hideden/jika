@@ -1,4 +1,0 @@
-"NSLocalNetworkUsageDescription" = "This app uses your local network to connect directly to devices you choose.";
-"NSCameraUsageDescription" = "This app uses the camera to scan a connection QR code displayed on your other device.";
-"NSMicrophoneUsageDescription" = "JIKA uses the microphone when you tap it to dictate a draft.";
-"NSSpeechRecognitionUsageDescription" = "JIKA turns speech into text on this device so you can review it before inserting it into a terminal or a shared screen.";

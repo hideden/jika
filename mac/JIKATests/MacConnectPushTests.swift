@@ -10,34 +10,22 @@ import XCTest
 final class MacConnectPushTests: XCTestCase {
     func testMacBannerBodiesResolveInEachShippedLocalization() throws {
         let bodies = [
-            "A paired device is requesting a connection to this Mac.",
-            "A Mac responded to your connection request.",
-            "A device is requesting registration with this Mac.",
-            "A Mac responded to your device registration request.",
-            "A guest is requesting a connection to this Mac.",
-            "A Mac responded to your guest connection request."
+            "notification.connection.request.body": "A paired device is requesting a connection to this Mac.",
+            "notification.connection.response.body": "A Mac responded to your connection request.",
+            "notification.registration.request.body": "A device is requesting registration with this Mac.",
+            "notification.registration.response.body": "A Mac responded to your device registration request.",
+            "notification.guest.request.body": "A guest is requesting a connection to this Mac.",
+            "notification.guest.response.body": "A Mac responded to your guest connection request."
         ]
         for language in ["en", "ja"] {
             let directory = try XCTUnwrap(Bundle.main.url(forResource: language, withExtension: "lproj"))
             let bundle = try XCTUnwrap(Bundle(url: directory))
-            func localized(_ key: String) -> String {
-                bundle.localizedString(forKey: key, value: "MISSING", table: nil)
+            for (key, english) in bodies {
+                let body = bundle.localizedString(forKey: key, value: nil, table: nil)
+                XCTAssertNotEqual(body, key)
+                if language == "en" { XCTAssertEqual(body, english) }
+                else { XCTAssertNotEqual(body, english) }
             }
-            for key in bodies {
-                let body = localized(key)
-                XCTAssertNotEqual(body, "MISSING", "\(language): \(key)")
-                if language == "en" {
-                    XCTAssertEqual(body, key)
-                } else {
-                    XCTAssertNotEqual(body, key)
-                }
-            }
-            XCTAssertEqual(localized("JIKA_CONNECTION_REQUEST"), localized(bodies[0]))
-            let device = "作業用 Duo 100%"
-            let oldNamedBody = String(format: localized("JIKA_CONNECTION_REQUEST_FROM"), device)
-            XCTAssertEqual(oldNamedBody, language == "en"
-                ? "\(device) is requesting a connection to this Mac."
-                : "\(device)から、このMacへの接続リクエストが届きました。")
         }
     }
 
@@ -185,13 +173,13 @@ final class MacConnectPushTests: XCTestCase {
         window.setContentSize(size)
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(200))
-        try click(label(L("デバッグログ"), in: window), in: window)
+        try click(label(L("debug.log.title"), in: window), in: window)
         let deadline = ContinuousClock.now + .seconds(3)
         while navigation.preferences != .debugLog && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(25))
         }
         XCTAssertEqual(navigation.preferences, .debugLog)
-        try click(label(L("ログを保存"), in: window), in: window)
+        try click(label(L("debug.log.save"), in: window), in: window)
         let panelDeadline = ContinuousClock.now + .seconds(5)
         while window.attachedSheet == nil && ContinuousClock.now < panelDeadline {
             try await Task.sleep(for: .milliseconds(25))
@@ -221,21 +209,21 @@ final class MacConnectPushTests: XCTestCase {
                                 minimumSize: NSSize(width: 440, height: 480), autosaveName: autosave)
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(200))
-        let addMac = try label(L("Mac を追加"), in: window)
+        let addMac = try label(L("pairing.add.mac"), in: window)
         try click(addMac, in: window)
         let deadline = ContinuousClock.now + .seconds(3)
         while window.attachedSheet == nil && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(25)) }
         let sheet = try XCTUnwrap(window.attachedSheet)
         try await Task.sleep(for: .milliseconds(350))
-        _ = try label(L("QR を読み取る"), in: sheet)
-        let code = try label(L("招待コード"), in: sheet)
+        _ = try label(L("qr.scan.action"), in: sheet)
+        let code = try label(L("invitation.code.title"), in: sheet)
         try click(code, in: sheet)
         try await Task.sleep(for: .milliseconds(250))
-        _ = try label(L("招待コードを貼り付け"), in: sheet)
-        let manual = try label(L("コードを入力する"), in: sheet)
+        _ = try label(L("invitation.code.paste"), in: sheet)
+        let manual = try label(L("exchange.code.enter"), in: sheet)
         try click(manual, in: sheet)
         try await Task.sleep(for: .milliseconds(300))
-        _ = try label(L("照合に進む"), in: sheet)
+        _ = try label(L("pairing.code.verify"), in: sheet)
         XCTAssertNil(setup.pushPairingQR)
         XCTAssertTrue(setup.registeredPeerFingerprints.isEmpty)
     }
@@ -257,7 +245,7 @@ final class MacConnectPushTests: XCTestCase {
         let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first }
         let search = title.filter { !$0.isWhitespace }
         let match = try XCTUnwrap(lines.first { $0.string.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(search) },
-                                  "画面の文字: " + lines.map(\.string).joined(separator: " • "))
+                                  "Visible text: " + lines.map(\.string).joined(separator: " • "))
         let rect = try XCTUnwrap(match.boundingBox(for: match.string.startIndex..<match.string.endIndex)?.boundingBox)
         let bounds = content.bounds
         let point = NSPoint(x: bounds.minX + bounds.width * rect.midX,

@@ -34,7 +34,7 @@ struct RemoteFileBrowser: View {
                 if let folder {
                     HStack {
                         Button { load(Array(path.dropLast())) } label: {
-                            Label("上のフォルダ", systemImage: "chevron.backward")
+                            Label("files.folder.parent", systemImage: "chevron.backward")
                         }
                         .labelStyle(.iconOnly)
                         .disabled(path.isEmpty || activity != nil)
@@ -42,11 +42,11 @@ struct RemoteFileBrowser: View {
                             .lineLimit(1).truncationMode(.middle)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         if files.access == .readOnly {
-                            Label("読み取り専用", systemImage: "lock")
+                            Label("files.permission.read.only.title", systemImage: "lock")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Button { load(path) } label: {
-                            Label("フォルダを再読み込み", systemImage: "arrow.clockwise")
+                            Label("files.folder.refresh", systemImage: "arrow.clockwise")
                         }
                         .labelStyle(.iconOnly)
                         .disabled(activity != nil)
@@ -73,17 +73,17 @@ struct RemoteFileBrowser: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityHint(entry.isDirectory ? Text("フォルダを開く") : Text("ダウンロードして保存"))
+                            .accessibilityHint(entry.isDirectory ? Text("files.folder.open") : Text("files.download.save"))
                         }
                         .disabled(activity != nil)
                     } else if entries != nil {
-                        ContentUnavailableView("フォルダは空です", systemImage: "folder")
+                        ContentUnavailableView("files.folder.empty", systemImage: "folder")
                     } else {
                         Spacer()
                     }
                 } else {
-                    ContentUnavailableView("共有フォルダを利用できません", systemImage: "folder.badge.questionmark",
-                                           description: Text("接続先のMacでファイル転送を許可してください。"))
+                    ContentUnavailableView("files.folder.unavailable", systemImage: "folder.badge.questionmark",
+                                           description: Text("files.transfer.permission.hint"))
                 }
                 if let activity {
                     Divider()
@@ -92,18 +92,18 @@ struct RemoteFileBrowser: View {
                             Text(verbatim: activity).lineLimit(1).truncationMode(.middle)
                             ProgressView(value: files.progress).progressViewStyle(.linear)
                         }
-                        Button("キャンセル") { cancel() }
+                        Button("action.cancel") { cancel() }
                     }
                     .padding(12)
                 }
             }
-            .navigationTitle("ファイル転送")
+            .navigationTitle("files.transfer.title")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる") { dismiss() }
+                    Button("action.close") { dismiss() }
                 }
                 if files.access == .readWrite {
                     ToolbarItem(placement: .primaryAction) {
@@ -112,7 +112,7 @@ struct RemoteFileBrowser: View {
                             uploadTarget = UploadTarget(grant: grant, path: path)
                             importing = true
                         } label: {
-                            Label("アップロード", systemImage: "square.and.arrow.up")
+                            Label("files.upload", systemImage: "square.and.arrow.up")
                         }
                         .disabled(activity != nil)
                     }
@@ -147,8 +147,8 @@ struct RemoteFileBrowser: View {
         } onCancellation: {
             downloaded = nil
         }
-        .alert("ファイル転送", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
-            Button("閉じる", role: .cancel) {}
+        .alert("files.transfer.title", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+            Button("action.close", role: .cancel) {}
         } message: {
             Text(verbatim: errorMessage ?? "")
         }
@@ -156,7 +156,7 @@ struct RemoteFileBrowser: View {
     }
 
     private func load(_ destination: [String]) {
-        run(L("フォルダを読み込み中")) {
+        run(L("files.folder.loading")) {
             let contents = await Self.sorted(try await files.list(destination))
             try Task.checkCancellation()
             entries = contents
@@ -177,7 +177,7 @@ struct RemoteFileBrowser: View {
             load(destination)
             return
         }
-        run(L("「\(entry.name)」をダウンロード中")) {
+        run(L(.filesDownloading(entry.name))) {
             let copy = try TransferFileCopy(name: entry.name)
             try await files.download(destination, to: copy.url)
             try Task.checkCancellation()
@@ -187,7 +187,7 @@ struct RemoteFileBrowser: View {
     }
 
     private func upload(_ source: URL, target: UploadTarget) {
-        run(L("「\(source.lastPathComponent)」をアップロード中")) {
+        run(L(.filesUploading(source.lastPathComponent))) {
             let copy = try TransferFileCopy(name: source.lastPathComponent)
             try await copy.importFile(source)
             try Task.checkCancellation()

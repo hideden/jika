@@ -42,12 +42,12 @@ struct MacDeviceRegistrationSheet: View {
                     } label: {
                         Image(systemName: "chevron.backward")
                     }
-                    .accessibilityLabel("登録方法に戻る")
+                    .accessibilityLabel("pairing.method.back")
                 }
                 ConnectionGlyph(systemName: method == .code ? "doc.on.clipboard" : "qrcode", tint: JIKAStyle.accent)
-                Text("デバイスを追加").font(.title3.weight(.semibold)).foregroundStyle(JIKAStyle.ink)
+                Text("device.add").font(.title3.weight(.semibold)).foregroundStyle(JIKAStyle.ink)
                 Spacer()
-                Button("閉じる") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("action.close") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             .padding(16)
             .background(JIKAStyle.surface)
@@ -82,7 +82,7 @@ struct MacDeviceRegistrationSheet: View {
 
     @ViewBuilder private func invitation(_ method: KeyRegistrationMethod) -> some View {
         if model.registrationComplete {
-            Label("デバイスを登録しました", systemImage: "checkmark.circle.fill")
+            Label("pairing.device.registered", systemImage: "checkmark.circle.fill")
                 .foregroundStyle(JIKAStyle.accent)
         } else if model.registrationFingerprintCheck != nil {
             RegistrationFingerprintConfirmation(model: model) {
@@ -93,33 +93,33 @@ struct MacDeviceRegistrationSheet: View {
             Text(error).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
             reissue(method)
         } else if model.registrationBusy {
-            ProgressView("デバイスを登録中…")
+            ProgressView("pairing.device.in.progress")
         } else if let error = model.identityError {
             Text(error).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
-            Button("端末の鍵を読み込み直す") { model.loadIdentity() }
+            Button("pairing.device.keys.reload") { model.loadIdentity() }
         } else if !model.pushDeviceTokenAvailable {
             if let reason = model.pushStatus {
                 Text(reason).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
-                Button("通知の登録を再試行") { MacConnectionNotice.registerForPush(from: .retry) }
+                Button("push.registration.retry") { MacConnectionNotice.registerForPush(from: .retry) }
             } else {
-                ProgressView("この Mac をプッシュ通知に登録中…")
+                ProgressView("push.mac.registering")
             }
         } else if method == .qr, let qr = model.pushPairingQR {
             HStack(alignment: .center, spacing: 20) {
                 SignalQRDisplay(token: qr, kind: .keyRegistration)
                     .frame(width: qrSide, height: qrSide)
                 VStack(alignment: .leading, spacing: 11) {
-                    guide(1, L("追加したい端末で JIKA を開く"))
-                    guide(2, L("「Mac を追加」で QR を読み取る"))
-                    guide(3, L("両方の画面でコードを照合する"))
+                    guide(1, L("device.add.open.app.hint"))
+                    guide(2, L("pairing.scan.add.mac.hint"))
+                    guide(3, L("pairing.compare.screens.hint"))
                     if let deadline = model.registrationDeadline {
-                        GuestExchangeCountdown(deadline: deadline, accessibilityName: "登録の残り時間",
+                        GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
                                                identifier: "registration.remaining")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            Label("読み取りを待っています", systemImage: "clock").foregroundStyle(JIKAStyle.muted)
+            Label("qr.scan.waiting", systemImage: "clock").foregroundStyle(JIKAStyle.muted)
         } else if method == .code, let code = model.registrationCode {
             ScrollView {
                 Text(verbatim: code).font(.footnote.monospaced()).textSelection(.enabled)
@@ -127,15 +127,15 @@ struct MacDeviceRegistrationSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(height: 68)
-            CopyButton(title: L("招待コードをコピー"), value: code)
-            Text("接続する端末にコードを送り、発行から5分以内に両方の画面で指紋を照合してください。")
+            CopyButton(title: L("invitation.code.copy"), value: code)
+            Text("connection.code.fingerprint.deadline")
                 .font(.callout).foregroundStyle(JIKAStyle.muted)
         } else if model.personalPairing != nil {
-            Text("iCloud の端末登録が終了すると発行できます。")
+            Text("cloud.invitation.pairing.required")
         } else if model.phase != .idle && model.phase != .ended {
-            Text("現在の接続を終了すると発行できます。")
+            Text("invitation.disconnect.first")
         } else if !model.canSetUpPush || needsInvitation {
-            ProgressView("招待を準備中…")
+            ProgressView("invitation.preparing")
         } else {
             reissue(method)
         }
@@ -153,7 +153,7 @@ struct MacDeviceRegistrationSheet: View {
     }
 
     private func reissue(_ method: KeyRegistrationMethod) -> some View {
-        Button(method == .qr ? L("新しい QR を表示") : L("新しい招待コードを発行")) {
+        Button(method == .qr ? L("qr.code.renew") : L("invitation.code.create")) {
             needsInvitation = true
         }
         .disabled(!model.canSetUpPush || !model.pushDeviceTokenAvailable)

@@ -7,32 +7,32 @@ enum GuestExchangeMethod: String, CaseIterable {
     var sourceTitle: String {
         switch self {
         case .qr: "QR"
-        case .code: L("招待コード")
-        case .manual: L("手動コード")
+        case .code: L("invitation.code.title")
+        case .manual: L("exchange.manual.code")
         }
     }
 
     var startTitle: String {
         switch self {
-        case .qr: L("QRで接続")
-        case .code: L("招待コードで接続")
-        case .manual: L("Offerを作成・コピー")
+        case .qr: L("connection.connect.with.qr")
+        case .code: L("invitation.code.connect")
+        case .manual: L("exchange.offer.create.and.copy")
         }
     }
 
     var continueTitle: String {
         switch self {
-        case .qr: L("ゲスト接続を続ける")
-        case .code: L("招待コードでの接続を続ける")
-        case .manual: L("手動コード交換を続ける")
+        case .qr: L("guest.connection.continue")
+        case .code: L("invitation.code.continue")
+        case .manual: L("exchange.manual.continue")
         }
     }
 
     var hostTitle: String {
         switch self {
-        case .qr: L("QRでゲストを招待")
-        case .code: L("コードでゲストを招待")
-        case .manual: L("手動コードを受け取る")
+        case .qr: L("guest.invite.with.qr")
+        case .code: L("guest.invite.with.code")
+        case .manual: L("exchange.manual.receive")
         }
     }
 
@@ -77,7 +77,7 @@ struct OutgoingGuest: Identifiable {
     let stunURL: String?
     @MainActor var phase: GuestConnectionModel.Phase { model.phase }
     @MainActor var deadline: Date? { model.exchangeDeadline }
-    @MainActor var name: String { model.peerDisplayName ?? L("ゲスト \(number)") }
+    @MainActor var name: String { model.peerDisplayName ?? L(.guestNumber(number)) }
 }
 
 @MainActor

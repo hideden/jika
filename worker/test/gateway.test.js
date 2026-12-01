@@ -12,13 +12,13 @@ const iosTopic = "dev.hideden.jika-ios";
 const signal = "PLS1." + Buffer.alloc(130, 37).toString("base64");
 const rawToken = "55".repeat(32);
 const deliveryDiagnostics = {"X-JIKA-Diagnostics": "apns-delivery-v1"};
-const noticeText = {
-  JIKA_CONNECTION_REQUEST: "A paired device is requesting a connection to this Mac.",
-  JIKA_CONNECTION_REPLY: "A Mac responded to your connection request.",
-  JIKA_REGISTRATION_REQUEST: "A device is requesting registration with this Mac.",
-  JIKA_REGISTRATION_REPLY: "A Mac responded to your device registration request.",
-  JIKA_GUEST_REQUEST: "A guest is requesting a connection to this Mac.",
-  JIKA_GUEST_REPLY: "A Mac responded to your guest connection request."
+const noticeBodyKey = {
+  JIKA_CONNECTION_REQUEST: "notification.connection.request.body",
+  JIKA_CONNECTION_REPLY: "notification.connection.response.body",
+  JIKA_REGISTRATION_REQUEST: "notification.registration.request.body",
+  JIKA_REGISTRATION_REPLY: "notification.registration.response.body",
+  JIKA_GUEST_REQUEST: "notification.guest.request.body",
+  JIKA_GUEST_REPLY: "notification.guest.response.body"
 };
 const allowPush = {limit: async () => ({success: true})};
 let mac, phone, apple, env;
@@ -69,7 +69,7 @@ async function rejectBeforeAPNs(data, status, reason, bindings = env) {
 function assertNotification(init, fields, category) {
   const aps = {"content-available": 1};
   if (category) {
-    aps.alert = {"loc-key": noticeText[category]};
+    aps.alert = {"loc-key": noticeBodyKey[category]};
     aps.category = category;
   }
   assert.equal(init.headers["apns-push-type"], category ? "alert" : "background");
@@ -77,15 +77,13 @@ function assertNotification(init, fields, category) {
   assert.deepEqual(JSON.parse(init.body), {aps, ...fields});
 }
 
-test("every Mac notification body has a readable fallback and a translation in both app languages", async () => {
+test("every Mac notification body resolves a catalog key in both app languages", async () => {
+  const path = new URL("../../shared/JIKA/Localizable.xcstrings", import.meta.url);
+  const {strings} = JSON.parse(await readFile(path, "utf8"));
   for (const language of ["ja", "en"]) {
-    const path = new URL("../../shared/JIKA/" + language + ".lproj/Localizable.strings", import.meta.url);
-    const strings = await readFile(path, "utf8");
-    const entries = new Map(Array.from(strings.matchAll(/^"([^"\n]+)"\s*=\s*"([^"\n]+)";$/gm),
-      ([, key, value]) => [key, value]));
-    for (const key of Object.values(noticeText)) {
-      assert.match(key, /^[A-Z][a-zA-Z ]+\.$/);
-      const translation = entries.get(key);
+    for (const key of Object.values(noticeBodyKey)) {
+      assert.match(key, /^notification\.(connection|registration|guest)\.(request|response)\.body$/);
+      const translation = strings[key]?.localizations?.[language]?.stringUnit?.value;
       assert.ok(translation, language + " notification text is missing for: " + key);
       assert.doesNotMatch(translation, /JIKA_|%@/);
       if (language === "ja") assert.match(translation, /[\p{Script=Han}\p{Script=Hiragana}]/u);
@@ -120,12 +118,12 @@ test("forwards a registered Offer with a valid provider JWT and exact background
 test("registered sandbox Mac Offers opt in to actionable alerts with a signed display name", async () => {
   const presentation = "connection-alert-v1";
   const category = "JIKA_CONNECTION_REQUEST";
-  const senderName = "Device「テスト」";
-  const alert = {"loc-key": noticeText[category]};
+  const senderName = "Duo “Café”";
+  const alert = {"loc-key": noticeBodyKey[category]};
   for (const [name, expectedAlert] of [
     ["  " + senderName + "  ", {...alert, title: senderName}],
     [undefined, alert], ["  ", alert], ["x\ny", alert],
-    ["\u202eDevice", alert], ["ア".repeat(33), alert]
+    ["\u202eDuo", alert], ["€".repeat(33), alert]
   ]) {
     const data = await envelope({grantFields: {owner: await publicKey(mac)}, messageFields: {presentation, senderName: name}});
     const result = await run(data, async (_, init) => {
@@ -153,10 +151,10 @@ test("registered sandbox Mac Offers opt in to actionable alerts with a signed di
 
 test("preserves a large encrypted Offer by omitting its sender name, then its banner if necessary", async () => {
   const category = "JIKA_CONNECTION_REQUEST";
-  const aps = {"content-available": 1, alert: {"loc-key": noticeText[category]}, category};
+  const aps = {"content-available": 1, alert: {"loc-key": noticeBodyKey[category]}, category};
   const free = 4096 - Buffer.byteLength(JSON.stringify({aps, s: "PLS1."}));
   const almostFull = "PLS1." + "YWFh".repeat(Math.floor(free / 4));
-  const messageFields = {signal: almostFull, presentation: "connection-alert-v1", senderName: "Device"};
+  const messageFields = {signal: almostFull, presentation: "connection-alert-v1", senderName: "Duo"};
   const result = await run(await envelope({messageFields}), async (_, init) => {
     assert.equal(init.headers["apns-priority"], "10");
     assert.deepEqual(JSON.parse(init.body), {aps, s: almostFull});
@@ -391,7 +389,7 @@ test("each gateway accepts independent Mac hosts only in its own APNs environmen
       assert.equal(init.headers["apns-push-type"], "alert");
       assert.equal(init.headers["apns-priority"], "10");
       assert.deepEqual(JSON.parse(init.body), {aps: {"content-available": 1, category: "JIKA_CONNECTION_REQUEST",
-        alert: {"loc-key": noticeText.JIKA_CONNECTION_REQUEST, title: "test-duo"}}, s: signal});
+        alert: {"loc-key": noticeBodyKey.JIKA_CONNECTION_REQUEST, title: "test-duo"}}, s: signal});
       const [head, claims, signature] = init.headers.authorization.slice("bearer ".length).split(".");
       const key = environment === "production" ? production : apple;
       assert.equal(JSON.parse(Buffer.from(head, "base64url")).kid, bindings.APNS_KEY_ID);

@@ -38,22 +38,22 @@ final class VoiceDraftLayoutTests: XCTestCase {
         try await wait { keyboardIsVisible() && element("retry.draft.editor", in: host.view)?.isFirstResponder == true }
         let editor = try XCTUnwrap(element("retry.draft.editor", in: host.view) as? VoiceDraftTextView)
         let send = try XCTUnwrap(element("retry.draft.insert", in: host.view) as? UIButton)
-        editor.insertText("一件目")
+        editor.insertText("First entry")
         try await wait { send.isEnabled }
         send.sendActions(for: .touchUpInside)
         try await wait { attempts.count == 1 && !editor.isSubmitting && send.isEnabled }
-        XCTAssertEqual(editor.text, "一件目")
+        XCTAssertEqual(editor.text, "First entry")
         XCTAssertTrue(editor.isFirstResponder)
 
         send.sendActions(for: .touchUpInside)
         try await wait { attempts.count == 2 && !editor.isSubmitting && editor.text.isEmpty && !send.isEnabled }
-        XCTAssertEqual(attempts, ["一件目", "一件目"])
+        XCTAssertEqual(attempts, ["First entry", "First entry"])
         XCTAssertTrue(editor.window === window)
         XCTAssertTrue(editor.isFirstResponder)
         XCTAssertEqual(editor.mode, .system)
         try await wait { keyboardIsVisible() }
-        editor.insertText("次の下書き")
-        try await wait { editor.text == "次の下書き" && send.isEnabled }
+        editor.insertText("Next draft")
+        try await wait { editor.text == "Next draft" && send.isEnabled }
         XCTAssertEqual(attempts.count, 2)
     }
 
@@ -118,7 +118,7 @@ final class VoiceDraftLayoutTests: XCTestCase {
                 }
                 let inset = editor.textContainerInset
                 let available = editor.bounds.width - inset.left - inset.right - 2 * editor.textContainer.lineFragmentPadding
-                let kanaWidth = ("あ" as NSString).size(withAttributes: [.font: font]).width
+                let kanaWidth = (JapaneseSample.text("kana.single") as NSString).size(withAttributes: [.font: font]).width
                 let kanaPerLine = Int(floor(available / kanaWidth))
                 XCTAssertTrue((12...15).contains(kanaPerLine * 2), "Two lines should fit about 12–15 Japanese characters")
             }

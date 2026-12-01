@@ -14,14 +14,14 @@ struct ScreenFloatingMenu: View {
     @State private var showsClosedRowSettings = false
 
     var body: some View {
-        MovableViewerMenuButton(label: "画面共有メニュー", identifier: "screen.floating.menu", open: { page = .main }) { button in
+        MovableViewerMenuButton(label: "screen.menu.title", identifier: "screen.floating.menu", open: { page = .main }) { button in
             button.popover(isPresented: Binding(get: { page != nil }, set: { if !$0 { page = nil } })) { menu }
         }
     }
 
     var menu: some View {
-        ViewerMenuPanel(title: page == .settings ? "画面共有設定" : "画面共有",
-                        backLabel: "画面共有メニューに戻る", backID: "screen.controls.settings.back",
+        ViewerMenuPanel(title: page == .settings ? "screen.settings.title" : "screen.sharing.title",
+                        backLabel: "screen.menu.back", backID: "screen.controls.settings.back",
                         closeID: "screen.floating.menu.close", height: page == .settings ? 460 : 258,
                         back: page == .settings ? { page = .main } : nil, close: { page = nil }) {
             if page == .settings {
@@ -30,21 +30,21 @@ struct ScreenFloatingMenu: View {
                 Divider()
                 CustomKeyboardSettings(scope: .screen)
                 Divider()
-                ViewerMenuAction("最小表示のキーをカスタマイズ", icon: "keyboard", id: "screen.settings.closedRow") {
+                ViewerMenuAction("keyboard.collapsed.customize", icon: "keyboard", id: "screen.settings.closedRow") {
                     showsClosedRowSettings = true
                 }
                 .sheet(isPresented: $showsClosedRowSettings) {
                     TerminalAccessorySettings(preferences: .screenClosed)
                 }
             } else {
-                ViewerMenuAction("画面共有設定", icon: "slider.horizontal.3", id: "screen.controls.settings") {
+                ViewerMenuAction("screen.settings.title", icon: "slider.horizontal.3", id: "screen.controls.settings") {
                     page = .settings
                 }
                 Divider()
                 ScreenStreamLiveStats(screen: screen)
                     .padding(.horizontal, 16).padding(.vertical, 12)
                 Divider()
-                ViewerMenuAction("接続画面へ戻る", icon: "chevron.backward", id: "screen.controls.return") {
+                ViewerMenuAction("screen.connection.back", icon: "chevron.backward", id: "screen.controls.return") {
                     page = nil
                     onReturn()
                 }
@@ -85,7 +85,7 @@ struct ViewerMenuPanel<Content: View>: View {
                     Button(action: close) {
                         Image(systemName: "xmark").frame(width: 44, height: 44)
                     }
-                    .accessibilityLabel("閉じる")
+                    .accessibilityLabel("action.close")
                     .accessibilityIdentifier(closeID)
                 }
                 Divider()
@@ -151,7 +151,7 @@ struct MovableViewerMenuButton<Content: View>: View {
                 .gesture(drag.exclusively(before: TapGesture().onEnded(open)))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(label)
-                .accessibilityHint("タップして開きます。ドラッグで位置を変えられます。")
+                .accessibilityHint("screen.menu.move.hint")
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { open() }
                 .accessibilityIdentifier(identifier)

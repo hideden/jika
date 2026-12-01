@@ -65,8 +65,8 @@ enum MacConnectionNotice: Equatable, Sendable {
     }
 
     static var categories: Set<UNNotificationCategory> {
-        let review = UNNotificationAction(identifier: reviewID, title: L("確認"), options: [.foreground])
-        let reject = UNNotificationAction(identifier: rejectID, title: L("拒否"), options: [.destructive, .authenticationRequired])
+        let review = UNNotificationAction(identifier: reviewID, title: L("action.review"), options: [.foreground])
+        let reject = UNNotificationAction(identifier: rejectID, title: L("action.decline"), options: [.destructive, .authenticationRequired])
         return Set(Category.allCases.map { category in
             UNNotificationCategory(identifier: category.rawValue, actions: category == .connectionRequest ? [review, reject] : [review],
                                    intentIdentifiers: [], options: [])
@@ -82,37 +82,37 @@ struct MacConnectionRequestReview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Label("接続要求", systemImage: "arrow.down.left").font(.headline)
+            Label("connection.request.title", systemImage: "arrow.down.left").font(.headline)
             let session = model.incomingPushSession(matching: signal) ?? model
             if let exchange = session.incomingPushExchange, exchange.matchesNotificationSignal(signal) {
                 let peer = exchange.peerFingerprint
                 let active = session.canRejectIncomingPushOffer(matching: signal)
                 let name = model.rememberedDisplayName(for: peer)
                     ?? model.deviceListPeople.lazy.compactMap { $0.devices.first { $0.id == peer }?.displayName }.first
-                    ?? L("端末 \(String(peer.prefix(8)))")
+                    ?? L(.deviceGeneratedName(String(peer.prefix(8))))
                 Text(verbatim: name).font(.title2.weight(.semibold))
                 if active {
                     if session.phase == .connected {
-                        Text("この Mac に接続中")
+                        Text("connection.incoming.mac.title")
                         ConnectionDetailsButton { ConnectionDetailsView(model: session, peerName: name) }
                     } else if case .accepted = exchange.answer {
-                        ProgressView("接続を確立しています").controlSize(.small)
+                        ProgressView("connection.progress.establishing").controlSize(.small)
                     } else {
-                        ProgressView("接続の応答を準備しています").controlSize(.small)
+                        ProgressView("connection.response.preparing").controlSize(.small)
                     }
-                    Button(session.phase == .connected ? L("切断") : L("拒否"), role: .destructive) {
+                    Button(session.phase == .connected ? L("connection.disconnect") : L("action.decline"), role: .destructive) {
                         Task { await model.rejectIncomingPushOffer(matching: signal) }
                     }
                     .buttonStyle(MacDashboardToolbarButton())
                     .accessibilityIdentifier("push.review.reject")
                 } else {
-                    Text("この通知に対応する接続は現在ありません。").foregroundStyle(JIKAStyle.muted)
+                    Text("notification.connection.inactive").foregroundStyle(JIKAStyle.muted)
                 }
             } else {
-                Text("この通知に対応する接続は現在ありません。").foregroundStyle(JIKAStyle.muted)
+                Text("notification.connection.inactive").foregroundStyle(JIKAStyle.muted)
             }
             Divider()
-            Button("アクセス許可を開く", action: openPermissions)
+            Button("permissions.open", action: openPermissions)
                 .buttonStyle(MacDashboardToolbarButton())
             Spacer(minLength: 0)
         }

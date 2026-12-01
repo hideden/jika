@@ -539,7 +539,7 @@ final class SessionModel: ObservableObject {
         incomingPushDeadline?.cancel()
     }
 
-    private static let waitingForCloudOfferStatus = L("接続要求を待っています")
+    private static let waitingForCloudOfferStatus = L("connection.progress.waiting.for.request")
 
     var cloudListenerIssue: String? {
         cloudListening && cloudStatus != Self.waitingForCloudOfferStatus ? cloudStatus : nil
@@ -547,14 +547,14 @@ final class SessionModel: ObservableObject {
 
     var statusText: String {
         switch phase {
-        case .idle:              return peerFingerprint == nil ? L("端末の登録待ち") : L("接続待ち")
-        case .preparingOffer:    return L("接続を準備しています")
-        case .awaitingAnswer:    return L("Mac の応答を待っています")
-        case .preparingAnswer:   return L("接続の応答を準備しています")
-        case .connecting:       return L("Mac と接続中")
-        case .connected:        return L("接続中")
-        case .ended:            return L("接続終了")
-        case .resetting:        return L("終了中")
+        case .idle:              return peerFingerprint == nil ? L("pairing.waiting") : L("connection.waiting")
+        case .preparingOffer:    return L("connection.progress.preparing")
+        case .awaitingAnswer:    return L("connection.progress.waiting.for.mac")
+        case .preparingAnswer:   return L("connection.response.preparing")
+        case .connecting:       return L("connection.mac.connecting")
+        case .connected:        return L("connection.active")
+        case .ended:            return L("connection.ended.status")
+        case .resetting:        return L("connection.disconnecting")
         }
     }
 
@@ -604,10 +604,10 @@ final class SessionModel: ObservableObject {
     }
 
     private func savePairingCode(_ code: String, personalDiscovery: Bool, pairingRevision: UUID? = nil) throws {
-        guard let identity else { throw CloudFailure(L("この端末の鍵を読み込めませんでした。")) }
+        guard let identity else { throw CloudFailure(L("pairing.key.load.failed")) }
         if !personalDiscovery, let location = sharedCloudLocation, !location.isOwner,
            try PairingIdentity.fingerprint(forPairingCode: code) != location.ownerFingerprint {
-            throw CloudFailure(L("この指紋は招待を送った端末と一致しません。相手の指紋を確認してください。"))
+            throw CloudFailure(L("cloud.invitation.fingerprint.mismatch"))
         }
         try identity.pair(with: code, pairingRevision: pairingRevision)
         refreshSharedWithdrawalSync()
@@ -619,6 +619,11 @@ final class SessionModel: ObservableObject {
     }
 
     var registeredPeerFingerprints: [String] { identity?.registeredPeerFingerprints ?? [] }
+
+    func makeBrowserBookmarks() -> BrowserBookmarks {
+        guard let peer = peerPublicKeys?.fingerprint, let identity else { return BrowserBookmarks() }
+        return identity.browserBookmarks(for: peer)
+    }
 
     func rememberedDisplayName(for fingerprint: String) -> String? {
         (cloudPreferences.object(forKey: cloudLocationKey + ".deviceName." + fingerprint) as? String)
@@ -1004,8 +1009,8 @@ final class SessionModel: ObservableObject {
             let matching = selected.isEmpty ? locations : selected
             guard matching.count == 1, let location = matching.first else {
                 throw CloudFailure(matching.isEmpty
-                    ? L("この Apple Account で使える共有が見つかりません。相手からの招待を開いてください。")
-                    : L("複数の共有があります。接続する端末からの招待を開いてください。"))
+                    ? L("cloud.shares.none")
+                    : L("cloud.shares.multiple"))
             }
             try self.useSharedCloudConnection(location)
         }
@@ -1031,7 +1036,7 @@ final class SessionModel: ObservableObject {
         sharedCloudLocation = location
         refreshSharedWithdrawalSync()
         cloudSharingStatus = location.isOwner || registeredPeerFingerprints.contains(location.ownerFingerprint)
-            ? L("共有の準備ができました。") : L("相手と端末の指紋を照合してください。")
+            ? L("cloud.share.ready") : L("pairing.fingerprints.compare.hint")
     }
 
     func usePersonalCloudConnection() {
@@ -1055,14 +1060,14 @@ final class SessionModel: ObservableObject {
             guard let pending = try await CloudPairingExchange.exchange(
                 ownCode: self.ownCode, location: location, retired: self.identity?.retiredPairings ?? [:]
             ) else {
-                self.cloudSharingStatus = L("相手が鍵を送ったら、もう一度「公開鍵を交換」を押してください。")
+                self.cloudSharingStatus = L("pairing.exchange.key.retry.hint")
                 return
             }
             let fingerprint = try PairingIdentity.fingerprint(forPairingCode: pending.code)
             guard self.sharedCloudLocation == location else { throw CloudSignalStoreError.sharedAccountChanged }
             if (!location.isOwner && fingerprint != location.ownerFingerprint) ||
                 (expectedPeer != nil && fingerprint != expectedPeer) {
-                throw CloudFailure(L("受け取った鍵が登録先の端末の指紋と一致しません。相手に公開鍵を確認してください。"))
+                throw CloudFailure(L("pairing.received.key.mismatch"))
             }
             self.cloudPairingDraft = pending
             self.cloudPairingFingerprint = fingerprint
@@ -1077,7 +1082,7 @@ final class SessionModel: ObservableObject {
             guard self.sharedCloudLocation == location else { throw CloudSignalStoreError.sharedAccountChanged }
             guard pending.expiresAt > Date() else {
                 self.clearCloudPairingDraft()
-                throw CloudFailure(L("公開鍵の交換期限が切れました。もう一度交換してください。"))
+                throw CloudFailure(L("pairing.key.exchange.expired"))
             }
             try self.savePairingCode(pending.code, personalDiscovery: false, pairingRevision: pending.registrationRevision)
             if let fingerprint = self.identity?.peerFingerprint {
@@ -1087,9 +1092,9 @@ final class SessionModel: ObservableObject {
             self.pendingCloudKeyCleanups.append(pending)
             do {
                 try await self.cleanUpCloudKey(pending)
-                self.cloudSharingStatus = L("照合した公開鍵をこの端末に保存しました。")
+                self.cloudSharingStatus = L("pairing.public.key.saved")
             } catch {
-                self.cloudSharingStatus = L("端末の登録は完了しました。次に iCloud に接続するときに、共有した鍵の消去を再試行します。")
+                self.cloudSharingStatus = L("pairing.device.shared.key.cleanup.pending")
             }
         }
     }
@@ -1139,7 +1144,7 @@ final class SessionModel: ObservableObject {
 
     private func performCloudSharing<T>(_ operation: () async throws -> T) async throws -> T {
         guard canChangeCloudConnection else {
-            throw CloudFailure(L("共有を設定するには、接続や端末登録を終了してください。"))
+            throw CloudFailure(L("cloud.share.active.session.hint"))
         }
         cloudSharingBusy = true
         pauseCloudListener()
@@ -1355,10 +1360,10 @@ final class SessionModel: ObservableObject {
             await self.transport.close()
             self.clearConnectionDetails()
             if self.usesPushSignaling {
-                self.error = L("Mac が応答しませんでした。接続先で JIKA が起動していることを確認して、もう一度接続してください。")
+                self.error = L("connection.mac.response.timeout")
                 self.pushStatus = self.error
             } else {
-                self.error = L("Offer の期限が切れました。新しい Offer を作成してください。")
+                self.error = L("exchange.offer.expired")
             }
             self.phase = .ended
         }
@@ -1469,7 +1474,7 @@ final class SessionModel: ObservableObject {
                 } catch {
                     guard !Task.isCancelled else { return }
                     let retry = CloudSignalStoreError.retryDelay(for: error)
-                    self?.updateListenerIssue(retry == nil ? error.localizedDescription : L("iCloud に再接続しています"), at: location)
+                    self?.updateListenerIssue(retry == nil ? error.localizedDescription : L("cloud.reconnecting"), at: location)
                     let delay = max(retry ?? 30, idleDelay)
                     do { try await Task.sleep(for: pollInterval ?? .seconds(delay)) }
                     catch { return }
@@ -1488,7 +1493,7 @@ final class SessionModel: ObservableObject {
         guard listeningPeers[location] != nil else { return }
         listenerIssues[location] = issue
         let status = listenerIssues.values.first.map { reason in
-            listenerIssues.count < listeningPeers.count ? L("一部の接続先を待ち受けできません。\(reason)") : reason
+            listenerIssues.count < listeningPeers.count ? L(.discoveryListenFailed(reason)) : reason
         } ?? Self.waitingForCloudOfferStatus
         if cloudStatus != status { cloudStatus = status }
     }
@@ -1580,8 +1585,8 @@ final class SessionModel: ObservableObject {
         guard canChangeCloudConnection, let peerFingerprint, !ownFingerprint.isEmpty else { return }
         if let location, !isSharedConnectionTarget(peerFingerprint, at: location) {
             error = location.isOwner
-                ? L("iCloud の共有で、この端末と公開鍵を交換して指紋を照合してください。")
-                : L("iCloud の共有で接続するには、招待を送った端末を選んでください。")
+                ? L("cloud.pairing.fingerprint.hint")
+                : L("cloud.invitation.select.device")
             return
         }
         usesPushSignaling = false
@@ -1604,11 +1609,11 @@ final class SessionModel: ObservableObject {
         setConnectionDirection(outgoing: outgoing)
         cloudBusy = true
         error = nil
-        cloudStatus = outgoing ? L("iCloud アカウントを確認中") : L("接続の応答を準備しています")
+        cloudStatus = outgoing ? L("cloud.account.checking") : L("connection.response.preparing")
         cloudDeadline = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(max(0, min(300, expiresAt.timeIntervalSinceNow)))) }
             catch { return }
-            await self?.failCloudExchange(L("iCloud での接続交換が期限切れになりました。接続先の Mac で JIKA が起動していることを確認し、もう一度接続してください。"))
+            await self?.failCloudExchange(L("cloud.exchange.timeout"))
         }
         cloudExchange = Task { [weak self] in
             do {
@@ -1626,15 +1631,15 @@ final class SessionModel: ObservableObject {
         GuestDiagnostics.record("icloud.offer.preparing")
         try await store.checkAccount()
         try Task.checkCancellation()
-        cloudStatus = L("接続を準備しています")
+        cloudStatus = L("connection.progress.preparing")
         await prepareOffer()
         try Task.checkCancellation()
         guard phase == .awaitingAnswer, let id = offerID else {
-            throw CloudFailure(error ?? L("Offer を作成できませんでした。"))
+            throw CloudFailure(error ?? L("exchange.offer.creation.failed"))
         }
         let signal = CloudSignal(id: id, offer: outbound, expiresAt: Date().addingTimeInterval(300), answer: nil)
         cloudRecord = (store, pair, id)
-        cloudStatus = L("接続要求を送っています")
+        cloudStatus = L("connection.progress.sending.request")
         advanceConnectionProgress(to: .sendingOffer)
         // If a reset races with the server save, clear once more after its completion.
         do {
@@ -1642,22 +1647,22 @@ final class SessionModel: ObservableObject {
             try await store.putOffer(signal, pair: pair)
         }
         try Task.checkCancellation()
-        cloudStatus = L("Mac の応答を待っています")
+        cloudStatus = L("connection.progress.waiting.for.mac")
         advanceConnectionProgress(to: .waitingForAnswer)
         GuestDiagnostics.record("icloud.offer.sent session=\(id)")
         while phase == .awaitingAnswer {
             let reply = try await store.fetch(pair: pair)
             try Task.checkCancellation()
             guard let reply, reply.id == id else {
-                throw CloudFailure(L("iCloud の Offer が取り消されたか更新されました。新しい接続を開始してください。"))
+                throw CloudFailure(L("cloud.offer.replaced"))
             }
             if let token = reply.answer {
                 GuestDiagnostics.record("icloud.answer.received session=\(id)")
-                cloudStatus = L("Mac と接続中")
+                cloudStatus = L("connection.mac.connecting")
                 await applyAnswer(token)
                 try Task.checkCancellation()
                 guard phase == .connecting || phase == .connected else {
-                    throw CloudFailure(error ?? L("Mac の Answer を検証できませんでした。"))
+                    throw CloudFailure(error ?? L("exchange.answer.verification.failed"))
                 }
                 return
             }
@@ -1694,7 +1699,7 @@ final class SessionModel: ObservableObject {
                                      location: CloudSignalLocation?) async throws {
         try Task.checkCancellation()
         guard phase == .connecting, !outbound.isEmpty else {
-            throw CloudFailure(error ?? L("相手の Offer を処理できませんでした。"))
+            throw CloudFailure(error ?? L("exchange.peer.offer.failed"))
         }
         #if os(macOS)
         let sameAccount = location == nil ? (try? await store.confirmsSameAppleAccount()) : false
@@ -1707,11 +1712,11 @@ final class SessionModel: ObservableObject {
             }
         }
         #endif
-        cloudStatus = L("接続の応答を送っています")
+        cloudStatus = L("connection.progress.sending.response")
         try await store.putAnswer(outbound, for: signal.id, pair: pair)
         GuestDiagnostics.record("icloud.answer.sent session=\(signal.id)")
         try Task.checkCancellation()
-        cloudStatus = L("接続を確立しています")
+        cloudStatus = L("connection.progress.establishing")
     }
 
     private func removeCloudRecord(pair: String, id: UUID, store: any CloudSignalStore) {
@@ -1811,7 +1816,7 @@ final class SessionModel: ObservableObject {
             GuestDiagnostics.record("connection.transport.disconnected")
             if usesPushSignaling && phase == .awaitingAnswer {
                 pushProgress.record(.failed(.connectionEnded), for: activePushProgressID)
-                pushStatus = L("接続が終了しました")
+                pushStatus = L("transport.connection.ended.status")
             }
             clearRegisteredScreenPermissions()
             clearManualOfferExpiry()
@@ -1826,7 +1831,7 @@ final class SessionModel: ObservableObject {
             let interrupted = phase == .connected && transport.connectionWasInterrupted
             if usesPushSignaling && phase == .awaitingAnswer {
                 pushProgress.record(.failed(.connectionEnded), for: activePushProgressID)
-                pushStatus = L("接続が終了しました")
+                pushStatus = L("transport.connection.ended.status")
             }
             clearRegisteredScreenPermissions()
             clearManualOfferExpiry()
@@ -1849,7 +1854,7 @@ final class SessionModel: ObservableObject {
         case .terminalClosed:
             if terminalChannelReady {
                 clearTerminal()
-                if isConnectingToPeer { terminalState = .closed(L("ターミナル用の通信が閉じました。")) }
+                if isConnectingToPeer { terminalState = .closed(L("terminal.connection.closed")) }
             }
             if phase == .connected && isConnectingToPeer { onTerminalChannelClosed?() }
         case .terminal(let frame):
@@ -1898,7 +1903,7 @@ final class SessionModel: ObservableObject {
 
     private enum SettingsError: LocalizedError {
         case invalidSTUN
-        var errorDescription: String? { L("外部アドレスを調べるための接続先が無効です。") }
+        var errorDescription: String? { L("transport.address.lookup.invalid") }
     }
 
     var canOpenRemoteTerminal: Bool { phase == .connected && isConnectingToPeer }
@@ -1944,7 +1949,7 @@ final class SessionModel: ObservableObject {
 
     private enum RegisteredScreenError: LocalizedError {
         case unavailable
-        var errorDescription: String? { L("接続先のMacで画面共有を開始できません。") }
+        var errorDescription: String? { L("terminal.remote.screen.start.failed") }
     }
 
     private func installRegisteredScreen(_ id: UUID, hosting: Bool, preference: ScreenVideoPreference) -> GuestConnectionModel {
@@ -2172,7 +2177,7 @@ final class SessionModel: ObservableObject {
         tabCreationTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled, let self, self.tabCreationRequest == requestID else { return }
-            self.finishTabCreation(error: L("Mac から新しいタブの応答がありません。タブ一覧を確認してください。"))
+            self.finishTabCreation(error: L("terminal.tab.create.timeout"))
         }
     }
 
@@ -2205,7 +2210,7 @@ final class SessionModel: ObservableObject {
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled, let self, self.remoteTerminalRequested,
                   !self.remoteTerminalTabsAvailable else { return }
-            self.terminalState = .closed(L("接続先の Mac からタブ一覧を取得できませんでした。"))
+            self.terminalState = .closed(L("terminal.remote.tab.list.failed"))
         }
     }
 
@@ -2242,7 +2247,7 @@ final class SessionModel: ObservableObject {
             try? await Task.sleep(for: .seconds(12))
             guard !Task.isCancelled, let self, self.terminalID == id, self.terminalState == .opening else { return }
             self.closeTerminal()
-            self.terminalState = .closed(L("Mac から応答がありません。Mac のターミナル共有を確認してください。"))
+            self.terminalState = .closed(L("terminal.mac.response.timeout"))
         }
     }
 
@@ -2320,7 +2325,7 @@ final class SessionModel: ObservableObject {
         remoteTabClosureError = nil
         remoteTerminalRequested = false
         closeRemoteTerminalAttachment()
-        terminalState = .closed(L("リモート操作を終了しました。"))
+        terminalState = .closed(L("control.remote.ended"))
     }
 
     private func closeRemoteTerminalAttachment() {
@@ -2347,19 +2352,19 @@ final class SessionModel: ObservableObject {
             let id = selectedRemoteTerminalTabID ?? restored?.id ?? remoteTerminalTabs[min(fallbackIndex, remoteTerminalTabs.count - 1)].id
             selectRemoteTerminalTab(id, userInitiated: false)
         } else {
-            terminalState = .closed(remoteTerminalAllowed ? L("このMacで開いているターミナルはありません。") :
-                                    L("共有できるターミナルがありません。Mac の操作許可を確認して、もう一度開いてください。"))
+            terminalState = .closed(remoteTerminalAllowed ? L("terminal.mac.sessions.empty") :
+                                    L("terminal.shared.sessions.unavailable"))
         }
     }
 
     private func receiveRemoteTerminalTabs(_ tabs: [TerminalTabInfo], more: Bool, allowsCreation: Bool) {
         guard pendingRemoteTerminalTabs.count + tabs.count <= Self.maxCatalogTabs else {
-            failTerminal(L("接続先のタブ一覧が大きすぎます。"))
+            failTerminal(L("terminal.remote.tab.list.too.large"))
             return
         }
         for tab in tabs {
             guard pendingRemoteTerminalTabIDs.insert(tab.id).inserted else {
-                failTerminal(L("接続先から無効なタブ一覧を受信しました。"))
+                failTerminal(L("terminal.remote.tab.list.invalid"))
                 return
             }
         }
@@ -2367,7 +2372,7 @@ final class SessionModel: ObservableObject {
         guard !more else { return }
         let catalog = pendingRemoteTerminalTabs
         guard Set(catalog.map(\.number)).count == catalog.count else {
-            failTerminal(L("接続先から無効なタブ一覧を受信しました。"))
+            failTerminal(L("terminal.remote.tab.list.invalid"))
             return
         }
         let ids = pendingRemoteTerminalTabIDs
@@ -2406,17 +2411,17 @@ final class SessionModel: ObservableObject {
             if isGuestTerminal, !allowed, remoteTerminalRequested {
                 closeTerminal()
             } else if !writable, creatingRemoteTerminalTab {
-                finishTabCreation(error: L("Mac でターミナルの入力が許可されていません。"))
+                finishTabCreation(error: L("terminal.input.disabled"))
             }
         case let (true, .tabs(tabs, more, allowsCreation)):
             receiveRemoteTerminalTabs(tabs, more: more, allowsCreation: allowsCreation)
         case let (true, .tabCloseRejected(tabID)):
             if tabsAwaitingClosure.remove(tabID) != nil {
-                remoteTabClosureError = L("Macでタブを閉じられませんでした。ターミナルの入力許可を確認してください。")
+                remoteTabClosureError = L("terminal.tab.close.permission.error")
             }
         case let (true, .tabCreated(requestID, tabID)) where tabCreationRequest == requestID:
             guard let tabID, remoteTerminalTabs.contains(where: { $0.id == tabID }) else {
-                finishTabCreation(error: L("Mac で新しいタブを開けませんでした。"))
+                finishTabCreation(error: L("terminal.tab.create.failed"))
                 return
             }
             let select = selectCreatedTabOnReply
@@ -2454,7 +2459,7 @@ final class SessionModel: ObservableObject {
             remoteTerminalAppearance = nil
             stopAcknowledgingTerminalOutput()
             clearRemoteTerminalSizing()
-            terminalState = .closed(Bundle.main.localizedString(forKey: reason, value: reason, table: nil))
+            terminalState = .closed(TerminalFrame.localizedEndReason(reason))
         #if os(macOS)
         case (false, .requestPermission):
             publishTerminalPermission()
@@ -2569,7 +2574,7 @@ final class SessionModel: ObservableObject {
         }
         localTerminals = terminals
         if let attachedLocalTerminal, !ids.contains(attachedLocalTerminal.id) {
-            endLocalTerminalAttachment("接続先のターミナルが閉じました。")
+            endLocalTerminalAttachment("terminal.remote.closed")
         }
         publishLocalTerminalTabs(force: capacityChanged)
         for session in incomingRegisteredSessions {
@@ -2743,7 +2748,7 @@ final class SessionModel: ObservableObject {
         allowRemoteTerminal = permitted
         allowRemoteTerminalInput = writable
         if !isConnectingToPeer, terminalChannelReady { publishTerminalPermission() }
-        if !permitted { endLocalTerminalAttachment("接続先の Mac で操作許可を解除しました。") }
+        if !permitted { endLocalTerminalAttachment("control.remote.permission.revoked") }
         else if let attachment = localTerminalAttachmentID {
             attachedLocalTerminal?.setRemoteWritable(writable, for: attachment)
         }
@@ -2796,15 +2801,15 @@ final class SessionModel: ObservableObject {
     private func attachLocalTerminalPeer(id: UUID, tabID: UUID, columns: Int, rows: Int,
                                          supportsSharedSize: Bool, supportsOutputFlow: Bool) {
         guard allowRemoteTerminal, canShareLocalTerminal, localTerminalShareID == nil else {
-            enqueue(.ended(id: id, reason: "接続先の Mac で相手の操作を許可してください。"))
+            enqueue(.ended(id: id, reason: "terminal.remote.control.permission.hint"))
             return
         }
         guard let terminal = localTerminals.first(where: { $0.state == .active && $0.id == tabID }) else {
-            enqueue(.ended(id: id, reason: "接続先のターミナルが開いていません。"))
+            enqueue(.ended(id: id, reason: "terminal.remote.not.open"))
             return
         }
         guard terminal.canAttachRemote(supportsSharedSize: supportsSharedSize) else {
-            enqueue(.ended(id: id, reason: L("同じタブを共有するには、接続中の端末すべてでJIKAを更新してください。")))
+            enqueue(.ended(id: id, reason: "terminal.tab.protocol.update"))
             return
         }
         let attachment = UUID()
@@ -2836,7 +2841,7 @@ final class SessionModel: ObservableObject {
         }
         guard localTerminalAttachmentID == attachment else { return }
         guard joined else {
-            endLocalTerminalAttachment("Mac のターミナルに接続できませんでした。もう一度開いてください。")
+            endLocalTerminalAttachment("terminal.mac.connect.failed")
             return
         }
         terminalProfileChanges = terminalProfiles.$profile.removeDuplicates().sink { [weak self] profile in
@@ -2924,7 +2929,7 @@ final class SessionModel: ObservableObject {
         } else {
             cost = frameCost(frame)
             guard queuedBytes + cost <= 1_048_576, outbox.count < 2048 else {
-                failTerminal(L("送信が追いつかず共有を終了しました。"), allowRecovery: true)
+                failTerminal(L("screen.sharing.backpressure"), allowRecovery: true)
                 return
             }
             outbox.append(frame)
@@ -2950,7 +2955,7 @@ final class SessionModel: ObservableObject {
                             stalledOutput = (attachment, .now + .seconds(30))
                         }
                         if let stalledOutput, ContinuousClock.now >= stalledOutput.deadline {
-                            self.endLocalTerminalAttachment(L("接続元のターミナルの表示が応答していません。タブを開き直してください。"))
+                            self.endLocalTerminalAttachment("terminal.remote.display.timeout")
                             continue
                         }
                         do { try await Task.sleep(for: .milliseconds(20)) }
@@ -2976,7 +2981,7 @@ final class SessionModel: ObservableObject {
                     #endif
                     if !submitted, !Task.isCancelled, case let .createTab(requestID) = frame,
                        self.tabCreationRequest == requestID {
-                        self.finishTabCreation(error: L("Mac への接続を復旧中です。接続が戻ったらタブを追加し直してください。"))
+                        self.finishTabCreation(error: L("terminal.tab.reconnect.hint"))
                     }
                 } catch {
                     if !Task.isCancelled { self.failTerminal(error.localizedDescription, allowRecovery: error is TerminalSendError) }
@@ -3186,8 +3191,8 @@ extension SessionModel {
         pushProgress.recordRegistration(stale ? .tokenRegisteredWithStaleRoute : .tokenRegistered, destinationID: destinationID)
         GuestDiagnostics.record("push.registration.route topic=\(role.pushTopic) environment=\(environment)")
         if stale {
-            pushStatus = role == .mac ? L("この Mac の通知トークンが変わりました。接続する端末で新しい登録 QR を読み取ってください。") :
-                L("この端末の通知トークンが変わりました。Mac の登録 QR をもう一度読み取ってください。")
+            pushStatus = role == .mac ? L("push.mac.token.changed") :
+                L("push.device.token.changed")
         } else if !registrationBusy {
             pushStatus = nil
         }
@@ -3211,7 +3216,7 @@ extension SessionModel {
         pushOffersAwaitingRegistration.removeAll()
         pushDeviceTokenAvailable = false
         if role == .mac && !joiningRegistration { clearPushPairingQR() }
-        pushStatus = L("APNs の端末登録に失敗しました。\(reason.localizedDescription)")
+        pushStatus = L(.pushRegistrationFailed(reason.localizedDescription))
     }
 
     func usePushRegistration(from setup: SessionModel) {
@@ -3312,16 +3317,16 @@ extension SessionModel {
             return await runRegistration(invite, identity: identity, notice: nil)
         } catch APNSGatewayError.invalidQR where method == .code {
             if value.hasPrefix(KeyRegistrationMethod.code.prefix(for: .guest)) {
-                registrationError = L("これはゲスト接続用のコードです。「ゲストとして接続」で「招待コード」を選んで貼り付けてください。")
+                registrationError = L("guest.code.paste.hint")
             } else {
-                registrationError = L("招待コードを読み取れません。接続先の Mac で発行した招待コードを貼り付けてください。")
+                registrationError = L("invitation.code.unreadable")
             }
             return false
         } catch APNSGatewayError.expired where method == .code {
-            registrationError = L("招待コードの有効期限が切れました。接続先の Mac で新しいコードを発行してください。")
+            registrationError = L("invitation.code.destination.expired")
             return false
         } catch APNSGatewayError.wrongDevice where method == .code {
-            registrationError = L("この Mac 自身の招待コードです。接続先の Mac で発行したコードを使ってください。")
+            registrationError = L("pairing.code.from.self")
             return false
         } catch {
             registrationError = error.localizedDescription
@@ -3362,8 +3367,8 @@ extension SessionModel {
             catch { return }
             guard let self, self.registrationGeneration == current else { return }
             self.cancelKeyRegistration()
-            self.registrationError = invite.method == .code ? L("招待コードの有効期限が切れました。Mac で新しいコードを発行してください。") :
-                L("登録 QR の有効期限が切れました。Mac で新しい QR を表示してください。")
+            self.registrationError = invite.method == .code ? L("invitation.code.expired") :
+                L("pairing.qr.expired")
         }
     }
 
@@ -3603,7 +3608,7 @@ extension SessionModel {
         do {
             guard let local = pushRegistration else { throw APNSGatewayError.invalidToken }
             pushPairingQR = try APNSGateway.phoneQR(identity: identity, token: local.token, environment: local.environment)
-            pushStatus = L("この QR を接続先の Mac で読み取ってください。")
+            pushStatus = L("pairing.scan.on.destination.mac")
         } catch {
             clearPushPairingQR()
             pushStatus = error.localizedDescription
@@ -3631,8 +3636,8 @@ extension SessionModel {
             #endif
             error = nil
             pushPairingQR = result.replyQR
-            pushStatus = role == .mac ? L("この Mac の返信 QR を同じ iPhone で読み取ってください。") :
-                L("Mac を登録しました。APNs で接続できます。")
+            pushStatus = role == .mac ? L("pairing.scan.reply.on.iphone") :
+                L("pairing.mac.completed")
             pauseCloudListener()
             armCloudListener()
         } catch {
@@ -3724,12 +3729,12 @@ extension SessionModel {
             usesPushSignaling = true
             connectionProgress = ConnectionProgress(method: .push, usesSTUN: useSTUN)
             pushConnectStartedAt = startedAt
-            pushStatus = L("接続を準備しています")
+            pushStatus = L("connection.progress.preparing")
             await prepareOffer()
             guard attempt == generation else { return }
             guard phase == .awaitingAnswer, let expires = manualOfferDeadline, let offerID else {
                 pushProgress.record(.failed(.prepareOffer), for: progressID)
-                pushStatus = error ?? L("Offer を作成できませんでした。")
+                pushStatus = error ?? L("exchange.offer.creation.failed")
                 pushBusy = false
                 connectionProgress = nil
                 return
@@ -3740,7 +3745,7 @@ extension SessionModel {
             awaitingBilateralAnswer = true
             pushSentAt = sent
             let signal = outbound
-            pushStatus = L("接続要求を送っています")
+            pushStatus = L("connection.progress.sending.request")
             advanceConnectionProgress(to: .sendingOffer)
             pushProgress.record(.sendingPushOffer, for: progressID)
             GuestDiagnostics.record("push.offer.send session=\(offerID) attempt=\(progressID)")
@@ -3749,7 +3754,7 @@ extension SessionModel {
             GuestDiagnostics.record("push.offer.accepted durationMs=\(Self.elapsedPushMS(since: sent))")
             if phase == .awaitingAnswer {
                 pushProgress.record(.waitingForAnswer, for: progressID)
-                pushStatus = L("Mac の応答を待っています")
+                pushStatus = L("connection.progress.waiting.for.mac")
                 advanceConnectionProgress(to: .waitingForAnswer)
                 if !retryIntervals.isEmpty {
                     pushOfferRetries = Task { [weak self] in
@@ -3980,7 +3985,7 @@ extension SessionModel {
                 await self.reset()
             }
         }
-        pushStatus = L("接続の応答を準備しています")
+        pushStatus = L("connection.response.preparing")
         GuestDiagnostics.record("push.offer.verified session=\(offer.id) attempt=\(progressID)")
         let verified = ContinuousClock.now
         do {
@@ -3993,7 +3998,7 @@ extension SessionModel {
                 return false
             }
             GuestDiagnostics.record("push.answer.prepared durationMs=\(Self.elapsedPushMS(since: verified))")
-            pushStatus = L("接続の応答を送っています")
+            pushStatus = L("connection.progress.sending.response")
             let sentAt = Date.now
             pushProgress.record(.sendingAnswer, for: progressID, at: sentAt)
             incomingPushExchange?.answer = .sending(sentAt)

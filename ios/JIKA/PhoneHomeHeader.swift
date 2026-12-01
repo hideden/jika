@@ -65,7 +65,7 @@ struct PhoneHomeHeader: ViewModifier {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("設定")
+        .accessibilityLabel("settings.title")
         .accessibilityIdentifier("home.settings")
     }
 }
@@ -158,7 +158,7 @@ struct PhoneConnectedHeader: View {
         HStack(spacing: 5) {
             Circle().fill(JIKAStyle.accent).frame(width: 8, height: 8)
                 .background { Circle().fill(JIKAStyle.accentSoft).padding(-3) }
-            Text("接続中")
+            Text("connection.active")
         }
     }
 }

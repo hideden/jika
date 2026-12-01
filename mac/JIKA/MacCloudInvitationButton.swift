@@ -9,14 +9,14 @@ struct MacCloudInvitationButton: NSViewRepresentable {
 
     func makeNSView(context: Context) -> InvitationControl {
         let button = InvitationControl()
-        button.title = L("招待…")
+        button.title = L("cloud.invite")
         button.image = NSImage(systemSymbolName: "person.badge.plus", accessibilityDescription: nil)
         button.imagePosition = .imageLeading
         button.bezelStyle = .rounded
         button.target = button
         button.action = #selector(InvitationControl.openInvitation)
         button.setAccessibilityIdentifier("cloud.share.invite")
-        button.setAccessibilityLabel(L("別の Apple Account を招待"))
+        button.setAccessibilityLabel(L("cloud.invite.other.account"))
         return button
     }
 
@@ -90,8 +90,8 @@ struct MacCloudInvitationButton: NSViewRepresentable {
 
             var errorDescription: String? {
                 switch self {
-                case .serviceUnavailable: return L("macOS の iCloud 共有画面を開けませんでした。")
-                case .unsupportedShare: return L("共有は iCloud に保存されましたが、macOS の共有画面で開けませんでした。")
+                case .serviceUnavailable: return L("cloud.sharing.open.failed")
+                case .unsupportedShare: return L("cloud.share.saved.window.failed")
                 }
             }
         }

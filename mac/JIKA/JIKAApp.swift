@@ -103,21 +103,21 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func makeStatusMenu() -> NSMenu {
         let menu = NSMenu()
-        let open = NSMenuItem(title: L("\(JIKABrand.name)を開く"), action: #selector(openMainWindow), keyEquivalent: "")
+        let open = NSMenuItem(title: L(.menuOpenApp(JIKABrand.name)), action: #selector(openMainWindow), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
-        let terminal = NSMenuItem(title: L("ターミナルを開く"), action: #selector(openTerminalWindow), keyEquivalent: "")
+        let terminal = NSMenuItem(title: L("terminal.open"), action: #selector(openTerminalWindow), keyEquivalent: "")
         terminal.target = self
         menu.addItem(terminal)
         menu.addItem(.separator())
-        let preventLock = NSMenuItem(title: L("画面ロックを防止する"), action: #selector(toggleScreenLockPrevention(_:)), keyEquivalent: "")
+        let preventLock = NSMenuItem(title: L("screen.lock.prevent"), action: #selector(toggleScreenLockPrevention(_:)), keyEquivalent: "")
         preventLock.target = self
         menu.addItem(preventLock)
-        let settings = NSMenuItem(title: L("設定…"), action: #selector(openPreferences), keyEquivalent: ",")
+        let settings = NSMenuItem(title: L("menu.settings"), action: #selector(openPreferences), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: L("\(JIKABrand.name)を終了"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L(.menuQuitApp(JIKABrand.name)), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         menu.addItem(quit)
         return menu
@@ -217,14 +217,19 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var canOpenNewTerminalTab: Bool { mainWindow?.attachedSheet == nil && (terminalWorkspace?.canAddTab ?? true) }
 
     @objc func newTerminalTab() {
+        let active = commandWindow
+        if let browser = active as? MacBrowserWindow ?? active?.sheetParent as? MacBrowserWindow {
+            if browser.attachedSheet == nil { browser.browserTabs.addTab() }
+            return
+        }
         guard canOpenNewTerminalTab else { return }
         let window = unifiedWindow()
         window.newShellTab()
         present(window)
     }
 
-    func presentScreenWindow(_ window: NSWindow) { present(window) }
-    func screenWindowDidClose(_ window: NSWindow) { removeOpenWindow(window) }
+    func presentPeerWindow(_ window: NSWindow) { present(window) }
+    func peerWindowDidClose(_ window: NSWindow) { removeOpenWindow(window) }
 
     private func present(_ window: NSWindow) {
         openWindows.insert(window)
@@ -440,14 +445,14 @@ final class UnifiedWorkspaceWindow: NSWindow, TerminalGridWindow {
         let alert = NSAlert()
         switch tab {
         case .local(let terminal):
-            alert.messageText = L("タブ \(terminal.number)「\(terminal.title)」を閉じますか？")
-            alert.informativeText = L("このタブのシェルと、そこで実行中のコマンドを終了します。")
+            alert.messageText = L(.terminalTabCloseConfirm(terminal.number, terminal.title))
+            alert.informativeText = L("terminal.tab.close.shell.hint")
         case .remote(_, _, let name):
-            alert.messageText = L("「\(name)」のターミナルタブを閉じますか？")
-            alert.informativeText = L("このMacからのターミナル操作を終了します。接続先のシェルは動き続けます。")
+            alert.messageText = L(.terminalTabConfirmCloseNamed(name))
+            alert.informativeText = L("terminal.control.disconnect.hint")
         }
-        let cancel = alert.addButton(withTitle: L("キャンセル"))
-        let close = alert.addButton(withTitle: L("タブを閉じる"))
+        let cancel = alert.addButton(withTitle: L("action.cancel"))
+        let close = alert.addButton(withTitle: L("terminal.tab.close"))
         close.hasDestructiveAction = true
         cancel.keyEquivalent = "\u{1b}"
         let sheet = alert.window

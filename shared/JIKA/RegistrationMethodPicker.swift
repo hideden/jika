@@ -8,7 +8,7 @@ struct RegistrationMethodPicker: View {
     var body: some View {
         HStack(spacing: 3) {
             choice(qrTitle, image: "qrcode.viewfinder", method: .qr)
-            choice(L("招待コード"), image: "doc.on.clipboard", method: .code)
+            choice(L("invitation.code.title"), image: "doc.on.clipboard", method: .code)
         }
         .padding(3)
         .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: 11))

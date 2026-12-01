@@ -120,7 +120,7 @@ struct MacUnifiedView: View {
         })) {
             if let prompt = model.personalPairing {
                 VStack(alignment: .leading, spacing: 16) {
-                    Text(prompt.comparisonCode == nil ? L("端末を登録") : L("コードを照合"))
+                    Text(prompt.comparisonCode == nil ? L("pairing.device.action") : L("exchange.codes.compare"))
                         .font(.title3.weight(.semibold))
                     PersonalPairingConfirmation(model: model, prompt: prompt)
                 }
@@ -130,12 +130,12 @@ struct MacUnifiedView: View {
         .sheet(isPresented: $addingMac) { MacOutgoingRegistrationSheet(model: model) { addingMac = false } }
         .sheet(item: $sharedRegistration) { target in
             VStack(alignment: .leading, spacing: 14) {
-                Text("\(target.name)を登録").font(.title3.bold())
+                Text(.devicePairNamed(target.name)).font(.title3.bold())
                 CloudKeyExchangeControls(model: model, expectedPeer: target.id)
                     .disabled(model.cloudSharingBusy)
                 if let message = model.cloudSharingStatus { Text(message).font(.callout) }
                 if let message = model.error { Text(message).foregroundStyle(JIKAStyle.danger) }
-                Button("閉じる") { sharedRegistration = nil }.keyboardShortcut(.cancelAction)
+                Button("action.close") { sharedRegistration = nil }.keyboardShortcut(.cancelAction)
             }
             .padding(20)
             .onChange(of: model.registeredPeerFingerprints.contains(target.id)) { _, registered in
@@ -152,7 +152,7 @@ struct MacUnifiedView: View {
             VStack(alignment: .trailing) {
                 Form { CloudSharingSection(model: model) }
                     .formStyle(.grouped)
-                Button("閉じる") { showingCloudInvitation = false }
+                Button("action.close") { showingCloudInvitation = false }
                     .keyboardShortcut(.cancelAction).padding([.trailing, .bottom], 16)
             }
             .frame(width: 460, height: 310)
@@ -179,7 +179,7 @@ struct MacUnifiedView: View {
                     HStack {
                         Menu {
                             sidebarItems
-                        } label: { Label("ナビゲーション", systemImage: "sidebar.left") }
+                        } label: { Label("keyboard.navigation", systemImage: "sidebar.left") }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                         Spacer()
@@ -201,16 +201,16 @@ struct MacUnifiedView: View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    sidebarHeading(L("この Mac を共有"))
-                    sidebarRow(L("アクセス許可"), icon: "checkmark.shield", route: .permissions,
+                    sidebarHeading(L("screen.share.this.mac"))
+                    sidebarRow(L("permissions.title"), icon: "checkmark.shield", route: .permissions,
                                count: model.deviceListPeople.reduce(0) { $0 + $1.devices.count } + guestReception.connected.count)
-                    sidebarRow(L("ゲストを招待"), icon: "person.badge.plus", route: .inviteGuest)
+                    sidebarRow(L("guest.invite.action"), icon: "person.badge.plus", route: .inviteGuest)
                     HStack {
-                        sidebarHeading(L("別のMacに接続"))
+                        sidebarHeading(L("connection.connect.other.mac"))
                         Spacer()
                         Button { connections.registered.refresh() } label: { Image(systemName: "arrow.clockwise") }
                             .buttonStyle(.plain).foregroundStyle(JIKAStyle.muted)
-                            .accessibilityLabel("端末一覧を更新").accessibilityIdentifier("pair.personal.refresh")
+                            .accessibilityLabel("device.refresh").accessibilityIdentifier("pair.personal.refresh")
                     }
                     .padding(.top, 12)
                     ForEach(targets) { target in
@@ -227,7 +227,7 @@ struct MacUnifiedView: View {
                             .accessibilityIdentifier(guest.method.connectedID)
                     }
                     addMacButton
-                    sidebarRow(L("ゲストとして接続"), icon: "person", route: .connectGuest, secondary: true)
+                    sidebarRow(L("guest.connect.action"), icon: "person", route: .connectGuest, secondary: true)
                 }
                 .padding(.horizontal, 10)
                 .padding(.top, 8)
@@ -251,7 +251,7 @@ struct MacUnifiedView: View {
                 #if DEBUG
                 Text(verbatim: JIKABrand.name).font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
                 #else
-                Text("この Mac").font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
+                Text("device.this.mac").font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
                 #endif
             }
         }
@@ -259,23 +259,23 @@ struct MacUnifiedView: View {
     }
 
     @ViewBuilder private var sidebarItems: some View {
-        Section("この Mac を共有") {
-            Button("アクセス許可") { destination = .permissions }
-            Button("ゲストを招待") { destination = .inviteGuest }
+        Section("screen.share.this.mac") {
+            Button("permissions.title") { destination = .permissions }
+            Button("guest.invite.action") { destination = .inviteGuest }
         }
-        Section("別のMacに接続") {
+        Section("connection.connect.other.mac") {
             ForEach(targets) { target in
                 Button(target.name) { destination = .device(target.id) }
             }
             ForEach(connectedGuests) { guest in Button(guest.name) { destination = .guest(guest.id) } }
-            Button("Mac を追加") { addingMac = true }.disabled(!model.canSetUpPush)
-            Button("端末一覧を更新") { connections.registered.refresh() }
-            Button("ゲストとして接続") { destination = .connectGuest }
+            Button("pairing.add.mac") { addingMac = true }.disabled(!model.canSetUpPush)
+            Button("device.refresh") { connections.registered.refresh() }
+            Button("guest.connect.action") { destination = .connectGuest }
         }
     }
 
     private var addMacButton: some View {
-        Button { addingMac = true } label: { sidebarLabel(L("Mac を追加"), icon: "plus", secondary: true) }
+        Button { addingMac = true } label: { sidebarLabel(L("pairing.add.mac"), icon: "plus", secondary: true) }
             .buttonStyle(.plain).disabled(!model.canSetUpPush)
             .accessibilityIdentifier("mac.connect.device.add")
     }
@@ -328,7 +328,7 @@ struct MacUnifiedView: View {
             MacConnectTab(connections: connections) { destination = .guest($0.id) }
         case .guest(let id):
             if let guest = connections.guests.sessions.first(where: { $0.id == id }) {
-                MacGuestDetail(guest: guest, workspace: terminalWorkspace, screenWindows: connections.screenWindows, close: { destination = .connectGuest },
+                MacGuestDetail(guest: guest, workspace: terminalWorkspace, peerWindows: connections.peerWindows, close: { destination = .connectGuest },
                                openTerminal: openTerminal)
                     .id(guest.id)
             }
@@ -338,7 +338,7 @@ struct MacUnifiedView: View {
                     if let link = connections.registered.link(for: id),
                        link.model.phase != .ended && (link.model.phase != .idle || link.model.cloudBusy || link.model.pushBusy || link.model.error != nil) {
                         MacRegisteredDetail(link: link, model: link.model, workspace: terminalWorkspace,
-                                            screenWindows: connections.screenWindows, close: { destination = .permissions }, openTerminal: openTerminal,
+                                            peerWindows: connections.peerWindows, close: { destination = .permissions }, openTerminal: openTerminal,
                                             disconnect: { await connections.registered.disconnect(id) })
                     } else {
                         connectionPrompt(target)
@@ -355,21 +355,21 @@ struct MacUnifiedView: View {
         return VStack(alignment: .leading, spacing: 16) {
             Label(target.name, systemImage: "laptopcomputer").font(.title2.bold()).foregroundStyle(JIKAStyle.ink)
             if target.registered {
-                Text("未接続").font(.callout).foregroundStyle(JIKAStyle.muted)
-                Button("接続") {
+                Text("connection.state.disconnected").font(.callout).foregroundStyle(JIKAStyle.muted)
+                Button("connection.connect") {
                     connections.registered.connect(to: target.id)
                 }
                 .buttonStyle(JIKAPrimaryButtonStyle())
                 .disabled(!hasPush && !target.canConnectUsingCloud)
                 if target.canConnectUsingCloud && hasPush {
                     if model.preferredOutgoingSignaling(for: target.id) == .push {
-                        Button("iCloud で接続") { connections.registered.connectUsingCloud(to: target.id) }
+                        Button("cloud.connect.action") { connections.registered.connectUsingCloud(to: target.id) }
                     } else {
-                        Button("プッシュ通知で接続") { connections.registered.connectUsingPush(to: target.id) }
+                        Button("connection.push.connect") { connections.registered.connectUsingPush(to: target.id) }
                     }
                 }
             } else {
-                Button("登録する") {
+                Button("pairing.confirm.action") {
                     Task { if await connections.registered.register(target) == .shared { sharedRegistration = target } }
                 }
                 .buttonStyle(JIKAPrimaryButtonStyle()).disabled(!connections.registered.canRegister)

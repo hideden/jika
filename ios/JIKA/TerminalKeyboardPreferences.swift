@@ -48,10 +48,10 @@ struct CustomKeyboardSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("独自キーボード").font(.headline).accessibilityAddTraits(.isHeader)
-            modePicker("縦向き", selection: $portraitFull, id: "\(scope.rawValue).settings.keyboard.portrait")
-            modePicker("横向き", selection: $landscapeFull, id: "\(scope.rawValue).settings.keyboard.landscape")
-            Text("フルでは数字の段を表示します。コンパクトでは英字キーをフリックして数字を入力できます。")
+            Text("keyboard.custom.title").font(.headline).accessibilityAddTraits(.isHeader)
+            modePicker("orientation.portrait", selection: $portraitFull, id: "\(scope.rawValue).settings.keyboard.portrait")
+            modePicker("orientation.landscape", selection: $landscapeFull, id: "\(scope.rawValue).settings.keyboard.landscape")
+            Text("keyboard.layout.number.row.hint")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
             repeatDelayStepper
@@ -66,15 +66,15 @@ struct CustomKeyboardSettings: View {
             set: { storedTenths = $0 }
         )
         let seconds = (Double(tenths.wrappedValue) / 10).formatted(.number.precision(.fractionLength(1)))
-        let value = Text("\(seconds) 秒")
+        let value = Text(.durationSecondsDecimal(seconds))
         return Stepper(value: tenths, in: TerminalKeyboardPreferences.repeatDelayTenthsRange) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("キーリピート開始まで")
+                Text("keyboard.repeat.delay")
                 value.font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
             }
         }
         .frame(minHeight: 44)
-        .accessibilityLabel("キーリピート開始まで")
+        .accessibilityLabel("keyboard.repeat.delay")
         .accessibilityValue(value)
         .accessibilityIdentifier("\(scope.rawValue).settings.keyboard.repeat-delay")
     }
@@ -82,8 +82,8 @@ struct CustomKeyboardSettings: View {
     private func modePicker(_ title: LocalizedStringKey, selection: Binding<Bool>, id: String) -> some View {
         LabeledContent(title) {
             Picker(title, selection: selection) {
-                Text("フル").tag(true)
-                Text("コンパクト").tag(false)
+                Text("keyboard.layout.full").tag(true)
+                Text("keyboard.layout.compact").tag(false)
             }
             .labelsHidden()
             .pickerStyle(.segmented)

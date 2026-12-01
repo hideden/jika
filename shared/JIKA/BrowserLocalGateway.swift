@@ -2,28 +2,58 @@ import Foundation
 import Network
 import WebKit
 
-/// All listeners are restricted to a numeric loopback interface. Each WebView
-/// has its own credentials, connection cap and listeners, removed on dismissal.
+/// Tabs in this browser share an ephemeral store and an authenticated proxy.
+/// A forwarded localhost listener survives until its last tab releases it.
 @MainActor
 final class BrowserLocalGateway {
+    let store = WKWebsiteDataStore.nonPersistent()
     private let tunnel: BrowserTunnelSession
     private let username = UUID().uuidString
     private let password = UUID().uuidString
     private var proxyListener: BrowserLoopbackListener?
-    private var localListener: BrowserLoopbackListener?
-    private var localReady = false
+    private var proxyStartup: Task<Void, Error>?
     var onFailure: ((Error) -> Void)?
-    private var grant: BrowserLoopbackGrant?
+
+    @MainActor
+    private final class Forward {
+        let grant: BrowserLoopbackGrant
+        var tabs: Set<UUID> = []
+        var startup: Task<Void, Error>?
+
+        init(origin: BrowserLoopbackOrigin) {
+            grant = BrowserLoopbackGrant(origin: origin)
+        }
+    }
+    @MainActor
+    private final class Binding {
+        let listener: BrowserLoopbackListener
+        var grants: [BrowserLoopbackOrigin: BrowserLoopbackGrant] = [:]
+        var startup: Task<Void, Error>?
+
+        init(_ listener: BrowserLoopbackListener) { self.listener = listener }
+
+        func authorize(_ header: Data, reader: BrowserHTTPReader) throws -> (BrowserLoopbackGrant, BrowserForwardedRequest) {
+            for grant in grants.values {
+                if let request = grant.authenticatedRequest(header, reader: reader) { return (grant, request) }
+            }
+            throw URLError(.userAuthenticationRequired)
+        }
+    }
+    private var bindings: [UInt16: Binding] = [:]
+    private var forwards: [BrowserLoopbackOrigin: Forward] = [:]
+    private var origins: [UUID: BrowserLoopbackOrigin] = [:]
+
     @MainActor
     private final class Client {
         let socket: BrowserSocket
-        let loopback: Bool
+        let binding: Binding?
+        var grant: BrowserLoopbackGrant?
         var task: Task<Void, Never>?
         var stream: BrowserTunnelStream?
 
-        init(_ connection: NWConnection, loopback: Bool) {
+        init(_ connection: NWConnection, binding: Binding?) {
             socket = BrowserSocket(connection)
-            self.loopback = loopback
+            self.binding = binding
         }
 
         func stop() {
@@ -40,62 +70,89 @@ final class BrowserLocalGateway {
         self.tunnel = tunnel
     }
 
-    func startProxy() async throws -> ProxyConfiguration {
+    func startProxy() async throws {
         guard !stopped else { throw CancellationError() }
-        if proxyListener == nil {
-            let listener = try BrowserLoopbackListener(host: "127.0.0.1", port: .any)
-            proxyListener = listener
-            watch(listener)
+        if let proxyStartup { return try await proxyStartup.value }
+        let listener = try BrowserLoopbackListener(host: "127.0.0.1", port: .any)
+        proxyListener = listener
+        watch(listener)
+        let startup = Task { [self] in
             do {
+                try Task.checkCancellation()
                 try await listener.start { [weak self] connection in
                     guard let self else { connection.cancel(); return }
-                    self.accept(connection, grant: nil)
+                    self.accept(connection, binding: nil)
                 }
+                try Task.checkCancellation()
+                guard let port = listener.port, port != .any else { throw URLError(.cannotConnectToHost) }
+                let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: port)
+                var proxy = ProxyConfiguration(socksv5Proxy: endpoint)
+                proxy.applyCredential(username: username, password: password)
+                proxy.allowFailover = false
+                store.proxyConfigurations = [proxy]
             } catch {
                 listener.close()
                 proxyListener = nil
+                proxyStartup = nil
                 throw error
             }
         }
-        guard let port = proxyListener?.port, port != .any else { throw URLError(.cannotConnectToHost) }
-        let endpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: port)
-        var proxy = ProxyConfiguration(socksv5Proxy: endpoint)
-        proxy.applyCredential(username: username, password: password)
-        proxy.allowFailover = false
-        return proxy
+        proxyStartup = startup
+        try await startup.value
     }
 
     /// WebKit bypasses a data-store proxy for literal loopback. Bind exactly
     /// the user-selected origin and authenticate its HTTP requests separately.
-    func prepareLoopback(for url: URL, cookieStore: WKHTTPCookieStore) async throws {
+    func prepareLoopback(_ origin: BrowserLoopbackOrigin?, for tab: UUID) async throws {
         guard !stopped else { throw CancellationError() }
-        let origin = try BrowserLoopbackOrigin(url)
-        if grant?.origin == origin {
-            guard origin == nil || localReady else { throw URLError(.resourceUnavailable) }
+        if origins[tab] != origin { releaseLoopback(for: tab) }
+        guard let origin else { return }
+        if let forward = forwards[origin] {
+            forward.tabs.insert(tab)
+            origins[tab] = origin
+            try await forward.startup?.value
+        } else {
+            let forward = Forward(origin: origin)
+            forwards[origin] = forward
+            forward.tabs.insert(tab)
+            origins[tab] = origin
+            forward.startup = Task {
+                try Task.checkCancellation()
+                try await bind(forward.grant)
+                try Task.checkCancellation()
+                try await forward.grant.installCookie(in: store.httpCookieStore)
+            }
+            do {
+                try await forward.startup?.value
+            } catch {
+                if forwards[origin] === forward { closeForward(forward) }
+                throw error
+            }
+        }
+        guard !stopped, origins[tab] == origin else { throw CancellationError() }
+    }
+
+    /// One loopback-interface listener covers both IP families. The request's
+    /// Host and credential decide the precise origin to forward to the peer.
+    private func bind(_ grant: BrowserLoopbackGrant) async throws {
+        let port = grant.origin.port
+        if let binding = bindings[port] {
+            binding.grants[grant.origin] = grant
+            try await binding.startup?.value
             return
         }
-        closeLoopback()
-        guard let origin else { return }
-
-        let grant = BrowserLoopbackGrant(origin: origin)
-        self.grant = grant
-        do {
-            let host: NWEndpoint.Host? = origin.host == "localhost" ? nil : NWEndpoint.Host(origin.host)
-            let listener = try BrowserLoopbackListener(host: host, port: NWEndpoint.Port(rawValue: origin.port)!)
-            localListener = listener
-            watch(listener)
-            try await listener.start { [weak self] connection in
-                guard let self, self.grant === grant else { connection.cancel(); return }
-                self.accept(connection, grant: grant)
+        let binding = Binding(try BrowserLoopbackListener(host: nil, port: NWEndpoint.Port(rawValue: port)!))
+        bindings[port] = binding
+        binding.grants[grant.origin] = grant
+        watch(binding.listener)
+        binding.startup = Task { [weak self, binding] in
+            try Task.checkCancellation()
+            try await binding.listener.start { [weak self, weak binding] connection in
+                guard let self, let binding else { connection.cancel(); return }
+                self.accept(connection, binding: binding)
             }
-            guard !stopped, self.grant === grant else { throw CancellationError() }
-            try await grant.installCookie(in: cookieStore)
-            guard !stopped, self.grant === grant else { throw CancellationError() }
-            localReady = true
-        } catch {
-            if self.grant === grant { closeLoopback() }
-            throw error
         }
+        try await binding.startup?.value
     }
 
     private func watch(_ listener: BrowserLoopbackListener) {
@@ -107,27 +164,43 @@ final class BrowserLocalGateway {
     }
 
     func stop() {
+        guard !stopped else { return }
         stopped = true
-        closeLoopback()
+        for forward in Array(forwards.values) { closeForward(forward) }
+        proxyStartup?.cancel()
+        proxyStartup = nil
         proxyListener?.close()
         proxyListener = nil
         active.values.forEach { $0.stop() }
         active.removeAll()
     }
 
-    private func closeLoopback() {
-        grant?.retire()
-        grant = nil
-        localReady = false
-        localListener?.close()
-        localListener = nil
-        for client in active.values where client.loopback { client.stop() }
+    func releaseLoopback(for tab: UUID) {
+        guard let origin = origins.removeValue(forKey: tab), let forward = forwards[origin] else { return }
+        forward.tabs.remove(tab)
+        if forward.tabs.isEmpty { closeForward(forward) }
     }
 
-    private func accept(_ connection: NWConnection, grant: BrowserLoopbackGrant?) {
+    private func closeForward(_ forward: Forward) {
+        forwards.removeValue(forKey: forward.grant.origin)
+        for tab in forward.tabs { origins.removeValue(forKey: tab) }
+        forward.startup?.cancel()
+        forward.grant.retire()
+        for client in active.values where client.grant === forward.grant { client.stop() }
+        let origin = forward.grant.origin
+        guard let binding = bindings[origin.port] else { return }
+        binding.grants.removeValue(forKey: origin)
+        guard binding.grants.isEmpty else { return }
+        bindings.removeValue(forKey: origin.port)
+        binding.startup?.cancel()
+        binding.listener.close()
+        for client in active.values where client.binding === binding { client.stop() }
+    }
+
+    private func accept(_ connection: NWConnection, binding: Binding?) {
         guard !stopped, active.count < 64 else { connection.cancel(); return }
         let id = UUID()
-        let client = Client(connection, loopback: grant != nil)
+        let client = Client(connection, binding: binding)
         active[id] = client
         let socket = client.socket
         client.task = Task { [weak self] in
@@ -147,9 +220,12 @@ final class BrowserLocalGateway {
             var errorStatus = "403 Forbidden"
             do {
                 try await socket.start()
-                if let grant {
-                    let request = try await grant.readRequest(from: socket)
+                if let binding {
+                    let reader = BrowserHTTPReader()
+                    let header = try await reader.through(Data("\r\n\r\n".utf8), maximum: 64 * 1024, from: socket)
                     try Task.checkCancellation()
+                    let (grant, request) = try binding.authorize(header, reader: reader)
+                    client.grant = grant
                     timeout.cancel()
                     errorStatus = "502 Bad Gateway"
                     let stream = try await tunnel.open(host: grant.origin.host, port: grant.origin.port)
@@ -177,7 +253,7 @@ final class BrowserLocalGateway {
                 }
             } catch {
                 // The client sees a failed SOCKS connection or an HTTP failure.
-                if grant != nil && !Task.isCancelled && client.stream == nil {
+                if binding != nil && !Task.isCancelled && client.stream == nil {
                     let message = "HTTP/1.1 " + errorStatus + "\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: " +
                         String(errorStatus.utf8.count) + "\r\n\r\n" + errorStatus
                     try? await socket.write(Data(message.utf8))
@@ -199,12 +275,12 @@ private final class BrowserLoopbackListener {
         let params = NWParameters.tcp
         params.requiredInterfaceType = .loopback
         params.acceptLocalOnly = true
-        if let host { params.requiredLocalEndpoint = .hostPort(host: host, port: port) }
         params.allowLocalEndpointReuse = false
-        if host == nil {
-            listener = try NWListener(using: params, on: port)
-        } else {
+        if let host {
+            params.requiredLocalEndpoint = .hostPort(host: host, port: port)
             listener = try NWListener(using: params)
+        } else {
+            listener = try NWListener(using: params, on: port)
         }
     }
 

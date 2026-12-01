@@ -23,11 +23,11 @@ enum CloudPairingExchange {
         var errorDescription: String? {
             switch self {
             case .invalidKey:
-                return L("iCloud の公開鍵を読み取れません。端末登録をやり直してください。")
+                return L("cloud.public.key.unreadable")
             case .registrationInProgress:
-                return L("この共有で別の端末が登録中です。登録が終了するか、期限が切れてから再試行してください。")
+                return L("cloud.share.pairing.in.progress")
             case .unavailable:
-                return L("iCloud で端末登録ができませんでした。時間をおいて、もう一度試してください。")
+                return L("cloud.pairing.failed")
             }
         }
     }

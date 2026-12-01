@@ -276,14 +276,14 @@ final class CloudExchangeTests: XCTestCase {
             XCTAssertEqual(OutgoingDeviceState(model: first.model, registered: true), .connected)
             XCTAssertEqual(OutgoingDeviceState(model: second.model, registered: true), .connected)
             try await waitUntil { first.model.peerDisplayName != nil && second.model.peerDisplayName != nil }
-            try await firstMac.transport.sendDisplayName("制作のMac")
-            try await secondMac.transport.sendDisplayName("自宅のMac")
+            try await firstMac.transport.sendDisplayName("Studio Mac")
+            try await secondMac.transport.sendDisplayName("Home Mac")
             try await waitUntil {
-                home.link(for: first.id)?.name == "制作のMac" &&
-                    home.link(for: second.id)?.name == "自宅のMac"
+                home.link(for: first.id)?.name == "Studio Mac" &&
+                    home.link(for: second.id)?.name == "Home Mac"
             }
-            XCTAssertEqual(home.targets.first { $0.id == first.id }?.name, "制作のMac")
-            XCTAssertEqual(home.targets.first { $0.id == second.id }?.name, "自宅のMac")
+            XCTAssertEqual(home.targets.first { $0.id == first.id }?.name, "Studio Mac")
+            XCTAssertEqual(home.targets.first { $0.id == second.id }?.name, "Home Mac")
             try await waitUntil {
                 firstMac.terminalChannelReady && secondMac.terminalChannelReady &&
                     first.model.terminalChannelReady && second.model.terminalChannelReady
@@ -328,7 +328,7 @@ final class CloudExchangeTests: XCTestCase {
             try await waitUntil { firstMac.phase == .ended }
             XCTAssertNil(home.link(for: first.id))
             XCTAssertNil(first.model.peerDisplayName)
-            XCTAssertEqual(setup.rememberedDisplayName(for: first.id), "制作のMac")
+            XCTAssertEqual(setup.rememberedDisplayName(for: first.id), "Studio Mac")
             XCTAssertEqual(second.model.phase, .connected)
             XCTAssertTrue(second.model.remoteScreenAvailable)
             try await secondMac.transport.setRegisteredScreenGrant(nil)
@@ -486,7 +486,7 @@ final class CloudExchangeTests: XCTestCase {
             #if os(macOS)
             XCTAssertEqual(mac.peerFingerprint, phone.ownFingerprint)
             let person = try XCTUnwrap(mac.terminalPeople.first { $0.id == ownPersonID })
-            XCTAssertEqual(person.name, L("自分"))
+            XCTAssertEqual(person.name, L("person.me"))
             XCTAssertEqual(Set(person.devices.map(\.id)), Set([ownMac.fingerprint, phone.ownFingerprint]))
             XCTAssertEqual(mac.terminalPeople.first { $0.devices.contains { $0.id == otherDevice.fingerprint } }?.terminalAllowed,
                            false)
@@ -506,9 +506,9 @@ final class CloudExchangeTests: XCTestCase {
             XCTAssertEqual(store.answerPairs, store.offerPairs)
             XCTAssertTrue(try XCTUnwrap(store.offers.first).offer.hasPrefix("PLS1."))
             XCTAssertTrue(try XCTUnwrap(store.answers.first).hasPrefix("PLS1."))
-            phone.draft = "iCloud 交換後の直結テスト"
+            phone.draft = "Direct connection after iCloud exchange"
             await phone.send()
-            try await waitUntil { mac.messages.last?.text == "iCloud 交換後の直結テスト" }
+            try await waitUntil { mac.messages.last?.text == "Direct connection after iCloud exchange" }
             try await waitUntil { store.slots.isEmpty }
             await phone.reset()
             XCTAssertNil(phone.connectionProgress)
@@ -636,7 +636,7 @@ final class CloudExchangeTests: XCTestCase {
             await host.unregisterDevice(unrelated.fingerprint)
             XCTAssertEqual(host.registeredPeerFingerprints, [phone.ownFingerprint])
             XCTAssertEqual(host.phase, .connected)
-            phone.draft = "もう一台の登録解除後も接続中"
+            phone.draft = "Still connected after removing another device"
             await phone.send()
             try await waitUntil { host.messages.last?.text == phone.messages.last?.text && !host.messages.isEmpty }
 
@@ -1060,7 +1060,7 @@ final class CloudExchangeTests: XCTestCase {
             }
             if let missingDisplay { XCTAssertEqual(missingDisplay.phase, .ended) }
             XCTAssertTrue(phone.remoteTerminalAllowed)
-            phone.draft = "画面共有を閉じた後のメッセージ"
+            phone.draft = "Message after closing screen sharing"
             await phone.send()
             try await waitUntil { mac.messages.last?.text == phone.messages.last?.text && !mac.messages.isEmpty }
             await phone.reset()
@@ -1106,9 +1106,9 @@ final class CloudExchangeTests: XCTestCase {
             XCTAssertFalse(recipient.allowRemoteTerminal)
             recipient.setTerminalAllowed(true, for: senderPerson)
             XCTAssertTrue(recipient.allowRemoteTerminal)
-            sender.draft = "Mac 間の直結テスト"
+            sender.draft = "Direct Mac-to-Mac test"
             await sender.send()
-            try await waitUntil { recipient.messages.last?.text == "Mac 間の直結テスト" }
+            try await waitUntil { recipient.messages.last?.text == "Direct Mac-to-Mac test" }
             try await waitUntil { store.slots.isEmpty }
             recipient.setTerminalAllowed(false, for: senderPerson)
             await sender.reset()
@@ -1653,7 +1653,7 @@ extension CloudExchangeTests {
             dropOffers = true
             await phone.connectUsingPush(to: mac.ownFingerprint, retryIntervals: retries)
             XCTAssertEqual(phone.phase, .awaitingAnswer)
-            XCTAssertEqual(phone.pushStatus, L("Mac の応答を待っています"))
+            XCTAssertEqual(phone.pushStatus, L("connection.progress.waiting.for.mac"))
             XCTAssertEqual(phone.connectionProgress?.stage, .waitingForAnswer)
             await phone.reset()
             XCTAssertNil(phone.connectionProgress)
@@ -2038,7 +2038,7 @@ extension CloudExchangeTests {
         try await exerciseBrowser(as: .mac)
     }
 
-    func testBrowserRendersMacLocalhostAndProxiedSiteInOneTab() async throws {
+    func testBrowserTabsKeepTheirPagesAndShareTheConnectedMacsLocalhost() async throws {
         let (viewer, host) = try devices(using: TestCloudMailbox())
         let site = try BrowserPageTestServer()
         try await site.start()
@@ -2052,7 +2052,7 @@ extension CloudExchangeTests {
         reservation.stop()
         var dials: [String] = []
         host.browser = BrowserTunnelSession(session: host) { name, port, stream in
-            guard (name == "localhost" || name == "development-site.invalid"), port == forwardedPort else {
+            guard ["localhost", "127.0.0.1", "development-site.invalid"].contains(name), port == forwardedPort else {
                 throw URLError(.cannotConnectToHost)
             }
             dials.append(name)
@@ -2064,41 +2064,94 @@ extension CloudExchangeTests {
             host.setBrowserAllowed(true, for: viewer.ownFingerprint)
             viewer.connectUsingCloud()
             try await waitUntil({ viewer.browser.allowed }, timeout: .seconds(25))
-            let tab = RemoteBrowserTab(session: viewer.browser)
-            await tab.start()
-            defer { tab.stop() }
-            let web = try XCTUnwrap(tab.webView, tab.errorText ?? "")
-            web.frame = CGRect(x: 0, y: 0, width: 300, height: 200)
-            viewer.transport.webView.superview?.addSubview(web)
-            for name in ["localhost", "development-site.invalid"] {
-                let path = "/" + name
-                let url = "http://" + name + ":" + String(forwardedPort) + path
+            let windows = MacPeerWindows()
+            let window = try XCTUnwrap(windows.showBrowser(session: viewer.browser, name: "Test Mac") as? MacBrowserWindow)
+            defer { if window.isVisible { window.close() } }
+            XCTAssertTrue(windows.showBrowser(session: viewer.browser, name: "Test Mac") === window)
+            XCTAssertTrue(window.styleMask.contains([.resizable, .fullSizeContentView]))
+            XCTAssertTrue(window.collectionBehavior.contains(.fullScreenPrimary))
+            let browser = window.browserTabs
+            await browser.start()
+            let first = browser.selectedTab
+            let second = browser.addTab()
+            await second.start()
+            let firstPage = try XCTUnwrap(first.webView)
+            let secondPage = try XCTUnwrap(second.webView)
+            XCTAssertFalse(firstPage === secondPage)
+            @MainActor func load(_ path: String, on tab: RemoteBrowserTab, host name: String = "localhost") async throws {
+                let web = try XCTUnwrap(tab.webView)
+                browser.select(tab)
+                try await waitUntil { web.window === window }
+                let url = "http://\(name):\(forwardedPort)\(path)"
                 tab.navigate(url)
                 try await waitUntil { tab.errorText != nil || (!web.isLoading && web.title == "Test Page" && web.url?.absoluteString == url) }
                 XCTAssertNil(tab.errorText)
                 XCTAssertTrue(site.paths.contains(path))
                 XCTAssertTrue(dials.contains(name))
-                if name == "localhost" {
-                    let live = try await BrowserPageTestServer.liveMessage(in: web)
-                    XCTAssertEqual(live, BrowserPageTestServer.livePayload)
-                    // An unrelated client on the viewing device lacks the tab's credential.
-                    let socket = BrowserSocket(NWConnection(host: .ipv4(.loopback),
-                                                           port: try XCTUnwrap(.init(rawValue: forwardedPort)), using: .tcp))
-                    defer { socket.close() }
-                    try await socket.start()
-                    try await socket.write(Data("GET /unrelated HTTP/1.1\r\nHost: localhost:\(forwardedPort)\r\n\r\n".utf8))
-                    let head = try await BrowserHTTPReader().through(Data("\r\n\r\n".utf8), maximum: 4096, from: socket)
-                    XCTAssertTrue(String(decoding: head, as: UTF8.self).hasPrefix("HTTP/1.1 403"))
-                    XCTAssertFalse(site.paths.contains("/unrelated"))
-                }
             }
+            try await load("/first", on: first)
+            let savedURL = try XCTUnwrap(firstPage.url)
+            let bookmarks = viewer.browser.makeBookmarks()
+            bookmarks.add(url: savedURL, title: firstPage.title)
+            XCTAssertEqual(viewer.browser.makeBookmarks().items.map(\.url), [savedURL])
+            _ = try await firstPage.evaluateJavaScript("window.tabMarker = 'first'")
+            try await load("/second", on: second)
+            let numeric = browser.addTab()
+            await numeric.start()
+            try await load("/numeric", on: numeric, host: "127.0.0.1")
+            browser.close(numeric)
+            browser.select(first)
+            let marker = try await firstPage.evaluateJavaScript("window.tabMarker")
+            XCTAssertEqual(marker as? String, "first")
+            XCTAssertEqual(secondPage.url?.path, "/second")
+            let socket = BrowserSocket(NWConnection(host: .ipv4(.loopback),
+                                                    port: try XCTUnwrap(.init(rawValue: forwardedPort)), using: .tcp))
+            defer { socket.close() }
+            try await socket.start()
+            try await socket.write(Data("GET /unrelated HTTP/1.1\r\nHost: localhost:\(forwardedPort)\r\n\r\n".utf8))
+            let head = try await BrowserHTTPReader().through(Data("\r\n\r\n".utf8), maximum: 4096, from: socket)
+            XCTAssertTrue(String(decoding: head, as: UTF8.self).hasPrefix("HTTP/1.1 403"))
+            XCTAssertFalse(site.paths.contains("/unrelated"))
+
+            browser.select(second)
+            try await load("/proxied", on: second, host: "development-site.invalid")
+            second.traverse(forward: false)
+            try await waitUntil { !secondPage.isLoading && secondPage.url?.path == "/second" }
+            browser.close(second)
+            XCTAssertTrue(browser.selectedTab === first)
+            XCTAssertNil(second.webView)
+            let live = try await BrowserPageTestServer.liveMessage(in: firstPage)
+            XCTAssertEqual(live, BrowserPageTestServer.livePayload)
+            _ = try await firstPage.evaluateJavaScript("""
+                const link = document.createElement('a');
+                link.href = '/new-tab';
+                link.target = '_blank';
+                document.body.append(link);
+                link.click();
+                """)
+            try await waitUntil { browser.tabs.count == 2 && browser.selectedTab.url?.path == "/new-tab" }
+            XCTAssertEqual(firstPage.url?.path, "/first")
+            browser.close(browser.selectedTab)
             XCTAssertFalse(site.receivedForwardingCredential)
             // A service already bound on the viewer must never receive this navigation.
-            tab.navigate("http://localhost:\(site.port)/wrong-mac")
-            try await waitUntil { tab.errorText != nil }
+            first.navigate("http://localhost:\(site.port)/wrong-mac")
+            try await waitUntil { first.errorText != nil }
             XCTAssertFalse(site.paths.contains("/wrong-mac"))
+            browser.close(first)
+            let blank = browser.selectedTab
+            await blank.start()
+            XCTAssertEqual(browser.tabs.count, 1)
+            XCTAssertNil(first.webView)
+            XCTAssertNotNil(blank.webView)
+            XCTAssertNil(blank.url)
+            host.setBrowserAllowed(false, for: viewer.ownFingerprint)
+            try await waitUntil { blank.webView == nil && !viewer.browser.allowed && !window.isVisible }
+            XCTAssertNil(windows.showBrowser(session: viewer.browser, name: "Test Mac"))
             await viewer.reset()
             await host.reset()
+            XCTAssertEqual(bookmarks.items.map(\.url), [savedURL])
+            await viewer.unregisterDevice(host.ownFingerprint)
+            XCTAssertTrue(bookmarks.items.isEmpty)
         }
     }
 
@@ -2221,7 +2274,7 @@ extension CloudExchangeTests {
         let fm = FileManager.default
         let fixture = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let root = fixture.appendingPathComponent("Shared", isDirectory: true)
-        let folder = root.appendingPathComponent("写真", isDirectory: true)
+        let folder = root.appendingPathComponent("Álbum", isDirectory: true)
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: fixture) }
         // Cross several data-channel messages and include bytes that are not valid UTF-8.
@@ -2238,13 +2291,13 @@ extension CloudExchangeTests {
             try host.setSharedFolder(root, access: .readOnly, for: client.ownFingerprint)
             try await waitUntil { client.files.access == .readOnly }
             let children = try await client.files.list([])
-            XCTAssertEqual(children.map(\.name), ["写真"])
+            XCTAssertEqual(children.map(\.name), ["Álbum"])
             XCTAssertTrue(try XCTUnwrap(children.first).isDirectory)
             let output = fixture.appendingPathComponent("received")
-            try await client.files.download(["写真", "empty"], to: output)
+            try await client.files.download(["Álbum", "empty"], to: output)
             XCTAssertEqual(try Data(contentsOf: output), Data())
             try fm.removeItem(at: output)
-            let target = ["写真", "original.bin"]
+            let target = ["Álbum", "original.bin"]
             do {
                 try await client.files.upload(source, to: target)
                 XCTFail("Read-only access permitted an upload")

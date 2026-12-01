@@ -64,16 +64,16 @@ struct GuestConnectionView: View {
 
     #if os(iOS)
     private var phoneInvitationExchange: some View {
-        PhoneQRExchangeSheet(title: L("ゲストとして接続"), onClose: close) {
+        PhoneQRExchangeSheet(title: L("guest.connect.action"), onClose: close) {
             if model.phase == .connected {
-                Label("接続しました", systemImage: "checkmark.circle")
+                Label("guest.connection.established", systemImage: "checkmark.circle")
             } else {
                 steps
                 if let message = model.errorMessage {
                     guestError(message)
                 }
                 if retained && model.phase != .idle && model.phase != .ended {
-                    Button("ゲスト接続を終了", role: .destructive) {
+                    Button("guest.session.end", role: .destructive) {
                         isClosing = true
                         model.stop()
                         close()
@@ -103,14 +103,14 @@ struct GuestConnectionView: View {
                     #endif
                     Spacer()
                     if retained && isJoiningInvitation && model.phase != .idle && model.phase != .ended {
-                        Button("終了", role: .destructive) {
+                        Button("action.end", role: .destructive) {
                             isClosing = true
                             model.stop()
                             close()
                         }
-                        .accessibilityLabel("ゲスト接続を終了")
+                        .accessibilityLabel("guest.session.end")
                     }
-                    Button(retained ? L("戻る") : L("閉じる")) {
+                    Button(retained ? L("action.back") : L("action.close")) {
                         close()
                     }
                         .keyboardShortcut(.cancelAction)
@@ -124,7 +124,7 @@ struct GuestConnectionView: View {
             }
             if model.phase == .connected && !model.isHost {
                 if retained && isJoiningInvitation {
-                    Label("接続しました", systemImage: "checkmark.circle")
+                    Label("guest.connection.established", systemImage: "checkmark.circle")
                         .padding()
                 } else {
                     #if os(macOS)
@@ -159,11 +159,11 @@ struct GuestConnectionView: View {
     }
 
     private var presentationTitle: String {
-        if hosting { return method == .manual ? L("手動でゲスト接続") : method.hostTitle }
-        if model.phase == .connected { return model.peerDisplayName ?? L("ゲストの画面共有") }
+        if hosting { return method == .manual ? L("guest.connect.with.code") : method.hostTitle }
+        if model.phase == .connected { return model.peerDisplayName ?? L("guest.screen.sharing") }
         switch method {
-        case .manual: return L("手動でゲスト接続")
-        case .qr: return L("QRでゲスト接続")
+        case .manual: return L("guest.connect.with.code")
+        case .qr: return L("guest.connect.with.qr")
         case .code: return method.startTitle
         }
     }
@@ -173,11 +173,11 @@ struct GuestConnectionView: View {
         switch model.phase {
         case .idle:
             if hosting {
-                ProgressView("ゲスト招待を準備中")
+                ProgressView("guest.invitation.preparing")
             } else if method == .code {
                 guestCodeEntry
             } else {
-                GuestCodeInput(kind: .keyGuest, title: L("Mac のゲスト招待を読み取る"), label: L("QR の内容"),
+                GuestCodeInput(kind: .keyGuest, title: L("guest.scan.mac.invitation"), label: L("qr.contents"),
                                startsScanning: true) { code, source in
                     guard !isClosing else { return }
                     await model.joinGuestKeyInvitation(code, source: source, stunURL: stunURL)
@@ -186,53 +186,53 @@ struct GuestConnectionView: View {
         case .hostInvitation:
             if let invite = model.keyInvitation {
                 if invite.method == .code {
-                    heading(L("ゲスト用の招待コード"))
-                    CopyButton(title: L("招待コードをコピー"), value: invite.qr)
+                    heading(L("guest.invitation.code.field"))
+                    CopyButton(title: L("invitation.code.copy"), value: invite.qr)
                         .accessibilityIdentifier("guest.code.copy")
-                    Text("ゲストにコードを送り、JIKA の「ゲストとして接続」で貼り付けてもらってください。")
+                    Text("guest.share.code.hint")
                         .font(.callout).foregroundStyle(JIKAStyle.muted)
-                    DisclosureGroup("招待コードを表示") {
+                    DisclosureGroup("invitation.code.show") {
                         Text(verbatim: invite.qr)
                             .font(.footnote.monospaced()).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    GuestExchangeCountdown(deadline: invite.expires, accessibilityName: "招待コードの残り時間",
+                    GuestExchangeCountdown(deadline: invite.expires, accessibilityName: "invitation.code.expires.in",
                                            identifier: "guest.code.host.remaining")
                 } else {
                     SignalQRDisplay(token: invite.qr, kind: .keyGuest)
-                    CopyButton(title: L("QR の内容をコピー"), value: invite.qr)
-                    Text("ゲストの端末で「ゲストとして接続」を開き、この QR を読み取ります。")
+                    CopyButton(title: L("qr.contents.copy"), value: invite.qr)
+                    Text("guest.scan.on.device.hint")
                         .font(.callout).foregroundStyle(JIKAStyle.muted)
-                    GuestExchangeCountdown(deadline: invite.expires, accessibilityName: "QR の残り時間",
+                    GuestExchangeCountdown(deadline: invite.expires, accessibilityName: "qr.code.expires.in",
                                            identifier: "guest.qr.host.remaining")
                 }
             } else {
-                ProgressView("ゲストの接続を受け付けています")
+                ProgressView("guest.connection.waiting")
             }
         case .viewerOffer:
-            BusyRow(text: L("Mac からの返答を待っています"))
+            BusyRow(text: L("exchange.mac.waiting"))
             if model.requiresComparison { comparison(required: true) }
         case .hostApproval:
-            heading(L("ゲストとの接続を承認"))
+            heading(L("guest.approve.connection"))
             comparison(required: true)
-            PairingDecisionButtons(title: L("一致している — 接続を許可"), confirmIdentifier: "guest.approve.host",
+            PairingDecisionButtons(title: L("guest.codes.match.allow"), confirmIdentifier: "guest.approve.host",
                                    cancelIdentifier: "guest.approve.reject", confirm: approve, cancel: reject)
                 .disabled(model.comparisonCode == nil)
         case .hostAnswer:
-            ProgressView("ゲストと接続中")
+            ProgressView("guest.connecting")
             if model.requiresComparison { comparison(required: true) }
         case .viewerApproval:
-            heading(L("Mac との接続を確認"))
+            heading(L("connection.mac.confirm"))
             comparison(required: true)
-            PairingDecisionButtons(title: L("一致している — 接続する"), confirmIdentifier: "guest.approve.viewer",
+            PairingDecisionButtons(title: L("guest.codes.match.connect"), confirmIdentifier: "guest.approve.viewer",
                                    cancelIdentifier: "guest.approve.reject", confirm: approve, cancel: reject)
                 .disabled(model.comparisonCode == nil)
         case .preparing:
-            ProgressView("接続コードを準備中")
+            ProgressView("connection.code.preparing")
         case .connecting:
             DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel,
-                                    peerName: model.peerDisplayName ?? L("相手の Mac"), state: .waiting)
-            BusyRow(text: L("Mac と接続中"))
+                                    peerName: model.peerDisplayName ?? L("device.remote.mac"), state: .waiting)
+            BusyRow(text: L("connection.mac.connecting"))
             comparison()
         case .connected:
             #if os(macOS)
@@ -241,22 +241,22 @@ struct GuestConnectionView: View {
             comparison()
             #endif
         case .ended:
-            heading(L("ゲスト接続が終了しました"))
+            heading(L("guest.session.ended.title"))
         }
     }
 
     private var guestCodeEntry: some View {
         VStack(alignment: .leading, spacing: 14) {
-            InvitationPastePanel(title: L("招待コードを貼り付け"), guidance: L("Mac から届いたコードを貼り付けると、照合に進みます。"),
+            InvitationPastePanel(title: L("invitation.code.paste"), guidance: L("exchange.mac.paste.to.verify"),
                                  identifier: "guest.code.paste", onPaste: joinInvitation)
             ExchangeInstructions(steps: [
-                L("相手が Mac で「ゲストを招待」を開く"),
-                L("届いたコードをここに貼り付け"),
-                L("おたがいの画面でコードを照合")
+                L("guest.remote.open.invitation.hint"),
+                L("exchange.received.code.placeholder"),
+                L("pairing.compare.codes.hint")
             ])
-            DisclosureGroup("コードを入力する") {
-                TokenInput(title: L("ゲスト招待コード"), text: $guestCode, identifier: "guest.code.input", showsPasteButton: false)
-                Button("照合に進む") { joinInvitation(guestCode) }
+            DisclosureGroup("exchange.code.enter") {
+                TokenInput(title: L("guest.invitation.code.title"), text: $guestCode, identifier: "guest.code.input", showsPasteButton: false)
+                Button("pairing.code.verify") { joinInvitation(guestCode) }
                     .buttonStyle(JIKASecondaryButtonStyle())
                     .disabled(guestCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("guest.code.submit")
@@ -278,9 +278,9 @@ struct GuestConnectionView: View {
 
     private func guestError(_ message: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("接続できませんでした", systemImage: "exclamationmark.circle")
+            Label("connection.failed.title", systemImage: "exclamationmark.circle")
                 .font(.headline)
-            DisclosureGroup("エラーの詳細") {
+            DisclosureGroup("error.details") {
                 Text(verbatim: message).font(.callout).textSelection(.enabled)
                     .accessibilityIdentifier("guest.error")
             }
@@ -303,13 +303,13 @@ struct GuestConnectionView: View {
             if required {
                 comparisonDetails(code)
             } else {
-                DisclosureGroup("照合コードを表示") { comparisonDetails(code).padding(.top, 6) }
+                DisclosureGroup("pairing.verification.code.show") { comparisonDetails(code).padding(.top, 6) }
             }
         }
     }
 
     private func comparisonDetails(_ code: String) -> some View {
-        PairingCodePanel(code: code, peerName: model.peerDisplayName ?? (hosting ? L("ゲストの端末") : L("相手の Mac")),
+        PairingCodePanel(code: code, peerName: model.peerDisplayName ?? (hosting ? L("guest.device") : L("device.remote.mac")),
                          peerSymbol: hosting ? "rectangle.connected.to.line.below" : "desktopcomputer",
                          identifier: "guest.comparison")
     }
@@ -355,16 +355,16 @@ private struct MacGuestViewerTools: View {
             if tool != .screen {
                 HStack {
                     if tool == .terminal {
-                        Button("戻る", systemImage: "chevron.backward") { tool = nil }
+                        Button("action.back", systemImage: "chevron.backward") { tool = nil }
                     } else {
                         if terminal.remoteTerminalAllowed {
                             TerminalLaunchButton(model: terminal) { tool = .terminal }
                         }
                         if guest.remoteScreenAvailable {
-                            Button("画面共有を開く", systemImage: "display") { tool = .screen }
+                            Button("screen.sharing.open", systemImage: "display") { tool = .screen }
                         }
                         if !guest.remoteScreenAvailable && !terminal.remoteTerminalAllowed {
-                            Text("Macの許可を待っています").foregroundStyle(.secondary)
+                            Text("guest.mac.permission.pending").foregroundStyle(.secondary)
                         }
                     }
                     Spacer()
@@ -428,17 +428,17 @@ private struct GuestCodeInput: View {
     private var input: some View {
         VStack(spacing: 16) {
             if scanning {
-                PhoneInvitationScanner(kind: kind, instruction: L("Mac で「ゲストを招待」を開き、この端末で QR を読み取ります。")) { code in
+                PhoneInvitationScanner(kind: kind, instruction: L("guest.scan.mac.invitation.hint")) { code in
                     scanning = false
                     submit(code, source: .directCamera)
                 }
-                Button("画像・コードを使う") { scanning = false }
+                Button("qr.use.image.or.code") { scanning = false }
                     .font(.callout)
             } else if submitting {
-                ProgressView("ゲスト招待を読み込み中…")
+                ProgressView("guest.invitation.reading")
             } else {
                 VStack(alignment: .leading, spacing: 10) {
-                    Button("カメラで読み取る", systemImage: "qrcode.viewfinder") { scanning = true }
+                    Button("camera.scan", systemImage: "qrcode.viewfinder") { scanning = true }
                         .disabled(readingImages || submitting)
                         .accessibilityIdentifier("guest.input.direct")
                     transferredInput
@@ -455,13 +455,13 @@ private struct GuestCodeInput: View {
                     scanning = false
                     submit(code, source: .directCamera)
                 }
-                Button("カメラを閉じる") { scanning = false }
+                Button("camera.close") { scanning = false }
             } else {
-                Button("相手のJIKA画面を直接読む", systemImage: "qrcode.viewfinder") { scanning = true }
+                Button("qr.scan.peer.screen", systemImage: "qrcode.viewfinder") { scanning = true }
                     .buttonStyle(JIKAPrimaryButtonStyle())
                     .disabled(readingImages || submitting)
                     .accessibilityIdentifier("guest.input.direct")
-                Text("対面で相手が操作している JIKA の QR を、カメラで読み取ります。")
+                Text("qr.scan.nearby.hint")
                     .font(.footnote).foregroundStyle(.secondary)
                 transferredInput
             }
@@ -471,20 +471,20 @@ private struct GuestCodeInput: View {
 
     @ViewBuilder
     private var transferredInput: some View {
-        Text("受け取った QR 画像・コード").font(.subheadline.weight(.semibold))
-        Button("QR画像を開く", systemImage: "photo") { importing = true }
+        Text("qr.received.image.or.code").font(.subheadline.weight(.semibold))
+        Button("qr.image.open", systemImage: "photo") { importing = true }
             .disabled(readingImages || submitting)
             .accessibilityIdentifier("guest.input.image")
         if readingImages {
-            ProgressView("QR画像を読み取り中")
+            ProgressView("qr.image.reading")
         } else if let imageError {
             Text(imageError).font(.callout).foregroundStyle(JIKAStyle.danger)
         }
         if imageAssembler.receivedCount > 0 {
             HStack {
-                Text("読み取り済み \(imageAssembler.receivedCount) / \(imageAssembler.totalCount)")
+                Text(.qrScanProgress(imageAssembler.receivedCount, imageAssembler.totalCount))
                     .font(.footnote.monospacedDigit())
-                Button("やり直す") {
+                Button("menu.edit.redo") {
                     imageAssembler = SignalQR.Assembler(kind: kind)
                     imageError = nil
                 }
@@ -492,7 +492,7 @@ private struct GuestCodeInput: View {
         }
         TokenInput(title: label, text: $pastedCode)
             .disabled(readingImages || submitting)
-        Button("貼り付けたコードを読み込む") {
+        Button("exchange.code.read.pasted") {
             submit(pastedCode.trimmingCharacters(in: .whitespacesAndNewlines), source: .transferred)
         }
         .buttonStyle(.bordered)
@@ -536,7 +536,7 @@ private struct GuestCodeInput: View {
                 }
             }
             if let frameError { imageError = frameError.localizedDescription }
-            else if frames.isEmpty { imageError = L("画像から QR コードを読み取れませんでした。") }
+            else if frames.isEmpty { imageError = L("qr.image.no.code") }
         } catch {
             if !Task.isCancelled { imageError = error.localizedDescription }
         }

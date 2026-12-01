@@ -426,13 +426,13 @@ final class TerminalRendererTests: XCTestCase {
                     document.activeElement === field && field.inputMode !== 'none';
                 const prefix = field.value;
                 field.dispatchEvent(new CompositionEvent('compositionstart', {bubbles:true}));
-                field.dispatchEvent(new CompositionEvent('compositionupdate', {data:'日本語', bubbles:true}));
-                field.value = prefix + '日本語';
+                field.dispatchEvent(new CompositionEvent('compositionupdate', {data:sample, bubbles:true}));
+                field.value = prefix + sample;
                 field.dispatchEvent(new InputEvent('input', {
-                    inputType:'insertText', data:'日本語', isComposing:true, bubbles:true
+                    inputType:'insertText', data:sample, isComposing:true, bubbles:true
                 }));
                 await new Promise(done => setTimeout(done, 10));
-                field.dispatchEvent(new CompositionEvent('compositionend', {data:'日本語', bubbles:true}));
+                field.dispatchEvent(new CompositionEvent('compositionend', {data:sample, bubbles:true}));
                 await new Promise(done => setTimeout(done, 10));
                 click(accessory, 'keyboard');
                 peerTerminal.setKeyboardVisible(false);
@@ -469,11 +469,11 @@ final class TerminalRendererTests: XCTestCase {
                 return {customFocus, customOnly, matchingKeyFonts, portraitCompact, rotated, liveSettings, terminalDefaults,
                         keptEditor, systemOnly, closedFromSystem, sameClosed, defaultAllowed, waitedForClick,
                         reopened, adjacentSwitch, directlySwitched, globeIcons};
-                """, arguments: [:], in: nil, contentWorld: .page)
+                """, arguments: ["sample": JapaneseSample.text("country.language")], in: nil, contentWorld: .page)
             await fulfillment(of: [returnKey], timeout: 3)
             let states = try XCTUnwrap(result as? [String: Bool])
             for (check, passed) in states { XCTAssertTrue(passed, check) }
-            XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "b日本語\t\u{1b}[Z\r")
+            XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "b" + JapaneseSample.text("country.language") + "\t\u{1b}[Z\r")
         }
     }
 
@@ -533,10 +533,10 @@ final class TerminalRendererTests: XCTestCase {
         try await withBundledTerminal { web, events in
             var shellInput = Data()
             events.input = { shellInput.append($0) }
-            let lines = ["先頭の照合文字列"] + (0..<150).map { "line " + String($0) } + ["JIKA last line"]
+            let lines = ["Start of café sample"] + (0..<150).map { "line " + String($0) } + ["JIKA last line"]
             let report: Any? = try await web.callAsyncJavaScript("""
                 await peerTerminal.write(output);
-                return [peerTerminal.findText("照合文字列", false, true),
+                return [peerTerminal.findText("café sample", false, true),
                         peerTerminal.findText("JIKA last line", true, false),
                         peerTerminal.findText("no such row", false, false)];
                 """, arguments: ["output": Data(lines.joined(separator: "\r\n").utf8).base64EncodedString()],
@@ -1227,7 +1227,7 @@ final class TerminalRendererTests: XCTestCase {
     func testLiveAppearanceRefitsTheRemoteTerminalWithoutResettingIt() async throws {
         try await withBundledTerminal(makeKeyWindow: true) { web, events in
             let initial = try XCTUnwrap(events.grid)
-            let output = Data("\u{1B}]4;1;#4ac28e\u{07}\u{1B}[31m出力 before appearance\u{1B}[0m\r\n\u{1B}[?1h".utf8)
+            let output = Data("\u{1B}]4;1;#4ac28e\u{07}\u{1B}[31mRésumé before appearance\u{1B}[0m\r\n\u{1B}[?1h".utf8)
             _ = try await web.callAsyncJavaScript("""
                 peerTerminal.setHost(false);
                 peerTerminal.setActive(true);
@@ -1306,7 +1306,7 @@ final class TerminalRendererTests: XCTestCase {
             XCTAssertEqual(state["sameInput"] as? Bool, true)
             XCTAssertEqual(state["stillFocused"] as? Bool, true)
             let snapshot = try XCTUnwrap(state["snapshot"] as? String)
-            XCTAssertTrue(snapshot.contains("出力 before appearance"))
+            XCTAssertTrue(snapshot.contains("Résumé before appearance"))
             XCTAssertTrue(snapshot.contains("output after appearance"))
             XCTAssertEqual(inputs, [Data([0x1B, 0x4F, 0x41])])
         }
@@ -1474,20 +1474,20 @@ final class TerminalRendererTests: XCTestCase {
 
                 field.dispatchEvent(new CompositionEvent('compositionstart', {data:'', bubbles:true}));
                 const prefix = field.value;
-                field.value = prefix + 'かな';
-                field.dispatchEvent(new CompositionEvent('compositionupdate', {data:'かな', bubbles:true}));
+                field.value = prefix + reading;
+                field.dispatchEvent(new CompositionEvent('compositionupdate', {data:reading, bubbles:true}));
                 erase(field, true);
-                field.dispatchEvent(new CompositionEvent('compositionend', {data:'か', bubbles:true}));
+                field.dispatchEvent(new CompositionEvent('compositionend', {data:reading.slice(0, 1), bubbles:true}));
                 await tick();
                 report('composition');
 
                 return {wraps, contextOnFocus, contextAfterEnter};
-                """, arguments: [:], in: nil, contentWorld: .page)
+                """, arguments: ["reading": JapaneseSample.text("kana.reading")], in: nil, contentWorld: .page)
             await fulfillment(of: [done], timeout: 3)
             XCTAssertEqual(deliveries["enter"], Data([0x0d]))
             XCTAssertEqual(deliveries["repeat"], Data(repeating: 0x7f, count: 3))
             XCTAssertEqual(deliveries["localEdit"], Data())
-            XCTAssertEqual(deliveries["composition"], Data("か".utf8))
+            XCTAssertEqual(deliveries["composition"], Data(JapaneseSample.text("kana.first").utf8))
             let checks = try XCTUnwrap(result as? [String: Any])
             XCTAssertEqual(checks["wraps"] as? String, "pre-wrap")
             XCTAssertEqual(checks["contextOnFocus"] as? Bool, true)
@@ -1502,16 +1502,17 @@ final class TerminalRendererTests: XCTestCase {
             events.input = { chunks.append(String(decoding: $0, as: UTF8.self)) }
             let done = expectation(description: "Composition commits drained")
             events.receive = { if $0["type"] as? String == "dictationFinished" { done.fulfill() } }
+            let greeting = JapaneseSample.text("greeting.morning")
             _ = try await web.callAsyncJavaScript("""
                 peerTerminal.setHost(false, true);
                 peerTerminal.setActive(true);
                 const field = document.querySelector('.xterm-helper-textarea');
                 const compose = (type, data) => field.dispatchEvent(new CompositionEvent(type, {data, bubbles:true}));
                 const tick = () => new Promise(resolve => setTimeout(resolve, 10));
-                for (const result of ['おはよう', '', 'おはよう']) {
+                for (const result of [greeting, '', greeting]) {
                     const prefix = field.value;
                     compose('compositionstart', '');
-                    for (const candidate of ['お', 'おはよ', result]) {
+                    for (const candidate of [greeting.slice(0, 1), greeting.slice(0, -1), result]) {
                         compose('compositionupdate', candidate);
                         field.value = prefix + candidate;
                         field.dispatchEvent(new InputEvent('input', {
@@ -1523,9 +1524,9 @@ final class TerminalRendererTests: XCTestCase {
                     await tick();
                 }
                 window.webkit.messageHandlers.terminalEvents.postMessage({type:'dictationFinished'});
-                """, arguments: [:], in: nil, contentWorld: .page)
+                """, arguments: ["greeting": greeting], in: nil, contentWorld: .page)
             await fulfillment(of: [done], timeout: 3)
-            XCTAssertEqual(chunks, ["おはよう", "おはよう"])
+            XCTAssertEqual(chunks, [greeting, greeting])
         }
     }
 
@@ -1561,7 +1562,7 @@ final class TerminalRendererTests: XCTestCase {
                 mic(keys).click();
                 peerTerminal.setDraftOpen(true);
                 peerTerminal.paste('uncommitted');
-                const paste = peerTerminal.prepareDraftPaste('おは\r\nよ\u001bう');
+                const paste = peerTerminal.prepareDraftPaste('ca\r\nf\u001bé');
                 const hidden = document.getElementById('terminal-keyboard').inert && keys.inert
                     && getComputedStyle(keys).visibility === "hidden";
                 await peerTerminal.write(btoa('\x1b[?2004h'));
@@ -1574,7 +1575,7 @@ final class TerminalRendererTests: XCTestCase {
                 const host = peerTerminal.prepareDraftPaste('on host');
                 window.webkit.messageHandlers.terminalEvents.postMessage({type:'draftChecked'});
                 return prefix === 'keyboard,OpenCustom,Dictation' && stayedClosed && closedTint && accessoryTint
-                    && hidden && paste === 'おはよう' && bracketed && !inactive && !host;
+                    && hidden && paste === 'café' && bracketed && !inactive && !host;
                 """#, arguments: [:], in: nil, contentWorld: .page)
             await fulfillment(of: [done], timeout: 3)
             XCTAssertEqual(result as? Bool, true)
@@ -1629,7 +1630,7 @@ final class TerminalRendererTests: XCTestCase {
                     type('x'); type('y');
                     checks.altStaysLocked = mode(alt) === 'locked';
                     alt.click(); alt.click();
-                    peerTerminal.paste('b'); type('日');
+                    peerTerminal.paste('b'); type('é');
                     checks.pasteAndIME = mode(alt) === 'once';
                     for (const event of ['keydown', 'keyup']) {
                         textarea.dispatchEvent(new KeyboardEvent(event, {
@@ -1656,7 +1657,7 @@ final class TerminalRendererTests: XCTestCase {
             await fulfillment(of: [complete], timeout: 3)
             let checks = try XCTUnwrap(result as? [String: Bool])
             for (name, passed) in checks { XCTAssertTrue(passed, name) }
-            let expected = "\u{03}d\u{12}\u{01}\u{05}\u{1b}\u{1b}[1;5A\u{03}\u{1b}\u{02}\u{1b}x\u{1b}yb日\u{1b}\u{1b}[C\u{1b}y"
+            let expected = "\u{03}d\u{12}\u{01}\u{05}\u{1b}\u{1b}[1;5A\u{03}\u{1b}\u{02}\u{1b}x\u{1b}ybé\u{1b}\u{1b}[C\u{1b}y"
             XCTAssertEqual(sent, Data(expected.utf8))
         }
     }
@@ -2128,7 +2129,7 @@ final class TerminalRendererTests: XCTestCase {
         }
         let insert = try XCTUnwrap(insertButton(in: reopened.view))
         var confirmed = Data()
-        for text in ["下書き", "続き"] {
+        for text in ["Draft", "More"] {
             editor.becomeFirstResponder()
             editor.insertText(text)
             try await waitForWebKit { insert.isEnabled && editor.text == text }
@@ -2142,7 +2143,7 @@ final class TerminalRendererTests: XCTestCase {
             XCTAssertTrue(draftEditor(in: reopened.view) === editor)
         }
         editor.becomeFirstResponder()
-        editor.insertText("キャンセル")
+        editor.insertText("Cancel")
         model.terminalDisplay.cancelDictationDraft()
         try await waitForSystemKeyboard(in: reopened)
         XCTAssertEqual(afterCancel, confirmed)
@@ -2265,7 +2266,7 @@ final class TerminalRendererTests: XCTestCase {
         XCTAssertTrue(keyboardInputs.isEmpty)
         try await web.evaluateJavaScript("peerTerminal.setActive(true)")
 
-        let output = Data("TEMP\r\u{1B}[2K日本語\u{1B}[?1h".utf8)
+        let output = Data("TEMP\r\u{1B}[2Kcafé\u{1B}[?1h".utf8)
         // Divide a UTF-8 codepoint between separate writes.
         let split = output.firstIndex(of: 0xE6)! + 1
         for part in [output[..<split], output[split...]] {
@@ -2275,7 +2276,7 @@ final class TerminalRendererTests: XCTestCase {
         }
         let snapshotResult = try await web.evaluateJavaScript("peerTerminal.serialize()")
         let snapshot = try XCTUnwrap(snapshotResult as? String)
-        XCTAssertTrue(snapshot.contains("日本語"))
+        XCTAssertTrue(snapshot.contains("café"))
         XCTAssertFalse(snapshot.contains("TEMP"))
         XCTAssertTrue(snapshot.contains("\u{1B}[?1h"))
 

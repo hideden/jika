@@ -45,11 +45,11 @@ enum MacPreferencesSection: String, CaseIterable {
 
     var title: String {
         switch self {
-        case .terminal: L("ターミナル")
-        case .screen: L("画面共有")
-        case .connection: L("接続設定")
-        case .appearance: L("外観")
-        case .debugLog: L("デバッグログ")
+        case .terminal: L("terminal.title")
+        case .screen: L("screen.sharing.title")
+        case .connection: L("connection.list.title")
+        case .appearance: L("appearance.title")
+        case .debugLog: L("debug.log.title")
         }
     }
 
@@ -78,7 +78,7 @@ struct MacPreferencesView: View {
             if area.size.width >= 600 {
                 HStack(spacing: 0) {
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("設定").font(.system(size: 11, weight: .semibold))
+                        Text("settings.title").font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(JIKAStyle.muted)
                             .padding(.horizontal, 10).padding(.vertical, 6)
                             .accessibilityAddTraits(.isHeader)
@@ -112,7 +112,7 @@ struct MacPreferencesView: View {
             } else {
                 VStack(spacing: 0) {
                     HStack {
-                        Picker("設定", selection: $section) {
+                        Picker("settings.title", selection: $section) {
                             ForEach(MacPreferencesSection.allCases, id: \.self) { Text($0.title).tag($0) }
                         }
                         .fixedSize()
@@ -129,7 +129,7 @@ struct MacPreferencesView: View {
     }
 
     private var versionFooter: some View {
-        Text("バージョン \(JIKABrand.version)（ビルド \(JIKABrand.build)）")
+        Text(.appVersionBuild(JIKABrand.version, JIKABrand.build))
             .font(.caption)
             .foregroundStyle(.secondary)
             .textSelection(.enabled)
@@ -144,7 +144,7 @@ struct MacPreferencesView: View {
             DebugLogView()
         case .appearance:
             settingsForm {
-                Section("アプリの外観") { JIKAAppearancePicker() }
+                Section("appearance.app.title") { JIKAAppearancePicker() }
             }
         case .terminal:
             settingsForm { MacTerminalSettings() }
@@ -153,8 +153,8 @@ struct MacPreferencesView: View {
                 Section {
                     Toggle(isOn: $blockScreenControlOfJIKA) {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text("画面共有からJIKAの操作を禁止")
-                            Text("オンの間、共有画面上の JIKA は閲覧専用になります。他のアプリは操作できます。")
+                            Text("control.block.app")
+                            Text("control.block.app.hint")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -162,29 +162,29 @@ struct MacPreferencesView: View {
                     .onChange(of: blockScreenControlOfJIKA) { _, blocked in
                         if blocked { GuestScreenInput.releaseHeldInput() }
                     }
-                    Toggle("画面ロックを防止する", isOn: Binding(
+                    Toggle("screen.lock.prevent", isOn: Binding(
                         get: { displayAwakeEnabled },
                         set: { MacScreenSharingPreferences.setDisplayAwakeEnabled($0) }
                     ))
                     .toggleStyle(.switch)
                     .accessibilityIdentifier("mac.settings.screen.displayAwakeEnabled")
-                    Picker("防止するタイミング", selection: Binding(
+                    Picker("screen.lock.prevention.period", selection: Binding(
                         get: { displayAwakeMode },
                         set: { MacScreenSharingPreferences.saveDisplayAwakeMode($0) }
                     )) {
-                        Text("JIKA起動中は防止").tag(MacDisplayAwakeMode.whileRunning)
-                        Text("画面共有中は防止").tag(MacDisplayAwakeMode.whileSharing)
+                        Text("screen.lock.while.running").tag(MacDisplayAwakeMode.whileRunning)
+                        Text("screen.lock.while.sharing").tag(MacDisplayAwakeMode.whileSharing)
                     }
                     .pickerStyle(.menu)
                     .padding(.leading, 16)
                     .accessibilityIdentifier("mac.settings.screen.displayAwakeMode")
                 } header: {
-                    Text("この Mac")
+                    Text("device.this.mac")
                 } footer: {
                     if displayAwakeEnabled {
                         switch displayAwakeMode {
-                        case .whileSharing: Text("この Mac の画面を共有している間だけ有効です。画面は手動でロックできます。")
-                        case .whileRunning: Text("接続を待っている間も点灯を保ちます。画面は手動でロックできます。")
+                        case .whileSharing: Text("screen.lock.while.sharing.hint")
+                        case .whileRunning: Text("screen.lock.while.waiting.hint")
                         }
                     }
                 }
@@ -221,14 +221,14 @@ private struct MacTerminalSettings: View {
     @AppStorage(MacLaunchPreferences.skipShellOnLaunchKey) private var skipShellOnLaunch = false
 
     var body: some View {
-        Section("起動") {
-            Toggle("起動時にシェルを開かない", isOn: $skipShellOnLaunch)
+        Section("startup.title") {
+            Toggle("startup.skip.shell", isOn: $skipShellOnLaunch)
                 .accessibilityIdentifier("terminal.settings.skipShellOnLaunch")
-            Text("オンにすると、次回の起動時はホームを表示します。")
+            Text("startup.show.home.hint")
                 .font(.caption).foregroundStyle(.secondary)
         }
-        Section("外観") {
-            Picker("テーマ", selection: Binding(get: { store.profile.theme }, set: { theme in
+        Section("appearance.title") {
+            Picker("terminal.theme", selection: Binding(get: { store.profile.theme }, set: { theme in
                 var profile = store.profile
                 profile.selectTheme(theme)
                 store.save(profile)
@@ -236,28 +236,28 @@ private struct MacTerminalSettings: View {
                 ForEach(TerminalTheme.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .accessibilityIdentifier("terminal.settings.theme")
-            ColorPicker("文字色", selection: color(\.foreground), supportsOpacity: false)
-            ColorPicker("背景色", selection: color(\.background), supportsOpacity: false)
-            LabeledContent("背景の不透明度") {
+            ColorPicker("terminal.text.color", selection: color(\.foreground), supportsOpacity: false)
+            ColorPicker("terminal.background.color", selection: color(\.background), supportsOpacity: false)
+            LabeledContent("terminal.background.opacity") {
                 HStack {
                     Slider(value: Binding(get: { Double(store.profile.backgroundOpacity) }, set: {
                         binding(\.backgroundOpacity).wrappedValue = Int($0.rounded())
                     }), in: Double(TerminalAppearance.opacityRange.lowerBound)...Double(TerminalAppearance.opacityRange.upperBound),
                            step: 1)
                         .frame(width: 120)
-                        .accessibilityLabel("背景の不透明度")
+                        .accessibilityLabel("terminal.background.opacity")
                     Text(verbatim: "\(store.profile.backgroundOpacity)%")
                         .monospacedDigit().frame(width: 42, alignment: .trailing)
                 }
             }
-            Picker("フォント", selection: binding(\.fontFamily)) {
+            Picker("terminal.font.title", selection: binding(\.fontFamily)) {
                 ForEach(TerminalFontFamily.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            LabeledContent("フォントサイズ") {
+            LabeledContent("terminal.font.size") {
                 Stepper(value: binding(\.fontSize), in: TerminalAppearance.fontSizeRange) {
                     Text(verbatim: "\(store.profile.fontSize) pt").monospacedDigit()
                 }
-                .accessibilityLabel("フォントサイズ")
+                .accessibilityLabel("terminal.font.size")
                 .accessibilityIdentifier("terminal.settings.fontSize")
             }
             VStack(alignment: .leading, spacing: 14) {
@@ -275,40 +275,40 @@ private struct MacTerminalSettings: View {
                     }
                 }
                 .frame(height: 8)
-                .accessibilityLabel("ANSIカラー16色の見本")
+                .accessibilityLabel("terminal.colors.swatches")
             }
             .font(.custom(store.profile.fontFamily.title, size: CGFloat(store.profile.fontSize)))
             .foregroundStyle(Color(terminalHex: store.profile.foreground))
             .padding(14)
             .background(Color(terminalHex: store.profile.background).opacity(Double(store.profile.backgroundOpacity) / 100),
                         in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityLabel("ターミナルのプレビュー")
+            .accessibilityLabel("terminal.preview")
         }
-        Section("カーソルとキーボード") {
-            Picker("カーソルの形", selection: binding(\.cursorStyle)) {
+        Section("terminal.cursor.keyboard.title") {
+            Picker("terminal.cursor.shape", selection: binding(\.cursorStyle)) {
                 ForEach(TerminalCursorStyle.allCases, id: \.self) { Text($0.title).tag($0) }
             }
-            Toggle("カーソルを点滅させる", isOn: binding(\.cursorBlink))
-            Toggle("OptionキーをMetaキーとして使用", isOn: binding(\.optionAsMeta))
+            Toggle("terminal.cursor.blink", isOn: binding(\.cursorBlink))
+            Toggle("terminal.keyboard.option.meta", isOn: binding(\.optionAsMeta))
                 .accessibilityIdentifier("terminal.settings.optionMeta")
-            Toggle("ベルで画面をフラッシュ", isOn: binding(\.visualBell))
+            Toggle("terminal.bell.flash", isOn: binding(\.visualBell))
         }
-        Section("スクロールバック") {
-            LabeledContent("保持する行数") {
+        Section("terminal.scrollback.title") {
+            LabeledContent("terminal.scrollback.limit") {
                 HStack(spacing: 6) {
-                    TextField("行数", value: binding(\.scrollback), format: .number.grouping(.never))
+                    TextField("terminal.scrollback.lines.label", value: binding(\.scrollback), format: .number.grouping(.never))
                         .multilineTextAlignment(.trailing)
                         .textFieldStyle(.roundedBorder)
                         .frame(width: 76)
                         .accessibilityIdentifier("terminal.settings.scrollback")
-                    Text("行").foregroundStyle(.secondary)
+                    Text("terminal.scrollback.lines.unit").foregroundStyle(.secondary)
                 }
             }
-            Text("0行にするとスクロールバックを無効にします。最大100,000行まで保持できます。")
+            Text("terminal.scrollback.help")
                 .font(.caption).foregroundStyle(.secondary)
         }
         Section {
-            Button("ターミナル設定を初期値に戻す") {
+            Button("terminal.settings.reset") {
                 skipShellOnLaunch = false
                 store.save(.standard)
             }

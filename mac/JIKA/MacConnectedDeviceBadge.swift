@@ -40,7 +40,7 @@ struct MacConnectedDeviceBadge: View {
             guard let fingerprint = session.registeredScreenPeer else { continue }
             let known = model.personalDevices.first { $0.id == fingerprint }
             let device = model.terminalPeople.lazy.compactMap { $0.devices.first { $0.id == fingerprint } }.first
-            let name = session.peerDisplayName ?? known?.name ?? device?.displayName ?? L("端末 \(String(fingerprint.prefix(8)))")
+            let name = session.peerDisplayName ?? known?.name ?? device?.displayName ?? L(.deviceGeneratedName(String(fingerprint.prefix(8))))
             let icon = known.map { $0.kind == .mac ? "laptopcomputer" : "iphone" } ?? "display.2"
             result.append(.registered(fingerprint, name: name, icon: icon, session: session))
         }
@@ -51,7 +51,7 @@ struct MacConnectedDeviceBadge: View {
     var body: some View {
         let peers = peers
         if let first = peers.first {
-            let title = peers.count == 1 ? first.name : L("\(peers.count) 台が接続中")
+            let title = peers.count == 1 ? first.name : L(.deviceConnectedCount(peers.count))
             Button { showing.toggle() } label: {
                 HStack(spacing: 6) {
                     Circle().fill(JIKAStyle.brandGreen).frame(width: 6, height: 6)
@@ -66,13 +66,13 @@ struct MacConnectedDeviceBadge: View {
             .buttonStyle(.plain)
             .frame(maxWidth: 150)
             .fixedSize(horizontal: true, vertical: false)
-            .help("この Mac に接続中のデバイス")
-            .accessibilityLabel("この Mac に接続中のデバイス")
+            .help("connection.incoming.mac.devices")
+            .accessibilityLabel("connection.incoming.mac.devices")
             .accessibilityValue(title)
             .accessibilityIdentifier("mac.unified.connectedDevices")
             .popover(isPresented: $showing, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("この Mac に接続中").font(.caption.weight(.semibold)).foregroundStyle(JIKAStyle.muted)
+                    Text("connection.incoming.mac.title").font(.caption.weight(.semibold)).foregroundStyle(JIKAStyle.muted)
                     if peers.count > 1 {
                         ScrollView { rows(peers) }.frame(height: min(372, CGFloat(peers.count) * 140))
                     } else {
@@ -83,7 +83,7 @@ struct MacConnectedDeviceBadge: View {
                         openPermissions()
                     } label: {
                         HStack {
-                            Text("アクセス許可を開く")
+                            Text("permissions.open")
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption)
                         }
@@ -116,18 +116,18 @@ struct MacConnectedDeviceBadge: View {
                                     Text(verbatim: duration.formatted(.time(pattern: .hourMinuteSecond)))
                                 }
                                 .font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted)
-                                .accessibilityLabel("接続時間")
+                                .accessibilityLabel("connection.duration")
                             }
                         }
                         Spacer(minLength: 0)
-                        Button("切断", role: .destructive) {
+                        Button("connection.disconnect", role: .destructive) {
                             switch peer {
                             case .registered(let id, _, _, _): Task { await model.disconnectRegisteredDevice(id) }
                             case .guest(let entry): guests.remove(entry)
                             }
                         }
                         .buttonStyle(MacDashboardToolbarButton())
-                        .accessibilityLabel("\(peer.name)を切断")
+                        .accessibilityLabel(L(.connectionDisconnectNamed(peer.name)))
                     }
                     VStack {
                         switch peer {

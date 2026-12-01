@@ -219,7 +219,7 @@ final class GuestVideoEncoder: @unchecked Sendable {
 
     private enum Failure: LocalizedError {
         case unavailable
-        var errorDescription: String? { L("画面配信用の映像を作成できませんでした。") }
+        var errorDescription: String? { L("screen.video.prepare.failed") }
     }
 
     private let queue = DispatchQueue(label: "dev.hideden.jika.guest-video.encode", qos: .userInitiated)

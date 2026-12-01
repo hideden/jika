@@ -26,9 +26,9 @@ enum TerminalCursorStyle: String, CaseIterable, Codable, Sendable {
 
     var title: String {
         switch self {
-        case .block: L("ブロック")
-        case .underline: L("下線")
-        case .bar: L("縦線")
+        case .block: L("terminal.cursor.block")
+        case .underline: L("terminal.cursor.underline")
+        case .bar: L("terminal.cursor.bar")
         }
     }
 }

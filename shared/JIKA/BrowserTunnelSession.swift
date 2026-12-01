@@ -192,6 +192,10 @@ final class BrowserTunnelSession: ObservableObject {
         return session.registeredPeerFingerprints.contains(peer)
     }
 
+    func makeBookmarks() -> BrowserBookmarks {
+        session?.makeBrowserBookmarks() ?? BrowserBookmarks()
+    }
+
     func channelOpened() {
         guard channelID == nil else { return }
         if isViewer { channelID = UUID(); return }

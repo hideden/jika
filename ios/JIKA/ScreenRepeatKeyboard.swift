@@ -107,6 +107,7 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         configuration.websiteDataStore = .nonPersistent()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.dataDetectorTypes = []
+        configuration.userContentController.addUserScript(TerminalKeyboardLocalization.script)
         configuration.userContentController.add(receiver, name: "screenKeyboard")
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(frame: CGRect(x: 0, y: 0, width: 0, height: height))
@@ -285,8 +286,7 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
             "portraitFull": TerminalKeyboardPreferences.portraitFull,
             "landscapeFull": TerminalKeyboardPreferences.landscapeFull,
             "screenSharing": scope == .screen,
-            "repeatDelayMs": TerminalKeyboardPreferences.repeatDelayMilliseconds(for: scope),
-            "language": Bundle.main.preferredLocalizations.first ?? "ja"
+            "repeatDelayMs": TerminalKeyboardPreferences.repeatDelayMilliseconds(for: scope)
         ]
         let geometry = values as NSDictionary
         guard geometry != lastConfiguration else { return }

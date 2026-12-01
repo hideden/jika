@@ -7,6 +7,6 @@ enum JIKABrand {
 }
 
 /// Use the app's selected language for strings created outside of SwiftUI.
-func L(_ value: String.LocalizationValue) -> String {
+func L(_ value: LocalizedStringResource) -> String {
     String(localized: value)
 }

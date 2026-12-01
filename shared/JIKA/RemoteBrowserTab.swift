@@ -3,12 +3,79 @@ import Foundation
 import Network
 import WebKit
 
-/// Holds one private WebKit data store and its loopback listeners for the lifetime of the tab.
-/// The WebRTC transport has its own, unrelated WebView and script environment.
 @MainActor
-final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
+final class RemoteBrowserTabs: ObservableObject {
+    @Published private(set) var tabs: [RemoteBrowserTab]
+    @Published private(set) var selectedTab: RemoteBrowserTab
+
+    private let session: BrowserTunnelSession
+    private let gateway: BrowserLocalGateway
+    private var permissionObserver: AnyCancellable?
+    private var stopped = false
+
+    init(session: BrowserTunnelSession) {
+        self.session = session
+        gateway = BrowserLocalGateway(tunnel: session)
+        let first = RemoteBrowserTab(session: session, gateway: gateway)
+        tabs = [first]
+        selectedTab = first
+        configure(first)
+        permissionObserver = session.$allowed.dropFirst().sink { [weak self] allowed in
+            if !allowed { self?.stop() }
+        }
+        gateway.onFailure = { [weak self] error in self?.stop(error: error) }
+    }
+
+    func start() async { await selectedTab.start() }
+
+    func select(_ tab: RemoteBrowserTab) {
+        guard !stopped, tabs.contains(where: { $0 === tab }) else { return }
+        selectedTab = tab
+    }
+
+    @discardableResult
+    func addTab() -> RemoteBrowserTab {
+        guard !stopped else { return selectedTab }
+        let tab = RemoteBrowserTab(session: session, gateway: gateway)
+        configure(tab)
+        tabs.append(tab)
+        selectedTab = tab
+        Task { await tab.start() }
+        return tab
+    }
+
+    func close(_ tab: RemoteBrowserTab) {
+        guard !stopped, let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        if tabs.count == 1 { addTab() }
+        tabs.remove(at: index)
+        if selectedTab === tab { selectedTab = tabs[min(index, tabs.count - 1)] }
+        tab.stop()
+    }
+
+    private func configure(_ tab: RemoteBrowserTab) {
+        tab.openLinkInNewTab = { [weak self] request in
+            guard let self, !stopped else { return }
+            addTab().load(request)
+        }
+    }
+
+    func stop(error: Error? = nil) {
+        guard !stopped else { return }
+        stopped = true
+        permissionObserver = nil
+        for tab in tabs { tab.stop(error: error) }
+        gateway.stop()
+    }
+}
+
+/// Each tab owns its WebView, content rules and navigation history. WebKit's data
+/// store and proxy are shared only with sibling tabs on the same connection.
+@MainActor
+final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate {
+    let id = UUID()
     @Published private(set) var webView: WKWebView?
     @Published private(set) var url: URL?
+    @Published private(set) var title: String?
     @Published private(set) var loading = false
     @Published private(set) var progress = 0.0
     @Published private(set) var canGoBack = false
@@ -17,7 +84,9 @@ final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
 
     private let session: BrowserTunnelSession
     private let gateway: BrowserLocalGateway
-    private let store = WKWebsiteDataStore.nonPersistent()
+    fileprivate var openLinkInNewTab: ((URLRequest) -> Void)?
+    private var startup: Task<Void, Never>?
+    private var pendingRequest: URLRequest?
     private let ruleID = "JIKA-browser-" + UUID().uuidString
     private var defaultRules: WKContentRuleList?
     private var localRules: WKContentRuleList?
@@ -26,37 +95,38 @@ final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
     private var generation = 0
     private var stopped = false
     private var observations: [NSKeyValueObservation] = []
-    private var permissionObserver: AnyCancellable?
 
-    init(session: BrowserTunnelSession) {
+    fileprivate init(session: BrowserTunnelSession, gateway: BrowserLocalGateway) {
         self.session = session
-        gateway = BrowserLocalGateway(tunnel: session)
+        self.gateway = gateway
         super.init()
-        permissionObserver = session.$allowed.dropFirst().sink { [weak self] allowed in
-            if !allowed { self?.stop() }
-        }
-        gateway.onFailure = { [weak self] error in
-            self?.errorText = error.localizedDescription
-            self?.stop()
-        }
     }
 
     func start() async {
         guard session.allowed, !stopped, webView == nil else { return }
-        do {
-            store.proxyConfigurations = [try await gateway.startProxy()]
-            let rules = try await compileRules(origin: nil)
-            try checkActive()
-            let configuration = Self.configuration(store: store, rules: rules)
-            defaultRules = rules
-            let view = WKWebView(frame: .zero, configuration: configuration)
-            view.navigationDelegate = self
-            webView = view
-            observe(view)
-        } catch {
-            if !stopped { errorText = error.localizedDescription }
-            gateway.stop()
+        if let startup { return await startup.value }
+        let task = Task {
+            do {
+                try await gateway.startProxy()
+                try checkActive()
+                let rules = try await compileRules(origin: nil)
+                try checkActive()
+                let configuration = Self.configuration(store: gateway.store, rules: rules)
+                defaultRules = rules
+                let view = WKWebView(frame: .zero, configuration: configuration)
+                view.navigationDelegate = self
+                webView = view
+                observe(view)
+                if let request = pendingRequest {
+                    pendingRequest = nil
+                    load(request)
+                }
+            } catch {
+                if !stopped { errorText = error.localizedDescription }
+            }
         }
+        startup = task
+        await task.value
     }
 
     static func configuration(store: WKWebsiteDataStore, rules: WKContentRuleList) -> WKWebViewConfiguration {
@@ -71,10 +141,14 @@ final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
         return configuration
     }
 
-    func stop() {
+    fileprivate func stop(error: Error? = nil) {
         guard !stopped else { return }
         stopped = true
-        permissionObserver = nil
+        if let error { errorText = error.localizedDescription }
+        openLinkInNewTab = nil
+        startup?.cancel()
+        startup = nil
+        pendingRequest = nil
         generation += 1
         navigationTask?.cancel()
         navigationTask = nil
@@ -84,36 +158,37 @@ final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
         webView?.navigationDelegate = nil
         webView?.loadHTMLString("", baseURL: nil)
         webView = nil
-        gateway.stop()
+        gateway.releaseLoopback(for: id)
         for suffix in ["-default", "-local"] {
             WKContentRuleListStore.default().removeContentRuleList(forIdentifier: ruleID + suffix) { _ in }
         }
     }
 
     func navigate(_ input: String) {
-        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !text.contains(where: \.isWhitespace) else {
-            errorText = L("HTTPまたはHTTPSのURLを入力してください。")
+        navigate(BrowserAddress.destination(for: input))
+    }
+
+    func navigate(_ destination: URL?) {
+        guard let destination, BrowserAddress.isWebURL(destination) else {
+            errorText = L("browser.url.invalid")
             return
         }
-        var address = text
-        if !text.contains("://") {
-            let lower = text.lowercased()
-            let host = lower.split(separator: "/").first ?? ""
-            let loopback = host.hasPrefix("localhost:") || host.hasPrefix("127.0.0.1:") || host.hasPrefix("[::1]:")
-            address = (loopback ? "http://" : "https://") + text
-        }
-        guard let destination = URL(string: address), isWebURL(destination) else {
-            errorText = L("HTTPまたはHTTPSのURLを入力してください。")
+        load(URLRequest(url: destination))
+    }
+
+    fileprivate func load(_ request: URLRequest) {
+        guard !stopped, let destination = request.url else { return }
+        guard webView != nil else {
+            pendingRequest = request
             return
         }
-        prepare(destination) { $0.load(URLRequest(url: destination)) }
+        prepare(destination) { $0.load(request) }
     }
 
     func traverse(forward: Bool) {
         guard let view = webView,
               let item = forward ? view.backForwardList.forwardItem : view.backForwardList.backItem else { return }
-        prepare(item.url) { $0.go(to: item) }
+        prepare(Self.restoringLocalPort(in: item.url)) { $0.go(to: item) }
     }
 
     func reload() {
@@ -132,13 +207,13 @@ final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
             await previous?.value
             do {
                 let next = try origin(for: destination)
-                try await select(next, for: destination, sequence: sequence)
+                try await select(next, sequence: sequence)
                 try checkActive(sequence: sequence)
                 action(view)
             } catch {
                 if !stopped, sequence == generation, !(error is CancellationError) {
                     if let port = destination.port, let failure = error as? NWError, case .posix(.EADDRINUSE) = failure {
-                        errorText = L("この端末ではポート\(port)が使用中のため、転送を開始できません。")
+                        errorText = L(.browserPortInUse(port))
                     } else {
                         errorText = error.localizedDescription
                     }
@@ -148,20 +223,15 @@ final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     private func origin(for destination: URL) throws -> BrowserLoopbackOrigin? {
-        // WebKit canonicalizes http://localhost:80/ to http://localhost/.
-        if destination.scheme?.lowercased() == "http", destination.port == nil,
-           let selected, selected.port == 80, destination.host(percentEncoded: false)?.lowercased() == selected.host {
-            return selected
-        }
-        return try BrowserLoopbackOrigin(destination)
+        try BrowserLoopbackOrigin(displayURL(destination))
     }
 
-    private func select(_ next: BrowserLoopbackOrigin?, for destination: URL, sequence: Int) async throws {
+    private func select(_ next: BrowserLoopbackOrigin?, sequence: Int) async throws {
         try checkActive(sequence: sequence)
         if let next, next == selected { return }
         // Install the deny rules before retiring the listener that owned the old port.
         restoreDefaultRules()
-        try await gateway.prepareLoopback(for: destination, cookieStore: store.httpCookieStore)
+        try await gateway.prepareLoopback(next, for: id)
         try checkActive(sequence: sequence)
         guard let next, let view = webView, let defaultRules else { return }
         let rules = try await compileRules(origin: next)
@@ -206,21 +276,34 @@ final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
                 Task { @MainActor [weak self] in self?.updatePageState() }
             }
         }
-        observations = [observation(\.url), observation(\.isLoading), observation(\.estimatedProgress),
+        observations = [observation(\.url), observation(\.title), observation(\.isLoading), observation(\.estimatedProgress),
                         observation(\.canGoBack), observation(\.canGoForward)]
     }
 
     private func updatePageState() {
         guard let view = webView, !stopped else { return }
-        url = view.url
+        url = view.url.map(displayURL)
+        title = view.title
         loading = view.isLoading
         progress = view.estimatedProgress
         canGoBack = view.canGoBack
         canGoForward = view.canGoForward
     }
 
-    private func isWebURL(_ url: URL) -> Bool {
-        ["http", "https"].contains(url.scheme?.lowercased()) && url.host != nil && url.user == nil && url.password == nil
+    private func displayURL(_ url: URL) -> URL {
+        guard let selected, selected.port == 80 else { return url }
+        let qualified = Self.restoringLocalPort(in: url)
+        return (try? BrowserLoopbackOrigin(qualified)) == selected ? qualified : url
+    }
+
+    // WebKit drops :80 from localhost URLs. Bookmarks, history and new tabs
+    // must retain the explicit port required to authorize their own forward.
+    private static func restoringLocalPort(in url: URL) -> URL {
+        guard url.port == nil, url.scheme?.lowercased() == "http",
+              var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.port = 80
+        guard let qualified = parts.url, (try? BrowserLoopbackOrigin(qualified)) != nil else { return url }
+        return qualified
     }
 
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -228,25 +311,29 @@ final class RemoteBrowserTab: NSObject, ObservableObject, WKNavigationDelegate {
               !action.shouldPerformDownload else { return .cancel }
         if let frame = action.targetFrame, !frame.isMainFrame,
            ["about", "blob", "data"].contains(target.scheme?.lowercased()) { return .allow }
-        guard isWebURL(target) else { return .cancel }
+        guard BrowserAddress.isWebURL(target) else { return .cancel }
         do {
             if let requested = try origin(for: target), requested != selected {
                 if action.targetFrame?.isMainFrame != false {
-                    errorText = L("このlocalhostを開くには、ポート番号を含むURLをアドレス欄に入力してください。")
+                    errorText = L("browser.localhost.port.hint")
                 }
                 return .cancel
             }
             // A redirect cannot authorize a local port. On departure remove the exception,
             // including for subresources and WebSockets, before allowing the next page.
             if action.targetFrame?.isMainFrame == true, selected != nil, try origin(for: target) == nil {
-                try await select(nil, for: target, sequence: generation)
+                try await select(nil, sequence: generation)
             }
         } catch {
             if action.targetFrame?.isMainFrame != false { errorText = error.localizedDescription }
             return .cancel
         }
         if action.targetFrame == nil {
-            if action.navigationType == .linkActivated { view.load(action.request) }
+            if action.navigationType == .linkActivated {
+                var request = action.request
+                request.url = displayURL(target)
+                openLinkInNewTab?(request)
+            }
             return .cancel
         }
         return .allow

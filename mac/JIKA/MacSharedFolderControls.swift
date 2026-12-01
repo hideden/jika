@@ -21,10 +21,10 @@ struct MacSharedFolderControls: View {
     var body: some View {
         let grant = model.sharedFolder(for: peer)
         VStack(alignment: .leading, spacing: 5) {
-            MacPermissionPicker(title: L("ファイル共有"),
-                                options: [(.off, L("オフ")), (.readOnly, "DL"), (.readWrite, "DL/UL")],
+            MacPermissionPicker(title: L("files.sharing.title"),
+                                options: [(.off, L("setting.off")), (.readOnly, "DL"), (.readWrite, "DL/UL")],
                                 selection: access)
-            .help("DLはダウンロード、DL/ULはダウンロードとアップロードを許可します。")
+            .help("files.transfer.access.hint")
             .accessibilityIdentifier("receive.files.permission")
             if let grant {
                 Button { chooseFolder(grant.access, replacing: grant) } label: {
@@ -37,17 +37,17 @@ struct MacSharedFolderControls: View {
                     .foregroundStyle(JIKAStyle.accentText)
                 }
                 .buttonStyle(.plain)
-                .help("共有フォルダを変更")
-                .accessibilityLabel(L("共有フォルダを変更") + " " + grant.name)
+                .help("files.folder.change")
+                .accessibilityLabel(L("files.folder.change") + " " + grant.name)
                 .accessibilityIdentifier("receive.files.folder")
             } else {
-                Label("フォルダ未選択", systemImage: "folder")
+                Label("files.folder.unselected", systemImage: "folder")
                     .font(.caption).foregroundStyle(JIKAStyle.muted)
             }
         }
         .frame(width: MacServicePicker.width, alignment: .leading)
         .disabled(choosingFolder)
-        .alert("共有フォルダを設定できません", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+        .alert("files.folder.set.failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(verbatim: error ?? "") }
     }
@@ -59,10 +59,10 @@ struct MacSharedFolderControls: View {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.prompt = L("このフォルダを共有")
+        panel.prompt = L("files.folder.share")
         panel.message = access == .readWrite
-            ? L("この端末にダウンロードとアップロードを許可するフォルダを選んでください。")
-            : L("この端末にダウンロードを許可するフォルダを選んでください。")
+            ? L("files.folder.choose.read.write")
+            : L("files.folder.choose.read.only")
         panel.begin { result in
             choosingFolder = false
             guard result == .OK, let url = panel.url, model.sharedFolder(for: peer) == previous else { return }

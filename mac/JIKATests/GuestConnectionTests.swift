@@ -264,9 +264,9 @@ final class GuestConnectionTests: XCTestCase {
             await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
             try await waitForConnection(host: host, viewer: viewer)
             let terminal = try XCTUnwrap(viewer.terminalSession)
-            let windows = MacPeerScreenWindows()
+            let windows = MacPeerWindows()
             @MainActor func openScreen() -> NSWindow? {
-                windows.show(model: terminal, guest: viewer, name: "テスト端末")
+                windows.showScreen(model: terminal, guest: viewer, name: "Test device")
             }
             XCTAssertNil(openScreen())
 
@@ -439,10 +439,10 @@ final class GuestConnectionTests: XCTestCase {
             let answer = try scan(host.outboundCode, kind: .guestAnswer)
             await viewer.receive(answer, source: .directCamera, stunURL: stunURL)
             try await waitForConnection(host: host, viewer: viewer)
-            try await host.transport.sendDisplayName("共有するMac")
-            try await viewer.transport.sendDisplayName("手元のDuo")
+            try await host.transport.sendDisplayName("Shared Mac")
+            try await viewer.transport.sendDisplayName("Local Duo")
             try await waitFor("Names update independently in both directions on the same QR connection") {
-                viewer.peerDisplayName == "共有するMac" && host.peerDisplayName == "手元のDuo"
+                viewer.peerDisplayName == "Shared Mac" && host.peerDisplayName == "Local Duo"
             }
             assertExchangeCleared(host)
             assertExchangeCleared(viewer)

@@ -27,11 +27,11 @@ final class VoiceDraftTests: XCTestCase {
             field.frame.origin.x += delta.width
             field.frame.origin.y += delta.height
         }
-        field.text = "下書き"
+        field.text = "Draft"
         field.selectedRange = NSRange(location: 1, length: 0)
         for mode in [VoiceDraftKeyboardMode.closed, .system, .custom] {
             field.show(mode)
-            if mode == .system { field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0)) }
+            if mode == .system { field.setMarkedText(JapaneseSample.text("kana.reading"), selectedRange: NSRange(location: 2, length: 0)) }
             let before = field.frame.origin
             let selected = field.selectedRange
             let text = field.text
@@ -65,14 +65,14 @@ final class VoiceDraftTests: XCTestCase {
         host.view.addSubview(field)
         let target = VoiceDraftKeyboardTarget()
         target.editor = field
-        field.text = "前後"
+        field.text = "AB"
         field.selectedRange = NSRange(location: 1, length: 0)
 
         for id in ["space", "left", "backspace", "enter"] {
             let action = try XCTUnwrap(ScreenClosedRowAction(id: id))
             action.perform(with: target.input, openDictation: { XCTFail("Unexpected microphone action") })
         }
-        XCTAssertEqual(field.text, "\n 後")
+        XCTAssertEqual(field.text, "\n B")
         XCTAssertEqual(field.mode, .closed)
         XCTAssertFalse(field.isFirstResponder)
     }
@@ -84,8 +84,8 @@ final class VoiceDraftTests: XCTestCase {
         editor.selectedRange = (editor.text as NSString).range(of: "👩🏽‍💻")
         input.apply(.key(.two, modifiers: [.shift]), to: editor)
         input.apply(.key(.returnKey, modifiers: []), to: editor)
-        input.apply(.text("日本語"), to: editor)
-        XCTAssertEqual(editor.text, "a@\n日本語b")
+        input.apply(.text(JapaneseSample.text("country.language")), to: editor)
+        XCTAssertEqual(editor.text, "a@\n" + JapaneseSample.text("country.language") + "b")
     }
 
     @MainActor func testLocalKeyboardMovesAcrossWholeCharactersAndDeletesSelection() {
@@ -106,14 +106,14 @@ final class VoiceDraftTests: XCTestCase {
     @MainActor func testChangingDirectionShrinksDraftSelection() {
         let editor = UITextView()
         let input = VoiceDraftLocalInput()
-        editor.text = "あいうえ"
+        editor.text = "abcd"
         editor.selectedRange = NSRange(location: 3, length: 0)
         for key in [GuestInputFrame.Key.leftArrow, .leftArrow, .rightArrow] {
             input.apply(.key(key, modifiers: [.shift]), to: editor)
         }
         XCTAssertEqual(editor.selectedRange, NSRange(location: 2, length: 1))
         input.apply(.key(.a, modifiers: [.shift]), to: editor)
-        XCTAssertEqual(editor.text, "あいAえ")
+        XCTAssertEqual(editor.text, "abAd")
     }
 
     func testDictationUsesPreferredLanguageFromClosedRow() {
@@ -122,12 +122,16 @@ final class VoiceDraftTests: XCTestCase {
     }
 
     func testDictationRevisionsPreserveTypedPrefixAndDoNotRepeatPartialWords() {
-        let japanese = VoiceDraftTranscription(initialText: "予定：")
-        XCTAssertEqual(japanese.replacingPartial(with: "かい"), "予定：かい")
-        let corrected = japanese.replacingPartial(with: "会議")
-        XCTAssertEqual(corrected, "予定：会議")
+        let prefix = JapaneseSample.text("meeting.prefix")
+        let reading = JapaneseSample.text("meeting.reading")
+        let candidate = JapaneseSample.text("meeting.candidate")
+        let suffix = JapaneseSample.text("kana.suffix")
+        let japanese = VoiceDraftTranscription(initialText: prefix)
+        XCTAssertEqual(japanese.replacingPartial(with: reading), prefix + reading)
+        let corrected = japanese.replacingPartial(with: candidate)
+        XCTAssertEqual(corrected, prefix + candidate)
         let nextRecording = VoiceDraftTranscription(initialText: corrected)
-        XCTAssertEqual(nextRecording.replacingPartial(with: "です"), "予定：会議です")
+        XCTAssertEqual(nextRecording.replacingPartial(with: suffix), prefix + candidate + suffix)
 
         let english = VoiceDraftTranscription(initialText: "Please")
         XCTAssertEqual(english.replacingPartial(with: "run"), "Please run")

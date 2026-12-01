@@ -6,6 +6,46 @@ import XCTest
 
 @MainActor
 final class BrowserWebKitTests: XCTestCase {
+    func testAddressBarPreservesWebAndLocalAddresses() throws {
+        let cases = [
+            (" https://example.com:8443/wiki?q=jika ", "https://example.com:8443/wiki?q=jika"),
+            ("example.com/path", "https://example.com/path"),
+            ("example.com/a b", "https://example.com/a%20b"),
+            ("例え.jp", "https://xn--r8jz45g.jp"),
+            ("localhost:3000/app", "http://localhost:3000/app"),
+            ("localhost:3000/My Page", "http://localhost:3000/My%20Page"),
+            ("127.0.0.1:4321", "http://127.0.0.1:4321"),
+            ("[::1]:3000", "http://[::1]:3000"),
+            ("2001:db8::42", "https://[2001:db8::42]"),
+            ("192.168.1.10:8080", "https://192.168.1.10:8080"),
+            ("buildbox:8443/path", "https://buildbox:8443/path"),
+            ("http://buildbox", "http://buildbox")
+        ]
+        for (input, expected) in cases {
+            XCTAssertEqual(try XCTUnwrap(BrowserAddress.destination(for: input)).absoluteString, expected, input)
+        }
+    }
+
+    func testAddressBarSearchPreservesTheWholeQuery() throws {
+        for input in ["JIKA", "今日の天気", "mac 操作", "C++", "A+B & 100% #1", "example.com 検索語",
+                      "site:example.com JIKA", "how to open https://example.com"] {
+            let url = try XCTUnwrap(BrowserAddress.destination(for: " " + input + " "))
+            let parts = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+            XCTAssertEqual(parts.host, "www.google.com", input)
+            XCTAssertEqual(parts.scheme, "https")
+            XCTAssertEqual(parts.path, "/search")
+            XCTAssertEqual(parts.queryItems, [URLQueryItem(name: "q", value: input)])
+            XCTAssertFalse(try XCTUnwrap(parts.percentEncodedQuery).contains("+"))
+        }
+    }
+
+    func testAddressBarDoesNotSendUnsupportedURLsOrCredentialsToSearch() {
+        for input in ["  ", "https://", "http://bad host", "https://user:pass@example.com", "user:pass@example.com", "user:p w@example.com",
+                      "file:///private/path", "data:text/plain,private text", "javascript:alert(1)", "ftp://example.com"] {
+            XCTAssertNil(BrowserAddress.destination(for: input), input)
+        }
+    }
+
     func testPageCanFetchOnlyItsForwardedLoopbackOrigin() async throws {
         let allowed = try BrowserPageTestServer()
         let local = try BrowserPageTestServer()

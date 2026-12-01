@@ -31,7 +31,7 @@ struct ContentView: View {
                         if let guest = guests.sessions.first(where: { $0.id == id }) {
                             PhoneGuestPeerDetail(session: guest, initialTool: tool)
                         } else {
-                            ContentUnavailableView("接続が終了しました", systemImage: "network.slash")
+                            ContentUnavailableView("transport.connection.ended.status", systemImage: "network.slash")
                         }
                     case .peer(let id, let tool):
                         if let link = connections.link(for: id) {
@@ -41,7 +41,7 @@ struct ContentView: View {
                                 await connections.disconnect(id)
                             }
                         } else {
-                            ContentUnavailableView("接続が終了しました", systemImage: "network.slash")
+                            ContentUnavailableView("transport.connection.ended.status", systemImage: "network.slash")
                         }
                     }
                 }
@@ -130,7 +130,7 @@ private struct PhonePeerDetail: View {
             } else if let error = model.error {
                 VStack(spacing: 16) {
                     DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: displayName, state: .failed)
-                    Text("接続できませんでした").font(.title3.bold())
+                    Text("connection.failed.title").font(.title3.bold())
                     if let reason = model.connectionRejectionReason {
                         Text(reason.localizedDescription)
                             .font(.callout)
@@ -138,10 +138,10 @@ private struct PhonePeerDetail: View {
                             .accessibilityIdentifier("peer.connection.rejectionReason")
                     }
                     if model.phase == .idle || model.phase == .ended {
-                        Button("もう一度試す") { show(nil); retry() }.buttonStyle(JIKAPrimaryButtonStyle())
+                        Button("action.try.again") { show(nil); retry() }.buttonStyle(JIKAPrimaryButtonStyle())
                     }
                     if model.connectionRejectionReason == nil {
-                        DisclosureGroup("技術的な詳細") {
+                        DisclosureGroup("connection.technical.details") {
                             Text(error).font(.footnote.monospaced()).textSelection(.enabled)
                         }
                     }
@@ -169,7 +169,7 @@ private struct PhonePeerDetail: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            PhoneDisconnectButton(title: model.phase == .connected ? "切断" : "接続を閉じる") {
+            PhoneDisconnectButton(title: model.phase == .connected ? "connection.disconnect" : "connection.close") {
                 show(nil)
                 Task { await disconnect(); dismiss() }
             }
@@ -228,12 +228,12 @@ private struct PhoneSettings: View {
                 NavigationLink {
                     DeviceNameSettings()
                 } label: {
-                    LabeledContent("表示名") { Text(verbatim: DeviceDisplayName.normalized(savedName) ?? DeviceDisplayName.systemName) }
+                    LabeledContent("device.display.name") { Text(verbatim: DeviceDisplayName.normalized(savedName) ?? DeviceDisplayName.systemName) }
                 }
                 .accessibilityIdentifier("phone.settings.editName")
             }
             .listRowBackground(JIKAStyle.surface)
-            Section("外観") {
+            Section("appearance.title") {
                 JIKAAppearancePicker()
             }
             .listRowBackground(JIKAStyle.surface)
@@ -242,10 +242,10 @@ private struct PhoneSettings: View {
             RegisteredConnectionSettings(model: setup)
                 .listRowBackground(JIKAStyle.surface)
             if !setup.registeredPeerFingerprints.isEmpty {
-                Section("登録済みのデバイス") {
+                Section("pairing.devices.title") {
                     ForEach(setup.registeredPeerFingerprints, id: \.self) { fingerprint in
                         let name = connections.targets.first { $0.id == fingerprint }?.name
-                            ?? setup.rememberedDisplayName(for: fingerprint) ?? L("登録端末")
+                            ?? setup.rememberedDisplayName(for: fingerprint) ?? L("pairing.device.title")
                         NavigationLink {
                             PhoneRegisteredDeviceSettings(connections: connections, name: name, fingerprint: fingerprint)
                         } label: {
@@ -271,7 +271,7 @@ private struct PhoneSettings: View {
                 NavigationLink {
                     DebugLogView()
                 } label: {
-                    Label("デバッグログ", systemImage: "list.bullet.rectangle")
+                    Label("debug.log.title", systemImage: "list.bullet.rectangle")
                 }
                 .accessibilityIdentifier("phone.settings.debugLog")
             }
@@ -279,7 +279,7 @@ private struct PhoneSettings: View {
         }
         .phoneGroupedSurface()
         .textCase(nil)
-        .navigationTitle("設定")
+        .navigationTitle("settings.title")
         .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -308,24 +308,24 @@ private struct PhoneRegisteredDeviceSettings: View {
 
     var body: some View {
         Form {
-            Section("登録した鍵の指紋") {
+            Section("pairing.key.fingerprint") {
                 Text(verbatim: groupedFingerprint(fingerprint))
                     .font(.body.monospaced())
                     .textSelection(.enabled)
             }
             .listRowBackground(JIKAStyle.surface)
             Section {
-                Button("登録を解除", role: .destructive) { removing = true }
+                Button("pairing.unpair", role: .destructive) { removing = true }
                     .disabled(linkActive)
             } footer: {
-                if linkActive { Text("接続を終了すると、登録を解除できます。") }
+                if linkActive { Text("pairing.unpair.disconnect.first") }
             }
             .listRowBackground(JIKAStyle.surface)
         }
         .phoneGroupedSurface()
         .navigationTitle(name)
-        .confirmationDialog("端末の登録を解除しますか？", isPresented: $removing, titleVisibility: .visible) {
-            Button("登録を解除", role: .destructive) {
+        .confirmationDialog("pairing.unpair.device.prompt", isPresented: $removing, titleVisibility: .visible) {
+            Button("pairing.unpair", role: .destructive) {
                 guard !linkActive, connections.setup.selectRegisteredPeer(fingerprint) else { return }
                 connections.setup.forgetPeer()
                 dismiss()
@@ -344,24 +344,24 @@ private struct DeviceNameSettings: View {
     var body: some View {
         Form {
             Section {
-                TextField("表示名", text: $draft, prompt: Text(verbatim: DeviceDisplayName.systemName))
+                TextField("device.display.name", text: $draft, prompt: Text(verbatim: DeviceDisplayName.systemName))
                     .autocorrectionDisabled()
                     .focused($isEditing)
                     .submitLabel(.done)
                     .onSubmit(save)
-                    .accessibilityLabel("この端末の表示名")
+                    .accessibilityLabel("device.display.name.local")
                     .accessibilityIdentifier("phone.settings.deviceName")
             } footer: {
-                Text("接続相手の JIKA に表示されます。空欄で「\(DeviceDisplayName.systemName)」を使います。")
+                Text(.deviceDisplayNameHint(DeviceDisplayName.systemName))
             }
             .listRowBackground(JIKAStyle.surface)
         }
         .phoneGroupedSurface()
-        .navigationTitle("表示名")
+        .navigationTitle("device.display.name")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
-                Button("保存", action: save)
+                Button("action.save", action: save)
                     .disabled((DeviceDisplayName.normalized(draft) ?? "") == savedName)
                     .accessibilityIdentifier("phone.settings.saveDeviceName")
             }

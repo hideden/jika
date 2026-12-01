@@ -154,7 +154,7 @@
 			};
 			buildConfigurationList = A30000000000000000000050 /* Build configuration list for PBXProject "JIKA" */;
 			compatibilityVersion = "Xcode 16.0";
-			developmentRegion = ja;
+			developmentRegion = en;
 			hasScannedForEncodings = 0;
 			knownRegions = (
 				ja,

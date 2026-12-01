@@ -42,11 +42,11 @@ enum PersonalDeviceDirectoryError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidDevice: return L("同じ Apple Account の端末情報を読み取れません。端末一覧を更新してください。")
-        case .invalidExchange: return L("iCloud の端末登録情報を確認できません。登録をやり直してください。")
-        case .busy: return L("接続先の Mac で別の端末を登録中です。完了してから再試行してください。")
-        case .expired: return L("端末登録の期限が切れました。新しい登録を開始してください。")
-        case .replaced: return L("この端末登録は終了しました。新しい登録を開始してください。")
+        case .invalidDevice: return L("cloud.devices.read.failed")
+        case .invalidExchange: return L("cloud.pairing.details.invalid")
+        case .busy: return L("pairing.remote.busy")
+        case .expired: return L("pairing.timeout")
+        case .replaced: return L("pairing.session.ended")
         }
     }
 }

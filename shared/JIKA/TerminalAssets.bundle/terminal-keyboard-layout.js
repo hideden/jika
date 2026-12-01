@@ -8,18 +8,21 @@
         Enter: "⏎", ShiftTab: "⇧Tab", Left: "←", Down: "↓", Up: "↑", Right: "→",
         PageUp: "PgUp", PageDown: "PgDn"
     };
+    const strings = window.jikaTerminalLabels || {};
+    const localized = key => strings[key] ?? key;
+    if (strings.lang) document.documentElement.lang = strings.lang;
     const accessibilityLabels = {
-        Hide: ["キーボードを隠す", "Hide keyboard"], System: ["標準キーボードを開く", "Open system keyboard"],
-        OpenCustom: ["独自キーボードを開く", "Open custom keyboard"],
-        Dictation: ["音声入力下書き", "Dictation Draft"],
-        Esc: ["エスケープ", "Escape"], Tab: ["タブキー", "Tab key"], Enter: ["リターン", "Return"],
-        ShiftTab: ["シフト＋タブ", "Shift+Tab"], Backspace: ["バックスペース", "Backspace"],
-        Left: ["左矢印", "Left arrow"], Right: ["右矢印", "Right arrow"],
-        Up: ["上矢印", "Up arrow"], Down: ["下矢印", "Down arrow"],
-        Menu: ["ターミナルメニュー", "Terminal menu"], NumberRow: ["数字段", "Number row"],
-        Shortcuts: ["ショートカット", "Shortcuts"], Command: ["コマンド", "Command"], Space: ["スペース", "Space"],
-        CursorPad: ["上下左右にフリックしてカーソルを移動", "Flick in any direction to move the cursor"],
-        PagePad: ["上はPage Up、下はPage Down、左はHome、右はEnd", "Flick up for Page Up, down for Page Down, left for Home, or right for End"]
+        Hide: "keyboard.hide", System: "keyboard.system.open",
+        OpenCustom: "keyboard.custom.open",
+        Dictation: "keyboard.dictation",
+        Esc: "keyboard.escape", Tab: "keyboard.tab", Enter: "keyboard.return",
+        ShiftTab: "keyboard.shift.tab", Backspace: "keyboard.backspace",
+        Left: "keyboard.left", Right: "keyboard.right",
+        Up: "keyboard.up", Down: "keyboard.down",
+        Menu: "keyboard.menu", NumberRow: "keyboard.number.row",
+        Shortcuts: "keyboard.shortcuts", Command: "keyboard.command", Space: "keyboard.space",
+        CursorPad: "keyboard.cursor.pad",
+        PagePad: "keyboard.page.pad"
     };
     accessibilityLabels.OpenSystem = accessibilityLabels.System;
     const iconTemplates = {
@@ -111,11 +114,6 @@
         id, Math.max(...family.rows.map(row => row.keys.filter(key => key.gap).length))
     ]));
 
-    function localized(ja, en) {
-        const strings = window.jikaTerminalLabels || {};
-        return strings[ja] ?? (document.documentElement.lang.startsWith("ja") ? ja : en);
-    }
-
     function closestScreen(screens, width) {
         return screens.reduce((nearest, screen) =>
             Math.abs(screen.width - width) < Math.abs(nearest.width - width) ? screen : nearest);
@@ -201,7 +199,7 @@
         }
         button.append(label);
         const accessible = accessibilityLabels[visualKey];
-        button.setAttribute("aria-label", accessible ? localized(...accessible) : key.k);
+        button.setAttribute("aria-label", accessible ? localized(accessible) : key.k);
         if (modifiers.has(key.k)) button.setAttribute("aria-pressed", "false");
         if (key.k === "NumberRow") button.setAttribute("aria-pressed", String(full));
         if (visualKey === "Shortcuts" || (key.k === "NumberRow" && shortcutHold)) {
@@ -213,7 +211,7 @@
             }
             if (key.k === "NumberRow") {
                 button.dataset.hold = "Shortcuts";
-                button.setAttribute("aria-description", localized("長押しでショートカットを開きます。", "Hold to open shortcuts."));
+                button.setAttribute("aria-description", localized("keyboard.shortcuts.hold"));
                 appendIcon(button, "Shortcuts");
             }
         }
@@ -389,11 +387,11 @@
             custom.dataset.family = family;
             custom.dataset.full = String(full);
             custom.dataset.screenSharing = String(screenSharing);
-            custom.setAttribute("aria-label", localized("独自キーボード", "Custom keyboard"));
+            custom.setAttribute("aria-label", localized("keyboard.custom.title"));
         }
         if (closed && !closed.childElementCount) {
             closed.replaceChildren(...spec.closedRow.map(key => createKey({k: key}, false)));
-            closed.setAttribute("aria-label", localized("ターミナルの操作キー", "Terminal keys"));
+            closed.setAttribute("aria-label", localized("keyboard.terminal.keys"));
         }
         return {family, screen: screen.id};
     }

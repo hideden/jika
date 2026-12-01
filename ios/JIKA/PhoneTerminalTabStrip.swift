@@ -81,7 +81,7 @@ struct PhoneTerminalTabStrip: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(selected ? JIKAStyle.ink : JIKAStyle.muted)
-            .accessibilityLabel("タブ \(tab.number)、\(tab.title)")
+            .accessibilityLabel(L(.terminalTabNumberTitle(tab.number, tab.title)))
             .accessibilityAddTraits(selected ? .isSelected : [])
             .accessibilityIdentifier("terminal.tabs.select." + tab.id.uuidString)
             if selected && model.canCloseRemoteTerminalTab(tab.id) {
@@ -112,7 +112,7 @@ struct PhoneTerminalTabStrip: View {
         .buttonStyle(.plain)
         .foregroundStyle(JIKAStyle.ink)
         .disabled(!model.canCreateRemoteTerminalTab)
-        .accessibilityLabel(Text(verbatim: model.creatingRemoteTerminalTab ? L("タブを作成中") : L("タブを追加")))
+        .accessibilityLabel(Text(verbatim: model.creatingRemoteTerminalTab ? L("terminal.tab.creating") : L("terminal.tab.new")))
         .accessibilityIdentifier("terminal.tabs.add")
     }
 }

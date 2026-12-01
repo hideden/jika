@@ -106,12 +106,12 @@ struct VoiceDraftEditor: View {
                 insertFailed = true
             }
         }
-        .confirmationDialog("ショートカット", isPresented: $showsEditingCommands) {
-            Button("すべて選択") { input.editingCommand(.a) }
-            Button("カット") { input.editingCommand(.x) }
-            Button("コピー") { input.editingCommand(.c) }
-            Button("ペースト") { input.editingCommand(.v) }
-            Button("キャンセル", role: .cancel) {}
+        .confirmationDialog("keyboard.shortcuts", isPresented: $showsEditingCommands) {
+            Button("action.select.all") { input.editingCommand(.a) }
+            Button("action.cut") { input.editingCommand(.x) }
+            Button("action.copy") { input.editingCommand(.c) }
+            Button("action.paste") { input.editingCommand(.v) }
+            Button("action.cancel", role: .cancel) {}
         }
     }
 
@@ -151,7 +151,7 @@ struct VoiceDraftEditor: View {
                     Image(systemName: "xmark").font(.body.weight(.medium)).foregroundStyle(.secondary)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
                 }
-                .accessibilityLabel("閉じる")
+                .accessibilityLabel("action.close")
                 .accessibilityIdentifier(identifierPrefix + ".cancel")
 
                 ZStack(alignment: .topLeading) {
@@ -160,7 +160,7 @@ struct VoiceDraftEditor: View {
                                         userChangedMode: { edit(using: $0) },
                                         movePanel: { movePanel(by: $0, within: travel) })
                     if speech.text.isEmpty {
-                        Text(speech.phase == .listening ? "聞き取り中…" : "タップして入力")
+                        Text(speech.phase == .listening ? "dictation.listening" : "dictation.draft.tap.to.type")
                             .font(.callout).foregroundStyle(.secondary).lineLimit(2)
                             .padding(.horizontal, 5).padding(.top, 2)
                             .allowsHitTesting(false).accessibilityHidden(true)
@@ -199,19 +199,19 @@ struct VoiceDraftEditor: View {
                 .disabled(speech.text.isEmpty && speech.phase != .listening)
             }
             if insertFailed {
-                Text("下書きを送信できませんでした。").font(.footnote).foregroundStyle(.secondary)
+                Text("dictation.draft.send.failed").font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal, 7).padding(.vertical, 2)
             }
             if let message = speech.message {
                 Text(verbatim: message).font(.footnote).foregroundStyle(.secondary)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                 if speech.permissionDenied, let url = URL(string: UIApplication.openSettingsURLString) {
-                    Button("設定を開く") { openURL(url) }.font(.footnote).padding(.horizontal, 7)
+                    Button("settings.open") { openURL(url) }.font(.footnote).padding(.horizontal, 7)
                 }
             }
             if speech.phase == .listening {
                 ProgressView(value: speech.inputLevel)
-                    .accessibilityLabel("マイクの入力レベル")
+                    .accessibilityLabel("dictation.microphone.level")
                     .tint(JIKAStyle.accent).padding(.horizontal, 7)
             }
         }
@@ -263,10 +263,10 @@ struct VoiceDraftEditor: View {
 
     private var microphoneTitle: LocalizedStringKey {
         switch speech.phase {
-        case .idle: "音声入力を開始"
-        case .preparing: "マイクを準備中…"
-        case .listening: "音声入力を停止"
-        case .finishing: "音声入力を終了中…"
+        case .idle: "dictation.start"
+        case .preparing: "dictation.microphone.preparing"
+        case .listening: "dictation.stop"
+        case .finishing: "dictation.finishing"
         }
     }
 }
@@ -283,7 +283,7 @@ private struct VoiceDraftInsertButton: UIViewRepresentable {
         configuration.baseForegroundColor = UIColor(JIKAStyle.accentText)
         configuration.contentInsets = .zero
         button.configuration = configuration
-        button.accessibilityLabel = L("下書きを入力")
+        button.accessibilityLabel = L("dictation.draft.insert")
         button.accessibilityIdentifier = identifier
         button.addAction(UIAction { [coordinator = context.coordinator] _ in coordinator.insert() }, for: .touchUpInside)
         return button
@@ -376,14 +376,14 @@ private final class VoiceDraftSpeech: ObservableObject {
         setupTask = Task { [weak self] in
             guard let self, self.sessionID == id else { return }
             if AVAudioApplication.shared.recordPermission == .undetermined {
-                self.message = L("マイクへのアクセスを確認中…")
+                self.message = L("dictation.microphone.checking")
             }
             guard await AVAudioApplication.requestRecordPermission() else {
                 guard self.sessionID == id else { return }
                 self.cancel()
                 GuestDiagnostics.record("dictation.permission.denied microphone")
                 self.permissionDenied = true
-                self.message = L("マイクの使用を設定で許可してください。")
+                self.message = L("dictation.microphone.permission.required")
                 return
             }
             guard self.sessionID == id else { return }
@@ -398,7 +398,7 @@ private final class VoiceDraftSpeech: ObservableObject {
                     } catch VoiceDraftAnalyzer.SetupError.languageAssets {
                         guard self.sessionID == id else { return }
                         self.cancel()
-                        self.message = L("音声入力の言語データを準備できませんでした。通信環境を確認してもう一度お試しください。")
+                        self.message = L("dictation.language.prepare.failed")
                         return
                     }
                 }
@@ -407,7 +407,7 @@ private final class VoiceDraftSpeech: ObservableObject {
                 guard self.sessionID == id else { return }
                 GuestDiagnostics.record("dictation.start.failed code=\((error as NSError).code)")
                 self.cancel()
-                self.message = L("音声入力を開始できませんでした。マイクを確認してもう一度お試しください。")
+                self.message = L("dictation.start.failed")
             }
         }
     }
@@ -416,7 +416,7 @@ private final class VoiceDraftSpeech: ObservableObject {
     private func startAnalysis(locale: Locale, id: UUID) async throws {
         let analysis = try await VoiceDraftAnalyzer.prepare(locale: locale) { [weak self] in
             guard let self, self.sessionID == id else { return }
-            self.message = L("音声入力の言語データを準備中…")
+            self.message = L("dictation.language.preparing")
         }
         guard sessionID == id else { analysis.cancel(); return }
         self.analysis = analysis
@@ -432,7 +432,7 @@ private final class VoiceDraftSpeech: ObservableObject {
             } catch {
                 guard let self, self.sessionID == id else { return }
                 GuestDiagnostics.record("dictation.analysis.failed code=\((error as NSError).code)")
-                self.message = L("音声入力が中断されました。もう一度開始できます。")
+                self.message = L("dictation.interrupted")
             }
             guard let self, self.sessionID == id else { return }
             self.complete()
@@ -448,12 +448,12 @@ private final class VoiceDraftSpeech: ObservableObject {
             cancel()
             GuestDiagnostics.record("dictation.permission.denied speech")
             permissionDenied = true
-            message = L("マイクと音声認識の使用を設定で許可してください。")
+            message = L("dictation.permissions.required")
             return
         }
         guard let recognizer = SFSpeechRecognizer(locale: locale), recognizer.supportsOnDeviceRecognition else {
             cancel()
-            message = L("この言語の端末内音声認識は利用できません。キーボードで入力できます。")
+            message = L("dictation.language.unsupported")
             return
         }
         self.recognizer = recognizer
@@ -470,7 +470,7 @@ private final class VoiceDraftSpeech: ObservableObject {
             }
             if failed || final {
                 if failed && self.phase == .listening {
-                    self.message = L("音声入力が中断されました。もう一度開始できます。")
+                    self.message = L("dictation.interrupted")
                 }
                 self.complete()
             }
@@ -563,8 +563,8 @@ private final class VoiceDraftSpeech: ObservableObject {
     private func complete() {
         if !receivedText, message == nil {
             message = detectedInput
-                ? L("音声を認識できませんでした。もう一度話してください。")
-                : L("マイクに音声が届いていません。入力先を確認してもう一度話してください。")
+                ? L("dictation.speech.unrecognized")
+                : L("dictation.microphone.silent")
             GuestDiagnostics.record("dictation.finished.empty buffers=\(receivedBuffer) signal=\(detectedInput)")
         }
         cancel()
@@ -607,7 +607,7 @@ private final class VoiceDraftSpeech: ObservableObject {
         guard phase != .idle else { return }
         GuestDiagnostics.record("dictation.interrupted")
         cancel()
-        message = L("音声入力が中断されました。もう一度開始できます。")
+        message = L("dictation.interrupted")
     }
 
     func audioSessionInterrupted() {

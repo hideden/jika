@@ -6,7 +6,7 @@ struct PhonePushRegistration: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        PhoneQRExchangeSheet(title: L("Mac を追加"), onClose: { dismiss() }) {
+        PhoneQRExchangeSheet(title: L("pairing.add.mac"), onClose: { dismiss() }) {
             PushRegistrationForm(model: model, cameraHeight: 280) { dismiss() }
         }
     }
@@ -24,10 +24,10 @@ struct PhoneQRExchangeSheet<Content: View>: View {
             ScrollView {
                 VStack(spacing: 18) {
                     if let guestMethod {
-                        Picker("ゲスト接続の方法", selection: guestMethod) {
+                        Picker("guest.connection.method", selection: guestMethod) {
                             Text("QR").tag(GuestExchangeMethod.qr)
-                            Text("招待コード").tag(GuestExchangeMethod.code)
-                            Text("手動").tag(GuestExchangeMethod.manual)
+                            Text("invitation.code.title").tag(GuestExchangeMethod.code)
+                            Text("exchange.method.manual").tag(GuestExchangeMethod.manual)
                         }
                         .pickerStyle(.segmented)
                     }
@@ -39,12 +39,12 @@ struct PhoneQRExchangeSheet<Content: View>: View {
                 .frame(maxWidth: .infinity)
             }
             .background(JIKAStyle.canvas)
-            .navigationTitle(guestMethod == nil ? title : L("ゲストとして接続"))
+            .navigationTitle(guestMethod == nil ? title : L("guest.connect.action"))
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる", action: onClose).accessibilityIdentifier("phone.qr.close")
+                    Button("action.close", action: onClose).accessibilityIdentifier("phone.qr.close")
                 }
             }
         }

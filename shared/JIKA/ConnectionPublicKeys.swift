@@ -25,7 +25,7 @@ struct ConnectionSignaling {
     let peer: ConnectionPublicKeys
 
     static let cipherSuite = HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly
-    private static let encryption = "HPKE（X25519 / HKDF-SHA256 / ChaCha20-Poly1305）"
-    static let encryptedDescription = L("Offer・Answer は Ed25519 署名と\(encryption)による暗号化")
-    static let manualGuestDescription = L("Offer は Ed25519 署名付きの平文。Answer は Ed25519 署名と\(encryption)による暗号化")
+    private static let encryption = L("connection.encryption.suite")
+    static let encryptedDescription = L(.exchangeSecurityEncryptedOffer(encryption))
+    static let manualGuestDescription = L(.exchangeSecurityPlaintextOffer(encryption))
 }

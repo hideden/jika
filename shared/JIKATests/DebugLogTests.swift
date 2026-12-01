@@ -46,7 +46,7 @@ final class DebugLogTests: XCTestCase {
 
     func testExportDocumentCapturesTheCurrentUTF8ReportForSaving() throws {
         let log = DebugLogStore()
-        log.record("test.event name=接続")
+        log.record("test.event name=café")
         let report = log.exportText()
         let document = DebugLogDocument(text: report)
         log.record("test.event after-export")
@@ -58,7 +58,7 @@ final class DebugLogTests: XCTestCase {
         let contents = try String(contentsOf: destination, encoding: .utf8)
         XCTAssertEqual(destination.pathExtension, "txt")
         XCTAssertEqual(contents, report)
-        XCTAssertTrue(contents.contains("test.event name=接続"))
+        XCTAssertTrue(contents.contains("test.event name=café"))
         XCTAssertFalse(contents.contains("after-export"))
     }
 

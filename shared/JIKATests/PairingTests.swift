@@ -82,6 +82,38 @@ final class PairingTests: XCTestCase {
     }
 
     @MainActor
+    func testBrowserBookmarksBelongToEachRegistrationAndSurviveRelaunch() throws {
+        let keys = makeKeyMaterial(), defaults = try isolatedDefaults()
+        let local = try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init)
+        let first = try identity(), second = try identity()
+        try local.pair(with: first.pairingCode)
+        try local.pair(with: second.pairingCode)
+        let url = try XCTUnwrap(URL(string: "http://localhost:8080/dashboard#status"))
+        let firstBookmarks = local.browserBookmarks(for: first.fingerprint)
+        let secondBookmarks = local.browserBookmarks(for: second.fingerprint)
+        firstBookmarks.add(url: url, title: "First Mac")
+        firstBookmarks.add(url: url, title: "Duplicate")
+        secondBookmarks.add(url: url, title: "Second Mac")
+        let firstItem = BrowserBookmark(url: url, title: "First Mac")
+        let secondItem = BrowserBookmark(url: url, title: "Second Mac")
+        XCTAssertEqual(firstBookmarks.items, [firstItem])
+        XCTAssertEqual(secondBookmarks.items, [secondItem])
+
+        let reloaded = try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init)
+        let reloadedBookmarks = reloaded.browserBookmarks(for: first.fingerprint)
+        XCTAssertEqual(reloadedBookmarks.items, [firstItem])
+        reloadedBookmarks.remove(firstItem)
+        XCTAssertTrue(firstBookmarks.items.isEmpty)
+        firstBookmarks.add(url: url, title: "First Mac")
+        reloaded.forgetPeer(first.fingerprint, announceToAccount: false)
+        XCTAssertTrue(firstBookmarks.items.isEmpty)
+        XCTAssertEqual(secondBookmarks.items, [secondItem])
+        try local.pair(with: first.pairingCode)
+        firstBookmarks.add(url: url, title: "Expired browser")
+        XCTAssertTrue(local.browserBookmarks(for: first.fingerprint).items.isEmpty)
+    }
+
+    @MainActor
     func testOnlyVerifiedOfferSelectsPeerAndItsAnswerUsesTheRecordedKey() throws {
         let local = try identity(), first = try identity(), second = try identity(), unknown = try identity()
         for device in [first, second, unknown] { try device.pair(with: local.pairingCode) }

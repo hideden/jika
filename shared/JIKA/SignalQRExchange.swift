@@ -10,7 +10,7 @@ struct SignalQRReader: View {
     let onReceive: (String, SignalQR.Kind) -> Void
 
     init(kind: SignalQR.Kind, cameraHeight: CGFloat? = nil,
-         instruction: String = L("相手の画面の QR 全体をカメラに映してください。"),
+         instruction: String = L("qr.scan.full.code.hint"),
          onReceive: @escaping (String, SignalQR.Kind) -> Void) {
         _assembler = State(initialValue: SignalQR.Assembler(kind: kind))
         self.cameraHeight = cameraHeight
@@ -46,7 +46,7 @@ struct SignalQRReader: View {
         if let message {
             Text(message).foregroundStyle(JIKAStyle.danger).font(.callout)
         } else if assembler.totalCount > 0 {
-            Text("読み取り済み \(assembler.receivedCount) / \(assembler.totalCount)")
+            Text(.qrScanProgress(assembler.receivedCount, assembler.totalCount))
                 .font(.callout.monospacedDigit())
         } else if !instruction.isEmpty {
             Text(instruction)

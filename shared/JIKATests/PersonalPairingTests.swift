@@ -21,11 +21,11 @@ final class PersonalPairingTests: XCTestCase {
 
     func testDeviceDisplayNameCanBeSavedAndResetWithoutSplittingCharacters() {
         let preferences = InMemoryPersonalPreferences()
-        DeviceDisplayName.save("  秀で伝 Duo\n  ", in: preferences)
-        XCTAssertEqual(DeviceDisplayName.customName(in: preferences), "秀で伝 Duo")
-        let longName = String(repeating: "機", count: 31) + "🍎"
+        DeviceDisplayName.save("  René’s Duo\n  ", in: preferences)
+        XCTAssertEqual(DeviceDisplayName.customName(in: preferences), "René’s Duo")
+        let longName = String(repeating: "€", count: 31) + "🍎"
         DeviceDisplayName.save(longName, in: preferences)
-        XCTAssertEqual(DeviceDisplayName.customName(in: preferences), String(repeating: "機", count: 31))
+        XCTAssertEqual(DeviceDisplayName.customName(in: preferences), String(repeating: "€", count: 31))
         DeviceDisplayName.save("  ", in: preferences)
         XCTAssertNil(DeviceDisplayName.customName(in: preferences))
         XCTAssertNil(preferences.object(forKey: DeviceDisplayName.preferenceKey))
@@ -63,7 +63,7 @@ final class PersonalPairingTests: XCTestCase {
         defer { stop(mac, phone) }
         var incomingPrompts = 0
         mac.onIncomingPersonalPairing = { incomingPrompts += 1 }
-        let sameName = "共有の Mac"
+        let sameName = "Shared Mac"
         let otherMac = PersonalDevice(id: String(repeating: "A", count: 32), name: sameName, kind: .mac)
         _ = try await directory.register(otherMac)
 
@@ -80,7 +80,7 @@ final class PersonalPairingTests: XCTestCase {
         XCTAssertEqual(phone.personalPairing?.peerName, sameName)
         XCTAssertEqual(phone.personalPairing?.isIncoming, false)
         XCTAssertEqual(mac.personalPairing?.isIncoming, true)
-        XCTAssertEqual(mac.personalPairing?.peerName, "登録テストの iPhone")
+        XCTAssertEqual(mac.personalPairing?.peerName, "Pairing test iPhone")
         XCTAssertEqual(phone.personalPairing?.approved, false)
         XCTAssertEqual(mac.personalPairing?.approved, false)
         let code = try XCTUnwrap(phone.personalPairing?.comparisonCode)
@@ -102,13 +102,13 @@ final class PersonalPairingTests: XCTestCase {
         }
         XCTAssertEqual(directory.approvers, Set([mac.ownFingerprint, phone.ownFingerprint]))
 
-        phone.startPersonalDiscovery(deviceName: "秀で伝 Duo")
+        phone.startPersonalDiscovery(deviceName: "René’s Duo")
         try await waitFor("the renamed iPhone to appear under its existing registration") {
-            mac.personalDevices.filter { $0.id == phone.ownFingerprint }.map(\.name) == ["秀で伝 Duo"]
+            mac.personalDevices.filter { $0.id == phone.ownFingerprint }.map(\.name) == ["René’s Duo"]
         }
         XCTAssertEqual(mac.registeredPeerFingerprints, [phone.ownFingerprint])
         #if os(macOS)
-        XCTAssertEqual(mac.terminalPeople.flatMap(\.devices).first { $0.id == phone.ownFingerprint }?.name, "秀で伝 Duo")
+        XCTAssertEqual(mac.terminalPeople.flatMap(\.devices).first { $0.id == phone.ownFingerprint }?.name, "René’s Duo")
         #endif
     }
 
@@ -134,7 +134,7 @@ final class PersonalPairingTests: XCTestCase {
         #if os(macOS)
         let person = try XCTUnwrap(mac.terminalPeople.first)
         XCTAssertEqual(mac.terminalPeople.count, 1)
-        XCTAssertEqual(person.name, L("自分"))
+        XCTAssertEqual(person.name, L("person.me"))
         XCTAssertTrue(person.terminalAllowed)
         XCTAssertEqual(Set(person.devices.map(\.id)), Set(mac.registeredPeerFingerprints))
         #endif
@@ -145,7 +145,7 @@ final class PersonalPairingTests: XCTestCase {
         let (mac, phone) = try makePeers(directory: directory)
         defer { stop(mac, phone) }
 
-        let selected = try await discoverMac(mac, from: phone, named: "登録テストの Mac", in: directory)
+        let selected = try await discoverMac(mac, from: phone, named: "Pairing test Mac", in: directory)
         try await beginPairing(phone: phone, mac: mac, selected: selected)
         phone.cancelPersonalPairing()
 
@@ -216,7 +216,7 @@ final class PersonalPairingTests: XCTestCase {
         let (mac, phone) = try makePeers(directory: directory)
         defer { stop(mac, phone) }
 
-        let selected = try await discoverMac(mac, from: phone, named: "登録テストの Mac", in: directory)
+        let selected = try await discoverMac(mac, from: phone, named: "Pairing test Mac", in: directory)
         directory.substitutedTargetCode = phone.ownCode
         phone.startPersonalPairing(with: selected)
         try await waitFor("the iPhone to reject a key that does not match the selected Mac") {
@@ -254,7 +254,7 @@ final class PersonalPairingTests: XCTestCase {
     private func discoverMac(_ mac: SessionModel, from phone: SessionModel, named name: String,
                              in directory: InMemoryPersonalDirectory) async throws -> PersonalDevice {
         mac.startPersonalDiscovery(deviceName: name)
-        phone.startPersonalDiscovery(deviceName: "登録テストの iPhone")
+        phone.startPersonalDiscovery(deviceName: "Pairing test iPhone")
         try await waitFor("Mac registration") { directory.isRegistered(mac.ownFingerprint) }
         phone.refreshPersonalDevices()
         try await waitFor("the Mac to appear on the iPhone") {

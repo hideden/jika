@@ -73,7 +73,7 @@ def launch():
     # No user profiles, history or working project are accessed by this shell.
     with tempfile.TemporaryDirectory(prefix="jika-helper-") as temporary:
         home = Path(temporary).resolve()
-        project = home / "作業 dir"
+        project = home / "Café dir"
         project.mkdir()
         (home / ".zprofile").write_text("export JIKA_LOGIN_MARKER=profile-loaded\n")
         env = {"HOME": str(home), "SHELL": "/bin/zsh", "ZDOTDIR": str(home),
@@ -136,12 +136,12 @@ class HelperTests(unittest.TestCase):
                 child.stdin.write(piece)
             receive_until(child, rb"\r?\nREADY\r?\n")
             send(child, "R", struct.pack("!HH", 112, 33))
-            send(child, "I", "stty size; pwd; echo $JIKA_LOGIN_MARKER; printf 'テスト\\n'; exit 23\n".encode())
+            send(child, "I", "stty size; pwd; echo $JIKA_LOGIN_MARKER; printf 'Café\\n'; exit 23\n".encode())
             output = receive_output_until_exit(child)
             self.assertIn(b"33 112", output)
             self.assertIn(os.fsencode(project), output)
             self.assertIn(b"profile-loaded", output)
-            self.assertIn("テスト".encode(), output)
+            self.assertIn("Café".encode(), output)
             self.assertEqual(child.wait(timeout=3), 0)
 
     def test_output_precedes_shell_exit(self):

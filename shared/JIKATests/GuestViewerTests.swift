@@ -93,7 +93,7 @@ final class GuestViewerTests: XCTestCase {
             throw APNSGatewayError.invalidQR
         }
         XCTAssertEqual(viewer.phase, .idle)
-        XCTAssertEqual(viewer.errorMessage, L("これは端末登録用のコードです。「Mac を追加」で「招待コード」を選んで貼り付けてください。"))
+        XCTAssertEqual(viewer.errorMessage, L("pairing.code.paste.hint"))
 
         let guest = try issue(.guest, guestCode: host.invitation.token)
         let registrationForm = SessionModel(role: .phone, identityProvider: { owner }, cloudStore: TestCloudMailbox(),
@@ -104,7 +104,7 @@ final class GuestViewerTests: XCTestCase {
         })
         let registered = await registrationForm.joinMacRegistrationCode(guest.qr)
         XCTAssertFalse(registered)
-        XCTAssertEqual(registrationForm.registrationError, L("これはゲスト接続用のコードです。「ゲストとして接続」で「招待コード」を選んで貼り付けてください。"))
+        XCTAssertEqual(registrationForm.registrationError, L("guest.code.paste.hint"))
 
         let (replies, replyWriter) = AsyncStream<String>.makeStream()
         let (requests, requestWriter) = AsyncStream<String>.makeStream()
@@ -400,14 +400,14 @@ final class GuestViewerTests: XCTestCase {
         }
         XCTAssertTrue(hostConnected, hostFailure ?? "")
         XCTAssertEqual(viewer.phase, .connected, viewer.errorMessage ?? "")
-        try await hostTransport.sendDisplayName("作業用のMac")
-        try await waitFor("The QR row shows the connected Mac's name") { guests.sessions.first?.name == "作業用のMac" }
+        try await hostTransport.sendDisplayName("Studio Mac")
+        try await waitFor("The QR row shows the connected Mac's name") { guests.sessions.first?.name == "Studio Mac" }
         var observedRename = false
         let observation = guests.objectWillChange.sink {
-            if guests.sessions.first?.name == "書斎のMac" { observedRename = true }
+            if guests.sessions.first?.name == "Office Mac" { observedRename = true }
         }
         defer { observation.cancel() }
-        try await hostTransport.sendDisplayName("書斎のMac")
+        try await hostTransport.sendDisplayName("Office Mac")
         try await waitFor("An already-visible QR row refreshes on rename") { observedRename }
         XCTAssertEqual(guests.sessions.map(\.id), [guest.id])
         XCTAssertNil(viewer.exchangeDeadline)
@@ -473,22 +473,23 @@ final class GuestViewerTests: XCTestCase {
         try await hostTransport.setGuestControlGrant(grant)
         try await waitFor("iPhone receives host consent") { viewer.canSendRemoteControl }
         try await checkFloatingDraftFromClosedScreenRow(viewer: viewer, window: window) { receivedInput }
-        XCTAssertEqual(receivedInput, [.text("下書き"), .text("続き")])
+        XCTAssertEqual(receivedInput, [.text("Draft"), .text("More")])
         receivedInput.removeAll()
         let emoji = String(repeating: "🐈", count: 200)
         let empty = await ScreenDictationDraft.insert("\n\t", on: viewer, grant: grant)
         XCTAssertFalse(empty)
-        let accepted = await ScreenDictationDraft.insert(emoji + "\nおはよう\t", on: viewer, grant: grant)
+        let greeting = JapaneseSample.text("greeting.morning")
+        let accepted = await ScreenDictationDraft.insert(emoji + "\n" + greeting + "\t", on: viewer, grant: grant)
         XCTAssertTrue(accepted)
         try await waitFor("Only the confirmed draft text reaches the shared screen") {
-            receivedInput.last == .text("おはよう")
+            receivedInput.last == .text(greeting)
         }
         let inserted = receivedInput.compactMap { frame -> String? in
             if case .text(let text) = frame { return text }
             return nil
         }
         XCTAssertEqual(inserted.count, receivedInput.count)
-        XCTAssertEqual(inserted.joined(), emoji + "おはよう")
+        XCTAssertEqual(inserted.joined(), emoji + greeting)
         XCTAssertTrue(receivedInput.allSatisfy(\.isValid))
         receivedInput.removeAll()
         let accessory = viewer.accessoryInput
@@ -575,7 +576,7 @@ final class GuestViewerTests: XCTestCase {
         XCTAssertEqual(viewer.receivedImage?.height, 96)
         let input: [GuestInputFrame] = [.movePointer(x: 0.4, y: 0.25), .click(x: 0.5, y: 0.25), .doubleClick(x: 0.7, y: 0.5),
                                        .beginDrag(x: 0.2, y: 0.5),
-                                       .endDrag(x: 0.4, y: 0.7), .text("こんにちは")]
+                                       .endDrag(x: 0.4, y: 0.7), .text("Olá")]
         viewer.enqueueRemoteControl(.movePointer(x: 0.2, y: 0.25))
         for frame in input { viewer.enqueueRemoteControl(frame) }
         try await waitFor("Host receives iPhone input in order") { receivedInput.count >= input.count }
@@ -591,7 +592,7 @@ final class GuestViewerTests: XCTestCase {
         try await hostTransport.setGuestControlGrant(resumedGrant)
         try await waitFor("Viewer adopts the new grant on the same QR connection") { didResume }
         XCTAssertTrue(viewer.canSendRemoteControl)
-        let stale = await ScreenDictationDraft.insert("下書き中に失効した権限", on: viewer, grant: grant)
+        let stale = await ScreenDictationDraft.insert("Permission expired while drafting", on: viewer, grant: grant)
         XCTAssertFalse(stale)
         try await viewer.transport.sendGuestInput(.scroll(x: 0.5, y: 0.25, deltaX: 0, deltaY: 10), grant: grant)
         let freshClick = GuestInputFrame.click(x: 0.1, y: 0.8)
@@ -917,7 +918,7 @@ final class GuestViewerTests: XCTestCase {
         }
         let insert = try XCTUnwrap(element("screen.dictation.insert", in: host.view) as? UIButton)
         var confirmed = [GuestInputFrame]()
-        for text in ["下書き", "続き"] {
+        for text in ["Draft", "More"] {
             field.becomeFirstResponder()
             field.insertText(text)
             try await waitFor("The draft is ready for explicit insertion") { field.text == text && insert.isEnabled }
@@ -930,7 +931,7 @@ final class GuestViewerTests: XCTestCase {
             XCTAssertTrue(element("screen.dictation.editor", in: host.view) === field)
         }
         field.becomeFirstResponder()
-        field.insertText("未送信")
+        field.insertText("Unsent")
         field.resignFirstResponder()
     }
 

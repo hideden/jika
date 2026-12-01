@@ -91,13 +91,13 @@ struct VoiceDraftTextField: UIViewRepresentable {
         view.textContainerInset = UIEdgeInsets(top: 2, left: 5, bottom: 2, right: 5)
         view.textContainer.lineFragmentPadding = 0
         view.textColor = .label
-        view.accessibilityLabel = L("音声入力下書き")
-        view.accessibilityHint = L("タップして編集、長押ししてドラッグで下書きを移動します。")
+        view.accessibilityLabel = L("keyboard.dictation")
+        view.accessibilityHint = L("dictation.draft.move.hint")
         view.accessibilityCustomActions = [
-            (L("下書きを左に移動"), CGSize(width: -32, height: 0)),
-            (L("下書きを右に移動"), CGSize(width: 32, height: 0)),
-            (L("下書きを上に移動"), CGSize(width: 0, height: -32)),
-            (L("下書きを下に移動"), CGSize(width: 0, height: 32))
+            (L("dictation.draft.move.left"), CGSize(width: -32, height: 0)),
+            (L("dictation.draft.move.right"), CGSize(width: 32, height: 0)),
+            (L("dictation.draft.move.up"), CGSize(width: 0, height: -32)),
+            (L("dictation.draft.move.down"), CGSize(width: 0, height: 32))
         ].map { name, offset in
             UIAccessibilityCustomAction(name: name) { [weak view] _ in
                 guard let view else { return false }

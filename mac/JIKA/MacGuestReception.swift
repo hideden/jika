@@ -45,7 +45,7 @@ final class MacGuestReception: ObservableObject {
         let model: GuestConnectionModel
         let services: InvitationServices
 
-        @MainActor var name: String { model.peerDisplayName ?? L("ゲスト \(id)") }
+        @MainActor var name: String { model.peerDisplayName ?? L(.guestNumber(id)) }
         var rowID: String { "guest-in-\(id)" }
     }
 
@@ -137,10 +137,10 @@ struct MacGuestReceptionSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("ゲストを招待").font(.headline)
+                Text("guest.invite.action").font(.headline)
                 Spacer()
                 if let showing {
-                    Button("招待をキャンセル", role: .destructive) {
+                    Button("invitation.cancel", role: .destructive) {
                         reception.remove(showing)
                         self.showing = nil
                     }
@@ -148,9 +148,9 @@ struct MacGuestReceptionSection: View {
             }
             .padding(.horizontal, 18).frame(height: 48)
             Divider()
-            Picker("招待方法", selection: $method) {
+            Picker("invitation.method", selection: $method) {
                 ForEach(GuestExchangeMethod.allCases, id: \.self) {
-                    Text($0 == .manual ? L("手動") : $0.sourceTitle).tag($0)
+                    Text($0 == .manual ? L("exchange.method.manual") : $0.sourceTitle).tag($0)
                 }
             }
             .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
@@ -165,7 +165,7 @@ struct MacGuestReceptionSection: View {
                 VStack(alignment: .leading, spacing: 16) {
                     Label(method.hostTitle, systemImage: method.symbol).font(.title3.weight(.semibold))
                     let pending = reception.pending(method)
-                    Button(pending == nil ? method.hostTitle : L("招待を続ける"), action: start)
+                    Button(pending == nil ? method.hostTitle : L("invitation.continue"), action: start)
                         .buttonStyle(JIKAPrimaryButtonStyle())
                         .accessibilityIdentifier(buttonID)
                     if let error { Text(error).font(.callout).foregroundStyle(JIKAStyle.danger) }
@@ -205,7 +205,7 @@ struct MacGuestReceptionSection: View {
             error = nil
         } catch APNSGatewayError.unpaired {
             reception.releaseUnused()
-            error = L("この Mac の端末鍵を読み込んでから、もう一度ゲストを招待してください。")
+            error = L("guest.invitation.reload.keys.hint")
         } catch {
             reception.releaseUnused()
             self.error = error.localizedDescription
@@ -219,15 +219,15 @@ private struct InvitationServiceEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("ゲストに許可する操作").font(.subheadline.weight(.semibold))
+            Text("guest.permissions").font(.subheadline.weight(.semibold))
             LazyVGrid(columns: [GridItem(.adaptive(minimum: MacServicePicker.width), spacing: 18, alignment: .topLeading)],
                       alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("ターミナル").font(.caption).foregroundStyle(JIKAStyle.muted)
-                    MacServicePicker(title: L("ターミナル"), interaction: L("入力"), level: $services.terminal)
+                    Text("terminal.title").font(.caption).foregroundStyle(JIKAStyle.muted)
+                    MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: $services.terminal)
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("画面共有").font(.caption).foregroundStyle(JIKAStyle.muted)
+                    Text("screen.sharing.title").font(.caption).foregroundStyle(JIKAStyle.muted)
                     ReceiverScreenControls(enabled: services.displayID != nil, displayID: services.displayID,
                                            allowsControl: services.screenControl,
                                            setDisplay: { services.displayID = $0; if $0 == nil { services.screenControl = false } },

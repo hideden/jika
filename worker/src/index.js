@@ -7,14 +7,13 @@ const topics = new Set(["dev.hideden.jika-ios", "dev.hideden.jika-mac"]);
 const wireLimit = 10 * 1024;
 const apnsLimit = 4096;
 const sessionFormat = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
-// New localization keys are readable on Macs running an earlier version of JIKA.
-const noticeText = {
-  JIKA_CONNECTION_REQUEST: "A paired device is requesting a connection to this Mac.",
-  JIKA_CONNECTION_REPLY: "A Mac responded to your connection request.",
-  JIKA_REGISTRATION_REQUEST: "A device is requesting registration with this Mac.",
-  JIKA_REGISTRATION_REPLY: "A Mac responded to your device registration request.",
-  JIKA_GUEST_REQUEST: "A guest is requesting a connection to this Mac.",
-  JIKA_GUEST_REPLY: "A Mac responded to your guest connection request."
+const noticeBodyKey = {
+  JIKA_CONNECTION_REQUEST: "notification.connection.request.body",
+  JIKA_CONNECTION_REPLY: "notification.connection.response.body",
+  JIKA_REGISTRATION_REQUEST: "notification.registration.request.body",
+  JIKA_REGISTRATION_REPLY: "notification.registration.response.body",
+  JIKA_GUEST_REQUEST: "notification.guest.request.body",
+  JIKA_GUEST_REPLY: "notification.guest.response.body"
 };
 
 class RequestError extends Error {
@@ -147,7 +146,7 @@ function notificationFor(topic, fields, category, senderName) {
   const background = {aps: {"content-available": 1}, ...fields};
   const fits = notification => encoder.encode(JSON.stringify(notification)).byteLength <= apnsLimit;
   if (topic === "dev.hideden.jika-mac" && category) {
-    const aps = {...background.aps, category, alert: {"loc-key": noticeText[category]}};
+    const aps = {...background.aps, category, alert: {"loc-key": noticeBodyKey[category]}};
     if (category === "JIKA_CONNECTION_REQUEST" && typeof senderName === "string" &&
         !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(senderName)) {
       const name = senderName.trim();

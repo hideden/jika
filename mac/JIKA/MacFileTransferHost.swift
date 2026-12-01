@@ -93,11 +93,11 @@ private enum FolderFailure: LocalizedError {
     case unavailable, invalidRequest, changed, exists, io
     var errorDescription: String? {
         switch self {
-        case .unavailable: L("共有フォルダを開けません。Macでフォルダと許可を確認してください。")
-        case .invalidRequest: L("ファイル転送の要求が無効です。")
-        case .changed: L("転送中にファイルのサイズが変わりました。")
-        case .exists: L("同じ名前のファイルまたはフォルダがあります。")
-        case .io: L("ファイルを読み書きできません。アクセス権と空き容量を確認してください。")
+        case .unavailable: L("files.folder.open.failed")
+        case .invalidRequest: L("files.transfer.request.invalid")
+        case .changed: L("files.transfer.size.changed")
+        case .exists: L("files.name.exists")
+        case .io: L("files.io.failed")
         }
     }
 }

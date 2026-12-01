@@ -6,7 +6,7 @@ final class MacConnections: ObservableObject {
     let registered: OutgoingConnections
     let terminalWorkspace: TerminalWorkspace
     let guests = OutgoingGuests()
-    let screenWindows = MacPeerScreenWindows()
+    let peerWindows = MacPeerWindows()
     private var subscriptions: Set<AnyCancellable> = []
 
     init(setup: SessionModel, terminalWorkspace: TerminalWorkspace? = nil) {

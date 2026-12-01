@@ -5,7 +5,7 @@ private extension GuestConnectionModel {
     var connectionKindDescription: String {
         let method: GuestExchangeMethod
         if isManualGuest { method = .manual } else { method = guestKeyMethod == .code ? .code : .qr }
-        return L("ゲスト（\(method.sourceTitle)）")
+        return L(.guestNamedDetail(method.sourceTitle))
     }
 }
 
@@ -44,8 +44,8 @@ struct ConnectionDetailsView: View {
         _metrics = StateObject(wrappedValue: metrics)
         connected = model.$phase.map { $0 == .connected }.removeDuplicates().eraseToAnyPublisher()
         startedAt = model.connectedAt
-        connectionKind = L("登録済み端末")
-        direction = model.isConnectingToPeer ? L("この端末から接続") : L("この端末で受信")
+        connectionKind = L("pairing.device.registered.label")
+        direction = model.isConnectingToPeer ? L("connection.direction.outgoing") : L("connection.direction.incoming")
         signaling = model.signalingProtectionDescription
         localKeys = model.localPublicKeys
         peerKeys = model.peerPublicKeys
@@ -63,7 +63,7 @@ struct ConnectionDetailsView: View {
         connected = guest.$phase.map { $0 == .connected }.removeDuplicates().eraseToAnyPublisher()
         startedAt = guest.connectedAt
         connectionKind = guest.connectionKindDescription
-        direction = guest.isHost ? L("この端末で受信") : L("この端末から接続")
+        direction = guest.isHost ? L("connection.direction.incoming") : L("connection.direction.outgoing")
         signaling = guest.signalingProtectionDescription
         localKeys = guest.localPublicKeys
         peerKeys = guest.peerPublicKeys
@@ -77,7 +77,7 @@ struct ConnectionDetailsView: View {
                 NavigationStack {
                     form.toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("閉じる") { dismiss() }
+                            Button("action.close") { dismiss() }
                                 .accessibilityIdentifier("connection.details.close")
                         }
                     }
@@ -124,7 +124,7 @@ struct ConnectionDetailsView: View {
         .disclosureGroupStyle(DetailDisclosureStyle())
         .background(JIKAStyle.canvas)
         .tint(JIKAStyle.accentText)
-        .navigationTitle("接続の詳細")
+        .navigationTitle("connection.details.title")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -132,7 +132,7 @@ struct ConnectionDetailsView: View {
 
     private var localName: String { DeviceConnectionDiagram.localDeviceLabel }
 
-    private var deviceName: String { livePeerName ?? peerName ?? L("相手の端末") }
+    private var deviceName: String { livePeerName ?? peerName ?? L("device.remote.title") }
 
     private var summaryHeader: some View {
         VStack(spacing: 14) {
@@ -152,11 +152,11 @@ struct ConnectionDetailsView: View {
     }
 
     @ViewBuilder private var summaryBadges: some View {
-        if stats == nil { badge(failed ? L("通信統計を再取得中") : L("通信経路を計測中")) }
+        if stats == nil { badge(failed ? L("statistics.refreshing") : L("connection.path.checking")) }
         if let stats {
             switch stats.diagramRoute {
-            case .localNetwork: badge(L("LAN 内の直接接続") + " · UDP", active: true)
-            case .external: badge(L("インターネット経由") + " · UDP", active: true)
+            case .localNetwork: badge(L("connection.route.lan") + " · UDP", active: true)
+            case .external: badge(L("connection.route.internet") + " · UDP", active: true)
             case .unknown:
                 if let path = stats.connectionPath { badge(path, active: true) }
             }
@@ -168,7 +168,7 @@ struct ConnectionDetailsView: View {
             TimelineView(.periodic(from: .now, by: 1)) { tick in
                 badge(Duration.seconds(max(0, tick.date.timeIntervalSince(startedAt))).formatted(.time(pattern: .hourMinuteSecond)))
             }
-            .accessibilityLabel("接続時間")
+            .accessibilityLabel("connection.duration")
         }
         #endif
     }
@@ -183,16 +183,16 @@ struct ConnectionDetailsView: View {
 
     private var networkColumn: some View {
         VStack(alignment: .leading, spacing: 18) {
-            detailGroup(L("接続情報")) {
-                valueRow(L("接続方法"), connectionKind)
+            detailGroup(L("connection.info")) {
+                valueRow(L("connection.method"), connectionKind)
                 Divider()
-                valueRow(L("方向"), direction)
+                valueRow(L("direction.title"), direction)
                 if let startedAt {
                     Divider()
-                    valueRow(L("開始"), startedAt.formatted(.dateTime.month().day().hour().minute()))
+                    valueRow(L("connection.started"), startedAt.formatted(.dateTime.month().day().hour().minute()))
                     #if os(iOS)
                     Divider()
-                    ConnectionElapsedTime(title: L("経過時間"), startedAt: startedAt)
+                    ConnectionElapsedTime(title: L("statistics.elapsed.time"), startedAt: startedAt)
                         .detailCell()
                     #endif
                 }
@@ -200,32 +200,32 @@ struct ConnectionDetailsView: View {
                 DisclosureGroup {
                     trafficDetails
                 } label: {
-                    LabeledContent("転送量") {
+                    LabeledContent("statistics.transferred.data") {
                         if let sent = stats?.bytesSent, let received = stats?.bytesReceived {
                             Text(verbatim: "↑ " + Self.bytes(sent) + "　↓ " + Self.bytes(received))
                                 .font(.footnote.monospaced()).foregroundStyle(JIKAStyle.muted)
-                                .accessibilityLabel("送信 \(Self.bytes(sent))、受信 \(Self.bytes(received))")
+                                .accessibilityLabel(L(.statisticsSentReceived(Self.bytes(sent), Self.bytes(received))))
                         } else {
-                            Text(failed ? L("再取得中") : stats == nil ? L("計測中") : L("取得不可")).foregroundStyle(JIKAStyle.muted)
+                            Text(failed ? L("connection.retrying") : stats == nil ? L("statistics.measuring") : L("status.unavailable")).foregroundStyle(JIKAStyle.muted)
                         }
                     }
                 }
             }
-            detailGroup(L("ネットワーク")) {
+            detailGroup(L("network.title")) {
                 if let stats {
-                    endpoint(localName, stats.localCandidate, address: stats.localEndpointAddress, interfaceLabel: L("この端末のIP候補"))
+                    endpoint(localName, stats.localCandidate, address: stats.localEndpointAddress, interfaceLabel: L("network.local.ip.candidates"))
                     Divider()
-                    endpoint(deviceName, stats.remoteCandidate, address: stats.remoteEndpointAddress, interfaceLabel: L("相手端末のLAN内IP候補"))
+                    endpoint(deviceName, stats.remoteCandidate, address: stats.remoteEndpointAddress, interfaceLabel: L("network.peer.lan.addresses"))
                     Divider()
                     DisclosureGroup {
-                        valueRow(L("ピア接続"), stats.connectionState)
+                        valueRow(L("connection.peer.connection"), stats.connectionState)
                         valueRow("ICE", stats.iceState)
-                        valueRow(L("ICE の役割"), stats.iceRole)
+                        valueRow(L("connection.ice.role"), stats.iceRole)
                         valueRow("DTLS", stats.dtlsState)
-                        valueRow(L("DTLS の役割"), stats.dtlsRole)
+                        valueRow(L("connection.dtls.role"), stats.dtlsRole)
                         valueRow("SCTP", stats.sctpState)
                     } label: {
-                        LabeledContent("WebRTC の状態") {
+                        LabeledContent("connection.webrtc.status") {
                             if let state = stats.connectionState {
                                 HStack(spacing: 6) {
                                     if state == "connected" {
@@ -237,7 +237,7 @@ struct ConnectionDetailsView: View {
                         }
                     }
                 } else {
-                    valueRow(L("通信経路"), failed ? L("通信統計を再取得中") : L("通信経路を計測中"))
+                    valueRow(L("connection.path"), failed ? L("statistics.refreshing") : L("connection.path.checking"))
                 }
             }
         }
@@ -246,50 +246,50 @@ struct ConnectionDetailsView: View {
     private var trafficDetails: some View {
         VStack(alignment: .leading, spacing: 8) {
             if failed {
-                Text("通信統計を再取得中です").foregroundStyle(JIKAStyle.muted)
+                Text("statistics.connection.refreshing").foregroundStyle(JIKAStyle.muted)
                     .padding(.horizontal, 14)
             }
             ConnectionTrafficGrid(stats: stats, failed: failed, idPrefix: "connection.details")
                 .padding(.horizontal, 14)
             if let stats, stats.sentAsApplicationPayload || stats.receivedAsApplicationPayload {
-                let directions = [stats.sentAsApplicationPayload ? L("送信") : nil,
-                                  stats.receivedAsApplicationPayload ? L("受信") : nil].compactMap { $0 }
-                Text("\(directions.formatted(.list(type: .and)))はデータチャネルのバイト数から計算しています。")
+                let directions = [stats.sentAsApplicationPayload ? L("action.send") : nil,
+                                  stats.receivedAsApplicationPayload ? L("connection.receive") : nil].compactMap { $0 }
+                Text(.statisticsDataChannelExplanation(directions.formatted(.list(type: .and))))
                     .font(.caption).foregroundStyle(JIKAStyle.muted)
                     .padding(.horizontal, 14)
             }
             if let available = stats?.availableOutgoingBitsPerSecond {
                 Divider()
-                valueRow(L("推定送信可能帯域"), Self.rate(available))
+                valueRow(L("statistics.upload.capacity"), Self.rate(available))
             }
-            valueRow(L("往復遅延（RTT）"), stats?.roundTripTimeSeconds.map(Self.rtt))
+            valueRow(L("statistics.round.trip.time.abbreviation"), stats?.roundTripTimeSeconds.map(Self.rtt))
         }
     }
 
     private var securityColumn: some View {
         VStack(alignment: .leading, spacing: 18) {
-            detailGroup(L("暗号化")) {
-                valueRow(L("データ通信"), stats?.tlsVersion ?? "DTLS")
+            detailGroup(L("connection.encryption")) {
+                valueRow(L("connection.data.channel"), stats?.tlsVersion ?? "DTLS")
                 Divider()
                 DisclosureGroup {
-                    keyValue(L("暗号スイート"), stats?.dtlsCipher)
-                    keyValue(L("接続情報の保護"), signaling)
+                    keyValue(L("connection.cipher.suite"), stats?.dtlsCipher)
+                    keyValue(L("connection.signaling.protection"), signaling)
                 } label: {
-                    LabeledContent("暗号スイート") {
-                        Text(verbatim: stats?.dtlsCipher ?? L("詳細"))
+                    LabeledContent("connection.cipher.suite") {
+                        Text(verbatim: stats?.dtlsCipher ?? L("action.details"))
                             .lineLimit(1).truncationMode(.middle)
                             .font(.footnote.monospaced()).foregroundStyle(JIKAStyle.muted)
                     }
                 }
                 if stats?.localFingerprint != nil || stats?.remoteFingerprint != nil {
                     Divider()
-                    DisclosureGroup("DTLS 証明書の指紋") {
+                    DisclosureGroup("connection.dtls.fingerprints") {
                         keyValue(localName, stats?.localFingerprint)
                         keyValue(deviceName, stats?.remoteFingerprint)
                     }
                 }
             }
-            detailGroup(L("JIKA の公開鍵")) {
+            detailGroup(L("pairing.public.keys.title")) {
                 keys(deviceName, peerKeys)
                 Divider()
                 keys(localName, localKeys)
@@ -314,12 +314,12 @@ struct ConnectionDetailsView: View {
 
     static func connectionStateLabel(_ state: String) -> String {
         switch state {
-        case "new": L("接続を準備中")
-        case "connecting": L("端末間で接続中")
-        case "connected": L("接続済み")
-        case "disconnected": L("未接続")
-        case "failed": L("接続できませんでした")
-        case "closed": L("接続が終了しました")
+        case "new": L("connection.stage.preparing")
+        case "connecting": L("connection.stage.connecting")
+        case "connected": L("connection.state.connected")
+        case "disconnected": L("connection.state.disconnected")
+        case "failed": L("connection.failed.title")
+        case "closed": L("transport.connection.ended.status")
         default: state
         }
     }
@@ -344,7 +344,7 @@ struct ConnectionDetailsView: View {
 
     private func valueRow(_ label: String, _ value: String?) -> some View {
         LabeledContent(label) {
-            Text(verbatim: value ?? L("取得不可")).monospacedDigit().textSelection(.enabled)
+            Text(verbatim: value ?? L("status.unavailable")).monospacedDigit().textSelection(.enabled)
                 .foregroundStyle(JIKAStyle.muted)
         }
         .detailCell()
@@ -353,7 +353,7 @@ struct ConnectionDetailsView: View {
     private func keyValue(_ title: String, _ value: String?) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: title).font(.caption).foregroundStyle(.secondary)
-            Text(verbatim: value ?? L("取得不可"))
+            Text(verbatim: value ?? L("status.unavailable"))
                 .font(.callout.monospaced())
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -365,9 +365,9 @@ struct ConnectionDetailsView: View {
                           address: ConnectionStatistics.EndpointAddress, interfaceLabel: String) -> some View {
         let kind = candidate?.candidateType.map { raw in
             switch raw {
-            case "host": L("端末のアドレス（host）")
-            case "srflx": L("外部アドレス（srflx）")
-            case "prflx": L("接続時に検出（prflx）")
+            case "host": L("network.address.host")
+            case "srflx": L("network.address.server.reflexive")
+            case "prflx": L("network.address.peer.reflexive")
             default: raw
             }
         }
@@ -384,30 +384,30 @@ struct ConnectionDetailsView: View {
                 }
                 switch address {
                 case .selected(let endpoint):
-                    Text("接続に使用中のIP").font(.caption).foregroundStyle(JIKAStyle.muted)
+                    Text("network.connection.ip").font(.caption).foregroundStyle(JIKAStyle.muted)
                     Text(verbatim: endpoint).font(.callout.monospaced()).textSelection(.enabled)
                 case .peerSelectedLocal(let endpoint, let observedPort):
-                    Text("相手端末が接続に使用中のIP").font(.caption).foregroundStyle(JIKAStyle.muted)
+                    Text("network.peer.local.ip").font(.caption).foregroundStyle(JIKAStyle.muted)
                     Text(verbatim: endpoint).font(.callout.monospaced()).textSelection(.enabled)
                     if let observedPort {
-                        Text("この端末から見た接続先ポート \(String(observedPort))")
+                        Text(.networkPeerObservedPort(String(observedPort)))
                             .font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted)
                     }
                 case .peerObservedLocal(let endpoint, let localPort):
-                    Text("相手から見たこの端末のIP").font(.caption).foregroundStyle(JIKAStyle.muted)
+                    Text("network.local.ip.observed").font(.caption).foregroundStyle(JIKAStyle.muted)
                     Text(verbatim: endpoint).font(.callout.monospaced()).textSelection(.enabled)
                     if let localPort {
-                        Text("この端末の接続ポート \(String(localPort))")
+                        Text(.networkLocalConnectionPort(String(localPort)))
                             .font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted)
                     }
                 case .routeSource(let ip, _):
-                    Text("送信元IP（OSの経路から推定）").font(.caption).foregroundStyle(JIKAStyle.muted)
+                    Text("network.route.estimated.source.ip").font(.caption).foregroundStyle(JIKAStyle.muted)
                     Text(verbatim: ip).font(.callout.monospaced()).textSelection(.enabled)
                     if let port = candidate?.portLabel {
                         Text(verbatim: port).font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted)
                     }
                 case .interfaces, .signaled, .undisclosed:
-                    Text("使用中のIPは未特定").font(.callout)
+                    Text("network.connection.ip.unknown").font(.callout)
                     if let port = candidate?.portLabel {
                         Text(verbatim: port).font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted)
                     }
@@ -418,7 +418,7 @@ struct ConnectionDetailsView: View {
             case .interfaces(let addresses), .routeSource(_, let addresses):
                 endpointCandidates(interfaceLabel, addresses)
             case .signaled(let addresses):
-                endpointCandidates(L("接続時に交換したIP候補"), addresses)
+                endpointCandidates(L("network.exchanged.candidates"), addresses)
             case .selected, .peerSelectedLocal, .peerObservedLocal, .undisclosed:
                 EmptyView()
             }
@@ -437,9 +437,9 @@ struct ConnectionDetailsView: View {
 
     private func keys(_ name: String, _ value: ConnectionPublicKeys?) -> some View {
         DisclosureGroup {
-            keyValue(L("鍵の指紋"), value?.fingerprint)
-            keyValue(L("署名公開鍵（Ed25519）"), value?.signingKey)
-            keyValue(L("鍵交換公開鍵（X25519）"), value?.agreementKey)
+            keyValue(L("pairing.fingerprint.title"), value?.fingerprint)
+            keyValue(L("pairing.key.signing"), value?.signingKey)
+            keyValue(L("pairing.key.agreement"), value?.agreementKey)
         } label: {
             LabeledContent(name) {
                 if let fingerprint = value?.fingerprint {
@@ -478,7 +478,7 @@ private struct DetailDisclosureStyle: DisclosureGroupStyle {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityValue(configuration.isExpanded ? L("展開中") : L("折りたたみ中"))
+            .accessibilityValue(configuration.isExpanded ? L("disclosure.expanded") : L("disclosure.collapsed.state"))
             if configuration.isExpanded {
                 Divider()
                 configuration.content
@@ -498,7 +498,7 @@ struct ConnectionStatusSections: View {
 
     init(model: SessionModel, peerName: String? = nil, isVisible: Bool = true, showsDetailsLink: Bool = true) {
         _metrics = StateObject(wrappedValue: ConnectionMetrics.forTransport(model.transport))
-        name = peerName ?? model.peerDisplayName ?? L("相手の端末")
+        name = peerName ?? model.peerDisplayName ?? L("device.remote.title")
         startedAt = model.connectedAt
         self.isVisible = isVisible
         self.showsDetailsLink = showsDetailsLink
@@ -507,7 +507,7 @@ struct ConnectionStatusSections: View {
 
     init(guest: GuestConnectionModel, peerName: String? = nil, isVisible: Bool = true, showsDetailsLink: Bool = true) {
         _metrics = StateObject(wrappedValue: ConnectionMetrics.forTransport(guest.transport))
-        name = peerName ?? guest.peerDisplayName ?? L("相手の端末")
+        name = peerName ?? guest.peerDisplayName ?? L("device.remote.title")
         startedAt = guest.connectedAt
         self.isVisible = isVisible
         self.showsDetailsLink = showsDetailsLink
@@ -527,7 +527,7 @@ struct ConnectionStatusSections: View {
                     Image(systemName: "lock")
                         .foregroundStyle(JIKAStyle.accentText)
                         .accessibilityHidden(true)
-                    Text("接続の詳細")
+                    Text("connection.details.title")
                     Spacer(minLength: 4)
                     if let version = metrics.sample?.tlsVersion {
                         Text(verbatim: version).font(.caption.monospaced()).foregroundStyle(JIKAStyle.muted)
@@ -552,7 +552,7 @@ struct ConnectionStatusSections: View {
         }
         if showsDetailsLink {
             Section {
-                ConnectionDetailsButton(title: L("接続の詳細")) { detail(metrics) }
+                ConnectionDetailsButton(title: L("connection.details.title")) { detail(metrics) }
             }
         }
         #endif
@@ -599,7 +599,7 @@ struct ConnectionLatencyLabel: View {
             .compactMap { $0 }.joined(separator: " · ")
         return Text(verbatim: description)
             .font(.caption.monospaced())
-            .accessibilityLabel(includePath ? L("通信経路と往復遅延") : L("往復遅延"))
+            .accessibilityLabel(includePath ? L("statistics.path.and.latency") : L("statistics.round.trip.time"))
             .accessibilityValue(description)
             .modifier(ObserveConnectionMetrics(metrics: metrics, includeLANAddresses: false))
     }
@@ -617,7 +617,7 @@ private struct ConnectionElapsedTime: View {
                     .monospacedDigit()
             }
         } else {
-            LabeledContent(title, value: L("取得不可"))
+            LabeledContent(title, value: L("status.unavailable"))
         }
     }
 }
@@ -656,7 +656,7 @@ private struct ConnectionTrafficGrid: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var pendingTotal: String { stats == nil && !failed ? L("計測中") : L("取得不可") }
+    private var pendingTotal: String { stats == nil && !failed ? L("statistics.measuring") : L("status.unavailable") }
     private var sentRate: String { rate(stats?.sendBitsPerSecond, counter: stats?.bytesSent) }
     private var receivedRate: String { rate(stats?.receiveBitsPerSecond, counter: stats?.bytesReceived) }
     private var sentTotal: String { stats?.bytesSent.map(ConnectionDetailsView.bytes) ?? pendingTotal }
@@ -664,27 +664,27 @@ private struct ConnectionTrafficGrid: View {
 
     private func rate(_ value: Double?, counter: UInt64?) -> String {
         if let value { return ConnectionDetailsView.rate(value) }
-        if failed || (stats != nil && counter == nil) { return L("取得不可") }
-        return L("計測中")
+        if failed || (stats != nil && counter == nil) { return L("status.unavailable") }
+        return L("statistics.measuring")
     }
 
     private var columns: some View {
         HStack(alignment: .top, spacing: 8) {
-            trafficColumn(direction: L("送信"), symbol: "arrow.up.right", tint: JIKAStyle.accent,
-                          speed: sentRate, speedLabel: L("送信速度"), total: sentTotal, totalLabel: L("累計送信量"),
+            trafficColumn(direction: L("action.send"), symbol: "arrow.up.right", tint: JIKAStyle.accent,
+                          speed: sentRate, speedLabel: L("statistics.send.rate"), total: sentTotal, totalLabel: L("statistics.sent.total"),
                           speedID: "send", totalID: "sentTotal")
             #if os(iOS)
             Rectangle().fill(JIKAStyle.separator).frame(width: 1, height: 36)
             #endif
-            trafficColumn(direction: L("受信"), symbol: "arrow.down.left", tint: JIKAStyle.muted,
-                          speed: receivedRate, speedLabel: L("受信速度"), total: receivedTotal, totalLabel: L("累計受信量"),
+            trafficColumn(direction: L("connection.receive"), symbol: "arrow.down.left", tint: JIKAStyle.muted,
+                          speed: receivedRate, speedLabel: L("statistics.receive.rate"), total: receivedTotal, totalLabel: L("statistics.received.total"),
                           speedID: "receive", totalID: "receivedTotal")
             if showsElapsed {
                 #if os(iOS)
                 Rectangle().fill(JIKAStyle.separator).frame(width: 1, height: 36)
                 #endif
                 VStack(alignment: columnAlignment, spacing: 5) {
-                    Text("接続時間").font(.caption.weight(.semibold)).foregroundStyle(JIKAStyle.muted)
+                    Text("connection.duration").font(.caption.weight(.semibold)).foregroundStyle(JIKAStyle.muted)
                     if let startedAt {
                         TimelineView(.periodic(from: .now, by: 1)) { tick in
                             let seconds = max(0, tick.date.timeIntervalSince(startedAt))
@@ -717,7 +717,7 @@ private struct ConnectionTrafficGrid: View {
                 .font(metricFont)
                 .foregroundStyle(JIKAStyle.ink)
             HStack(spacing: 4) {
-                Text("累計").accessibilityHidden(true)
+                Text("statistics.total").accessibilityHidden(true)
                 cell(totalLabel, total, id: totalID)
             }
             .font(.caption)
@@ -737,12 +737,12 @@ private struct ConnectionTrafficGrid: View {
 
     private var stacked: some View {
         VStack(alignment: .leading, spacing: 6) {
-            stackedRow(L("送信速度"), sentRate, id: "send")
-            stackedRow(L("受信速度"), receivedRate, id: "receive")
-            stackedRow(L("累計送信量"), sentTotal, id: "sentTotal")
-            stackedRow(L("累計受信量"), receivedTotal, id: "receivedTotal")
+            stackedRow(L("statistics.send.rate"), sentRate, id: "send")
+            stackedRow(L("statistics.receive.rate"), receivedRate, id: "receive")
+            stackedRow(L("statistics.sent.total"), sentTotal, id: "sentTotal")
+            stackedRow(L("statistics.received.total"), receivedTotal, id: "receivedTotal")
             if showsElapsed {
-                ConnectionElapsedTime(title: L("接続時間"), startedAt: startedAt)
+                ConnectionElapsedTime(title: L("connection.duration"), startedAt: startedAt)
                     .accessibilityIdentifier("connection.status.elapsed")
             }
         }
@@ -757,7 +757,7 @@ private struct ConnectionTrafficGrid: View {
 
 extension ConnectionStatistics.Candidate {
     var portLabel: String? {
-        port.map { L("接続ポート \(String($0))") }
+        port.map { L(.networkConnectionPort(String($0))) }
     }
 }
 
@@ -767,9 +767,9 @@ extension ConnectionStatistics {
         let types = Set([local, remote])
         let path: String
         if types.contains("relay") {
-            path = L("中継")
+            path = L("connection.route.relayed")
         } else if types.isSubset(of: ["host", "srflx", "prflx"]) {
-            path = types.contains("srflx") ? L("直接（外部アドレス）") : L("端末間で直接")
+            path = types.contains("srflx") ? L("connection.route.direct.external") : L("connection.route.direct")
         } else {
             return nil
         }

@@ -8,25 +8,25 @@ enum APNSGatewayError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidQR: return L("この端末の JIKA で、相手の APNs ペアリング QR を読み取ってください。")
-        case .wrongDevice: return L("この登録リクエストは端末と一致しません。Mac で新しい登録 QR を表示してください。")
-        case .invalidToken: return L("APNs の端末登録が完了していません。")
-        case .invalidURL: return L("プッシュ通知の接続先が無効です。Mac で新しい QR を表示して読み取り直してください。")
-        case .invalidSignal: return L("接続情報を読み取れません。もう一度接続してください。")
-        case .unpaired: return L("相手の端末を APNs 用 QR で登録してください。")
-        case .expired: return L("接続リクエストの有効期限が切れました。")
-        case .tooLarge: return L("接続情報が APNs の 4,096 バイトを超えました。Offer・Answer の QR 交換を使ってください。")
-        case .requiresReregistration: return L("両方の端末で JIKA を更新し、Mac の新しい登録 QR または招待コードでもう一度登録してください。")
-        case .invalidResponse: return L("接続ゲートウェイから有効な応答がありません。")
+        case .invalidQR: return L("pairing.scan.peer.push.qr")
+        case .wrongDevice: return L("pairing.request.wrong.device")
+        case .invalidToken: return L("push.registration.incomplete")
+        case .invalidURL: return L("push.endpoint.invalid")
+        case .invalidSignal: return L("connection.details.unreadable")
+        case .unpaired: return L("pairing.peer.push.qr.hint")
+        case .expired: return L("connection.request.expired")
+        case .tooLarge: return L("connection.push.payload.limit")
+        case .requiresReregistration: return L("pairing.protocol.update.required")
+        case .invalidResponse: return L("gateway.response.invalid")
         case .gateway(let status, let reason):
             if status == 429 {
-                return L("短時間の接続要求が多いため、通知を送れませんでした。少し待ってからもう一度接続してください。")
+                return L("connection.requests.rate.limit")
             }
             if reason == "Unregistered" || reason == "BadDeviceToken" || reason == "DeviceTokenNotForTopic" {
-                return L("宛先端末の通知トークンが無効です。両方の端末で JIKA を開き、Mac の登録 QR をもう一度読み取ってください。")
+                return L("push.destination.token.invalid")
             }
-            return L("接続ゲートウェイの要求に失敗しました（HTTP \(status)\(reason.map { " / " + $0 } ?? "")）。")
-        case .keychain(let error): return L("APNs ペアリングをキーチェーンで開けません（\(error)）。")
+            return L(.gatewayRequestFailed(status, reason.map { " / " + $0 } ?? ""))
+        case .keychain(let error): return L(.pushPairingKeychainError(error))
         }
     }
 }

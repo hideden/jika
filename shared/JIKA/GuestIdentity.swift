@@ -56,10 +56,10 @@ enum GuestIdentity {
 
         var errorDescription: String? {
             switch self {
-            case .invalidInvitation: return L("ゲスト招待を読み取れません。招待のQRまたはコードを確認してください。")
-            case .expired: return L("ゲスト招待の有効期限を確認してください。新しい招待でやり直してください。")
-            case .invalidMessage: return L("ゲスト接続の情報を確認できません。")
-            case .wrongPhase: return L("このゲスト接続の交換は終了しています。")
+            case .invalidInvitation: return L("guest.invitation.unreadable")
+            case .expired: return L("guest.invitation.check.expiration")
+            case .invalidMessage: return L("guest.connection.details.invalid")
+            case .wrongPhase: return L("guest.exchange.ended")
             }
         }
     }

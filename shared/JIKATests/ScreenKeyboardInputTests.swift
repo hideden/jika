@@ -97,22 +97,22 @@ final class ScreenKeyboardInputTests: XCTestCase {
                     host.view.keyboardLayoutGuide.layoutFrame.height > host.view.safeAreaInsets.bottom + 80
             }
             XCTAssertEqual(field.selectedRange, NSRange(location: 1, length: 0), "\(scope) keyboard switch keeps the caret")
-            field.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+            field.setMarkedText(JapaneseSample.text("kana.reading"), selectedRange: NSRange(location: 2, length: 0))
             let kana = try XCTUnwrap(field.markedTextRange, "\(scope) first Japanese input starts composition")
-            XCTAssertEqual(field.text(in: kana), "かな", "\(scope) first Japanese reading")
-            XCTAssertEqual(field.text, "bかな", "\(scope) visible reading")
-            field.insertText("仮名")
+            XCTAssertEqual(field.text(in: kana), JapaneseSample.text("kana.reading"), "\(scope) first Japanese reading")
+            XCTAssertEqual(field.text, "b" + JapaneseSample.text("kana.reading"), "\(scope) visible reading")
+            field.insertText(JapaneseSample.text("kana.candidate"))
             XCTAssertNil(field.markedTextRange)
-            XCTAssertEqual(field.text, "b仮名", "\(scope) IME-selected candidate replaces its reading")
+            XCTAssertEqual(field.text, "b" + JapaneseSample.text("kana.candidate"), "\(scope) IME-selected candidate replaces its reading")
             // A SwiftUI update queued before the IME committed can still carry "b".
             field.updateTranscription("b")
-            XCTAssertEqual(field.text, "b仮名", "\(scope) layout refresh keeps the committed Japanese text")
-            field.setMarkedText("です", selectedRange: NSRange(location: 2, length: 0))
+            XCTAssertEqual(field.text, "b" + JapaneseSample.text("kana.candidate"), "\(scope) layout refresh keeps the committed Japanese text")
+            field.setMarkedText(JapaneseSample.text("kana.suffix"), selectedRange: NSRange(location: 2, length: 0))
             let target = VoiceDraftKeyboardTarget()
             target.editor = field
             target.commitComposition()
             XCTAssertNil(field.markedTextRange)
-            XCTAssertEqual(field.text, "b仮名です", "\(scope) draft confirmation accepts the visible reading")
+            XCTAssertEqual(field.text, "b" + JapaneseSample.text("kana.candidate") + JapaneseSample.text("kana.suffix"), "\(scope) draft confirmation accepts the visible reading")
             XCTAssertTrue(sent.isEmpty)
             draft.onCancel()
             try await wait { field.window == nil }
@@ -253,7 +253,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         XCTAssertEqual(asleep.inputView?.bounds.height, 0)
         asleep.insertText("a")
         XCTAssertEqual(wakes, 1)
-        asleep.setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
+        asleep.setMarkedText(JapaneseSample.text("kana.single"), selectedRange: NSRange(location: 1, length: 0))
         XCTAssertEqual(wakes, 2, "The first Japanese keystroke wakes the screen before conversion is confirmed")
         XCTAssertNil(asleep.markedTextRange)
         // An entire paste is a single wake action; none of it should remain for
@@ -289,17 +289,17 @@ final class ScreenKeyboardInputTests: XCTestCase {
         XCTAssertTrue(fixture.window.hitTest(outsidePanel, with: nil) === fixture.touchSurface,
                       "Screen touches outside the floating draft must still reach the viewer")
         XCTAssertTrue(localField.becomeFirstResponder())
-        localField.insertText("下書き")
+        localField.insertText("Draft")
         fixture.responder?.insertText("a")
         fixture.responder?.afterPendingKeyboardPaste { XCTFail("A remote custom key was accepted while drafting") }
-        XCTAssertEqual(localField.text, "下書き")
+        XCTAssertEqual(localField.text, "Draft")
         XCTAssertTrue(sent.isEmpty)
         draft.onClose()
         try await fixture.waitFor { draftField(in: fixture.window) == nil && fixture.responder?.isFirstResponder == true }
         fixture.openSystem()
         try await fixture.waitFor { fixture.hasVisibleSystemKeyboard && fixture.responder?.isFirstResponder == true }
-        fixture.responder?.insertText("あ")
-        XCTAssertEqual(sent, [.text("あ")])
+        fixture.responder?.insertText(JapaneseSample.text("kana.single"))
+        XCTAssertEqual(sent, [.text(JapaneseSample.text("kana.single"))])
     }
 
     func testOneShotCommandClickAndCombinedShiftClickSendAtomicPointerFrames() {
@@ -368,7 +368,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         let responder = ScreenKeyboardResponder(frame: .zero, textContainer: nil)
         responder.send = input.send
         responder.configure(enabled: true, softwareKeyboardVisible: true)
-        responder.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+        responder.setMarkedText(JapaneseSample.text("kana.reading"), selectedRange: NSRange(location: 2, length: 0))
         let controlKeys: [GuestInputFrame.Key] = [.c, .d, .z, .l, .a, .e, .r, .w]
         let expected: [GuestInputFrame] = [
             .key(.c, modifiers: [.command]), .key(.v, modifiers: [.command]),
@@ -386,7 +386,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         }
         XCTAssertEqual(sent, expected)
         responder.unmarkText()
-        XCTAssertEqual(sent.last, .text("かな"))
+        XCTAssertEqual(sent.last, .text(JapaneseSample.text("kana.reading")))
         input.tap(.command)
         responder.insertText("v")
         XCTAssertEqual(sent.last, .key(.v, modifiers: [.command]))
@@ -453,15 +453,15 @@ final class ScreenKeyboardInputTests: XCTestCase {
         var sent = [GuestInputFrame]()
         responder.send = { sent.append($0) }
         responder.configure(enabled: true, softwareKeyboardVisible: true)
-        responder.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0))
-        responder.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0))
+        responder.setMarkedText(JapaneseSample.text("country.reading"), selectedRange: NSRange(location: 1, length: 0))
+        responder.setMarkedText(JapaneseSample.text("country.name"), selectedRange: NSRange(location: 2, length: 0))
         XCTAssertEqual(sent, [])
         responder.unmarkText()
-        XCTAssertEqual(sent, [.text("日本")])
-        responder.setMarkedText("未確定", selectedRange: NSRange(location: 3, length: 0))
+        XCTAssertEqual(sent, [.text(JapaneseSample.text("country.name"))])
+        responder.setMarkedText(JapaneseSample.text("kana.uncommitted"), selectedRange: NSRange(location: 3, length: 0))
         responder.configure(enabled: false, softwareKeyboardVisible: false)
         responder.unmarkText()
-        XCTAssertEqual(sent, [.text("日本")])
+        XCTAssertEqual(sent, [.text(JapaneseSample.text("country.name"))])
     }
 
     func testSwitchingBetweenRepeatAndSystemLayoutsCommitsMarkedTextOnce() {
@@ -472,16 +472,16 @@ final class ScreenKeyboardInputTests: XCTestCase {
         XCTAssertEqual(responder.inputView?.bounds.height, 0)
         responder.configure(enabled: true, softwareKeyboardVisible: true, prefersLetterRepeat: false)
         XCTAssertNil(responder.inputView)
-        responder.setMarkedText("かな", selectedRange: NSRange(location: 2, length: 0))
+        responder.setMarkedText(JapaneseSample.text("kana.reading"), selectedRange: NSRange(location: 2, length: 0))
         XCTAssertTrue(sent.isEmpty)
         responder.configure(enabled: true, softwareKeyboardVisible: true, prefersLetterRepeat: true)
         XCTAssertEqual(responder.inputView?.bounds.height, 0)
-        XCTAssertEqual(sent, [.text("かな")])
+        XCTAssertEqual(sent, [.text(JapaneseSample.text("kana.reading"))])
         responder.configure(enabled: true, softwareKeyboardVisible: false, prefersLetterRepeat: true)
         XCTAssertEqual(responder.inputView?.bounds.height, 0)
         responder.configure(enabled: false, softwareKeyboardVisible: true, prefersLetterRepeat: true)
         responder.insertText("a")
-        XCTAssertEqual(sent, [.text("かな")])
+        XCTAssertEqual(sent, [.text(JapaneseSample.text("kana.reading"))])
     }
 
     func testStandardScreenKeyboardActuallyAppearsAfterClosedAndCustomRows() async throws {
@@ -1207,7 +1207,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         var sent = [GuestInputFrame]()
         responder.send = { sent.append($0) }
         responder.configure(enabled: true, softwareKeyboardVisible: true)
-        responder.insertText("日本")
+        responder.insertText(JapaneseSample.text("country.name"))
         for index in 0..<8 {
             // Software keyboards can stop requesting deletes when there is no text before the caret.
             let caret = try XCTUnwrap(responder.selectedTextRange?.start)
@@ -1220,7 +1220,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
                 responder.replace(range, withText: "")
             }
         }
-        XCTAssertEqual(sent, [.text("日本")] + Array(repeating: .key(.backspace, modifiers: []), count: 8))
+        XCTAssertEqual(sent, [.text(JapaneseSample.text("country.name"))] + Array(repeating: .key(.backspace, modifiers: []), count: 8))
     }
 
     func testDeletingLastMarkedKanaStaysLocalAndNextDeleteReachesHost() {
@@ -1228,7 +1228,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         var sent = [GuestInputFrame]()
         responder.send = { sent.append($0) }
         responder.configure(enabled: true, softwareKeyboardVisible: true)
-        responder.setMarkedText("か", selectedRange: NSRange(location: 1, length: 0))
+        responder.setMarkedText(JapaneseSample.text("kana.first"), selectedRange: NSRange(location: 1, length: 0))
         responder.deleteBackward()
         responder.unmarkText()
         XCTAssertTrue(sent.isEmpty)
@@ -1279,11 +1279,11 @@ final class ScreenKeyboardInputTests: XCTestCase {
     }
 
     func testMultilinePasteHonorsTextByteLimitAndKeyOrder() {
-        let line = String(repeating: "字", count: 85)
-        let text = line + "猫\tい\r\nお\n"
+        let line = String(repeating: "€", count: 85)
+        let text = line + "★\t☕\r\n⚓\n"
         let frames = ScreenKeyboardResponder.frames(forCommittedText: text)
-        XCTAssertEqual(frames, [.text(line), .text("猫"), .key(.tab, modifiers: []), .text("い"),
-                                .key(.returnKey, modifiers: []), .text("お"), .key(.returnKey, modifiers: [])])
+        XCTAssertEqual(frames, [.text(line), .text("★"), .key(.tab, modifiers: []), .text("☕"),
+                                .key(.returnKey, modifiers: []), .text("⚓"), .key(.returnKey, modifiers: [])])
         XCTAssertTrue(frames.allSatisfy(\.isValid))
     }
 }

@@ -96,7 +96,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         display.onInput = { [weak self] bytes in self?.sendInput(bytes) }
         display.onResize = { [weak self] columns, rows in self?.resize(columns: columns, rows: rows) }
         display.onOutputPressureChange = { [weak self] _ in self?.refreshOutputPause() }
-        display.onFailure = { [weak self] in self?.finish(reason: L("Mac のターミナル画面を表示できませんでした。")) }
+        display.onFailure = { [weak self] in self?.finish(reason: "terminal.display.failed") }
     }
 
     func start(environment: [String: String]? = nil) {
@@ -108,13 +108,13 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             try host.open(columns: localGrid.columns, rows: localGrid.rows)
             terminalGrid = Grid(columns: localGrid.columns, rows: localGrid.rows)
             state = .active
-        } catch { finish(reason: error.localizedDescription) }
+        } catch { finish(reason: (error as? ShellHostError)?.key ?? error.localizedDescription) }
     }
 
     func sendInput(_ bytes: Data) {
         guard state == .active else { return }
         do { try host.write(bytes) }
-        catch { finish(reason: error.localizedDescription) }
+        catch { finish(reason: (error as? ShellHostError)?.key ?? error.localizedDescription) }
     }
 
     func resize(columns: Int, rows: Int) {
@@ -131,7 +131,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
 
     func close() {
         if case .closed = state { return }
-        finish(reason: L("Mac のシェルを終了しました。"))
+        finish(reason: "terminal.shell.closed")
     }
 
     func canAttachRemote(supportsSharedSize: Bool) -> Bool {
@@ -224,7 +224,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             terminalGrid = grid
             return true
         } catch {
-            finish(reason: error.localizedDescription)
+            finish(reason: (error as? ShellHostError)?.key ?? error.localizedDescription)
             return false
         }
     }
@@ -277,7 +277,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         defer { refreshOutputPause() }
         if let bootstrap, !bootstrap.invalidated {
             if bootstrap.bytes + byteCount > 128 * 1024 || bootstrap.tail.count >= 4096 {
-                failBootstrap(L("画面更新が多いため参加できませんでした。もう一度開いてください。"))
+                failBootstrap("screen.display.updating")
             } else {
                 self.bootstrap?.bytes += byteCount
                 self.bootstrap?.tail.append(update)
@@ -297,7 +297,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             do { try await Task.sleep(for: .seconds(8)) }
             catch { return }
             guard let self, self.bootstrap?.id == request.id else { return }
-            self.failBootstrap(L("Mac の画面を取得できませんでした。再度開いてください。"))
+            self.failBootstrap("screen.capture.retry")
         }
         // Capture after all earlier xterm updates. Later output keeps flowing
         // to the Mac and active remotes while only new attachments need a tail.
@@ -315,7 +315,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             return
         }
         guard case .success(let snapshot) = result else {
-            failBootstrap(L("Mac の画面を取得できませんでした。再度開いてください。"))
+            failBootstrap("screen.capture.retry")
             return
         }
         let waiting = remoteAttachments.compactMap { $0.value.ready ? nil : $0.key }

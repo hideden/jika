@@ -63,7 +63,7 @@ struct ConnectionProgressDiagram: View {
         .clipShape(RoundedRectangle(cornerRadius: JIKAStyle.cardRadius))
         .overlay { RoundedRectangle(cornerRadius: JIKAStyle.cardRadius).strokeBorder(JIKAStyle.separator) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: L("\(peerName) への接続の進捗")))
+        .accessibilityLabel(Text(verbatim: L(.connectionProgressDeviceTitle(peerName))))
         .accessibilityValue(Text(verbatim: "\(progress.stage.title)\n\(progress.caption)"))
         .accessibilityIdentifier("connection.progress.diagram")
     }
@@ -98,15 +98,15 @@ private extension ConnectionProgress {
 
     var caption: String {
         switch stage {
-        case .preparing: L("\(serviceName) で接続する準備をしています。")
-        case .gathering: usesSTUN ? L("STUN で外部から見えるアドレスを確認しています。") : L("この端末の接続候補を集めています。")
-        case .sendingOffer: L("この端末の接続候補を \(serviceName) に送っています。")
+        case .preparing: L(.connectionProgressMethodHint(serviceName))
+        case .gathering: usesSTUN ? L("connection.progress.stun.hint") : L("connection.progress.gathering.hint")
+        case .sendingOffer: L(.connectionProgressSendingCandidatesHint(serviceName))
         case .waitingForAnswer: method == .push
-            ? L("APNs が Offer を受理しました。点線は相手の応答を待つ間のイメージです。")
-            : L("iCloud に Offer を保存しました。点線は相手の応答を待つ間のイメージです。")
-        case .receivedAnswer: L("相手の接続候補を受け取りました。")
-        case .connecting: L("両端の候補から暗号化した通信経路を確立しています。")
-        case .connected: L("端末間で暗号化した通信を開始しました。")
+            ? L("connection.progress.push.accepted.hint")
+            : L("connection.progress.cloud.saved.hint")
+        case .receivedAnswer: L("connection.progress.candidates.received.hint")
+        case .connecting: L("connection.progress.encryption.hint")
+        case .connected: L("connection.progress.encrypted.hint")
         }
     }
 }
@@ -117,13 +117,13 @@ private extension ConnectionProgress.Stage {
 
     var title: String {
         switch self {
-        case .preparing: L("接続を準備中")
-        case .gathering: L("接続候補を準備中")
-        case .sendingOffer: L("Offer を送信中")
-        case .waitingForAnswer: L("相手の応答を待っています")
-        case .receivedAnswer: L("Answer を受信しました")
-        case .connecting: L("端末間で接続中")
-        case .connected: L("接続完了")
+        case .preparing: L("connection.stage.preparing")
+        case .gathering: L("connection.stage.gathering")
+        case .sendingOffer: L("connection.stage.sending.offer")
+        case .waitingForAnswer: L("exchange.peer.response.waiting")
+        case .receivedAnswer: L("connection.stage.answer.received")
+        case .connecting: L("connection.stage.connecting")
+        case .connected: L("connection.stage.connected")
         }
     }
 
@@ -328,9 +328,9 @@ struct ConnectedRouteDiagram: View {
 
     private var description: String {
         let path: String = switch route {
-        case .external: L("インターネット経由")
-        case .localNetwork: L("LAN 内の直接接続")
-        case .unknown: L("通信経路を計測中")
+        case .external: L("connection.route.internet")
+        case .localNetwork: L("connection.route.lan")
+        case .unknown: L("connection.path.checking")
         }
         return [path, stats?.localDiagramIP.map { "\(localName) \($0)" },
                 stats?.remoteDiagramIP.map { "\(peerName) \($0)" }].compactMap { $0 }.joined(separator: "\n")

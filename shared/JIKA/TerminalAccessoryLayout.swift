@@ -43,17 +43,17 @@ struct TerminalAccessoryLayout: Equatable {
         }
         var result = [
             named("ctrl", "Ctrl", "control", "Control"),
-            named("escape", "Esc", "control", L("エスケープ")),
-            named("tab", "Tab", "control", L("タブキー")),
-            named("backtab", "⇧Tab", "control", L("シフト＋タブ")),
-            named("left", "←", "arrows", L("左矢印")),
-            named("down", "↓", "arrows", L("下矢印")),
-            named("up", "↑", "arrows", L("上矢印")),
-            named("right", "→", "arrows", L("右矢印"))
+            named("escape", "Esc", "control", L("keyboard.escape")),
+            named("tab", "Tab", "control", L("keyboard.tab")),
+            named("backtab", "⇧Tab", "control", L("keyboard.shift.tab")),
+            named("left", "←", "arrows", L("keyboard.left")),
+            named("down", "↓", "arrows", L("keyboard.down")),
+            named("up", "↑", "arrows", L("keyboard.up")),
+            named("right", "→", "arrows", L("keyboard.right"))
         ]
         result += literals(["/", "-", "|", "~", "_", "\\"], "shell")
         result += [
-            named("alt", "Alt", "navigation"), named("`", "`", "navigation", L("バッククォート")),
+            named("alt", "Alt", "navigation"), named("`", "`", "navigation", L("keyboard.key.backtick")),
             named("home", "Home", "navigation"), named("end", "End", "navigation"),
             named("pageUp", "PgUp", "navigation", "Page Up"), named("pageDown", "PgDn", "navigation", "Page Down")
         ]
@@ -61,9 +61,9 @@ struct TerminalAccessoryLayout: Equatable {
         let included = Set(result.map(\.id))
         result += literals(ProgrammingAccessory.symbols.filter { !included.contains($0) }, "extras")
         result += [
-            named("shortcuts", "⌘", "extras", L("ショートカット")), named("enter", "Return", "extras", L("リターン")),
-            named("backspace", "Backspace", "extras", L("バックスペース")), named("delete", "Del", "extras", "Delete"),
-            named("insert", "Ins", "extras", "Insert"), named("space", "␣", "extras", L("スペース"))
+            named("shortcuts", "⌘", "extras", L("keyboard.shortcuts")), named("enter", "Return", "extras", L("keyboard.return")),
+            named("backspace", "Backspace", "extras", L("keyboard.backspace")), named("delete", "Del", "extras", "Delete"),
+            named("insert", "Ins", "extras", "Insert"), named("space", "␣", "extras", L("keyboard.space"))
         ]
         result += (1...12).map { named("f\($0)", "F\($0)", "extras") }
         return result
@@ -77,19 +77,19 @@ struct TerminalAccessoryLayout: Equatable {
             Key(id: id, label: label, accessibilityLabel: name, group: optional ? "extras" : "closed")
         }
         return [
-            key("dictation", L("音声入力下書き"), L("音声入力下書き")),
-            key("escape", "Esc", L("エスケープ")), key("tab", "Tab", L("タブキー")),
-            key("backtab", "⇧Tab", L("シフト＋タブ")),
-            key("left", "←", L("左矢印")), key("down", "↓", L("下矢印")),
-            key("up", "↑", L("上矢印")), key("right", "→", L("右矢印")),
-            key("commandEnter", "⌘⏎", "Command+Enter"), key("enter", "⏎", L("リターン")),
+            key("dictation", L("keyboard.dictation"), L("keyboard.dictation")),
+            key("escape", "Esc", L("keyboard.escape")), key("tab", "Tab", L("keyboard.tab")),
+            key("backtab", "⇧Tab", L("keyboard.shift.tab")),
+            key("left", "←", L("keyboard.left")), key("down", "↓", L("keyboard.down")),
+            key("up", "↑", L("keyboard.up")), key("right", "→", L("keyboard.right")),
+            key("commandEnter", "⌘⏎", "Command+Enter"), key("enter", "⏎", L("keyboard.return")),
             key("command", "⌘", "Command", optional: true), key("shift", "⇧", "Shift", optional: true),
             key("alt", "⌥", "Option", optional: true), key("ctrl", "⌃", "Control", optional: true),
-            key("backspace", "⌫", L("バックスペース"), optional: true), key("delete", "⌦", "Delete", optional: true),
-            key("space", "␣", L("スペース"), optional: true), key("home", "Home", "Home", optional: true),
+            key("backspace", "⌫", L("keyboard.backspace"), optional: true), key("delete", "⌦", "Delete", optional: true),
+            key("space", "␣", L("keyboard.space"), optional: true), key("home", "Home", "Home", optional: true),
             key("end", "End", "End", optional: true), key("pageUp", "PgUp", "Page Up", optional: true),
             key("pageDown", "PgDn", "Page Down", optional: true),
-            key("shortcuts", "❖", L("ショートカット"), optional: true)
+            key("shortcuts", "❖", L("keyboard.shortcuts"), optional: true)
         ]
     }()
     private static let screenKeysByID = Dictionary(uniqueKeysWithValues: screenClosedKeys.map { ($0.id, $0) })
@@ -171,10 +171,10 @@ struct TerminalAccessorySettings: View {
                             preferences.save(layout)
                         })) {
                             VStack(alignment: .leading, spacing: 3) {
-                                Text(verbatim: key.id == "shortcuts" && !isScreen ? L("⌘  ショートカット") : key.label)
+                                Text(verbatim: key.id == "shortcuts" && !isScreen ? L("terminal.shortcuts.label") : key.label)
                                     .font(.body.monospaced())
                                 if !isScreen && key.id == "ctrl" {
-                                    Text("タップでショートカット一覧、ダブルタップでロック")
+                                    Text("keyboard.modifier.shortcuts.hint")
                                         .font(.caption).foregroundStyle(.secondary)
                                 } else if isScreen, let name = key.accessibilityLabel, name != key.label {
                                     Text(verbatim: name).font(.caption).foregroundStyle(.secondary)
@@ -190,24 +190,24 @@ struct TerminalAccessorySettings: View {
                         preferences.save(layout)
                     }
                 } header: {
-                    Text("表示と並び順")
+                    Text("keyboard.keys.order")
                 } footer: {
-                    Text("表示するキーをオンにします。右端のハンドルをドラッグすると順序を変更できます。")
+                    Text("keyboard.keys.reorder.hint")
                     if isScreen {
-                        Text("先頭の独自キーボードと地球儀は固定です。")
+                        Text("keyboard.collapsed.fixed.keys.hint")
                     }
                 }
                 let standard = TerminalAccessoryLayout(scope: preferences.layout.scope)
-                Button("標準の配置に戻す") { preferences.save(standard) }
+                Button("keyboard.layout.restore") { preferences.save(standard) }
                     .disabled(preferences.layout == standard)
                     .accessibilityIdentifier(idPrefix + ".reset")
             }
             .environment(\.editMode, .constant(.active))
-            .navigationTitle(isScreen ? L("最小表示のキー") : L("補助キー"))
+            .navigationTitle(isScreen ? L("keyboard.collapsed.row") : L("keyboard.accessory.keys"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完了") { dismiss() }
+                    Button("action.done") { dismiss() }
                 }
             }
         }
