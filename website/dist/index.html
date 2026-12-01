@@ -104,7 +104,8 @@
           <div class="feature-choices" aria-label="機能の画面を選ぶ">
             <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>ターミナル</strong><small>Mac版JIKAでビルドを始めたら、iPhoneでも同じタブを開いて進み具合を確認。「入力」を許可すれば、MacとiPhoneのどちらからでも同じシェルを操作できます。</small></span></a>
             <a class="feature-choice" id="choose-screen" href="#screen"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg><span><strong>画面共有</strong><small>デスクトップを表示して、アプリをクリック。⌘キーを使ったコピーやペーストもできます。</small></span></a>
-            <a class="feature-choice" id="choose-browser" href="#browser"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span><strong>ブラウザ</strong><small>iPhoneのJIKAで <code>http://localhost:3000</code> を開くと、Macで開発中のサイトが表示されます。レイアウトやタップ操作をiPhone実機で確認でき、外部サイトにもMacの回線からアクセスできます。</small></span></a>
+            <a class="feature-choice" id="choose-files" href="#files"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg><span><strong>ファイル転送</strong><small>Macで共有するフォルダを選ぶと、iPhoneから中のファイルをダウンロードできます。Macでアップロードも許可すれば、iPhoneの「ファイル」から選んで同じフォルダに送れます。</small></span></a>
+            <a class="feature-choice" id="choose-browser" href="#browser"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span><strong>ブラウザ</strong><small>iPhoneのJIKAで <code>http://localhost:3000</code> を開くと、Macの <code>localhost:3000</code> につながります。Macでコーディングエージェントが起動した開発中のサイトも、そのままiPhoneで見られます。</small></span></a>
             <a class="feature-choice" id="choose-devices" href="#devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg><span><strong>端末管理</strong><small>登録したMacを選んで接続。画面やターミナルの操作をどこまで許すか、Mac側で選べます。</small></span></a>
           </div>
           <a class="demo-link" href="/keyboard/?display=iphone&amp;theme=dark"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>ブラウザでキーボードを試す</a>
@@ -112,16 +113,27 @@
         <div class="screens">
           <figure id="terminal" class="showcase-panel"><div class="phone-frame"><img src="/assets/terminal.webp" alt="MacのシェルとJIKAの独自キーボードを表示したiPhone" width="690" height="1500" loading="lazy"></div><figcaption>ターミナル<a href="/assets/terminal.webp" aria-label="ターミナルの画像を拡大">画像を拡大</a></figcaption></figure>
           <figure id="screen" class="showcase-panel"><div class="phone-frame landscape"><img src="/assets/screen.webp" alt="例示用のMacのデスクトップをiPhoneで開いた画面" width="1100" height="506" loading="lazy"></div><figcaption>画面共有 · iPhone横向き<a href="/assets/screen.webp" aria-label="画面共有 · iPhone横向きの画像を拡大">画像を拡大</a></figcaption></figure>
-          <figure id="browser" class="showcase-panel browser-panel">
-            <div class="browser-example">
+          <figure id="files" class="showcase-panel example-panel">
+            <div class="feature-example">
+              <p>Macで選んだ共有フォルダの例</p>
+              <div class="example-address"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg><strong>Project</strong></div>
+              <dl class="file-permissions">
+                <dt>DL</dt><dd>MacからiPhoneにダウンロード</dd>
+                <dt>DL/UL</dt><dd>ダウンロードと、iPhoneからMacへのアップロード</dd>
+              </dl>
+            </div>
+            <figcaption>Macの「アクセス許可」で、登録した端末ごとに「ファイル共有」を設定します。</figcaption>
+          </figure>
+          <figure id="browser" class="showcase-panel example-panel">
+            <div class="feature-example">
               <p>iPhoneで開くURLの例</p>
               <code class="example-address"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>http://localhost:3000</code>
               <div class="example-endpoints">
                 <div><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><strong>iPhone</strong><span>ページを表示</span></div>
-                <div><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><strong>Mac</strong><span>開発サーバー</span></div>
+                <div><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><strong>Mac</strong><span><code>localhost:3000</code></span></div>
               </div>
             </div>
-            <figcaption>Macの「アクセス許可」で、使うiPhoneの「ブラウザ」を「有効」にします。</figcaption>
+            <figcaption>Macの「アクセス許可」で、使うiPhoneの「ブラウザ」を「有効」にします。外部サイトへのアクセスにもMacの回線を使います。</figcaption>
           </figure>
           <figure id="devices" class="showcase-panel"><div class="phone-frame"><img src="/assets/devices.webp" alt="Example MacBookとの接続情報を表示したiPhone" width="690" height="1500" loading="lazy"></div><figcaption>接続先の管理<a href="/assets/devices.webp" aria-label="接続先の管理の画像を拡大">画像を拡大</a></figcaption></figure>
         </div>
