@@ -23,6 +23,9 @@ final class MacConnectPushTests: XCTestCase {
             for (key, english) in bodies {
                 let body = bundle.localizedString(forKey: key, value: nil, table: nil)
                 XCTAssertNotEqual(body, key)
+                // Deployed gateways can also use the original English sentence as the APNs loc-key.
+                let legacyBody = bundle.localizedString(forKey: english, value: "__missing__", table: nil)
+                XCTAssertEqual(legacyBody, body, "\(language): \(english)")
                 if language == "en" { XCTAssertEqual(body, english) }
                 else { XCTAssertNotEqual(body, english) }
             }

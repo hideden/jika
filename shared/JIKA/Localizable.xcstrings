@@ -1,6 +1,108 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "A Mac responded to your connection request.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Mac responded to your connection request."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手のMacから、接続リクエストへの応答が届きました。"
+          }
+        }
+      }
+    },
+    "A Mac responded to your device registration request.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Mac responded to your device registration request."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手のMacから、端末登録のリクエストへの応答が届きました。"
+          }
+        }
+      }
+    },
+    "A Mac responded to your guest connection request.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Mac responded to your guest connection request."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待元のMacから、ゲスト接続のリクエストへの応答が届きました。"
+          }
+        }
+      }
+    },
+    "A device is requesting registration with this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A device is requesting registration with this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacに端末登録のリクエストが届きました。"
+          }
+        }
+      }
+    },
+    "A guest is requesting a connection to this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A guest is requesting a connection to this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待したゲストから、接続リクエストが届きました。"
+          }
+        }
+      }
+    },
+    "A paired device is requesting a connection to this Mac.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A paired device is requesting a connection to this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済みの端末から、このMacへの接続リクエストが届きました。"
+          }
+        }
+      }
+    },
     "action.add": {
       "extractionState": "manual",
       "localizations": {
