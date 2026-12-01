@@ -54,7 +54,15 @@
       <div class="chapter"><span>On your commute</span><h2>Pick up where you left off on the train.</h2></div>
       <div class="commute-grid">
         <figure class="product-shot"><a href="/assets/jika-workspace.jpg" aria-label="Enlarge the Mac and iPhone example"><img src="/assets/jika-workspace.jpg" width="1840" height="1210" loading="lazy" alt="Codex and a terminal on Mac, with the build results visible on iPhone"></a><figcaption>The build runs on the Mac. The result appears on the iPhone.</figcaption></figure>
-        <div class="instructions"><ol><li><h3>Open your coding agent on the Mac</h3><p>Open your usual desktop app, or start a CLI agent in JIKA’s Mac terminal. Pair your iPhone and allow screen control or terminal input on the Mac, depending on which you use.</p></li><li><h3>Join your hotspot and close the lid</h3><p>Connect the Mac to your iPhone’s Personal Hotspot. In JIKA on the Mac, turn on “Prevent Automatic Screen Lock,” choose “While JIKA is running,” and enable “Keep Mac awake with the lid closed.”</p></li><li><h3>Send the next prompt from your iPhone</h3><p>Select your Mac. Open Screen Sharing to return to the desktop app’s window, or choose Terminal and open the tab where your CLI is running. Your conversation is right where you left it.</p></li></ol><p class="setup-note">On first use, allow JIKA to run in the background in macOS System Settings. Keep the MacBook ventilated while it’s running.</p></div>
+        <div class="instructions"><ol><li id="mac-permissions">
+            <h3>Choose what each device can do on your Mac</h3>
+            <p>After pairing your iPhone or iPad, open Permissions under Share This Mac in JIKA’s sidebar. Find your device. To use a desktop app, set Screen Sharing to Control. To send commands to a CLI, set Terminal to Input. Choose View for either feature if you only want to watch.</p>
+          </li>
+          <li>
+            <h3>Allow screen sharing in macOS the first time</h3>
+            <p>As with screen sharing in Zoom or Google Meet, macOS asks for permission to capture your screen. In JIKA, click Open System Settings. Under Privacy &amp; Security, open Screen &amp; System Audio Recording and turn on JIKA.</p>
+            <p>If macOS asks you to restart JIKA, or the screen still doesn’t appear after you grant access, quit and reopen JIKA on the Mac. In Permissions, select View or Control again. For remote clicks and keystrokes, also turn on JIKA under Privacy &amp; Security → Accessibility, then return to JIKA and select Control. You can skip this step entirely if you only use the terminal.</p>
+          </li><li><h3>Join your hotspot and close the lid</h3><p>Start your coding agent in its desktop app or in JIKA’s Mac terminal. Connect the Mac to your iPhone’s Personal Hotspot. In JIKA on the Mac, turn on “Prevent Automatic Screen Lock,” choose “While JIKA is running,” and enable “Keep Mac awake with the lid closed.”</p></li><li><h3>Send the next prompt from your iPhone</h3><p>Select your Mac. Open Screen Sharing to return to the desktop app’s window, or choose Terminal and open the tab where your CLI is running. Your conversation is right where you left it.</p></li></ol><p class="setup-note">On first use, allow JIKA to run in the background in macOS System Settings. Keep the MacBook ventilated while it’s running.</p></div>
       </div>
     </div></section>
     <section id="connection" class="connections"><div class="wrap">
@@ -88,7 +96,7 @@
             </details>
             <details>
               <summary>Can I allow viewing only, or revoke access later?</summary>
-              <p>In the Receive tab on your Mac, set screen sharing and terminal permissions for each device. For the terminal, View only lets someone read the output. Input lets them run commands with your Mac user account’s permissions. Force Disconnect ends the current session. Unpair removes the device’s saved keys and permissions.</p>
+              <p>In Permissions on your Mac, set screen sharing and terminal access for each device. For the terminal, View lets someone read the output. Input lets them run commands with your Mac user account’s permissions. Force Disconnect ends the current session. Unpair removes the device’s saved keys and permissions.</p>
             </details>
             <details>
               <summary>Can I return to a running shell without SSH?</summary>
