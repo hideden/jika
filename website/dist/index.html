@@ -41,7 +41,7 @@
         <p class="platform">Macのリモートアクセスアプリ · iPhone・iPad対応</p>
         <h1 id="hero-title">Macはかばんに。<br><em>続きをiPhoneで。</em></h1>
         <p class="hero-lead">通勤電車で、さっきのAIにもうひとつ指示を。ふたを閉じたMacBookをiPhoneにテザリングして、デスクトップ版のコーディングエージェントは画面共有で、CLI版はターミナルで操作できます。</p>
-        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-0.8.0-build123-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Mac版をダウンロード</span><span class="compact-label">Mac版を入手</span></a>
+        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-0.8.0-build124-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Mac版をダウンロード</span><span class="compact-label">Mac版を入手</span></a>
               <a class="button ios-action" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg>iPhone・iPadで試す</a></div>
       </div></div>
     </section>
@@ -73,7 +73,7 @@
             <h3>接続も操作も、自宅LANの中で。</h3>
             <div class="path" aria-hidden="true"><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg></span><span>iPhone</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg></span><span>自宅ルーター</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg></span><span>Mac</span></span></div>
             <p class="route-text">自宅のネットワークを両端末に登録。ローカル直結に成功すると、相手を見つけるところから画面共有まで、JIKAの接続はLAN内で完結します。インターネット回線がなくても使えます。</p>
-            <details><summary>自宅LANの登録方法</summary><p>両端末の接続設定で「同一ネットワークの時に直結する」をオンにし、自宅のWi-Fi名（SSID）を登録します。有線のMacはルーターのIPアドレスを登録できます。ローカル直結に失敗すると、利用できるiCloudまたはプッシュ通知で接続を試みます。</p></details>
+            <details><summary>自宅LANの登録方法</summary><p>両端末の接続設定で「同一ネットワークの時に直結する」をオンにし、自宅のWi-Fi名（SSID）を登録します。有線のMacはルーターのIPアドレスを登録できます。「使用する接続方法」では、iCloud、プッシュ通知（APNs）、ゲスト接続、テザリング直結が初期設定でオンです。同一ネットワークでの直結は初期設定でオフです。オフにした経路は再接続にも使いません。</p></details>
           </article>
         <article id="remote-route" class="route remote">
             <p class="route-place">外出先から自宅へ</p>
@@ -92,11 +92,11 @@
             </details>
             <details>
               <summary>次の接続でも、登録した相手か確認する？</summary>
-              <p>接続のたびに、両端末は登録時に保存した相手の公開鍵で接続要求と応答の電子署名を検証し、有効期限も確かめます。接続情報そのものも相手の鍵で暗号化します。署名や復号に使う秘密鍵は、それぞれの端末のキーチェーンに保存します。</p>
+              <p>接続のたびに、両端末は登録時に保存した相手の公開鍵で接続要求と応答の電子署名を検証し、有効期限も確かめます。接続情報そのものも相手の鍵で暗号化します。自分の秘密鍵、登録した相手の公開鍵、Macで許可した操作は端末のキーチェーンに保存します。古いベータ版の設定ファイルにあった登録や許可は取り込みません。更新後に端末が表示されない場合は、再登録して必要な操作を許可してください。</p>
             </details>
             <details>
               <summary>閲覧だけ許したり、あとから接続を取り消したりできる？</summary>
-              <p>Mac版JIKAの「アクセス許可」で、端末ごとに画面共有とターミナルの許可を設定できます。ターミナルを「閲覧」にすれば出力の確認まで。「入力」を許すと、その相手はMacのユーザー権限でコマンドを実行できます。「強制切断」は今の接続を終了し、「登録を解除」は相手の鍵と許可設定も削除します。</p>
+              <p>登録直後は同じApple Accountの端末も含め、共有の権限はすべてオフです。Mac版JIKAの「アクセス許可」で、端末ごとに必要な操作を選びます。ターミナルを「閲覧」にすれば出力の確認まで。「入力」を許すと、その相手はMacのユーザー権限でコマンドを実行できます。「強制切断」は今の接続を終了し、「登録を解除」は相手の鍵と許可設定も削除します。</p>
             </details>
             <details>
               <summary>SSHを使わずに、作業中のシェルに戻れる？</summary>
@@ -114,16 +114,16 @@
         <div class="feature-copy">
           <h2 class="section-title">iPhone・iPadから使える機能</h2>
           <div class="feature-choices" aria-label="機能の画面を選ぶ">
-            <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>ターミナル</strong><small>Mac版JIKAで開いたターミナルの表示と入力を、iPhone・iPadと共有します。SSHログインは不要です。Macで動かしているCLIの出力が手元にも流れ、「入力」を許可した端末から同じCLIに次の指示を送れます。</small></span></a>
+            <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>ターミナル</strong><small>Mac版JIKAで開いたターミナルの表示と入力を、iPhone・iPadと共有します。SSHログインは不要です。Macで動かしているCLIの出力が手元にも流れ、「入力」を許可した端末から同じCLIに次の指示を送れます。横向きの分割表示ではキーボードも1行の補助キーも左右共通で、選択中のペインに入力します。</small></span></a>
             <a class="feature-choice" id="choose-screen" href="#screen"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg><span><strong>画面共有</strong><small>デスクトップを表示して、アプリをクリック。⌘キーを使ったコピーやペーストもできます。</small></span></a>
             <a class="feature-choice" id="choose-files" href="#files"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg><span><strong>ファイル転送</strong><small>Macで共有するフォルダを選ぶと、iPhoneから中のファイルをダウンロードできます。Macでアップロードも許可すれば、iPhoneの「ファイル」から選んで同じフォルダに送れます。</small></span></a>
             <a class="feature-choice" id="choose-browser" href="#browser"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span><strong>ブラウザ</strong><small>iPhoneのJIKAで <code>http://localhost:3000</code> を開くと、Macの <code>localhost:3000</code> につながります。Macでコーディングエージェントが起動した開発中のサイトも、そのままiPhoneで見られます。</small></span></a>
             <a class="feature-choice" id="choose-devices" href="#devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg><span><strong>端末管理</strong><small>登録したMacを選んで接続。画面やターミナルの操作をどこまで許すか、Mac側で選べます。</small></span></a>
           </div>
-          <a class="demo-link" href="/keyboard/?display=iphone&amp;theme=dark"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>ブラウザでキーボードを試す</a>
+          <a class="demo-link" href="/keyboard/?display=iphone&amp;theme=dark"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>JIKAキーボードをブラウザで試す</a>
         </div>
         <div class="screens">
-          <figure id="terminal" class="showcase-panel"><div class="phone-frame"><img src="/assets/terminal.webp" alt="MacのシェルとJIKAの独自キーボードを表示したiPhone" width="690" height="1500" loading="lazy"></div><figcaption>ターミナル<a href="/assets/terminal.webp" aria-label="ターミナルの画像を拡大">画像を拡大</a></figcaption></figure>
+          <figure id="terminal" class="showcase-panel"><div class="phone-frame"><img src="/assets/terminal.webp" alt="MacのシェルとJIKAキーボードを表示したiPhone" width="690" height="1500" loading="lazy"></div><figcaption>ターミナル<a href="/assets/terminal.webp" aria-label="ターミナルの画像を拡大">画像を拡大</a></figcaption></figure>
           <figure id="screen" class="showcase-panel"><div class="phone-frame landscape"><img src="/assets/screen.webp" alt="例示用のMacのデスクトップをiPhoneで開いた画面" width="1100" height="506" loading="lazy"></div><figcaption>画面共有 · iPhone横向き<a href="/assets/screen.webp" aria-label="画面共有 · iPhone横向きの画像を拡大">画像を拡大</a></figcaption></figure>
           <figure id="files" class="showcase-panel example-panel">
             <div class="feature-example">
@@ -157,7 +157,7 @@
         <a class="source-link" href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg>GitHubでソースコードを読む</a>
       </div>
               <div class="downloads">
-          <a class="download-item" href="/downloads/JIKA-0.8.0-build123-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>macOS版をダウンロード</strong><small>macOS 14以降 · 0.8.0 (123) · ZIP 5.9 MB</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
+          <a class="download-item" href="/downloads/JIKA-0.8.0-build124-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>macOS版をダウンロード</strong><small>macOS 14以降 · 0.8.0 (124) · ZIP 6.4 MB</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
           <a class="download-item" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>iPhone・iPad版をTestFlightで入手</strong><small>iOS 17以降・iPadOS 17以降 · ベータ版</small></span></a>
         </div>
     </div></section>

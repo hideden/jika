@@ -41,7 +41,7 @@
         <p class="platform">Remote access for iPhone, iPad, and Mac</p>
         <h1 id="hero-title">Mac in your bag.<br><em>Terminal in hand.</em></h1>
         <p class="hero-lead">One more prompt on the train. Tether your MacBook to your iPhone and close the lid. Use screen sharing for your desktop coding agent, or the terminal for its CLI.</p>
-        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-0.8.0-build123-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
+        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-0.8.0-build124-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
               <a class="button ios-action" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg>Try on iPhone or iPad</a></div>
       </div></div>
     </section>
@@ -73,7 +73,7 @@
             <h3>Stay on your home network.</h3>
             <div class="path" aria-hidden="true"><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg></span><span>iPhone</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg></span><span>Home router</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg></span><span>Mac</span></span></div>
             <p class="route-text">Register your home network on both devices. When they connect locally, everything from finding your Mac to sharing its screen stays on your LAN. It works even with the internet disconnected.</p>
-            <details><summary>How to register your LAN</summary><p>Enable same-network direct connections on both devices and register the name of your home Wi-Fi network (SSID). On a wired Mac, you can register the router’s IP address instead. If local discovery or connection fails, JIKA can fall back to iCloud or push notifications for setup.</p></details>
+            <details><summary>How to register your LAN</summary><p>Enable same-network direct connections on both devices and register the name of your home Wi-Fi network (SSID). On a wired Mac, you can register the router’s IP address instead. iCloud, push notifications (APNs), guest connections and direct hotspot connections are on by default. Direct LAN connections are off by default. JIKA uses only enabled routes when it reconnects.</p></details>
           </article>
         <article id="remote-route" class="route remote">
             <p class="route-place">Away from home</p>
@@ -92,11 +92,11 @@
             </details>
             <details>
               <summary>How does JIKA recognize a paired device next time?</summary>
-              <p>Each device uses the other’s saved public key to verify the signature on the connection request or response and checks that it has not expired. The connection details are also encrypted for the recipient. Each device keeps its private signing and decryption keys in its own Keychain.</p>
+              <p>Each device uses the other’s saved public key to verify the signature on the connection request or response and checks that it has not expired. The connection details are also encrypted for the recipient. The device Keychain stores your private keys, paired devices’ public keys and the permissions you grant on your Mac. If a device disappears after updating from an older beta that stored pairing details in a settings file, pair it again and choose its permissions.</p>
             </details>
             <details>
               <summary>Can I allow viewing only, or revoke access later?</summary>
-              <p>In Permissions on your Mac, set screen sharing and terminal access for each device. For the terminal, View lets someone read the output. Input lets them run commands with your Mac user account’s permissions. Force Disconnect ends the current session. Unpair removes the device’s saved keys and permissions.</p>
+              <p>Sharing permissions start off for every newly paired device, including devices on the same Apple Account. Choose what each device can do in Permissions on your Mac. For the terminal, View lets someone read the output. Input lets them run commands with your Mac user account’s permissions. Force Disconnect ends the current session. Unpair removes the device’s saved keys and permissions.</p>
             </details>
             <details>
               <summary>Can I return to a running shell without SSH?</summary>
@@ -114,13 +114,13 @@
         <div class="feature-copy">
           <h2 class="section-title">Explore JIKA on iPhone and iPad</h2>
           <div class="feature-choices" aria-label="Choose a feature to preview">
-            <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>Terminal</strong><small>Your iPhone or iPad shares the input and output of a terminal tab open in JIKA on your Mac. No SSH login is needed. Follow a running CLI’s output live and, with input permission, send your next instruction to that same CLI.</small></span></a>
+            <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>Terminal</strong><small>Your iPhone or iPad shares the input and output of a terminal tab open in JIKA on your Mac. No SSH login is needed. Follow a running CLI’s output live and, with input permission, send your next instruction to that same CLI. In landscape split view, one keyboard and one accessory row serve both panes. Input goes to the selected pane.</small></span></a>
             <a class="feature-choice" id="choose-screen" href="#screen"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg><span><strong>Screen sharing</strong><small>See your desktop, click inside a Mac app, and use Command shortcuts to copy and paste.</small></span></a>
             <a class="feature-choice" id="choose-files" href="#files"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg><span><strong>File transfer</strong><small>Choose a folder to share on your Mac, then download its files to your iPhone. If you allow uploads on the Mac, you can also pick a file in the iPhone’s Files app and send it to that folder.</small></span></a>
             <a class="feature-choice" id="choose-browser" href="#browser"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span><strong>Browser</strong><small>Open <code>http://localhost:3000</code> in JIKA on your iPhone to connect to <code>localhost:3000</code> on your Mac. If a coding agent starts a development site there, you can view it on your iPhone.</small></span></a>
             <a class="feature-choice" id="choose-devices" href="#devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg><span><strong>Devices</strong><small>Pick a paired Mac to connect. On that Mac, choose which devices can view or control its screen and terminal.</small></span></a>
           </div>
-          <a class="demo-link" href="/keyboard/?lang=en&amp;display=iphone&amp;theme=dark"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>Try the keyboard in your browser</a>
+          <a class="demo-link" href="/keyboard/?lang=en&amp;display=iphone&amp;theme=dark"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>Try the JIKA Keyboard in your browser</a>
         </div>
         <div class="screens">
           <figure id="terminal" class="showcase-panel"><div class="phone-frame"><img src="/assets/terminal.webp" alt="A Mac shell and JIKA’s custom keyboard on iPhone" width="690" height="1500" loading="lazy"></div><figcaption>Terminal<a href="/assets/terminal.webp" aria-label="Enlarge the terminal screenshot">Enlarge image</a></figcaption></figure>
@@ -157,7 +157,7 @@
         <a class="source-link" href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg>Read the source on GitHub</a>
       </div>
               <div class="downloads">
-          <a class="download-item" href="/downloads/JIKA-0.8.0-build123-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>Download for macOS</strong><small>macOS 14 or later · 0.8.0 (123) · 5.9 MB ZIP</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
+          <a class="download-item" href="/downloads/JIKA-0.8.0-build124-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>Download for macOS</strong><small>macOS 14 or later · 0.8.0 (124) · 6.4 MB ZIP</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
           <a class="download-item" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>Get JIKA for iPhone and iPad on TestFlight</strong><small>iOS 17+ or iPadOS 17+ · Beta</small></span></a>
         </div>
     </div></section>
