@@ -42,20 +42,6 @@ final class PersonalPairingTests: XCTestCase {
         XCTAssertEqual(record["payload"] as? Data, malformed)
     }
 
-    func testSharedProtocolAdvertisementBelongsToOneKeyPublication() throws {
-        let record = CKRecord(recordType: "JikaPairingKey")
-        let publication = UUID().uuidString
-        record["publication"] = publication
-        let value = CloudPairingExchange.ProtocolAdvertisement(supportedProtocolVersions: [2, 1],
-            replyingTo: UUID().uuidString, protocolVersion: 1)
-        record["code"] = String(decoding: try JSONEncoder().encode(value), as: UTF8.self)
-        XCTAssertEqual(try CloudPairingExchange.advertisement(in: record, publication: publication), value)
-        XCTAssertNil(try CloudPairingExchange.advertisement(in: record, publication: UUID().uuidString))
-        XCTAssertNil(try CloudPairingExchange.advertisement(in: nil, publication: publication))
-        record["code"] = "malformed"
-        XCTAssertThrowsError(try CloudPairingExchange.advertisement(in: record, publication: publication))
-    }
-
     func testDeviceDisplayNameCanBeSavedAndResetWithoutSplittingCharacters() {
         let preferences = InMemoryPersonalPreferences()
         DeviceDisplayName.save("  René’s Duo\n  ", in: preferences)
@@ -68,30 +54,17 @@ final class PersonalPairingTests: XCTestCase {
         XCTAssertNil(preferences.object(forKey: DeviceDisplayName.preferenceKey))
     }
 
-    func testSharedPairingRetriesAndStartsFreshAsSoonAsBothApproved() throws {
-        let (mac, phone) = try makePeers(directory: InMemoryPersonalDirectory())
-        let (_, another) = try makePeers(directory: InMemoryPersonalDirectory())
-        let owner = CKRecord(recordType: "JikaPairingKey"), participant = CKRecord(recordType: "JikaPairingKey")
-        let now = Date()
-        XCTAssertTrue(try CloudPairingExchange.preparePublication(owner, code: mac.ownCode, peer: nil, now: now))
-        XCTAssertTrue(try CloudPairingExchange.preparePublication(participant, code: phone.ownCode, peer: owner, now: now))
-        let originalOwner = try XCTUnwrap(owner["publication"] as? String)
-        let originalPhone = try XCTUnwrap(participant["publication"] as? String)
-        XCTAssertTrue(try CloudPairingExchange.markConsumed(participant, code: phone.ownCode, publication: originalPhone, by: originalOwner))
-        XCTAssertFalse(try CloudPairingExchange.preparePublication(participant, code: phone.ownCode, peer: owner, now: now))
-        XCTAssertThrowsError(try CloudPairingExchange.preparePublication(participant, code: another.ownCode, peer: owner, now: now))
-        XCTAssertNil(participant["code"])
-        XCTAssertTrue(try CloudPairingExchange.markConsumed(owner, code: mac.ownCode, publication: originalOwner, by: originalPhone))
-        XCTAssertNil(owner["code"])
-        XCTAssertTrue(try CloudPairingExchange.preparePublication(participant, code: phone.ownCode, peer: owner, now: now))
-        XCTAssertTrue(try CloudPairingExchange.preparePublication(owner, code: mac.ownCode, peer: participant, now: now))
-        XCTAssertNotEqual(originalOwner, owner["publication"] as? String)
-        XCTAssertNotEqual(originalPhone, participant["publication"] as? String)
-        let oldRevision = CloudPairingExchange.revision(own: originalOwner, peer: originalPhone, isOwner: true)
-        XCTAssertEqual(oldRevision, CloudPairingExchange.revision(own: originalPhone, peer: originalOwner, isOwner: false))
-        XCTAssertNotEqual(oldRevision, CloudPairingExchange.revision(own: originalOwner, peer: UUID().uuidString, isOwner: true))
-        XCTAssertFalse(try CloudPairingExchange.markConsumed(participant, code: phone.ownCode, publication: originalPhone, by: originalOwner))
-        XCTAssertEqual(participant["code"] as? String, phone.ownCode)
+    func testPersonalDiscoveryChecksRetiredInvitationsAgainWhenAccountChanges() async throws {
+        let directory = InMemoryPersonalDirectory()
+        let (mac, _) = try makePeers(directory: directory)
+        defer { mac.stopPersonalDiscovery() }
+        mac.startPersonalDiscovery(deviceName: "Mac")
+        try await waitFor("the first account's invitation scan") { directory.retirementChecks == 1 }
+        mac.refreshPersonalDevices()
+        try await waitFor("device discovery after the invitation scan") { directory.isRegistered(mac.ownFingerprint) }
+        XCTAssertEqual(directory.retirementChecks, 1)
+        mac.personalAccountDidChange()
+        try await waitFor("the new account's invitation scan") { directory.retirementChecks == 2 }
     }
 
     func testDiscoversMacByDeviceIDAndRequiresSeparateApprovals() async throws {
@@ -342,6 +315,13 @@ private final class InMemoryPersonalPreferences: UserDefaults {
 
 @MainActor
 final class InMemoryPersonalDirectory: PersonalDeviceDirectoryStore {
+    private(set) var retirementChecks = 0
+
+    func retireLegacyShares() async throws -> Bool {
+        retirementChecks += 1
+        return true
+    }
+
     private struct Entry {
         let id = UUID()
         let source: String

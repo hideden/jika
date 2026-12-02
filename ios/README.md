@@ -1,6 +1,6 @@
 # JIKA for iOS
 
-iPhone・iPadから、登録したMacや招待を受けたMacのターミナルと画面共有を利用するクライアントです。このソースは TestFlight 0.8.0（ビルド147）に対応します。アプリ本体は `ios/JIKA/`、Macと共通の実装は `shared/JIKA/` にあります。
+iPhone・iPadから、登録したMacや招待を受けたMacのターミナルと画面共有を利用するクライアントです。このソースは TestFlight 0.8.0（ビルド148）に対応します。アプリ本体は `ios/JIKA/`、Macと共通の実装は `shared/JIKA/` にあります。
 
 登録済みの Mac との通信中に iOS がアプリを終了した場合、次にアプリを開くと同じセッションへの再接続を試みます。ターミナルでは選択していたタブに戻り、画面共有では Mac 側の現在の許可を確認してから映像を再開します。[再接続処理](../shared/JIKA/OutgoingConnections.swift)
 
@@ -23,7 +23,7 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | 登録済みの相手に送るOffer・Answerの暗号化、署名、受信済みOfferの管理 | `PairingIdentity.swift`、`RegisteredSignalDescription.swift` |
 | QR・コードによる鍵交換、ゲスト招待、手動交換の各メッセージ | `KeyExchangeBridge.swift`、`GuestIdentity.swift` |
 | 通知ゲートウェイへ渡す宛先・ペイロードと環境の選択 | `APNSGateway.swift`、`PushEnvironment.swift` |
-| CloudKitへ書き込む情報とその読み出し | `CloudPairingExchange.swift`、`CloudSignalStore.swift` |
+| CloudKitへ書き込む情報とその読み出し | `PersonalDeviceDirectory.swift`、`CloudSignalStore.swift` |
 | WebRTCのICE候補、STUN設定、データチャネルを介した通信 | `SessionModel.swift`、`Transport.swift`、`transport.html` |
 
 登録済みの接続ではOffer・Answerを署名して暗号化します。手動ゲスト接続では、最初のOfferに相手の公開鍵がまだないため署名付き平文を使い、Answerを暗号化します。Mac側での権限の検証と実際のターミナル・画面共有処理は [mac/](../mac/)、通知中継の処理は [worker/](../worker/) で確認できます。

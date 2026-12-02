@@ -140,6 +140,7 @@ final class TerminalDisplay: ObservableObject {
     }
     @Published fileprivate var menuRequests = 0
     @Published fileprivate var keyboardControlsHeight: CGFloat = 57
+    @Published fileprivate var closedRowLayout: TerminalClosedRowLayout?
     @Published fileprivate var pasteKeyFrame: CGRect?
     fileprivate func dismissShortcuts() {
         storedSurface?.webView.evaluateJavaScript("window.peerTerminal?.dismissShortcuts()")
@@ -265,6 +266,7 @@ final class TerminalDisplay: ObservableObject {
         #if os(iOS)
         cancelDictationDraft()
         pasteKeyFrame = nil
+        closedRowLayout = nil
         #endif
         #if os(macOS)
         hasTextSelection = false
@@ -515,6 +517,10 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             #endif
             _ = CopyButton.copyToClipboard(text)
         #if os(iOS)
+        case "closedRowLayout":
+            guard ready, !isHost, let values = message["layout"] as? [String: CGFloat],
+                  let layout = TerminalClosedRowLayout(values), let display, display.closedRowLayout != layout else { return }
+            display.closedRowLayout = layout
         case "pasteKeyFrame":
             guard ready, !isHost, let display,
                   let x = message["x"] as? CGFloat, let y = message["y"] as? CGFloat,
@@ -1241,6 +1247,7 @@ struct TerminalPage: View {
         switch request.kind {
         case .dictation(let systemKeyboard):
             VoiceDraftEditor(identifierPrefix: "terminal.dictation", openWithSystemKeyboard: systemKeyboard,
+                             terminalClosedRowLayout: display.closedRowLayout,
                              onControlsHeightChange: { mode, height in
                                  display.setDraftKeyboardLayout(mode, height: height, request: request)
                              },
@@ -1279,16 +1286,17 @@ struct TerminalPage: View {
     }
 
     var menu: some View {
-        let layout: (title: LocalizedStringKey, height: CGFloat) = switch menuPage {
-        case .main: ("terminal.title", 224 + (model.canFitTerminalToThisDevice ? 44 : 0) + (canPaste ? 88 : 0))
-        case .settings: ("terminal.settings.title", 460)
-        case .pasteHistory: ("paste.history.title", 320)
+        let layout: ViewerMenuLayout = switch menuPage {
+        case .main: .menu(title: "terminal.title", height: 224 + (model.canFitTerminalToThisDevice ? 44 : 0) + (canPaste ? 88 : 0))
+        case .settings: .menu(title: "terminal.settings.title", height: 460)
+        case .pasteHistory: .pasteHistory
         }
-        return ViewerMenuPanel(title: layout.title,
-                               backLabel: "terminal.menu.back",
-                               backID: menuPage == .settings ? "terminal.settings.back" : "terminal.menu.back",
-                               closeID: "terminal.menu.close", height: layout.height,
-                               back: menuPage == .main ? nil : { menuPage = .main },
+        let back = ViewerMenuBackButton(label: "terminal.menu.back",
+                                        id: menuPage == .settings ? "terminal.settings.back" : "terminal.menu.back") {
+            menuPage = .main
+        }
+        return ViewerMenuPanel(layout: layout, back: menuPage == .main ? nil : back,
+                               closeID: "terminal.menu.close",
                                close: { showsMenu = false }) {
             switch menuPage {
             case .pasteHistory(let revision):
@@ -1339,6 +1347,7 @@ struct TerminalPage: View {
                 }
             }
         }
+        .preferredColorScheme(.dark)
     }
 
     @ViewBuilder

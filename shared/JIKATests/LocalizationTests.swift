@@ -23,6 +23,21 @@ final class LocalizationTests: XCTestCase {
         }
     }
 
+    func testMacBannerBodiesResolveInEachShippedLocalization() throws {
+        for language in ["en", "ja"] {
+            let directory = try XCTUnwrap(Bundle.main.url(forResource: language, withExtension: "lproj"))
+            let bundle = try XCTUnwrap(Bundle(url: directory))
+            for kind in ["connection", "registration", "guest"] {
+                for event in ["request", "response"] {
+                    let key = "notification.\(kind).\(event).body"
+                    let body = bundle.localizedString(forKey: key, value: nil, table: nil)
+                    XCTAssertNotEqual(body, key, "\(language): \(key)")
+                    XCTAssertFalse(body.isEmpty, "\(language): \(key)")
+                }
+            }
+        }
+    }
+
     func testBothAppLanguagesIncludeInterfaceAndPermissionText() throws {
         for (language, region, action, cameraPhrase) in [
             ("en", "en-GB", "Disconnect", "camera"),

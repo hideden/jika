@@ -1,108 +1,6 @@
 {
   "sourceLanguage": "en",
   "strings": {
-    "A Mac responded to your connection request.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A Mac responded to your connection request."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相手のMacから、接続リクエストへの応答が届きました。"
-          }
-        }
-      }
-    },
-    "A Mac responded to your device registration request.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A Mac responded to your device registration request."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相手のMacから、端末登録のリクエストへの応答が届きました。"
-          }
-        }
-      }
-    },
-    "A Mac responded to your guest connection request.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A Mac responded to your guest connection request."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "招待元のMacから、ゲスト接続のリクエストへの応答が届きました。"
-          }
-        }
-      }
-    },
-    "A device is requesting registration with this Mac.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A device is requesting registration with this Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このMacに端末登録のリクエストが届きました。"
-          }
-        }
-      }
-    },
-    "A guest is requesting a connection to this Mac.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A guest is requesting a connection to this Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "招待したゲストから、接続リクエストが届きました。"
-          }
-        }
-      }
-    },
-    "A paired device is requesting a connection to this Mac.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A paired device is requesting a connection to this Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "登録済みの端末から、このMacへの接続リクエストが届きました。"
-          }
-        }
-      }
-    },
     "action.add": {
       "extractionState": "manual",
       "localizations": {
@@ -1412,40 +1310,6 @@
         }
       }
     },
-    "cloud.connection.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JIKA iCloud connection"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JIKA の iCloud 接続"
-          }
-        }
-      }
-    },
-    "cloud.contacting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Contacting iCloud…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud と通信中"
-          }
-        }
-      }
-    },
     "cloud.container.unavailable": {
       "extractionState": "manual",
       "localizations": {
@@ -1486,13 +1350,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sign in to iCloud to see your Macs here."
+            "value": "Sign in to iCloud with the same Apple Account as your Mac to see it here."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iCloud にサインインすると、自分の Mac が自動で並びます。"
+            "value": "Mac と同じ Apple Account で iCloud にサインインすると、その Mac がここに表示されます。"
           }
         }
       }
@@ -1503,13 +1367,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No devices in iCloud."
+            "value": "No devices found for this Apple Account."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iCloudの端末一覧は空です。"
+            "value": "この Apple Account の端末が見つかりません。"
           }
         }
       }
@@ -1571,13 +1435,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Devices in iCloud"
+            "value": "My Devices in iCloud"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iCloudの端末一覧"
+            "value": "iCloud 上の自分の端末"
           }
         }
       }
@@ -1616,125 +1480,6 @@
         }
       }
     },
-    "cloud.invitation.fingerprint.mismatch": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This fingerprint doesn’t match the device that sent the invitation. Check its fingerprint."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この指紋は招待を送った端末と一致しません。相手の指紋を確認してください。"
-          }
-        }
-      }
-    },
-    "cloud.invitation.link.invalid": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This link is not a JIKA invitation. Check the invitation on the Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このリンクは JIKA の接続用の招待ではありません。Mac で招待を確認してください。"
-          }
-        }
-      }
-    },
-    "cloud.invitation.pairing.required": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Finish pairing through iCloud to create an invitation."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud の端末登録が終了すると発行できます。"
-          }
-        }
-      }
-    },
-    "cloud.invitation.select.device": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Select the device that sent the iCloud sharing invitation."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud の共有で接続するには、招待を送った端末を選んでください。"
-          }
-        }
-      }
-    },
-    "cloud.invitations.incoming": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Incoming invitations"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "届いた招待"
-          }
-        }
-      }
-    },
-    "cloud.invite": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invite…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "招待…"
-          }
-        }
-      }
-    },
-    "cloud.invite.other.account": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invite Another Apple Account"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "別の Apple Account を招待"
-          }
-        }
-      }
-    },
     "cloud.offer.replaced": {
       "extractionState": "manual",
       "localizations": {
@@ -1769,57 +1514,6 @@
         }
       }
     },
-    "cloud.pairing.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t pair the device through iCloud. Try again later."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud で端末登録ができませんでした。時間をおいて、もう一度試してください。"
-          }
-        }
-      }
-    },
-    "cloud.pairing.fingerprint.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exchange public keys through iCloud sharing and compare the device fingerprints."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud の共有で、この端末と公開鍵を交換して指紋を照合してください。"
-          }
-        }
-      }
-    },
-    "cloud.public.key.unreadable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t read the public key from iCloud. Pair the device again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud の公開鍵を読み取れません。端末登録をやり直してください。"
-          }
-        }
-      }
-    },
     "cloud.reconnecting": {
       "extractionState": "manual",
       "localizations": {
@@ -1837,227 +1531,6 @@
         }
       }
     },
-    "cloud.share.account.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign in to iCloud with the Apple Account used to set up this share."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "共有を設定した Apple Account で iCloud にサインインしてください。"
-          }
-        }
-      }
-    },
-    "cloud.share.active.session.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "End the current connection or pairing session before setting up a share."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "共有を設定するには、接続や端末登録を終了してください。"
-          }
-        }
-      }
-    },
-    "cloud.share.find": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find share"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "共有を探す"
-          }
-        }
-      }
-    },
-    "cloud.share.open.invitation.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open the invitation link you received to join the share."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相手から招待が届いた場合は、招待リンクを開いてください。"
-          }
-        }
-      }
-    },
-    "cloud.share.pairing.in.progress": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another device is pairing through this share. Try again when pairing finishes or expires."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この共有で別の端末が登録中です。登録が終了するか、期限が切れてから再試行してください。"
-          }
-        }
-      }
-    },
-    "cloud.share.ready": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The share is ready."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "共有の準備ができました。"
-          }
-        }
-      }
-    },
-    "cloud.share.saved.window.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The share was saved to iCloud, but macOS couldn’t open the sharing window."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "共有は iCloud に保存されましたが、macOS の共有画面で開けませんでした。"
-          }
-        }
-      }
-    },
-    "cloud.share.unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This JIKA share is unavailable. Check the invitation and editing permissions on the Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JIKA の共有を利用できません。Mac で招待と編集権限を確認してください。"
-          }
-        }
-      }
-    },
-    "cloud.shares.find.accepted": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Find accepted shares"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "承認済みの共有を探す"
-          }
-        }
-      }
-    },
-    "cloud.shares.multiple": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Several shares are available. Open the invitation from the device you want to connect to."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "複数の共有があります。接続する端末からの招待を開いてください。"
-          }
-        }
-      }
-    },
-    "cloud.shares.none": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No shares were found for this Apple Account. Open the invitation from the other device."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この Apple Account で使える共有が見つかりません。相手からの招待を開いてください。"
-          }
-        }
-      }
-    },
-    "cloud.sharing.open.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t open iCloud sharing on this Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "macOS の iCloud 共有画面を開けませんでした。"
-          }
-        }
-      }
-    },
-    "cloud.sharing.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud sharing"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud 共有"
-          }
-        }
-      }
-    },
     "cloud.storage.insufficient": {
       "extractionState": "manual",
       "localizations": {
@@ -2071,23 +1544,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "iCloud の空き容量を確認して再試行してください。"
-          }
-        }
-      }
-    },
-    "cloud.switch.personal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch to personal iCloud"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "個人用 iCloud 接続に戻す"
           }
         }
       }
@@ -3135,13 +2591,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If a Mac supports only one method, JIKA uses it to send the connection request."
+            "value": "iCloud connects devices on the same Apple Account. If only one method is available, JIKA uses it."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "片方だけ利用できる Mac には、その方法で接続要求を送ります。"
+            "value": "iCloud は同じ Apple Account の端末同士で使えます。利用できる方法が1つの場合は、その方法で接続します。"
           }
         }
       }
@@ -3176,23 +2632,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "プッシュ通知（APNs）"
-          }
-        }
-      }
-    },
-    "connection.notification.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JIKA Connection"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JIKA の接続"
           }
         }
       }
@@ -4948,23 +4387,6 @@
         }
       }
     },
-    "device.pair.named": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pair %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@を登録"
-          }
-        }
-      }
-    },
     "device.personal.macs": {
       "extractionState": "manual",
       "localizations": {
@@ -5709,23 +5131,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "展開中"
-          }
-        }
-      }
-    },
-    "discovery.listen.failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn’t listen for some devices. %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一部の接続先を待ち受けできません。%@"
           }
         }
       }
@@ -7613,40 +7018,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "QRでゲストを招待"
-          }
-        }
-      }
-    },
-    "guest.inviting.mac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inviting Mac"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "招待した Mac"
-          }
-        }
-      }
-    },
-    "guest.inviting.mac.fingerprint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inviting Mac’s fingerprint"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "招待した Mac の指紋"
           }
         }
       }
@@ -10094,7 +9465,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "招待したゲストから、接続リクエストが届きました。"
+            "value": "ゲストから接続リクエストが届きました。"
           }
         }
       }
@@ -10105,13 +9476,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "A Mac responded to your guest connection request."
+            "value": "The host Mac replied to your guest connection request."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "招待元のMacから、ゲスト接続のリクエストへの応答が届きました。"
+            "value": "接続先の Mac からゲスト接続の返答が届きました。"
           }
         }
       }
@@ -10592,23 +9963,6 @@
         }
       }
     },
-    "pairing.device.shared.key.cleanup.pending": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Device paired. JIKA will retry removing the shared key the next time it connects to iCloud."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "端末の登録は完了しました。次に iCloud に接続するときに、共有した鍵の消去を再試行します。"
-          }
-        }
-      }
-    },
     "pairing.device.title": {
       "extractionState": "manual",
       "localizations": {
@@ -10677,23 +10031,6 @@
         }
       }
     },
-    "pairing.exchange.key.retry.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Once the other device sends its key, select Exchange Public Keys again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相手が鍵を送ったら、もう一度「公開鍵を交換」を押してください。"
-          }
-        }
-      }
-    },
     "pairing.fingerprint.local": {
       "extractionState": "manual",
       "localizations": {
@@ -10745,40 +10082,6 @@
         }
       }
     },
-    "pairing.fingerprints.compare": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compare fingerprints"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "指紋を照合"
-          }
-        }
-      }
-    },
-    "pairing.fingerprints.compare.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compare the fingerprints on both devices."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相手と端末の指紋を照合してください。"
-          }
-        }
-      }
-    },
     "pairing.fingerprints.show": {
       "extractionState": "manual",
       "localizations": {
@@ -10792,40 +10095,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "指紋を表示"
-          }
-        }
-      }
-    },
-    "pairing.guest.device": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Guest device"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参加する端末"
-          }
-        }
-      }
-    },
-    "pairing.guest.fingerprint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Guest device’s fingerprint"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参加する端末の指紋"
           }
         }
       }
@@ -10877,40 +10146,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "鍵交換公開鍵（X25519）"
-          }
-        }
-      }
-    },
-    "pairing.key.exchange.action": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exchange public keys"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "公開鍵を交換"
-          }
-        }
-      }
-    },
-    "pairing.key.exchange.expired": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The public key exchange expired. Exchange keys again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "公開鍵の交換期限が切れました。もう一度交換してください。"
           }
         }
       }
@@ -11085,23 +10320,6 @@
         }
       }
     },
-    "pairing.pair.with": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pair with %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ を登録"
-          }
-        }
-      }
-    },
     "pairing.peer.confirmation.waiting": {
       "extractionState": "manual",
       "localizations": {
@@ -11166,23 +10384,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "両方の端末で JIKA を更新し、Mac の新しい登録 QR または招待コードでもう一度登録してください。"
-          }
-        }
-      }
-    },
-    "pairing.public.key.saved": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The verified public key was saved on this device."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "照合した公開鍵をこの端末に保存しました。"
           }
         }
       }
@@ -11255,23 +10456,6 @@
         }
       }
     },
-    "pairing.received.key.mismatch": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The received key doesn’t match the device fingerprint. Verify the public key with the other device."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "受け取った鍵が登録先の端末の指紋と一致しません。相手に公開鍵を確認してください。"
-          }
-        }
-      }
-    },
     "pairing.remote.busy": {
       "extractionState": "manual",
       "localizations": {
@@ -11285,23 +10469,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "接続先の Mac で別の端末を登録中です。完了してから再試行してください。"
-          }
-        }
-      }
-    },
-    "pairing.remote.fingerprint.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Compare “This device’s fingerprint” on the other device with “Remote fingerprint” below. If you’re apart, read the fingerprints to each other over a call."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "相手の画面に表示された「この端末の指紋」を、下の「相手の指紋」と照合してください。離れているときは通話で読み合わせてください。"
           }
         }
       }
@@ -11346,13 +10513,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Disconnect registered devices and remove their pairings and permissions. Devices discovered through iCloud can be paired again."
+            "value": "Disconnect registered devices and remove their pairings and permissions. Devices on your Apple Account can be paired again through iCloud."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "登録済みの端末との接続を終了し、登録と操作の許可を解除します。iCloudで見つかった端末は再登録できます。"
+            "value": "登録済みの端末との接続を終了し、登録と操作の許可を解除します。同じ Apple Account の端末は iCloud で再登録できます。"
           }
         }
       }
@@ -13890,7 +13057,7 @@
         }
       }
     },
-    "screen.shortcut.missionControl": {
+    "screen.shortcut.mission.control": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -13975,7 +13142,7 @@
         }
       }
     },
-    "screen.shortcut.nextDesktop": {
+    "screen.shortcut.next.desktop": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -14009,7 +13176,7 @@
         }
       }
     },
-    "screen.shortcut.previousDesktop": {
+    "screen.shortcut.previous.desktop": {
       "extractionState": "manual",
       "localizations": {
         "en": {

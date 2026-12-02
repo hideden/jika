@@ -737,10 +737,14 @@ final class GuestViewerTests: XCTestCase {
         viewer.requestRemoteDisplayWake()
         viewer.enqueueRemoteControl(.text("after revoke"))
         try await hostTransport.resetGuestVideo()
+        var requestedReadOnlyKeyframe = false
+        hostTransport.onGuestVideoKeyframeRequested = { requestedReadOnlyKeyframe = true }
         try await hostTransport.setGuestDisplayAsleep(false)
         try await waitFor("Local display wake preserves a revocation made during sleep") { !viewer.isRemoteDisplayAsleep }
         XCTAssertFalse(viewer.canSendRemoteControl)
-        _ = try await hostTransport.sendGuestVideoPacket(resumedKeyframe)
+        try await waitFor("The host receives the read-only viewer's wake keyframe request") { requestedReadOnlyKeyframe }
+        let readOnlyDelivery = try await hostTransport.sendGuestVideoPacket(resumedKeyframe)
+        XCTAssertEqual(readOnlyDelivery, .delivered)
         try await waitFor("Read-only QR viewer receives a fresh keyframe") { viewer.receivedImage?.width == 160 }
         await viewer.transport.closeGuestControlChannel()
         try await waitFor("Host observes control closing") { !hostControlAvailable }

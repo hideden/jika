@@ -237,10 +237,11 @@ struct MacPreferencesView: View {
             }
         case .connection:
             settingsForm {
+                Section("device.this.mac") {
+                    OwnFingerprintRow(model: model)
+                }
                 RegisteredConnectionSettings(model: model)
                 CloudDeviceDirectorySettings(model: model)
-                CloudSharingSection(model: model)
-                    .disabled(model.phase != .idle || model.cloudBusy || model.personalPairing != nil || model.personalDiscoveryBusy)
                 PairingResetSection(connections: connections)
                 if let error = model.error {
                     Text(error).font(.callout).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)

@@ -1,5 +1,4 @@
 import AppKit
-import CloudKit
 import Combine
 import CryptoKit
 import SwiftUI
@@ -18,7 +17,6 @@ enum JIKAApp {
 
 @MainActor
 final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let cloudInvitationInbox = CloudInvitationInbox()
     private var statusItem: NSStatusItem?
     private var statusConnectionObservation: AnyCancellable?
     private let hotspotAdvertiser = HotspotSignaling.Advertiser()
@@ -85,7 +83,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 }
             }
         }
-        model.onIncomingPersonalPairing = { [weak self] in self?.presentInvitationWindow() }
+        model.onIncomingPersonalPairing = { [weak self] in self?.presentPairingWindow() }
         model.onPrepareLocalTerminal = { [weak self] in self?.workspace().ensureLocalTerminalForPeer() }
         model.onCreateLocalTerminal = { [weak self] in self?.workspace().createLocalTerminalForPeer() }
         model.onCloseLocalTerminal = { [weak self] id in self?.workspace().closeTab(id) }
@@ -203,11 +201,11 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         else { openTerminalWindow() }
     }
 
-    private func presentInvitationWindow() { present(unifiedWindow()) }
+    private func presentPairingWindow() { present(unifiedWindow()) }
 
     private func unifiedWindow() -> UnifiedWorkspaceWindow {
         if let mainWindow { return mainWindow }
-        let content = MacUnifiedView(cloudInvitationInbox: cloudInvitationInbox, model: sessionModel(),
+        let content = MacUnifiedView(model: sessionModel(),
                                      connections: connections, guestReception: guestReception, navigation: navigation,
                                      openTerminal: { [weak self] peer, name in
             guard let self, self.workspace().openRemote(peer, name: name) else { return }
@@ -332,11 +330,6 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         model?.stopPersonalDiscovery()
         model?.stopCloudListening()
         terminalWorkspace?.closeAll()
-    }
-
-    func application(_ application: NSApplication, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
-        cloudInvitationInbox.enqueue(metadata)
-        presentInvitationWindow()
     }
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {

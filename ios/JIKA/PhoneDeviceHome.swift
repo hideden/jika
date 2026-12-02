@@ -15,7 +15,6 @@ struct PhoneDeviceHome: View {
     let openGuestExchange: (GuestExchangeMethod) -> Void
     let showPeer: (String, PhonePeerTool?) -> Void
     let showGuest: (UUID, PhonePeerTool?) -> Void
-    @State private var sharedRegistration: OutgoingConnections.Target?
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(HotspotDirectConnectionPreference.key) private var hotspotEnabled = true
     @ObservedObject private var lan = LANConnectionMonitor.shared
@@ -30,11 +29,10 @@ struct PhoneDeviceHome: View {
                        localRoute: target.registered ? localRoute : nil,
                        hasPush: target.registered && setup.canConnectUsingPush(to: target.id))
         }.sorted { $0.priority < $1.priority }
-        let connectedGuests = guests.sessions.filter { $0.phase == .connected }
         let firstLaunch = targets.isEmpty && guests.sessions.isEmpty && setup.personalPairing == nil
         return GeometryReader { viewport in
             ScrollView {
-                homeContent(targets: targets, connectedGuests: connectedGuests, firstLaunch: firstLaunch)
+                homeContent(targets: targets, firstLaunch: firstLaunch)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 4)
                     .frame(maxWidth: 620, minHeight: viewport.size.height, alignment: .top)
@@ -66,20 +64,9 @@ struct PhoneDeviceHome: View {
                 }
             }
         }
-        .sheet(item: $sharedRegistration) { target in
-            PhoneQRExchangeSheet(title: L(.pairingPairWith(target.name)), onClose: { sharedRegistration = nil }) {
-                CloudKeyExchangeControls(model: setup, expectedPeer: target.id)
-                    .disabled(setup.cloudSharingBusy)
-                if let message = setup.cloudSharingStatus { Text(message).font(.callout) }
-                if let message = setup.error { Text(message).font(.callout).foregroundStyle(JIKAStyle.danger) }
-            }
-            .onChange(of: setup.registeredPeerFingerprints.contains(target.id)) { _, registered in
-                if registered { sharedRegistration = nil }
-            }
-        }
     }
 
-    private func homeContent(targets: [HomeTarget], connectedGuests: [OutgoingGuest], firstLaunch: Bool) -> some View {
+    private func homeContent(targets: [HomeTarget], firstLaunch: Bool) -> some View {
         let setup = connections.setup
         return VStack(alignment: .leading, spacing: 22) {
             if firstLaunch {
@@ -98,9 +85,6 @@ struct PhoneDeviceHome: View {
                     }
                     .padding(.horizontal, 4)
                     VStack(spacing: 10) {
-                        ForEach(connectedGuests) { guest in
-                            PhoneGuestHomeCard(guest: guest) { showGuest(guest.id, $0) }
-                        }
                         ForEach(targets.filter { $0.state == .connected }) { target in
                             if let link = connections.link(for: target.id) {
                                 VStack(spacing: 0) {
@@ -123,7 +107,7 @@ struct PhoneDeviceHome: View {
                         }
                     }
                 }
-                PhoneExchangeSections(guests: guests.sessions, open: openGuestExchange)
+                PhoneExchangeSections(guests: guests.sessions, open: openGuestExchange, showGuest: showGuest)
             }
             if let reason = setup.identityError {
                 VStack(alignment: .leading, spacing: 8) {
@@ -223,9 +207,7 @@ struct PhoneDeviceHome: View {
             case .connected, .working: showPeer(target.id, nil)
             case .ready: open(connections.connect(to: target.id))
             case .unregistered:
-                Task {
-                    if await connections.register(target) == .shared { sharedRegistration = target }
-                }
+                Task { await connections.register(target) }
             }
         } label: {
             PhoneDeviceRow(name: target.name, state: state, source: source, offline: offline)
@@ -318,7 +300,7 @@ private struct PhoneDeviceRow: View {
 }
 
 @MainActor
-private struct PhoneGuestHomeCard: View {
+struct PhoneGuestHomeCard: View {
     let guest: OutgoingGuest
     let open: (PhonePeerTool?) -> Void
     @State private var screenAvailable = false

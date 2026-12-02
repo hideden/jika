@@ -28,6 +28,7 @@ struct PersonalDeviceExchange: Equatable, Identifiable, Sendable {
 
 @MainActor
 protocol PersonalDeviceDirectoryStore: AnyObject {
+    func retireLegacyShares() async throws -> Bool
     func register(_ device: PersonalDevice) async throws -> [PersonalDevice]
     func devices() async throws -> [PersonalDevice]
     func beginExchange(source: String, target: String, sourceCode: String) async throws -> PersonalDeviceExchange
@@ -67,8 +68,14 @@ final class CloudPersonalDeviceDirectory: PersonalDeviceDirectoryStore, Personal
     private static let rosterLimit = 512 * 1024
     private static let inboxLimit = 4 * 1024
 
-    private lazy var container = CKContainer(identifier: CloudConnectionSharing.containerIdentifier)
+    private lazy var container = CKContainer(identifier: PrivateCloudKit.containerIdentifier)
     private var account: CKRecord.ID?
+
+    func retireLegacyShares() async throws -> Bool {
+        let report = try await LegacyCloudShareRetirement.run()
+        GuestDiagnostics.record("icloud.share.retirement revoked=\(report.revoked) failures=\(report.failures)")
+        return report.failures == 0
+    }
 
     // Closing a slot clears both codes in the same save as the final ack. The
     // remaining receipt makes retries after a lost save response idempotent.
@@ -328,7 +335,7 @@ final class CloudPersonalDeviceDirectory: PersonalDeviceDirectoryStore, Personal
     }
 
     private func withDatabase<T>(_ operation: (CKDatabase) async throws -> T) async throws -> T {
-        try await CloudConnectionSharing.withRetry {
+        try await PrivateCloudKit.withRetry {
             try await verifyAccount()
             let result = try await operation(container.privateCloudDatabase)
             try await verifyAccount()

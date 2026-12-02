@@ -19,6 +19,7 @@ struct VoiceDraftEditor: View {
     let identifierPrefix: String
     var openWithSystemKeyboard = false
     var keyboardScope: TerminalKeyboardPreferences.Scope = .terminal
+    var terminalClosedRowLayout: TerminalClosedRowLayout?
     var onControlsHeightChange: (VoiceDraftKeyboardMode, CGFloat) -> Void = { _, _ in }
     let onCancel: () -> Void
     let onInsert: (String) async -> Bool
@@ -27,7 +28,7 @@ struct VoiceDraftEditor: View {
     @StateObject private var input = VoiceDraftKeyboardTarget()
     @State private var keyboard = VoiceDraftKeyboardMode.closed
     @State private var keyboardHeight = ScreenRepeatKeyboard.initialHeight
-    @State private var position = CGPoint(x: 0.5, y: 0.68)
+    private var placement = DraftPanelPlacement(.voice)
     @State private var measuredPanelHeight: CGFloat = 0
     @State private var inserting = false
     @State private var insertFailed = false
@@ -37,6 +38,7 @@ struct VoiceDraftEditor: View {
     @Environment(\.voiceDraftAutoStartsRecording) private var autoStart
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.terminalCameraEdge) private var cameraEdge
 
     private struct ControlsLayout: Equatable {
         let mode: VoiceDraftKeyboardMode
@@ -44,28 +46,10 @@ struct VoiceDraftEditor: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            VStack(spacing: 0) {
-                floatingPanel
-                VStack(spacing: 0) {
-                    if keyboard == .custom {
-                        VoiceDraftInlineKeyboard(target: input, scope: keyboardScope, identifier: identifierPrefix + ".customKeyboard",
-                            showSystem: { edit(using: .system) }, hide: { edit(using: .closed) },
-                            showCommands: { showsEditingCommands = true }, heightChanged: { keyboardHeight = $0 })
-                            .frame(height: min(keyboardHeight, geometry.size.height * 0.75))
-                    } else {
-                        VoiceDraftControlsRow(scope: keyboardScope, input: input.input, keyboardMode: keyboard, paste: input.paste,
-                                              setKeyboard: edit(using:),
-                                              openDictation: toggleRecording, showCommands: { showsEditingCommands = true })
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .disabled(inserting)
-                .onGeometryChange(for: ControlsLayout.self) { [keyboard] geometry in
-                    ControlsLayout(mode: keyboard, height: geometry.size.height)
-                } action: { onControlsHeightChange($0.mode, $0.height) }
-            }
-            .frame(width: geometry.size.width, height: geometry.size.height)
+        GeometryReader { safeArea in
+            editorLayout(panelSafeWidth: safeArea.size.width)
+                // The terminal deck already accounts for the areas actually intersecting the keys.
+                .ignoresSafeArea(.container, edges: terminalClosedRowLayout == nil ? [] : cameraEdge.union(.bottom))
         }
         .task {
             guard !hasOpened else { return }
@@ -115,20 +99,48 @@ struct VoiceDraftEditor: View {
         }
     }
 
+    private func editorLayout(panelSafeWidth: CGFloat) -> some View {
+        GeometryReader { geometry in
+            VStack(spacing: 0) {
+                floatingPanel
+                    .padding(cameraEdge, max(0, geometry.size.width - panelSafeWidth))
+                VStack(spacing: 0) {
+                    if keyboard == .custom {
+                        VoiceDraftInlineKeyboard(target: input, scope: keyboardScope, identifier: identifierPrefix + ".customKeyboard",
+                            showSystem: { edit(using: .system) }, hide: { edit(using: .closed) },
+                            showCommands: { showsEditingCommands = true }, heightChanged: { keyboardHeight = $0 })
+                            .frame(height: min(keyboardHeight, geometry.size.height * 0.75))
+                    } else {
+                        VoiceDraftControlsRow(scope: keyboardScope, input: input.input, keyboardMode: keyboard,
+                                              terminalLayout: terminalClosedRowLayout, paste: input.paste,
+                                              setKeyboard: edit(using:),
+                                              openDictation: toggleRecording, showCommands: { showsEditingCommands = true })
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .disabled(inserting)
+                .onGeometryChange(for: ControlsLayout.self) { [keyboard] geometry in
+                    ControlsLayout(mode: keyboard, height: geometry.size.height)
+                } action: { onControlsHeightChange($0.mode, $0.height) }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+        }
+    }
+
     /// The footer owns its row. Keep the draft inside the remaining keyboard-safe area.
     private var floatingPanel: some View {
         GeometryReader { region in
             let size = region.size
-            let margin: CGFloat = 8
+            let margin = DraftPanelBounds.margin
             // Six tenths of the 466 pt Duo cover display, including on its inner display.
             let width = max(0, min(size.width - 2 * margin, 280))
             let naturalHeight = max(panelSize.baseHeight, measuredPanelHeight)
             let maximumHeight = max(0, size.height - 2 * margin)
             let height = min(naturalHeight, maximumHeight)
-            let travel = CGSize(width: max(0, size.width - width - 2 * margin),
-                                height: max(0, size.height - height - 2 * margin))
+            let bounds = DraftPanelBounds(region: region.frame(in: .global),
+                                          panelSize: CGSize(width: width, height: height))
             ScrollView(.vertical) {
-                panel(travel: travel)
+                panel(bounds: bounds)
                     .fixedSize(horizontal: false, vertical: true)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredPanelHeight = $0 }
             }
@@ -136,11 +148,11 @@ struct VoiceDraftEditor: View {
             .scrollDismissesKeyboard(.never)
             .frame(width: width, height: height)
             .modifier(DraftPanelGlass())
-            .offset(x: margin + position.x * travel.width, y: margin + position.y * travel.height)
+            .offset(placement.offset(in: bounds))
         }
     }
 
-    private func panel(travel: CGSize) -> some View {
+    private func panel(bounds: DraftPanelBounds) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 3) {
                 Button {
@@ -157,7 +169,7 @@ struct VoiceDraftEditor: View {
                     VoiceDraftTextField(text: Binding(get: { speech.text }, set: { replaceText($0) }),
                                         mode: keyboard, target: input, identifier: identifierPrefix + ".editor",
                                         userChangedMode: { edit(using: $0) },
-                                        movePanel: { movePanel(by: $0, within: travel) })
+                                        movePanel: { placement.move(by: $0, in: bounds) })
                     if speech.text.isEmpty {
                         Text(speech.phase == .listening ? "dictation.listening" : "dictation.draft.tap.to.type")
                             .font(.callout).foregroundStyle(.secondary).lineLimit(2)
@@ -218,15 +230,6 @@ struct VoiceDraftEditor: View {
         .padding(.vertical, panelSize.verticalInset)
         .buttonStyle(.plain)
         .disabled(inserting)
-    }
-
-    private func movePanel(by delta: CGSize, within travel: CGSize) {
-        if travel.width > 0 {
-            position.x = min(1, max(0, position.x + delta.width / travel.width))
-        }
-        if travel.height > 0 {
-            position.y = min(1, max(0, position.y + delta.height / travel.height))
-        }
     }
 
     private func edit(using mode: VoiceDraftKeyboardMode) {

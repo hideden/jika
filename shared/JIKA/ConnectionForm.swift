@@ -1,5 +1,3 @@
-import CloudKit
-import CoreTransferable
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -21,33 +19,6 @@ struct ConnectionDetailsButton: View {
 }
 
 @MainActor
-struct CloudInvitationReceiver: ViewModifier {
-    @ObservedObject var model: SessionModel
-    @ObservedObject var cloudInvitationInbox: CloudInvitationInbox
-    @State private var acceptingCloudInvitation = false
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: readyCloudInvitation?.id, initial: true) { _, _ in
-                guard let invitation = readyCloudInvitation else { return }
-                acceptingCloudInvitation = true
-                Task {
-                    await model.acceptCloudInvitation(invitation.metadata)
-                    cloudInvitationInbox.finish(invitation.id)
-                    acceptingCloudInvitation = false
-                }
-            }
-    }
-
-    private var readyCloudInvitation: CloudInvitationInbox.Invitation? {
-        guard model.phase == .idle, !model.cloudBusy,
-              !model.cloudSharingBusy, model.personalPairing == nil, !model.personalDiscoveryBusy,
-              !acceptingCloudInvitation else { return nil }
-        return cloudInvitationInbox.invitations.first
-    }
-}
-
-@MainActor
 struct PairingResetSection: View {
     @ObservedObject var connections: OutgoingConnections
     @State private var confirming = false
@@ -57,7 +28,7 @@ struct PairingResetSection: View {
         Section {
             Button("pairing.remove.all", role: .destructive) { confirming = true }
                 .disabled(resetting || connections.setup.registeredPeerFingerprints.isEmpty ||
-                          connections.setup.personalPairing != nil || connections.setup.cloudSharingBusy)
+                          connections.setup.personalPairing != nil)
                 .confirmationDialog("pairing.remove.all.prompt", isPresented: $confirming,
                                     titleVisibility: .visible) {
                     Button("pairing.remove.all", role: .destructive) {
@@ -100,113 +71,6 @@ struct RegisteredConnectionSettings: View {
 }
 
 @MainActor
-struct CloudSharingSection: View {
-    @ObservedObject var model: SessionModel
-
-    var body: some View {
-        Section("cloud.sharing.title") {
-            #if os(macOS)
-            LabeledContent("cloud.invite.other.account") {
-                MacCloudInvitationButton(model: model)
-            }
-            #else
-            ShareLink(item: ConnectionInvitation(model: model, share: model.cloudInvitation),
-                      preview: SharePreview("cloud.connection.title")) {
-                Label("cloud.invite.other.account", systemImage: "person.badge.plus")
-            }
-            .accessibilityIdentifier("cloud.share.invite")
-            #endif
-            if model.hasSharedCloudConnection {
-                CloudKeyExchangeControls(model: model)
-                Button("cloud.switch.personal") { model.usePersonalCloudConnection() }
-                    .accessibilityIdentifier("cloud.share.personal")
-            } else {
-                #if os(macOS)
-                LabeledContent("cloud.invitations.incoming") {
-                    Button("cloud.share.find") { Task { await model.findSharedCloudConnection() } }
-                        .accessibilityIdentifier("cloud.share.find")
-                }
-                #else
-                Button("cloud.shares.find.accepted") { Task { await model.findSharedCloudConnection() } }
-                    .accessibilityIdentifier("cloud.share.find")
-                #endif
-                Text("cloud.share.open.invitation.hint")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            if model.cloudSharingBusy {
-                BusyRow(text: model.cloudSharingStatus ?? L("cloud.contacting"))
-            } else if let status = model.cloudSharingStatus {
-                Text(status).font(.callout)
-            }
-        }
-        .disabled(model.cloudSharingBusy)
-    }
-}
-
-@MainActor
-struct CloudKeyExchangeControls: View {
-    @ObservedObject var model: SessionModel
-    var expectedPeer: String? = nil
-
-    @State private var comparing = false
-
-    private var fingerprint: String? {
-        guard let value = model.cloudPairingFingerprint, expectedPeer == nil || expectedPeer == value else { return nil }
-        return value
-    }
-
-    var body: some View {
-        Button(fingerprint == nil ? L("pairing.key.exchange.action") : L("pairing.fingerprints.compare"), systemImage: "key.horizontal") {
-            if fingerprint != nil {
-                comparing = true
-            } else {
-                Task {
-                    await model.exchangeCloudPairingKeys(expectedPeer: expectedPeer)
-                    comparing = fingerprint != nil
-                }
-            }
-        }
-        .accessibilityIdentifier("cloud.share.exchange")
-        .sheet(isPresented: $comparing) {
-            if let fingerprint {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
-                        Text("pairing.fingerprints.compare").font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Text("pairing.remote.fingerprint.hint")
-                            .font(.callout).foregroundStyle(JIKAStyle.muted)
-                        Fingerprint(label: L("pairing.fingerprint.local"), value: model.ownFingerprint)
-                        Fingerprint(label: L("pairing.fingerprint.remote"), value: fingerprint)
-                        Button("pairing.codes.match.register") {
-                            Task {
-                                guard self.fingerprint == fingerprint else { return }
-                                await model.confirmCloudPairing()
-                                if self.fingerprint == nil { comparing = false }
-                            }
-                        }
-                        .buttonStyle(JIKAPrimaryButtonStyle())
-                        .disabled(model.cloudSharingBusy)
-                        .accessibilityIdentifier("cloud.share.pair.confirm")
-                        if let error = model.error {
-                            Text(error).font(.callout).foregroundStyle(JIKAStyle.danger)
-                        }
-                        Button("action.close") { comparing = false }
-                            .buttonStyle(JIKASecondaryButtonStyle())
-                    }
-                    .frame(maxWidth: 460, alignment: .leading)
-                    .padding(24)
-                }
-                .frame(maxWidth: .infinity)
-                .background(JIKAStyle.canvas)
-                #if os(macOS)
-                .frame(width: 420, height: 390)
-                #endif
-            }
-        }
-        .onChange(of: fingerprint) { _, value in if value == nil { comparing = false } }
-    }
-}
-
-@MainActor
 struct PersonalPairingConfirmation: View {
     @ObservedObject var model: SessionModel
     let prompt: PersonalPairingPrompt
@@ -245,26 +109,6 @@ struct PersonalPairingConfirmation: View {
     }
 }
 
-private struct ConnectionInvitation: Transferable {
-    let model: SessionModel
-    let share: CKShare?
-
-    static var transferRepresentation: some TransferRepresentation {
-        CKShareTransferRepresentation { invitation in
-            let container = CKContainer(identifier: CloudConnectionSharing.containerIdentifier)
-            let options = CKAllowedSharingOptions(allowedParticipantPermissionOptions: .readWrite,
-                                                  allowedParticipantAccessOptions: .specifiedRecipientsOnly)
-            if let share = invitation.share {
-                return .existing(share, container: container, allowedSharingOptions: options)
-            }
-            return .prepareShare(container: container, allowedSharingOptions: options) {
-                guard let share = await invitation.model.prepareCloudInvitation() else { throw CocoaError(.fileWriteUnknown) }
-                return share
-            }
-        }
-    }
-}
-
 @MainActor
 struct RegistrationFingerprintConfirmation: View {
     @ObservedObject var model: SessionModel
@@ -279,13 +123,13 @@ struct RegistrationFingerprintConfirmation: View {
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
                 let isHost = check.ownerFingerprint == model.ownFingerprint
-                PairingCodePanel(code: check.comparisonCode, peerName: isHost ? L("pairing.guest.device") : L("guest.inviting.mac"),
+                PairingCodePanel(code: check.comparisonCode, peerName: isHost ? L("device.remote.title") : L("device.remote.mac"),
                                  peerSymbol: isHost ? "rectangle.connected.to.line.below" : "desktopcomputer",
                                  identifier: "registration.fingerprint.comparison")
                 DisclosureGroup("pairing.fingerprints.show") {
                     VStack(alignment: .leading, spacing: 8) {
-                        Fingerprint(label: L("guest.inviting.mac.fingerprint"), value: check.ownerFingerprint)
-                        Fingerprint(label: L("pairing.guest.fingerprint"), value: check.requesterFingerprint)
+                        Fingerprint(label: L("pairing.fingerprint.local"), value: model.ownFingerprint)
+                        Fingerprint(label: L("pairing.fingerprint.remote"), value: isHost ? check.requesterFingerprint : check.ownerFingerprint)
                     }
                 }
                 if check.approved {
@@ -503,6 +347,20 @@ struct PairingDecisionButtons: View {
     }
 }
 
+struct OwnFingerprintRow: View {
+    @ObservedObject var model: SessionModel
+
+    var body: some View {
+        let value = model.identityError == nil && !model.ownFingerprint.isEmpty
+            ? model.ownFingerprint : L("status.unavailable")
+        Fingerprint(label: L("pairing.fingerprint.local"), value: value)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("pairing.fingerprint.local")
+            .accessibilityValue(Text(verbatim: groupedFingerprint(value)))
+            .accessibilityIdentifier("settings.device.fingerprint")
+    }
+}
+
 private struct Fingerprint: View {
     let label: String
     let value: String
@@ -510,11 +368,7 @@ private struct Fingerprint: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: label).foregroundStyle(JIKAStyle.muted).font(.caption)
-            let digits = Array(value)
-            let groups = stride(from: 0, to: digits.count, by: 4).map {
-                String(digits[$0..<min($0 + 4, digits.count)])
-            }
-            Text(verbatim: groups.joined(separator: " "))
+            Text(verbatim: groupedFingerprint(value))
                 .font(.footnote.monospaced()).textSelection(.enabled)
         }
         .frame(maxWidth: .infinity, alignment: .leading)

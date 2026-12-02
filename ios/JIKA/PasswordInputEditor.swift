@@ -8,10 +8,10 @@ struct PasswordInputEditor: View {
 
     @State private var text = ""
     @State private var sendFailed = false
-    @State private var position = CGPoint(x: 0.5, y: 0.08)
     @State private var measuredPanelHeight: CGFloat = 0
     @GestureState private var drag = CGSize.zero
     private var panelSize = DraftPanelSize()
+    private var placement = DraftPanelPlacement(.helper)
 
     static func accepts(_ text: String) -> Bool {
         !text.isEmpty && text.unicodeScalars.allSatisfy {
@@ -21,12 +21,12 @@ struct PasswordInputEditor: View {
 
     var body: some View {
         GeometryReader { region in
-            let margin: CGFloat = 8
+            let margin = DraftPanelBounds.margin
             let width = max(0, min(280, region.size.width - 2 * margin))
             let panelHeight = max(panelSize.baseHeight, measuredPanelHeight)
             let height = max(0, min(panelHeight, region.size.height - 2 * margin))
-            let travel = CGSize(width: max(0, region.size.width - width - 2 * margin),
-                                height: max(0, region.size.height - height - 2 * margin))
+            let bounds = DraftPanelBounds(region: region.frame(in: .global),
+                                          panelSize: CGSize(width: width, height: height))
             ZStack(alignment: .topLeading) {
                 // Keep the remote view visible while local edits own the input.
                 Color.clear.contentShape(Rectangle()).onTapGesture {}
@@ -49,7 +49,7 @@ struct PasswordInputEditor: View {
                                     .font(.caption2).foregroundStyle(.secondary)
                                     .frame(width: 24, height: panelSize.fieldHeight)
                                     .contentShape(Rectangle())
-                                    .gesture(moveGesture(within: travel))
+                                    .gesture(moveGesture(within: bounds))
                                     .accessibilityHidden(true)
                                 HelperTextField(text: Binding(get: { text }, set: { edited in
                                     text = edited
@@ -83,20 +83,16 @@ struct PasswordInputEditor: View {
                 .frame(width: width, height: height)
                 .modifier(DraftPanelGlass())
                 .accessibilityAddTraits(.isModal)
-                .offset(x: margin + min(travel.width, max(0, position.x * travel.width + drag.width)),
-                        y: margin + min(travel.height, max(0, position.y * travel.height + drag.height)))
+                .offset(placement.offset(in: bounds, by: drag))
             }
         }
         .onDisappear { text = "" }
     }
 
-    private func moveGesture(within travel: CGSize) -> some Gesture {
+    private func moveGesture(within bounds: DraftPanelBounds) -> some Gesture {
         DragGesture(coordinateSpace: .global)
             .updating($drag) { value, state, _ in state = value.translation }
-            .onEnded { value in
-                if travel.width > 0 { position.x = min(1, max(0, position.x + value.translation.width / travel.width)) }
-                if travel.height > 0 { position.y = min(1, max(0, position.y + value.translation.height / travel.height)) }
-            }
+            .onEnded { value in placement.move(by: value.translation, in: bounds) }
     }
 
     private func send() {

@@ -8,30 +8,6 @@ import XCTest
 
 @MainActor
 final class MacConnectPushTests: XCTestCase {
-    func testMacBannerBodiesResolveInEachShippedLocalization() throws {
-        let bodies = [
-            "notification.connection.request.body": "A paired device is requesting a connection to this Mac.",
-            "notification.connection.response.body": "A Mac responded to your connection request.",
-            "notification.registration.request.body": "A device is requesting registration with this Mac.",
-            "notification.registration.response.body": "A Mac responded to your device registration request.",
-            "notification.guest.request.body": "A guest is requesting a connection to this Mac.",
-            "notification.guest.response.body": "A Mac responded to your guest connection request."
-        ]
-        for language in ["en", "ja"] {
-            let directory = try XCTUnwrap(Bundle.main.url(forResource: language, withExtension: "lproj"))
-            let bundle = try XCTUnwrap(Bundle(url: directory))
-            for (key, english) in bodies {
-                let body = bundle.localizedString(forKey: key, value: nil, table: nil)
-                XCTAssertNotEqual(body, key)
-                // Deployed gateways can also use the original English sentence as the APNs loc-key.
-                let legacyBody = bundle.localizedString(forKey: english, value: "__missing__", table: nil)
-                XCTAssertEqual(legacyBody, body, "\(language): \(english)")
-                if language == "en" { XCTAssertEqual(body, english) }
-                else { XCTAssertNotEqual(body, english) }
-            }
-        }
-    }
-
     func testBannersValidateThePayloadAndOnlyConnectionRequestsOfferRejection() throws {
         typealias Category = MacConnectionNotice.Category
         let session = UUID()
@@ -143,8 +119,7 @@ final class MacConnectPushTests: XCTestCase {
         try routes.save(register(client: incomingPeer, host: client).incoming)
         let setup = SessionModel(role: .mac, identityProvider: { client }, cloudPreferences: try preferences(), pushRouteStore: routes)
         setup.personalDevices = [PersonalDevice(id: dualHost.fingerprint, name: "DualMac", kind: .mac)]
-        let connections = MacConnections(setup: setup)
-        let hosts = connections.registered.visibleTargets
+        let hosts = OutgoingConnections(setup: setup, localDiscovery: nil).visibleTargets
         XCTAssertEqual(Set(hosts.map(\.id)), [pushHost.fingerprint, dualHost.fingerprint])
         XCTAssertEqual(hosts.count, 2)
         XCTAssertFalse(hosts.contains { $0.id == incomingPeer.fingerprint })
@@ -162,7 +137,7 @@ final class MacConnectPushTests: XCTestCase {
                                  pushRouteStore: TestPushRoutes())
         let navigation = MacWorkspaceNavigation()
         navigation.showPreferences(.appearance)
-        let root = MacUnifiedView(cloudInvitationInbox: CloudInvitationInbox(), model: setup,
+        let root = MacUnifiedView(model: setup,
                                   connections: MacConnections(setup: setup), guestReception: MacGuestReception(),
                                   navigation: navigation, openTerminal: { _, _ in })
         let size = NSSize(width: 820, height: 540)
@@ -199,7 +174,7 @@ final class MacConnectPushTests: XCTestCase {
         let setup = SessionModel(role: .mac, identityProvider: { local }, cloudPreferences: try preferences(),
                                  pushRouteStore: TestPushRoutes())
         let connections = MacConnections(setup: setup)
-        let root = MacUnifiedView(cloudInvitationInbox: CloudInvitationInbox(), model: setup, connections: connections,
+        let root = MacUnifiedView(model: setup, connections: connections,
                                guestReception: MacGuestReception(), navigation: MacWorkspaceNavigation(), openTerminal: { _, _ in })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 540),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)

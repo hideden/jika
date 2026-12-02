@@ -196,6 +196,8 @@ struct ScreenClosedRow: View {
     @ObservedObject var input: ScreenAccessoryInput
     @ObservedObject var preferences: TerminalAccessoryPreferences = .screenClosed
     var keysOverride: [TerminalAccessoryLayout.Key]? = nil
+    var keyHeight: CGFloat = 44
+    var gap: CGFloat = 3
     var showCommands: (() -> Void)? = nil
     var identifierPrefix = "screen.controls"
     var hideSystemKeyboard: (() -> Void)? = nil
@@ -210,7 +212,6 @@ struct ScreenClosedRow: View {
         GeometryReader { geometry in
             let keys = keysOverride ?? preferences.layout.visibleKeys
             let count = keys.count + 2
-            let gap: CGFloat = 3
             // Always fit the default keys. When more are enabled, keep the two
             // keyboard switches anchored and scroll the overflow on narrow screens.
             let capacity = max(13, Int((geometry.size.width + gap) / (44 + gap)))
@@ -237,7 +238,7 @@ struct ScreenClosedRow: View {
                 }
             }
         }
-        .frame(height: 44)
+        .frame(height: keyHeight)
     }
 
     private func keyboardSwitch(_ image: UIImage, label: String, id: String, width: CGFloat,
@@ -247,7 +248,7 @@ struct ScreenClosedRow: View {
                 .resizable().scaledToFit().frame(width: min(22, width), height: 21)
                 .frame(width: width)
         }
-        .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
+        .buttonStyle(ScreenKeyStyle(isKeyboardControl: true, height: keyHeight))
         .accessibilityLabel(label)
         .accessibilityIdentifier(id)
     }
@@ -262,11 +263,11 @@ struct ScreenClosedRow: View {
                     else { sendInput { action.perform(with: input, tapCount: count, openDictation: openDictation) } }
                 }
                 if case .dictation = action {
-                    ScreenDictationKey(width: width, id: id, action: openDictation, openPassword: openPassword)
+                    ScreenDictationKey(width: width, height: keyHeight, id: id, action: openDictation, openPassword: openPassword)
                 } else if case .paste = action {
-                    RemotePasteKey(width: width, id: id, send: paste)
+                    RemotePasteKey(width: width, height: keyHeight, id: id, send: paste)
                 } else if case let .modifier(modifier) = action {
-                    ScreenModifierKey(symbol: key.label, label: label, id: id, width: width,
+                    ScreenModifierKey(symbol: key.label, label: label, id: id, width: width, height: keyHeight,
                                       state: input.state(of: modifier), tap: tap)
                 } else {
                     Button { tap(1) } label: {
@@ -275,7 +276,7 @@ struct ScreenClosedRow: View {
                             .lineLimit(1).minimumScaleFactor(0.5)
                             .padding(.horizontal, 2).frame(width: width)
                     }
-                    .buttonStyle(ScreenKeyStyle())
+                    .buttonStyle(ScreenKeyStyle(height: keyHeight))
                     .buttonRepeatBehavior(action.repeats ? .enabled : .disabled)
                     .accessibilityLabel(label)
                     .accessibilityIdentifier(id)
@@ -287,13 +288,14 @@ struct ScreenClosedRow: View {
 
 private struct ScreenDictationKey: View {
     let width: CGFloat
+    var height: CGFloat = 44
     let id: String
     let action: () -> Void
     let openPassword: (() -> Void)?
     @State private var pressed = false
 
     var body: some View {
-        ScreenKeyStyle(isKeyboardControl: true).surface(
+        ScreenKeyStyle(isKeyboardControl: true, height: height).surface(
             Image("DictationDraftIcon").renderingMode(.template).resizable().scaledToFit()
                 .frame(width: min(width, 21), height: 20).frame(width: width),
             pressed: pressed
@@ -322,12 +324,13 @@ private struct ScreenModifierKey: View {
     let label: String
     let id: String
     var width: CGFloat = 44
+    var height: CGFloat = 44
     let state: ScreenAccessoryInput.Mode
     let tap: (Int) -> Void
     @State private var pressed = false
 
     var body: some View {
-        ScreenKeyStyle(selected: state != .off, locked: state == .locked).surface(
+        ScreenKeyStyle(selected: state != .off, locked: state == .locked, height: height).surface(
             Text(verbatim: symbol).font(ScreenKeyStyle.legendFont(symbol, width: width))
                 .lineLimit(1).minimumScaleFactor(0.5).frame(width: width),
             pressed: pressed
@@ -432,6 +435,7 @@ struct ScreenKeyStyle: ButtonStyle {
     var selected = false
     var locked = false
     var isKeyboardControl = false
+    var height: CGFloat = 44
 
     // Match the system face, CSS weight 450 and label-width scaling of terminal-keyboard-layout.css.
     static func legendFont(_ label: String, width: CGFloat = 44) -> Font {
@@ -449,7 +453,7 @@ struct ScreenKeyStyle: ButtonStyle {
         let fill = isKeyboardControl ? JIKAStyle.keyboardControlFill : JIKAStyle.specialKeyFill
         return label
             .foregroundStyle(selected ? JIKAStyle.primaryButtonInk : ink)
-            .frame(height: 44)
+            .frame(height: height)
             .background(selected ? JIKAStyle.primaryButtonFill : pressed ? JIKAStyle.accentSoft : fill,
                         in: RoundedRectangle(cornerRadius: 10))
             .overlay {

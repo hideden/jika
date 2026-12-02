@@ -2,7 +2,6 @@ import SwiftUI
 
 @MainActor
 struct ContentView: View {
-    @EnvironmentObject private var sceneDelegate: JIKAWindowSceneDelegate
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var connections: OutgoingConnections
     let lifecycle: PhoneConnectionLifecycle
@@ -63,7 +62,6 @@ struct ContentView: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .modifier(CloudInvitationReceiver(model: connections.setup, cloudInvitationInbox: sceneDelegate.cloudInvitationInbox))
         .onAppear { lifecycle.observeGuests(guests) }
         .onChange(of: path) { previous, current in
             if let id = previous.last?.registeredPeer, id != current.last?.registeredPeer {
@@ -75,8 +73,7 @@ struct ContentView: View {
                 GuestDiagnostics.record("viewer.app.active")
                 lifecycle.becameActive()
                 connections.setup.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
-                if path.isEmpty, sceneDelegate.cloudInvitationInbox.invitations.isEmpty,
-                   let target = connections.restoreVisibleTool() {
+                if path.isEmpty, let target = connections.restoreVisibleTool() {
                     path.append(.peer(target.fingerprint, target.tool, previousConnection: target.source))
                 }
             } else if phase == .background {
@@ -250,7 +247,7 @@ private struct PhonePeerDetail: View {
 }
 
 @MainActor
-private struct PhoneSettings: View {
+struct PhoneSettings: View {
     @ObservedObject var connections: OutgoingConnections
     @AppStorage(DeviceDisplayName.preferenceKey) private var savedName = ""
 
@@ -264,6 +261,7 @@ private struct PhoneSettings: View {
                     LabeledContent("device.display.name") { Text(verbatim: DeviceDisplayName.normalized(savedName) ?? DeviceDisplayName.systemName) }
                 }
                 .accessibilityIdentifier("phone.settings.editName")
+                OwnFingerprintRow(model: setup)
             }
             .listRowBackground(JIKAStyle.surface)
             Section("appearance.title") {
@@ -297,9 +295,6 @@ private struct PhoneSettings: View {
                 }
                 .listRowBackground(JIKAStyle.surface)
             }
-            CloudSharingSection(model: setup)
-                .disabled(setup.identityError != nil || setup.personalPairing != nil || setup.personalDiscoveryBusy)
-                .listRowBackground(JIKAStyle.surface)
             PairingResetSection(connections: connections)
                 .listRowBackground(JIKAStyle.surface)
             Section {

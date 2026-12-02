@@ -138,7 +138,7 @@ final class MacHomeTests: XCTestCase {
         window.configureMainWindowChrome()
         window.isReleasedWhenClosed = false
         defer { window.close() }
-        let root = MacUnifiedView(cloudInvitationInbox: CloudInvitationInbox(), model: model, connections: connections,
+        let root = MacUnifiedView(model: model, connections: connections,
                                guestReception: MacGuestReception(), navigation: MacWorkspaceNavigation(), openTerminal: { _, _ in })
             .environment(\.controlActiveState, .key)
         let autosave = "JIKA.HomeTest." + UUID().uuidString
@@ -292,6 +292,27 @@ final class MacHomeTests: XCTestCase {
         }
     }
 
+    func testUnpairedConnectionSettingsShowTheCompleteLocalFingerprint() throws {
+        let suite = "JIKA.MacSettingsFingerprint." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = try PairingIdentity(keyMaterial: Data(repeating: 0, count: 64), defaults: defaults, now: Date.init)
+        let model = SessionModel(role: .mac, identityProvider: { identity }, cloudPreferences: defaults)
+        XCTAssertTrue(model.registeredPeerFingerprints.isEmpty)
+        let connections = OutgoingConnections(setup: model, localDiscovery: nil)
+        let settings = MacPreferencesView(section: .constant(.connection), connections: connections)
+        let controller = NSHostingController(rootView: settings.defaultAppStorage(defaults))
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let size = NSSize(width: 440, height: 520)
+        window.setContentSize(size)
+        window.orderFront(nil)
+        let text = try visibleText(in: window, rect: NSRect(origin: .zero, size: size))
+        XCTAssertTrue(text.filter { !$0.isWhitespace }.contains(identity.fingerprint), text)
+    }
+
     func testAppearancePickerUpdatesOpenWindowsAndAttachedSheet() async throws {
         let suite = "JIKA.Appearance." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -306,7 +327,7 @@ final class MacHomeTests: XCTestCase {
         navigation.showPreferences(.appearance)
         let preferences = UnifiedWorkspaceWindow(workspace: connections.terminalWorkspace, navigation: navigation,
                                                  autosaveName: suite, appearancePreferences: defaults) {
-            MacUnifiedView(cloudInvitationInbox: CloudInvitationInbox(), model: model, connections: connections,
+            MacUnifiedView(model: model, connections: connections,
                            guestReception: MacGuestReception(), navigation: navigation, openTerminal: { _, _ in })
         }
         let viewer = NSWindow(contentRect: .zero, styleMask: .titled, backing: .buffered, defer: false)
@@ -366,7 +387,7 @@ final class MacHomeTests: XCTestCase {
         navigation.page = .terminal
         let window = UnifiedWorkspaceWindow(workspace: workspace, navigation: navigation,
                                             autosaveName: suite, appearancePreferences: defaults) {
-            MacUnifiedView(cloudInvitationInbox: CloudInvitationInbox(), model: model, connections: connections,
+            MacUnifiedView(model: model, connections: connections,
                            guestReception: MacGuestReception(), navigation: navigation, openTerminal: { _, _ in })
         }
         defer {

@@ -91,8 +91,8 @@ final class SessionModel: ObservableObject {
 
         fileprivate var devicePreferencesKey: String { "cloudConnection.v1.\(self == .mac ? "mac" : "phone")" }
 
-        var cloudLocationKey: String {
-            let container = CloudConnectionSharing.containerIdentifier
+        var legacyCloudShareKey: String {
+            let container = PrivateCloudKit.containerIdentifier
             // Existing installations of the original container use the unqualified key.
             return container == "iCloud.dev.hideden.jika" ? devicePreferencesKey : devicePreferencesKey + "." + container
         }
@@ -252,10 +252,6 @@ final class SessionModel: ObservableObject {
     private var sendPushAnswer: SendRegisteredAnswer = { signal, id, expires, route, identity in
         try await APNSGateway.sendBilateralAnswer(signal, session: id, expires: expires, route: route, identity: identity)
     }
-    @Published private(set) var cloudInvitation: CKShare?
-    @Published private(set) var cloudSharingBusy = false
-    @Published private(set) var cloudSharingStatus: String?
-    @Published private(set) var cloudPairingFingerprint: String?
     @Published var personalDevices: [PersonalDevice] = [] {
         didSet { if Set(oldValue.map(\.id)) != Set(personalDevices.map(\.id)) { updateCloudListener() } }
     }
@@ -399,36 +395,20 @@ final class SessionModel: ObservableObject {
     private var writer: Task<Void, Never>?
     private var openTimeout: Task<Void, Never>?
     private let injectedCloudStore: (any CloudSignalStore)?
-    private var incomingStoreFactory: (@MainActor (CloudSignalLocation?) -> any CloudSignalStore)?
-    private var sharedWithdrawalStore: (any SharedPairingWithdrawalStore)?
-    private var sharedWithdrawalTasks: [Task<Void, Never>] = []
     private let cloudPreferences: UserDefaults
-    private var cloudLocationKey: String { role.cloudLocationKey }
-    private var cloudCleanupKey: String { cloudLocationKey + ".pendingKeyCleanup" }
-    private var cloudSharePeersKey: String { cloudLocationKey + ".verifiedSharePeers" }
-    @Published private var sharedCloudLocation: CloudSignalLocation?
-    private var cloudPairingDraft: CloudPairingExchange.PendingKey?
-    private var cloudKeyCleanup: Task<Void, Never>?
     private let cloudPollInterval: Duration?
     private var automaticCloudListeningEnabled = false
-    private var cloudListeners: [Task<Void, Never>] = []
-    private var listeningPeers: [CloudSignalLocation?: Set<String>] = [:]
-    private var listenerIssues: [CloudSignalLocation?: String] = [:]
+    private var cloudListener: Task<Void, Never>?
+    private var listeningPeers: Set<String> = []
     private var cloudExchange: Task<Void, Never>?
     private var cloudDeadline: Task<Void, Never>?
     private var cloudRecord: (store: any CloudSignalStore, pair: String, id: UUID)?
-    private struct IncomingMailbox: Hashable {
-        let location: CloudSignalLocation?
-        let pair: String
-    }
-    private var lastSeenCloudOffers: [IncomingMailbox: UUID] = [:]
+    private var lastSeenCloudOffers: [String: UUID] = [:]
 
     init(role: Role = .current, identityProvider: @escaping @MainActor () throws -> PairingIdentity = { try PairingIdentity() },
          cloudStore: (any CloudSignalStore)? = nil, cloudPollInterval: Duration? = nil,
          cloudPreferences: UserDefaults = .standard,
          personalDirectoryFactory: @escaping @MainActor () -> any PersonalDeviceDirectoryStore = { CloudPersonalDeviceDirectory() },
-         incomingStoreFactory: (@MainActor (CloudSignalLocation?) -> any CloudSignalStore)? = nil,
-         sharedWithdrawalStore: (any SharedPairingWithdrawalStore)? = nil,
          outgoingPeerFingerprint: String? = nil, incomingPeerFingerprint: String? = nil,
          terminalProfiles: TerminalProfileStore? = nil,
          pushRouteStore: any PushRouteStorage = APNSRouteStore(), sendPush: SendPushSignal? = nil,
@@ -453,16 +433,10 @@ final class SessionModel: ObservableObject {
         self.outgoingPeerFingerprint = outgoingPeerFingerprint
         self.incomingPeerFingerprint = incomingPeerFingerprint
         injectedCloudStore = cloudStore
-        self.incomingStoreFactory = incomingStoreFactory
-        self.sharedWithdrawalStore = sharedWithdrawalStore ?? (cloudStore == nil ? CloudSharedPairingWithdrawals() : nil)
         self.cloudPreferences = cloudPreferences
         self.cloudPollInterval = cloudPollInterval
         personalDiscovery = PersonalDiscoveryState(factory: personalDirectoryFactory, pollInterval: cloudPollInterval)
         if let openRegistration { self.openRegistration = openRegistration }
-        if outgoingPeerFingerprint == nil, incomingPeerFingerprint == nil,
-           let storedLocation = cloudPreferences.data(forKey: cloudLocationKey) {
-            sharedCloudLocation = try? JSONDecoder().decode(CloudSignalLocation.self, from: storedLocation)
-        }
         transport.onEvent = { [weak self] event in self?.receive(event) }
         transport.onPeerDisplayName = { [weak self] name in self?.receiveDisplayName(name) }
         transport.onFileTransferReady = { [weak self] in self?.files.channelOpened() }
@@ -499,6 +473,13 @@ final class SessionModel: ObservableObject {
             self.registeredScreen?.stop()
         }
         if outgoingPeerFingerprint == nil && incomingPeerFingerprint == nil {
+            // The retired CKShare routes used separate zones. Never restore their routes or queued writes.
+            for prefix in Set([role.devicePreferencesKey, role.legacyCloudShareKey]) {
+                for suffix in ["", ".pendingKeyCleanup", ".verifiedSharePeers", ".outgoingMacShares", ".knownShares",
+                               ".memberBindingsMigrated", ".withdrawals"] {
+                    cloudPreferences.removeObject(forKey: prefix + suffix)
+                }
+            }
             // The retired push progress screen persisted timings under one key per peer.
             let timingPrefix = "apns.socketTimings.v1."
             for key in cloudPreferences.dictionaryRepresentation().keys where key.hasPrefix(timingPrefix) {
@@ -512,26 +493,16 @@ final class SessionModel: ObservableObject {
                 .sink { [weak self] _ in
                     guard let self else { return }
                     self.pauseCloudListener()
-                    self.stopSharedWithdrawalSync()
                     self.lastSeenCloudOffers.removeAll()
                     self.personalAccountDidChange()
                     #if os(macOS)
                     self.revokeTerminalAccountProof()
                     for session in self.incomingRegisteredSessions { session.revokeTerminalAccountProof() }
                     #endif
-                    self.knownOutgoingCloudLocations = []
-                    self.cloudPreferences.removeObject(forKey: self.cloudLocationKey + ".outgoingMacShares")
-                    self.cloudPreferences.removeObject(forKey: self.cloudLocationKey)
-                    self.sharedCloudLocation = nil
-                    self.cloudInvitation = nil
-                    self.cloudSharingStatus = nil
-                    self.clearCloudPairingDraft()
                     self.armCloudListener()
-                    self.refreshSharedWithdrawalSync()
                 }
         }
         loadIdentity()
-        if cloudStore == nil, incomingPeerFingerprint == nil { retryCloudKeyCleanup() }
     }
 
     /// The authenticated guest session owns this endpoint and dispatches its terminal events.
@@ -571,9 +542,7 @@ final class SessionModel: ObservableObject {
     }
 
     deinit {
-        for listener in cloudListeners { listener.cancel() }
-        for task in sharedWithdrawalTasks { task.cancel() }
-        cloudKeyCleanup?.cancel()
+        cloudListener?.cancel()
         manualOfferExpiry?.cancel()
         incomingPushDeadline?.cancel()
         localICEDeadline?.cancel()
@@ -618,39 +587,24 @@ final class SessionModel: ObservableObject {
                 restoreDeviceListHistory(for: loaded)
             }
             #endif
-            if incomingPeerFingerprint == nil { migrateSharedWithdrawalBindings() }
         } catch {
             identityError = error.localizedDescription
         }
     }
 
     func pair() {
-        guard phase == .idle, !cloudBusy, !cloudSharingBusy, personalPairing == nil,
+        guard phase == .idle, !cloudBusy, personalPairing == nil,
               !personalDiscoveryBusy else { return }
         do {
             try savePairingCode(pairingInput)
-            clearCloudPairingDraft()
         } catch {
             self.error = error.localizedDescription
         }
     }
 
-    func savePairingCode(_ code: String) throws {
-        try savePairingCode(code, personalDiscovery: false)
-    }
-
-    func savePersonalPairingCode(_ code: String, exchangeID: UUID) throws {
-        try savePairingCode(code, personalDiscovery: true, pairingRevision: exchangeID)
-    }
-
-    private func savePairingCode(_ code: String, personalDiscovery: Bool, pairingRevision: UUID? = nil) throws {
+    func savePairingCode(_ code: String, pairingRevision: UUID? = nil) throws {
         guard let identity else { throw CloudFailure(L("pairing.key.load.failed")) }
-        if !personalDiscovery, let location = sharedCloudLocation, !location.isOwner,
-           try PairingIdentity.fingerprint(forPairingCode: code) != location.ownerFingerprint {
-            throw CloudFailure(L("cloud.invitation.fingerprint.mismatch"))
-        }
         try identity.pair(with: code, pairingRevision: pairingRevision)
-        refreshSharedWithdrawalSync()
         pauseCloudListener()
         peerFingerprint = identity.peerFingerprint
         pairingInput = ""
@@ -698,7 +652,7 @@ final class SessionModel: ObservableObject {
     }
 
     func forgetPeer() {
-        guard outgoingPeerFingerprint == nil, phase == .idle, !cloudBusy, !cloudSharingBusy, personalPairing == nil,
+        guard outgoingPeerFingerprint == nil, phase == .idle, !cloudBusy, personalPairing == nil,
               !personalDiscoveryBusy, let fingerprint = identity?.peerFingerprint else { return }
         removeRegistration(fingerprint, announceToAccount: true)
     }
@@ -750,20 +704,13 @@ final class SessionModel: ObservableObject {
 
     private func removeRegistration(_ fingerprint: String, announceToAccount: Bool) {
         guard let identity else { return }
-        if announceToAccount { queueSharedWithdrawal(of: fingerprint) }
         pauseCloudListener()
         invalidatePersonalPairing(with: fingerprint)
         identity.forgetPeer(fingerprint, announceToAccount: announceToAccount)
         try? pushRouteStore.remove(for: fingerprint)
         clearPushPairingQR()
         cloudPreferences.removeObject(forKey: role.devicePreferencesKey + ".deviceName." + fingerprint)
-        lastSeenCloudOffers = lastSeenCloudOffers.filter { $0.key.pair != "\(fingerprint)-\(ownFingerprint)" }
-        var bindings = verifiedSharePeers
-        for index in bindings.indices {
-            bindings[index].fingerprints.remove(fingerprint)
-        }
-        verifiedSharePeers = bindings.filter { !$0.fingerprints.isEmpty }
-        if cloudPairingFingerprint == fingerprint { clearCloudPairingDraft() }
+        lastSeenCloudOffers.removeValue(forKey: "\(fingerprint)-\(ownFingerprint)")
         #if os(macOS)
         confirmedOwnTerminalDevices.remove(fingerprint)
         updateTerminalPeople { people in
@@ -779,26 +726,6 @@ final class SessionModel: ObservableObject {
         }
         if announceToAccount { republishPersonalRegistration() }
         armCloudListener()
-    }
-
-    var hasSharedCloudConnection: Bool { sharedCloudLocation != nil }
-
-    enum OutgoingCloudRoute {
-        case personal
-        case shared(CloudSignalLocation)
-    }
-
-    private var knownOutgoingCloudLocations: [CloudSignalLocation] {
-        get {
-            guard let data = cloudPreferences.data(forKey: cloudLocationKey + ".knownShares"),
-                  let locations = try? JSONDecoder().decode([CloudSignalLocation].self, from: data) else { return [] }
-            return Array(locations.prefix(64))
-        }
-        set {
-            let key = cloudLocationKey + ".knownShares"
-            if newValue.isEmpty { cloudPreferences.removeObject(forKey: key) }
-            else if let data = try? JSONEncoder().encode(Array(newValue.prefix(64))) { cloudPreferences.set(data, forKey: key) }
-        }
     }
 
     func makeOutgoingSession(for fingerprint: String) -> SessionModel? {
@@ -949,327 +876,17 @@ final class SessionModel: ObservableObject {
     }
     #endif
 
-    private var outgoingMacShares: [String: CloudSignalLocation] {
-        get {
-            guard let data = cloudPreferences.data(forKey: cloudLocationKey + ".outgoingMacShares") else { return [:] }
-            return (try? JSONDecoder().decode([String: CloudSignalLocation].self, from: data)) ?? [:]
-        }
-        set {
-            let key = cloudLocationKey + ".outgoingMacShares"
-            if newValue.isEmpty { cloudPreferences.removeObject(forKey: key) }
-            else if let data = try? JSONEncoder().encode(newValue) { cloudPreferences.set(data, forKey: key) }
-        }
-    }
-
-    private var acceptedOutgoingShares: [CloudSignalLocation] {
-        [sharedCloudLocation].compactMap { $0 } + knownOutgoingCloudLocations
-    }
-
-    var sharedMacRegistrationTargets: [String: CloudSignalLocation] {
-        let locations = acceptedOutgoingShares
-        var hosts = outgoingMacShares.filter { locations.contains($0.value) }
-        for location in locations where !location.isOwner {
-            switch location.ownerKind {
-            case .mac: hosts[location.ownerFingerprint] = location
-            case .phone: hosts.removeValue(forKey: location.ownerFingerprint)
-            case nil: break
-            }
-        }
-        return hosts
-    }
-
-    func rememberOutgoingMac(_ fingerprint: String, at location: CloudSignalLocation) {
-        // Re-pairing needs a routing hint after the trust and server-side access grants are revoked.
-        guard registeredPeerFingerprints.contains(fingerprint), acceptedOutgoingShares.contains(location),
-              isSharedConnectionTarget(fingerprint, at: location) else { return }
-        if outgoingMacShares[fingerprint] != location { outgoingMacShares[fingerprint] = location }
-    }
-
-    func selectSharedRegistration(_ fingerprint: String) -> Bool {
-        guard canChangeCloudConnection, !registeredPeerFingerprints.contains(fingerprint),
-              let location = sharedMacRegistrationTargets[fingerprint] else { return false }
-        do {
-            pauseCloudListener()
-            defer { armCloudListener() }
-            try useSharedCloudConnection(location)
-            clearCloudPairingDraft()
-            return true
-        } catch {
-            self.error = error.localizedDescription
-            return false
-        }
-    }
-
-    func outgoingCloudRoute(for fingerprint: String) -> OutgoingCloudRoute? {
-        guard registeredPeerFingerprints.contains(fingerprint) else { return nil }
-        if let device = personalDevices.first(where: { $0.id == fingerprint }) {
-            return device.kind == .mac ? .personal : nil
-        }
-        if let location = sharedCloudLocation, isSharedConnectionTarget(fingerprint, at: location) { return .shared(location) }
-        guard let location = knownOutgoingCloudLocations.first(where: { isSharedConnectionTarget(fingerprint, at: $0) }) else { return nil }
-        return .shared(location)
-    }
-
-    func connectOutgoingUsingCloud(via route: OutgoingCloudRoute, fallbackFrom: LocalDirectRoute? = nil) {
-        guard outgoingPeerFingerprint != nil else { return }
-        switch route {
-        case .personal: connectUsingCloud(at: nil, fallbackFrom: fallbackFrom)
-        case .shared(let location): connectUsingCloud(at: location, fallbackFrom: fallbackFrom)
-        }
-    }
-
-    func canConnectUsingShare(to fingerprint: String) -> Bool {
-        guard canChangeCloudConnection, let location = sharedCloudLocation else { return false }
-        return isSharedConnectionTarget(fingerprint, at: location)
-    }
-
-    private func isSharedConnectionTarget(_ fingerprint: String, at location: CloudSignalLocation) -> Bool {
-        guard registeredPeerFingerprints.contains(fingerprint) else { return false }
-        if personalDevices.contains(where: { $0.id == fingerprint && $0.kind == .phone }) { return false }
-        if !location.isOwner { return location.ownerKind != .phone && location.ownerFingerprint == fingerprint }
-        guard location.ownerFingerprint == ownFingerprint else { return false }
-        return verifiedSharePeers.contains { $0.location == location && $0.fingerprints.contains(fingerprint) }
-    }
-
-    private struct SharePeerBinding: Codable {
-        let location: CloudSignalLocation
-        var fingerprints: Set<String>
-    }
-
-    private var verifiedSharePeers: [SharePeerBinding] {
-        get {
-            guard let data = cloudPreferences.data(forKey: cloudSharePeersKey) else { return [] }
-            return (try? JSONDecoder().decode([SharePeerBinding].self, from: data)) ?? []
-        }
-        set {
-            if newValue.isEmpty {
-                cloudPreferences.removeObject(forKey: cloudSharePeersKey)
-            } else if let data = try? JSONEncoder().encode(newValue) {
-                cloudPreferences.set(data, forKey: cloudSharePeersKey)
-            }
-        }
-    }
-
-    private func rememberSharedPeer(_ fingerprint: String, at location: CloudSignalLocation) {
-        guard acceptedOutgoingShares.contains(location),
-              location.ownerFingerprint == (location.isOwner ? ownFingerprint : fingerprint),
-              registeredPeerFingerprints.contains(fingerprint) else { return }
-        var bindings = verifiedSharePeers
-        if bindings.contains(where: { $0.location == location && $0.fingerprints.contains(fingerprint) }) { return }
-        var binding = bindings.firstIndex { $0.location == location }.map { bindings.remove(at: $0) }
-            ?? SharePeerBinding(location: location, fingerprints: [])
-        binding.fingerprints.insert(fingerprint)
-        bindings.append(binding)
-        verifiedSharePeers = bindings
-        refreshSharedWithdrawalSync()
-    }
-
-    private func migrateSharedWithdrawalBindings() {
-        let key = cloudLocationKey + ".memberBindingsMigrated"
-        guard outgoingPeerFingerprint == nil, identity != nil, !cloudPreferences.bool(forKey: key) else { return }
-        // Older releases remembered the participant's accepted zone and pinned owner separately.
-        for location in Set(acceptedOutgoingShares) where !location.isOwner {
-            rememberSharedPeer(location.ownerFingerprint, at: location)
-        }
-        cloudPreferences.set(true, forKey: key)
+    func canConnectUsingPersonalCloud(to fingerprint: String) -> Bool {
+        registeredPeerFingerprints.contains(fingerprint) && personalDevices.contains { $0.id == fingerprint && $0.kind == .mac }
     }
 
     private var canChangeCloudConnection: Bool {
-        phase == .idle && !registrationBusy && !pushBusy && !cloudBusy && !cloudSharingBusy &&
+        phase == .idle && !registrationBusy && !pushBusy && !cloudBusy &&
             personalPairing == nil && !personalDiscoveryBusy
     }
 
-    private func cloudStore(for location: CloudSignalLocation?) -> any CloudSignalStore {
-        injectedCloudStore ?? PrivateCloudSignalStore(location: location)
-    }
-
-    #if os(macOS)
-    func existingCloudInvitation() async throws -> CKShare? {
-        try await performCloudSharing {
-            guard let (location, share) = try await CloudConnectionSharing.existing(ownerFingerprint: self.ownFingerprint) else {
-                self.cloudInvitation = nil
-                return nil
-            }
-            try self.useSharedCloudConnection(location)
-            self.cloudInvitation = share
-            return share
-        }
-    }
-    #endif
-
-    @discardableResult
-    func prepareCloudInvitation() async -> CKShare? {
-        var preparedShare: CKShare?
-        await updateCloudSharing {
-            self.cloudInvitation = nil
-            let (location, share) = try await CloudConnectionSharing.prepare(ownerFingerprint: self.ownFingerprint)
-            try self.useSharedCloudConnection(location)
-            self.cloudInvitation = share
-            preparedShare = share
-        }
-        return preparedShare
-    }
-
-    func acceptCloudInvitation(_ metadata: CKShare.Metadata) async {
-        await updateCloudSharing {
-            let location = try await CloudConnectionSharing.accept(metadata)
-            try self.useSharedCloudConnection(location)
-        }
-    }
-
-    func findSharedCloudConnection() async {
-        await updateCloudSharing {
-            let locations = try await CloudConnectionSharing.availableConnections()
-            let selected = locations.filter { $0.ownerFingerprint == self.peerFingerprint }
-            let matching = selected.isEmpty ? locations : selected
-            guard matching.count == 1, let location = matching.first else {
-                throw CloudFailure(matching.isEmpty
-                    ? L("cloud.shares.none")
-                    : L("cloud.shares.multiple"))
-            }
-            try self.useSharedCloudConnection(location)
-        }
-    }
-
-    private func useSharedCloudConnection(_ location: CloudSignalLocation) throws {
-        if !location.isOwner, registeredPeerFingerprints.contains(location.ownerFingerprint) {
-            try identity?.selectPeer(fingerprint: location.ownerFingerprint)
-            peerFingerprint = identity?.peerFingerprint
-        }
-        let data = try JSONEncoder().encode(location)
-        let previous = [sharedCloudLocation].compactMap { $0 }.filter { $0.ownerFingerprint != location.ownerFingerprint }
-        let active = [location] + previous
-        knownOutgoingCloudLocations = active + knownOutgoingCloudLocations.filter { stored in
-            !active.contains { $0.ownerFingerprint == stored.ownerFingerprint }
-        }
-        if sharedCloudLocation != location {
-            cloudInvitation = nil
-            clearCloudPairingDraft()
-            lastSeenCloudOffers.removeAll()
-        }
-        cloudPreferences.set(data, forKey: cloudLocationKey)
-        sharedCloudLocation = location
-        refreshSharedWithdrawalSync()
-        cloudSharingStatus = location.isOwner || registeredPeerFingerprints.contains(location.ownerFingerprint)
-            ? L("cloud.share.ready") : L("pairing.fingerprints.compare.hint")
-    }
-
-    func usePersonalCloudConnection() {
-        guard canChangeCloudConnection else { return }
-        pauseCloudListener()
-        if let sharedCloudLocation { knownOutgoingCloudLocations.removeAll { $0 == sharedCloudLocation } }
-        cloudPreferences.removeObject(forKey: cloudLocationKey)
-        sharedCloudLocation = nil
-        refreshSharedWithdrawalSync()
-        cloudInvitation = nil
-        cloudSharingStatus = nil
-        lastSeenCloudOffers.removeAll()
-        clearCloudPairingDraft()
-        armCloudListener()
-    }
-
-    func exchangeCloudPairingKeys(expectedPeer: String? = nil) async {
-        guard let location = sharedCloudLocation, !ownCode.isEmpty else { return }
-        await updateCloudSharing {
-            self.clearCloudPairingDraft()
-            guard let pending = try await CloudPairingExchange.exchange(
-                ownCode: self.ownCode, location: location, retired: self.identity?.retiredPairings ?? [:]
-            ) else {
-                self.cloudSharingStatus = L("pairing.exchange.key.retry.hint")
-                return
-            }
-            let fingerprint = try PairingIdentity.fingerprint(forPairingCode: pending.code)
-            guard self.sharedCloudLocation == location else { throw CloudSignalStoreError.sharedAccountChanged }
-            if (!location.isOwner && fingerprint != location.ownerFingerprint) ||
-                (expectedPeer != nil && fingerprint != expectedPeer) {
-                throw CloudFailure(L("pairing.received.key.mismatch"))
-            }
-            self.cloudPairingDraft = pending
-            self.cloudPairingFingerprint = fingerprint
-        }
-    }
-
-    func confirmCloudPairing() async {
-        guard let location = sharedCloudLocation, let pending = cloudPairingDraft else { return }
-        await updateCloudSharing {
-            try await CloudPairingExchange.validateCurrent(pending, ownCode: self.ownCode)
-            try Task.checkCancellation()
-            guard self.sharedCloudLocation == location else { throw CloudSignalStoreError.sharedAccountChanged }
-            guard pending.expiresAt > Date() else {
-                self.clearCloudPairingDraft()
-                throw CloudFailure(L("pairing.key.exchange.expired"))
-            }
-            try self.savePairingCode(pending.code, personalDiscovery: false, pairingRevision: pending.registrationRevision)
-            if let fingerprint = self.identity?.peerFingerprint {
-                self.rememberSharedPeer(fingerprint, at: location)
-            }
-            self.clearCloudPairingDraft()
-            self.pendingCloudKeyCleanups.append(pending)
-            do {
-                try await self.cleanUpCloudKey(pending)
-                self.cloudSharingStatus = L("pairing.public.key.saved")
-            } catch {
-                self.cloudSharingStatus = L("pairing.device.shared.key.cleanup.pending")
-            }
-        }
-    }
-
-    private var pendingCloudKeyCleanups: [CloudPairingExchange.PendingKey] {
-        get {
-            guard let data = cloudPreferences.data(forKey: cloudCleanupKey) else { return [] }
-            return (try? JSONDecoder().decode([CloudPairingExchange.PendingKey].self, from: data)) ?? []
-        }
-        set {
-            if newValue.isEmpty {
-                cloudPreferences.removeObject(forKey: cloudCleanupKey)
-            } else if let data = try? JSONEncoder().encode(newValue) {
-                cloudPreferences.set(data, forKey: cloudCleanupKey)
-            }
-        }
-    }
-
-    private func cleanUpCloudKey(_ pending: CloudPairingExchange.PendingKey) async throws {
-        try await CloudPairingExchange.consume(pending)
-        pendingCloudKeyCleanups.removeAll { $0 == pending }
-    }
-
-    private func retryCloudKeyCleanup() {
-        guard outgoingPeerFingerprint == nil, injectedCloudStore == nil else { return }
-        let pending = pendingCloudKeyCleanups
-        guard cloudKeyCleanup == nil, !pending.isEmpty else { return }
-        cloudKeyCleanup = Task { [weak self] in
-            for key in pending {
-                guard !Task.isCancelled else { break }
-                try? await self?.cleanUpCloudKey(key)
-            }
-            self?.cloudKeyCleanup = nil
-        }
-    }
-
-    private func clearCloudPairingDraft() {
-        cloudPairingDraft = nil
-        cloudPairingFingerprint = nil
-    }
-
-    private func updateCloudSharing(_ operation: () async throws -> Void) async {
-        do { try await performCloudSharing(operation) }
-        catch is CancellationError { }
-        catch { self.error = error.localizedDescription }
-    }
-
-    private func performCloudSharing<T>(_ operation: () async throws -> T) async throws -> T {
-        guard canChangeCloudConnection else {
-            throw CloudFailure(L("cloud.share.active.session.hint"))
-        }
-        cloudSharingBusy = true
-        pauseCloudListener()
-        cloudSharingStatus = nil
-        error = nil
-        defer {
-            cloudSharingBusy = false
-            armCloudListener()
-        }
-        return try await operation()
+    private func makeCloudStore() -> any CloudSignalStore {
+        injectedCloudStore ?? PrivateCloudSignalStore()
     }
 
     func configuredSTUN() throws -> String? {
@@ -1321,16 +938,12 @@ final class SessionModel: ObservableObject {
     }
 
     @discardableResult
-    private func prepareAnswer(from token: String, matching expectedID: UUID?, from fingerprint: String? = nil,
-                               sharedLocation: CloudSignalLocation? = nil) async -> PairingIdentity.ProtocolRejection? {
+    private func prepareAnswer(from token: String, matching expectedID: UUID?, from fingerprint: String? = nil) async -> PairingIdentity.ProtocolRejection? {
         guard role == .mac, phase == .idle, let identity, !identity.registeredPeerFingerprints.isEmpty else { return nil }
         let attempt = generation
         do {
             let stun = try configuredSTUN()
             let offer = try identity.readOffer(token.trimmingCharacters(in: .whitespacesAndNewlines), matching: expectedID, from: fingerprint)
-            if let sharedLocation, let fingerprint {
-                rememberSharedPeer(fingerprint, at: sharedLocation)
-            }
             try await answerVerifiedOffer(sdp: offer.sdp, id: offer.id, identity: identity, stun: stun)
         } catch let rejection as PairingIdentity.ProtocolRejection {
             guard attempt == generation, !Task.isCancelled else { return nil }
@@ -1580,7 +1193,7 @@ final class SessionModel: ObservableObject {
     }
 
     private var canListenForCloudOffers: Bool {
-        automaticCloudListeningEnabled && identityError == nil && !pushBusy && !registrationBusy && !cloudBusy && !cloudSharingBusy &&
+        automaticCloudListeningEnabled && identityError == nil && !pushBusy && !registrationBusy && !cloudBusy &&
             personalPairing == nil && !personalDiscoveryBusy && (phase == .idle || phase == .ended)
     }
 
@@ -1590,11 +1203,10 @@ final class SessionModel: ObservableObject {
     }
 
     private func pauseCloudListener() {
-        guard !cloudListeners.isEmpty else { return }
-        for listener in cloudListeners { listener.cancel() }
-        cloudListeners.removeAll()
+        guard let cloudListener else { return }
+        cloudListener.cancel()
+        self.cloudListener = nil
         listeningPeers.removeAll()
-        listenerIssues.removeAll()
         cloudListening = false
         if !cloudBusy { cloudStatus = nil }
     }
@@ -1602,35 +1214,17 @@ final class SessionModel: ObservableObject {
     private func armCloudListener() {
         guard canListenForCloudOffers, !ownFingerprint.isEmpty else { return }
         let registered = Set(registeredPeerFingerprints)
-        var routes: [CloudSignalLocation?: Set<String>] = [:]
-        let shares = Set(acceptedOutgoingShares)
-        let personal = shares.isEmpty ? registered : registered.intersection(personalDevices.map(\.id))
-        if !personal.isEmpty { routes[nil] = personal }
-        for location in shares {
-            let peers: Set<String>
-            if location.isOwner {
-                guard location.ownerFingerprint == ownFingerprint else { continue }
-                // On the selected owner share, a correctly signed first Offer can establish a route binding.
-                // Other remembered shares only listen for members already bound to that specific share.
-                peers = location == sharedCloudLocation ? registered :
-                    registered.intersection(verifiedSharePeers.first { $0.location == location }?.fingerprints ?? [])
-            } else {
-                peers = registered.intersection([location.ownerFingerprint])
-            }
-            if !peers.isEmpty { routes[location] = peers }
-        }
-        guard routes != listeningPeers else { return }
+        guard registered != listeningPeers else { return }
         pauseCloudListener()
-        guard !routes.isEmpty else { return }
-        listeningPeers = routes
-        retryCloudKeyCleanup()
+        guard !registered.isEmpty else { return }
+        listeningPeers = registered
         cloudStatus = Self.waitingForCloudOfferStatus
         cloudListening = true
-        cloudListeners = routes.map { watchCloudRoute($0.key, peers: $0.value) }
+        cloudListener = watchCloudOffers(from: registered)
     }
 
-    private func watchCloudRoute(_ location: CloudSignalLocation?, peers: Set<String>) -> Task<Void, Never> {
-        let initialStore = incomingStoreFactory?(location) ?? cloudStore(for: location)
+    private func watchCloudOffers(from peers: Set<String>) -> Task<Void, Never> {
+        let initialStore = makeCloudStore()
         let mailboxes = peers.sorted().map { (peer: $0, pair: "\($0)-\(ownFingerprint)") }
         return Task { [weak self, pollInterval = cloudPollInterval] in
             var store = initialStore
@@ -1649,7 +1243,7 @@ final class SessionModel: ObservableObject {
                             let signal = try await store.fetch(pair: mailbox.pair)
                             try Task.checkCancellation()
                             if let signal, self?.handleCloudOffer(
-                                signal, pair: mailbox.pair, from: mailbox.peer, store: store, location: location
+                                signal, pair: mailbox.pair, from: mailbox.peer, store: store
                             ) == true {
                                 guard !Task.isCancelled else { return }
                                 // Concurrent reception keeps this route polling after a handoff.
@@ -1661,18 +1255,18 @@ final class SessionModel: ObservableObject {
                         }
                     }
                     if let mailboxError { throw mailboxError }
-                    self?.updateListenerIssue(nil, at: location)
+                    self?.updateListenerIssue(nil)
                     try await Task.sleep(for: pollInterval ?? .seconds(idleDelay))
                     idleDelay = min(30, idleDelay * 1.5)
                 } catch {
                     guard !Task.isCancelled else { return }
                     let retry = CloudSignalStoreError.retryDelay(for: error)
-                    self?.updateListenerIssue(retry == nil ? error.localizedDescription : L("cloud.reconnecting"), at: location)
+                    self?.updateListenerIssue(retry == nil ? error.localizedDescription : L("cloud.reconnecting"))
                     let delay = max(retry ?? 30, idleDelay)
                     do { try await Task.sleep(for: pollInterval ?? .seconds(delay)) }
                     catch { return }
                     if let storeError = error as? CloudSignalStoreError, case .accountChanged = storeError,
-                       let refreshed = self?.incomingStoreFactory?(location) ?? self?.cloudStore(for: location) {
+                       let refreshed = self?.makeCloudStore() {
                         store = refreshed
                     }
                     needsAccountCheck = true
@@ -1682,28 +1276,22 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    private func updateListenerIssue(_ issue: String?, at location: CloudSignalLocation?) {
-        guard listeningPeers[location] != nil else { return }
-        listenerIssues[location] = issue
-        let status = listenerIssues.values.first.map { reason in
-            listenerIssues.count < listeningPeers.count ? L(.discoveryListenFailed(reason)) : reason
-        } ?? Self.waitingForCloudOfferStatus
+    private func updateListenerIssue(_ issue: String?) {
+        let status = issue ?? Self.waitingForCloudOfferStatus
         if cloudStatus != status { cloudStatus = status }
     }
 
-    private func handleCloudOffer(_ signal: CloudSignal, pair: String, from fingerprint: String, store: any CloudSignalStore,
-                                  location: CloudSignalLocation?) -> Bool {
-        let mailbox = IncomingMailbox(location: location, pair: pair)
-        guard canListenForCloudOffers, listeningPeers[location]?.contains(fingerprint) == true,
-              signal.id != lastSeenCloudOffers[mailbox], signal.answer == nil else { return false }
-        lastSeenCloudOffers[mailbox] = signal.id
+    private func handleCloudOffer(_ signal: CloudSignal, pair: String, from fingerprint: String, store: any CloudSignalStore) -> Bool {
+        guard canListenForCloudOffers, listeningPeers.contains(fingerprint),
+              signal.id != lastSeenCloudOffers[pair], signal.answer == nil else { return false }
+        lastSeenCloudOffers[pair] = signal.id
         guard signal.expiresAt > Date() else {
             removeCloudRecord(pair: pair, id: signal.id, store: store)
             return false
         }
         #if os(macOS)
         if concurrentRegisteredReception {
-            dispatchRegisteredCloudOffer(signal, pair: pair, from: fingerprint, store: store, location: location)
+            dispatchRegisteredCloudOffer(signal, pair: pair, from: fingerprint, store: store)
             return true
         }
         #endif
@@ -1719,7 +1307,7 @@ final class SessionModel: ObservableObject {
         incomingCloudAccount = .checking
         #endif
         beginCloudExchange(expiresAt: signal.expiresAt, outgoing: false) {
-            try await self.answerCloudOffer(signal, pair: pair, from: fingerprint, store: store, location: location)
+            try await self.answerCloudOffer(signal, pair: pair, from: fingerprint, store: store)
         }
         return true
     }
@@ -1731,20 +1319,18 @@ final class SessionModel: ObservableObject {
     }
 
     private func dispatchRegisteredCloudOffer(_ signal: CloudSignal, pair: String, from fingerprint: String,
-                                              store: any CloudSignalStore, location: CloudSignalLocation?) {
+                                              store: any CloudSignalStore) {
         guard let verifier = identity?.makeSessionIdentity(isolatingSelection: true) else { return }
         do {
             let offer = try verifier.readOffer(signal.offer, matching: signal.id, from: fingerprint)
             switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, replacing: offer.replacing) {
             case .success(let session):
                 if incomingProtocolIssue?.peer == fingerprint { incomingProtocolIssue = nil }
-                if let location { rememberSharedPeer(fingerprint, at: location) }
                 session.cloudRecord = (store, pair, signal.id)
                 session.incomingCloudAccount = .checking
                 let verified = VerifiedCloudOffer(sdp: offer.sdp, identity: verifier)
                 session.beginCloudExchange(expiresAt: min(signal.expiresAt, offer.deadline), outgoing: false) {
-                    try await session.answerCloudOffer(signal, pair: pair, from: fingerprint, store: store,
-                                                       location: location, verifiedOffer: verified)
+                    try await session.answerCloudOffer(signal, pair: pair, from: fingerprint, store: store, verifiedOffer: verified)
                 }
             case .failure(let reason):
                 let answer = try verifier.makeConnectionRejection(id: offer.id, deadline: offer.deadline, reason: reason)
@@ -1770,23 +1356,12 @@ final class SessionModel: ObservableObject {
     }
     #endif
 
-    func connectUsingCloud() {
-        connectUsingCloud(at: sharedCloudLocation)
-    }
-
-    private func connectUsingCloud(at location: CloudSignalLocation?, fallbackFrom: LocalDirectRoute? = nil) {
+    func connectUsingCloud(fallbackFrom: LocalDirectRoute? = nil) {
         guard canChangeCloudConnection, let peerFingerprint, !ownFingerprint.isEmpty else { return }
-        if let location, !isSharedConnectionTarget(peerFingerprint, at: location) {
-            error = location.isOwner
-                ? L("cloud.pairing.fingerprint.hint")
-                : L("cloud.invitation.select.device")
-            return
-        }
         usesPushSignaling = false
-        let store = cloudStore(for: location)
+        let store = makeCloudStore()
         let pair = "\(ownFingerprint)-\(peerFingerprint)"
         pauseCloudListener()
-        retryCloudKeyCleanup()
         connectionProgress = ConnectionProgress(method: .cloud, usesSTUN: useSTUN, fallbackFrom: fallbackFrom)
         beginCloudExchange(expiresAt: Date().addingTimeInterval(300), outgoing: true) {
             try await self.sendCloudOffer(pair: pair, store: store)
@@ -1863,10 +1438,9 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    private func answerCloudOffer(_ signal: CloudSignal, pair: String, from fingerprint: String, store: any CloudSignalStore,
-                                  location: CloudSignalLocation?) async throws {
+    private func answerCloudOffer(_ signal: CloudSignal, pair: String, from fingerprint: String, store: any CloudSignalStore) async throws {
         GuestDiagnostics.record("icloud.offer.received session=\(signal.id)")
-        if let rejection = await prepareAnswer(from: signal.offer, matching: signal.id, from: fingerprint, sharedLocation: location) {
+        if let rejection = await prepareAnswer(from: signal.offer, matching: signal.id, from: fingerprint) {
             try Task.checkCancellation()
             try await store.putAnswer(rejection.token, for: signal.id, pair: pair)
             try Task.checkCancellation()
@@ -1875,30 +1449,28 @@ final class SessionModel: ObservableObject {
             armCloudListener()
             return
         }
-        try await completeCloudAnswer(signal, pair: pair, store: store, location: location)
+        try await completeCloudAnswer(signal, pair: pair, store: store)
     }
 
     #if os(macOS)
     private func answerCloudOffer(_ signal: CloudSignal, pair: String, from fingerprint: String, store: any CloudSignalStore,
-                                  location: CloudSignalLocation?, verifiedOffer: VerifiedCloudOffer) async throws {
+                                  verifiedOffer: VerifiedCloudOffer) async throws {
         GuestDiagnostics.record("icloud.offer.received session=\(signal.id)")
         try await answerVerifiedOffer(sdp: verifiedOffer.sdp, id: signal.id, identity: verifiedOffer.identity,
                                       stun: configuredSTUN(), authenticatedPeer: fingerprint)
-        try await completeCloudAnswer(signal, pair: pair, store: store, location: location)
+        try await completeCloudAnswer(signal, pair: pair, store: store)
     }
     #endif
 
-    private func completeCloudAnswer(_ signal: CloudSignal, pair: String, store: any CloudSignalStore,
-                                     location: CloudSignalLocation?) async throws {
+    private func completeCloudAnswer(_ signal: CloudSignal, pair: String, store: any CloudSignalStore) async throws {
         try Task.checkCancellation()
         guard phase == .connecting, !outbound.isEmpty else {
             throw CloudFailure(error ?? L("exchange.peer.offer.failed"))
         }
         #if os(macOS)
-        let sameAccount = location == nil ? (try? await store.confirmsSameAppleAccount()) : false
+        let sameAccount = try? await store.confirmsSameAppleAccount()
         try Task.checkCancellation()
         if incomingCloudAccount == .checking {
-            // A confirmed shared route does not depend on remaining in the same account.
             incomingCloudAccount = sameAccount == false ? .unrelated : .bound
             if sameAccount == true, let authenticatedIncomingTerminalPeer {
                 markTerminalDeviceAsSameAccount(authenticatedIncomingTerminalPeer)
@@ -2886,19 +2458,13 @@ final class SessionModel: ObservableObject {
     private func restoreDeviceListHistory(for identity: PairingIdentity) {
         let migrationKey = role.devicePreferencesKey + ".deviceListMigrated." + identity.fingerprint
         guard !cloudPreferences.bool(forKey: migrationKey) else { return }
-        // Older versions wrote this shared Mac route after a successful connection and kept it even after removal.
-        let connectedShares = Set(outgoingMacShares.keys).subtracting(identity.retiredPairings.keys)
         var restored = Set<String>()
         var checkedAllRoutes = true
         for device in terminalPeople.flatMap(\.devices) where device.isListed != true {
-            if connectedShares.contains(device.id) {
-                restored.insert(device.id)
-            } else {
-                do {
-                    if try pushRouteStore.route(for: device.id, direction: .incoming) != nil { restored.insert(device.id) }
-                } catch {
-                    checkedAllRoutes = false // Retry after Keychain becomes available.
-                }
+            do {
+                if try pushRouteStore.route(for: device.id, direction: .incoming) != nil { restored.insert(device.id) }
+            } catch {
+                checkedAllRoutes = false // Retry after Keychain becomes available.
             }
         }
         addToDeviceList(restored)
@@ -3265,126 +2831,9 @@ final class SessionModel: ObservableObject {
 }
 
 extension SessionModel {
-    private struct QueuedWithdrawal: Codable, Equatable {
-        enum Operation: String, Codable { case publish, consume }
-        let operation: Operation
-        let location: CloudSignalLocation
-        let notice: SharedPairingWithdrawal
-    }
-
-    private var queuedWithdrawals: [QueuedWithdrawal] {
-        get {
-            guard let data = cloudPreferences.data(forKey: cloudLocationKey + ".withdrawals") else { return [] }
-            return (try? JSONDecoder().decode([QueuedWithdrawal].self, from: data)) ?? []
-        }
-        set {
-            let key = cloudLocationKey + ".withdrawals"
-            if newValue.isEmpty { cloudPreferences.removeObject(forKey: key) }
-            else if let data = try? JSONEncoder().encode(newValue) { cloudPreferences.set(data, forKey: key) }
-        }
-    }
-
-    private func sharedPeers(at location: CloudSignalLocation) -> Set<String> {
-        let registered = Set(registeredPeerFingerprints)
-        let bound = registered.intersection(verifiedSharePeers.first { $0.location == location }?.fingerprints ?? [])
-        guard location.isOwner else { return bound.intersection([location.ownerFingerprint]) }
-        guard location.ownerFingerprint == ownFingerprint else { return [] }
-        return bound
-    }
-
-    private func queueSharedWithdrawal(of fingerprint: String) {
-        guard let identity, sharedWithdrawalStore != nil else { return }
-        for location in Set(acceptedOutgoingShares) where sharedPeers(at: location).contains(fingerprint) {
-            do {
-                let notice = try identity.signSharedWithdrawal(to: fingerprint, owner: location.ownerFingerprint)
-                enqueueWithdrawal(.init(operation: .publish, location: location, notice: notice))
-            } catch { cloudSharingStatus = error.localizedDescription }
-        }
-    }
-
-    private func enqueueWithdrawal(_ item: QueuedWithdrawal) {
-        if !queuedWithdrawals.contains(item) { queuedWithdrawals.append(item) }
-    }
-
-    func stopSharedWithdrawalSync() {
-        for task in sharedWithdrawalTasks { task.cancel() }
-        sharedWithdrawalTasks.removeAll()
-    }
-
-    func refreshSharedWithdrawalSync() {
-        stopSharedWithdrawalSync()
-        guard outgoingPeerFingerprint == nil, !isGuestTerminal, personalDiscovery.isActive, let sharedWithdrawalStore else { return }
-        // Refresh one batch per accepted zone, independent of terminal/media traffic and other accounts.
-        for location in Set(acceptedOutgoingShares) {
-            guard !sharedPeers(at: location).isEmpty || queuedWithdrawals.contains(where: { $0.location == location }) else { continue }
-            sharedWithdrawalTasks.append(Task { [weak self] in
-                while !Task.isCancelled {
-                    guard let delay = await self?.syncSharedWithdrawals(at: location, store: sharedWithdrawalStore) else { return }
-                    do { try await Task.sleep(for: delay) } catch { return }
-                }
-            })
-        }
-    }
-
-    private func syncSharedWithdrawals(at location: CloudSignalLocation,
-                                       store: any SharedPairingWithdrawalStore) async -> Duration? {
-        guard let identity, acceptedOutgoingShares.contains(location), !Task.isCancelled else { return nil }
-        var retry = false
-        for item in queuedWithdrawals where item.location == location {
-            guard !Task.isCancelled else { return nil }
-            do {
-                switch item.operation {
-                case .publish:
-                    // Repair a local removal interrupted between persisting this intent and deleting the key.
-                    let peer = item.notice.slot.recipient
-                    if identity.sharedWithdrawalSlot(for: peer, owner: location.ownerFingerprint, outgoing: true) == item.notice.slot {
-                        await withdrawRegistration(peer, announceToAccount: false)
-                    }
-                    try Task.checkCancellation()
-                    try await store.publish(item.notice, at: location)
-                case .consume:
-                    if identity.verifiesSharedWithdrawal(item.notice, owner: location.ownerFingerprint) {
-                        await withdrawRegistration(item.notice.slot.sender, announceToAccount: false)
-                    }
-                    try Task.checkCancellation()
-                    try await store.consume(item.notice, at: location)
-                }
-                try Task.checkCancellation()
-                queuedWithdrawals.removeAll { $0 == item }
-            } catch { retry = true }
-        }
-        guard !Task.isCancelled, acceptedOutgoingShares.contains(location) else { return nil }
-        let slots = Set(sharedPeers(at: location).compactMap {
-            identity.sharedWithdrawalSlot(for: $0, owner: location.ownerFingerprint, outgoing: false)
-        })
-        if !slots.isEmpty {
-            do {
-                for notice in try await store.notices(for: Array(slots), at: location) {
-                    guard !Task.isCancelled, acceptedOutgoingShares.contains(location) else { return nil }
-                    let peer = notice.slot.sender
-                    guard slots.contains(notice.slot), sharedPeers(at: location).contains(peer),
-                          identity.verifiesSharedWithdrawal(notice, owner: location.ownerFingerprint) else { continue }
-                    let receipt = QueuedWithdrawal(operation: .consume, location: location, notice: notice)
-                    enqueueWithdrawal(receipt)
-                    await withdrawRegistration(peer, announceToAccount: false)
-                    try Task.checkCancellation()
-                    try await store.consume(notice, at: location)
-                    try Task.checkCancellation()
-                    queuedWithdrawals.removeAll { $0 == receipt }
-                }
-            } catch { retry = true }
-        }
-        guard !sharedPeers(at: location).isEmpty || queuedWithdrawals.contains(where: { $0.location == location }) else {
-            return nil
-        }
-        return cloudPollInterval ?? (retry ? .seconds(60) : .seconds(30))
-    }
-}
-
-extension SessionModel {
     var canSetUpPush: Bool {
         !isGuestTerminal && outgoingPeerFingerprint == nil && incomingPeerFingerprint == nil && (phase == .idle || phase == .ended) &&
-            !registrationBusy && !cloudBusy && !pushBusy && !cloudSharingBusy && personalPairing == nil && !personalDiscoveryBusy
+            !registrationBusy && !cloudBusy && !pushBusy && personalPairing == nil && !personalDiscoveryBusy
     }
 
     func updatePushDeviceToken(_ data: Data, environment: String = "sandbox") {
@@ -3911,7 +3360,7 @@ extension SessionModel {
     }
 
     func preferredOutgoingSignaling(for fingerprint: String) -> OutgoingSignalingMethod? {
-        if outgoingCloudRoute(for: fingerprint) != nil {
+        if canConnectUsingPersonalCloud(to: fingerprint) {
             if prefersAPNsOverICloud, (try? usableOutgoingPushRoute(to: fingerprint)) != nil {
                 return .push
             }
@@ -4080,7 +3529,7 @@ extension SessionModel {
             pushProgress.record(.failed(sessionBusy ? .activeSession : .busySetup), for: progressID)
             GuestDiagnostics.record("push.offer.busy phase=\(phase) outgoing=\(outgoingPeerFingerprint != nil)" +
                                     " registration=\(registrationBusy) push=\(pushBusy) cloud=\(cloudBusy)" +
-                                    " sharing=\(cloudSharingBusy) pairing=\(personalPairing != nil) discovery=\(personalDiscoveryBusy)")
+                                    " pairing=\(personalPairing != nil) discovery=\(personalDiscoveryBusy)")
             return false
         }
         guard let localIdentity = identity else {

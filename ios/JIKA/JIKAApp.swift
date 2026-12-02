@@ -1,4 +1,3 @@
-import CloudKit
 import SwiftUI
 import UIKit
 
@@ -65,29 +64,5 @@ final class JIKAAppDelegate: UIResponder, UIApplicationDelegate {
             let handled = await connections.receivePushNotification(userInfo)
             completionHandler(handled ? .newData : .noData)
         }
-    }
-
-    func application(
-        _ application: UIApplication,
-        configurationForConnecting connectingSceneSession: UISceneSession,
-        options: UIScene.ConnectionOptions
-    ) -> UISceneConfiguration {
-        let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
-        if connectingSceneSession.role == .windowApplication {
-            configuration.delegateClass = JIKAWindowSceneDelegate.self
-        }
-        return configuration
-    }
-}
-
-final class JIKAWindowSceneDelegate: UIResponder, UIWindowSceneDelegate, ObservableObject {
-    let cloudInvitationInbox = CloudInvitationInbox()
-
-    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
-        if let metadata = options.cloudKitShareMetadata { cloudInvitationInbox.enqueue(metadata) }
-    }
-
-    func windowScene(_ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith metadata: CKShare.Metadata) {
-        cloudInvitationInbox.enqueue(metadata)
     }
 }

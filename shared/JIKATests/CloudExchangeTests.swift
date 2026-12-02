@@ -107,81 +107,6 @@ final class CloudExchangeTests: XCTestCase {
         }
     }
 
-    private func setSharedLocation(_ defaults: UserDefaults, owner: String, asOwner: Bool,
-                                   account: String = "fixture-account") throws {
-        let location: [String: Any] = [
-            "ownerFingerprint": owner,
-            "isOwner": asOwner,
-            "zoneOwnerName": asOwner ? CKCurrentUserDefaultName : "fixture-owner",
-            "accountName": account
-        ]
-        let data = try JSONSerialization.data(withJSONObject: location)
-        defaults.set(data, forKey: SessionModel.Role.mac.cloudLocationKey)
-    }
-
-    func testSharedParticipantListensToOwnerRegardlessOfSelectedPeer() async throws {
-        let store = TestCloudMailbox()
-        let (participant, preferences) = try device()
-        let (owner, _) = try device()
-        let (other, _) = try device()
-        try participant.pair(with: owner.pairingCode)
-        try participant.pair(with: other.pairingCode)
-        try setSharedLocation(preferences, owner: owner.fingerprint, asOwner: false)
-        let model = SessionModel(role: .mac, identityProvider: { participant }, cloudStore: store,
-                                 cloudPollInterval: .milliseconds(25), cloudPreferences: preferences)
-
-        XCTAssertEqual(model.peerFingerprint, other.fingerprint)
-        XCTAssertTrue(model.canConnectUsingShare(to: owner.fingerprint))
-        XCTAssertFalse(model.canConnectUsingShare(to: other.fingerprint))
-        XCTAssertTrue(model.selectRegisteredPeer(other.fingerprint))
-        model.connectUsingCloud()
-        XCTAssertFalse(model.cloudBusy)
-        XCTAssertTrue(model.hasSharedCloudConnection)
-
-        model.enableAutomaticCloudListening()
-        defer { model.stopCloudListening() }
-        try await waitUntil { !store.fetchedPairs.isEmpty }
-        XCTAssertEqual(Set(store.fetchedPairs), ["\(owner.fingerprint)-\(participant.fingerprint)"])
-    }
-
-    func testSharedOwnerLearnsAuthenticatedPeerOnThisRouteOnly() async throws {
-        let store = TestCloudMailbox()
-        let (owner, preferences) = try device()
-        let (sharedPeer, _) = try device()
-        let (other, _) = try device()
-        try owner.pair(with: sharedPeer.pairingCode)
-        try owner.pair(with: other.pairingCode)
-        try sharedPeer.pair(with: owner.pairingCode)
-        try setSharedLocation(preferences, owner: owner.fingerprint, asOwner: true)
-        func makeModel() -> SessionModel {
-            SessionModel(role: .mac, identityProvider: { owner }, cloudStore: store,
-                         cloudPollInterval: .milliseconds(25), cloudPreferences: preferences)
-        }
-        let host = makeModel()
-        host.useSTUN = false
-        XCTAssertFalse(host.canConnectUsingShare(to: sharedPeer.fingerprint))
-        XCTAssertFalse(host.canConnectUsingShare(to: other.fingerprint))
-
-        let offer = try sharedPeer.makeOffer(sdp: "v=0\r\n")
-        let signal = CloudSignal(id: offer.id, offer: offer.token, expiresAt: Date().addingTimeInterval(30), answer: nil)
-        store.slots["\(other.fingerprint)-\(owner.fingerprint)"] = signal
-        host.enableAutomaticCloudListening()
-        defer { host.stopCloudListening() }
-        try await waitUntil { host.phase == .ended }
-        XCTAssertEqual(host.peerFingerprint, other.fingerprint)
-        XCTAssertFalse(makeModel().canConnectUsingShare(to: other.fingerprint))
-
-        store.slots["\(sharedPeer.fingerprint)-\(owner.fingerprint)"] = signal
-        try await waitUntil { host.peerFingerprint == sharedPeer.fingerprint }
-        host.stopCloudListening()
-        await host.reset()
-        XCTAssertTrue(makeModel().canConnectUsingShare(to: sharedPeer.fingerprint))
-        XCTAssertFalse(makeModel().canConnectUsingShare(to: other.fingerprint))
-
-        try setSharedLocation(preferences, owner: owner.fingerprint, asOwner: true, account: "other-account")
-        XCTAssertFalse(makeModel().canConnectUsingShare(to: sharedPeer.fingerprint))
-    }
-
     private func withLoopbackDevices(_ devices: [SessionModel], hideMacWindow: Bool = false,
                                      unmountedDevice: SessionModel? = nil,
                                      run test: () async throws -> Void) async throws {
@@ -656,7 +581,6 @@ final class CloudExchangeTests: XCTestCase {
             XCTAssertTrue(relaunched.links.isEmpty, "A push or background launch must not reconnect")
             relaunched.clientDidBecomeActive()
             let root = ContentView(connections: relaunched, lifecycle: PhoneConnectionLifecycle(connections: relaunched))
-                .environmentObject(JIKAWindowSceneDelegate())
                 .environment(\.scenePhase, .active)
             let controller = UIHostingController(rootView: root)
             let window = UIWindow(windowScene: try XCTUnwrap(container.window?.windowScene))
@@ -906,67 +830,34 @@ final class CloudExchangeTests: XCTestCase {
     }
 
     #if os(macOS)
-    func testDeviceListRestoresLegacySharedConnectionsOnlyForCurrentRegistrations() async throws {
-        let (local, preferences) = try device()
-        let (connected, _) = try device(), (retired, _) = try device(), (pairedOnly, _) = try device()
-        for peer in [connected, retired, pairedOnly] { try local.pair(with: peer.pairingCode) }
-        local.forgetPeer(retired.fingerprint, announceToAccount: false)
-        try local.pair(with: retired.pairingCode)
-        try setSharedLocation(preferences, owner: local.fingerprint, asOwner: true)
-        let zoneData = try XCTUnwrap(preferences.data(forKey: SessionModel.Role.mac.cloudLocationKey))
-        let zone = try JSONDecoder().decode(CloudSignalLocation.self, from: zoneData)
-        let history = [connected.fingerprint: zone, retired.fingerprint: zone]
-        preferences.set(try JSONEncoder().encode(history), forKey: SessionModel.Role.mac.cloudLocationKey + ".outgoingMacShares")
-        func makeHost() -> SessionModel {
-            SessionModel(role: .mac, identityProvider: { local }, cloudStore: TestCloudMailbox(),
-                         cloudPreferences: preferences, pushRouteStore: TestPushRoutes())
-        }
-        let host = makeHost()
-        XCTAssertEqual(host.deviceListPeople.flatMap(\.devices).map(\.id), [connected.fingerprint])
-        await host.unregisterDevice(connected.fingerprint)
-        try host.savePairingCode(connected.pairingCode)
-        XCTAssertTrue(makeHost().deviceListPeople.isEmpty)
-    }
+    func testRetiredShareHistoryDoesNotExposeDevicesOrInterruptPersonalCloudReception() async throws {
+        let store = TestCloudMailbox(sharesAppleAccount: true)
+        let (phoneKey, phonePrefs) = try device()
+        let (hostKey, hostPrefs) = try device()
+        let (oldPeer, _) = try device()
+        try phoneKey.pair(with: hostKey.pairingCode)
+        try hostKey.pair(with: phoneKey.pairingCode)
+        try hostKey.pair(with: oldPeer.pairingCode)
 
-    func testSlowSelectedShareDoesNotBlockPrivateOrRememberedShare() async throws {
-        let personalStore = TestCloudMailbox(sharesAppleAccount: true)
-        let selectedStore = TestCloudMailbox(), otherShareStore = TestCloudMailbox()
-        let (hostKey, prefs) = try device()
-        let (phoneKey, phonePrefs) = try device(), (inviterKey, inviterPrefs) = try device()
-        let (busyInviter, _) = try device()
-        for peer in [phoneKey, inviterKey, busyInviter] {
-            try hostKey.pair(with: peer.pairingCode)
-            try peer.pair(with: hostKey.pairingCode)
-        }
-        try setSharedLocation(prefs, owner: busyInviter.fingerprint, asOwner: false)
-        let remembered = ["ownerFingerprint": inviterKey.fingerprint, "isOwner": false,
-                          "zoneOwnerName": "second-owner", "accountName": "fixture-account"] as [String: Any]
-        prefs.set(try JSONSerialization.data(withJSONObject: [remembered]), forKey: SessionModel.Role.mac.cloudLocationKey + ".knownShares")
-        var checkingSelected = false
-        selectedStore.check = {
-            checkingSelected = true
-            while true { try await Task.sleep(for: .seconds(60)) }
-        }
-        let host = SessionModel(role: .mac, identityProvider: { hostKey }, cloudStore: personalStore,
-                                cloudPollInterval: .milliseconds(25), cloudPreferences: prefs,
-                                incomingStoreFactory: { location in
-            guard let location else { return personalStore }
-            return location.ownerFingerprint == busyInviter.fingerprint ? selectedStore : otherShareStore
-        })
-        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: personalStore,
-                                 cloudPollInterval: .milliseconds(25), cloudPreferences: phonePrefs)
-        let remote = SessionModel(role: .mac, identityProvider: { inviterKey }, cloudStore: otherShareStore,
-                                  cloudPollInterval: .milliseconds(25), cloudPreferences: inviterPrefs)
-        try await withLoopbackDevices([phone, remote, host], hideMacWindow: true) {
+        let share: [String: Any] = ["ownerFingerprint": oldPeer.fingerprint, "isOwner": false,
+                                    "zoneOwnerName": "former-owner", "accountName": "fixture-account"]
+        let prefix = SessionModel.Role.mac.legacyCloudShareKey
+        hostPrefs.set(try JSONSerialization.data(withJSONObject: share), forKey: prefix)
+        hostPrefs.set(try JSONSerialization.data(withJSONObject: [share]), forKey: prefix + ".knownShares")
+        hostPrefs.set(try JSONSerialization.data(withJSONObject: [oldPeer.fingerprint: share]), forKey: prefix + ".outgoingMacShares")
+
+        let host = SessionModel(role: .mac, identityProvider: { hostKey }, cloudStore: store,
+                                cloudPollInterval: .milliseconds(25), cloudPreferences: hostPrefs, pushRouteStore: TestPushRoutes())
+        let phone = SessionModel(role: .phone, identityProvider: { phoneKey }, cloudStore: store,
+                                 cloudPollInterval: .milliseconds(25), cloudPreferences: phonePrefs, pushRouteStore: TestPushRoutes())
+        host.personalDevices = [PersonalDevice(id: phone.ownFingerprint, name: "iPhone", kind: .phone)]
+        phone.personalDevices = [PersonalDevice(id: host.ownFingerprint, name: "Mac", kind: .mac)]
+        XCTAssertTrue(host.registeredPeerFingerprints.contains(oldPeer.fingerprint))
+        XCTAssertFalse(host.canConnectUsingPersonalCloud(to: oldPeer.fingerprint))
+        XCTAssertFalse(host.deviceListPeople.flatMap(\.devices).contains { $0.id == oldPeer.fingerprint })
+        try await withLoopbackDevices([phone, host], hideMacWindow: true) {
             host.enableAutomaticCloudListening()
             defer { host.stopCloudListening() }
-            try await waitUntil { checkingSelected && !otherShareStore.fetchedPairs.isEmpty }
-            XCTAssertTrue(personalStore.fetchedPairs.isEmpty)
-            host.personalDevices = [PersonalDevice(id: phone.ownFingerprint, name: "iPhone", kind: .phone)]
-            try await waitUntil { !personalStore.fetchedPairs.isEmpty }
-            XCTAssertEqual(Set(personalStore.fetchedPairs), ["\(phone.ownFingerprint)-\(host.ownFingerprint)"])
-            XCTAssertEqual(Set(otherShareStore.fetchedPairs), ["\(remote.ownFingerprint)-\(host.ownFingerprint)"])
-            XCTAssertTrue(host.deviceListPeople.isEmpty)
             phone.connectUsingCloud()
             try await waitUntil({ phone.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
             XCTAssertEqual(host.peerFingerprint, phone.ownFingerprint)
@@ -974,17 +865,7 @@ final class CloudExchangeTests: XCTestCase {
             XCTAssertTrue(host.allowRemoteTerminal)
             await host.disconnectRegisteredDevice(phone.ownFingerprint)
             try await waitUntil { phone.phase == .ended }
-            remote.connectUsingCloud()
-            try await waitUntil({ remote.phase == .connected && host.phase == .connected }, timeout: .seconds(25))
-            XCTAssertEqual(host.peerFingerprint, remote.ownFingerprint)
-            XCTAssertEqual(Set(host.deviceListPeople.flatMap(\.devices).map(\.id)), [phone.ownFingerprint, remote.ownFingerprint])
-            let restoredHost = SessionModel(role: .mac, identityProvider: { hostKey }, cloudStore: personalStore, cloudPreferences: prefs)
-            XCTAssertEqual(restoredHost.deviceListPeople.flatMap(\.devices).map(\.id), host.deviceListPeople.flatMap(\.devices).map(\.id))
-            XCTAssertFalse(host.allowRemoteTerminal)
-            await host.disconnectRegisteredDevice(remote.ownFingerprint)
-            XCTAssertEqual(personalStore.answers.count, 1)
-            XCTAssertEqual(otherShareStore.answers.count, 1)
-            XCTAssertTrue(selectedStore.answers.isEmpty)
+            XCTAssertEqual(store.answers.count, 1)
         }
     }
 
@@ -2458,7 +2339,7 @@ extension CloudExchangeTests {
             let home = OutgoingConnections(setup: phone, localDiscovery: nil)
             activeHome = home
             phone.personalDevices = [PersonalDevice(id: mac.ownFingerprint, name: "Mac", kind: .mac)]
-            XCTAssertNotNil(phone.outgoingCloudRoute(for: mac.ownFingerprint))
+            XCTAssertTrue(phone.canConnectUsingPersonalCloud(to: mac.ownFingerprint))
             let link = try XCTUnwrap(home.connectUsingPush(to: mac.ownFingerprint))
             XCTAssertTrue(home.connect(to: mac.ownFingerprint)?.model === link.model)
             XCTAssertTrue(home.connectUsingCloud(to: mac.ownFingerprint)?.model === link.model)

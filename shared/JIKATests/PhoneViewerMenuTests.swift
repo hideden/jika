@@ -6,6 +6,20 @@ import XCTest
 
 @MainActor
 final class PhoneViewerMenuTests: XCTestCase {
+    func testUnpairedPhoneSettingsShowTheCompleteLocalFingerprint() async throws {
+        let suite = "JIKA.PhoneSettingsFingerprint." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = try PairingIdentity(keyMaterial: Data(repeating: 0, count: 64), defaults: defaults, now: Date.init)
+        let model = SessionModel(role: .phone, identityProvider: { identity }, cloudPreferences: defaults)
+        XCTAssertTrue(model.registeredPeerFingerprints.isEmpty)
+        let connections = OutgoingConnections(setup: model, localDiscovery: nil)
+        let settings = NavigationStack { PhoneSettings(connections: connections) }.defaultAppStorage(defaults)
+        let rows = try await renderedRows(settings, height: 560, named: "Unpaired phone settings")
+        let text = rows.joined().filter { !$0.isWhitespace }
+        XCTAssertTrue(text.contains(identity.fingerprint), rows.description)
+    }
+
     func testTerminalMenuShowsSettingsConnectionDetailsAndReturn() async throws {
         let model = SessionModel(role: .phone)
         let terminal = TerminalPage(model: model, display: model.terminalDisplay, peerName: "hideden-macbook")

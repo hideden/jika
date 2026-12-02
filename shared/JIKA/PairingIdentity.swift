@@ -184,7 +184,6 @@ final class PairingIdentity {
         }
     }
     var personalRevocations: [String: UUID] { registry().personalRevocations }
-    var retiredPairings: [String: UUID] { registry().retiredRevisions }
 
     // Devices paired before pairing revisions were published share the legacy revision.
     private static let legacyPersonalRevision = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
@@ -192,26 +191,6 @@ final class PairingIdentity {
     func recognizesPersonalRevocation(_ revision: UUID, from fingerprint: String) -> Bool {
         guard let peer = registry().peers.first(where: { $0.fingerprint == fingerprint }) else { return false }
         return (peer.registration.pairingRevision ?? Self.legacyPersonalRevision) == revision
-    }
-
-    func sharedWithdrawalSlot(for peer: String, owner: String, outgoing: Bool) -> SharedPairingSlot? {
-        guard let registration = registry().peers.first(where: { $0.fingerprint == peer })?.registration else { return nil }
-        return SharedPairingSlot(owner: owner, sender: outgoing ? fingerprint : peer,
-                                 recipient: outgoing ? peer : fingerprint,
-                                 revision: registration.pairingRevision ?? Self.legacyPersonalRevision)
-    }
-
-    func signSharedWithdrawal(to peer: String, owner: String) throws -> SharedPairingWithdrawal {
-        guard let slot = sharedWithdrawalSlot(for: peer, owner: owner, outgoing: true) else { throw PairingError.missingPeer }
-        return SharedPairingWithdrawal(slot: slot, signature: try signing.signature(for: slot.signedData))
-    }
-
-    func verifiesSharedWithdrawal(_ notice: SharedPairingWithdrawal, owner: String) -> Bool {
-        let slot = notice.slot
-        guard slot.owner == owner, slot.recipient == fingerprint, notice.signature.count == 64,
-              let peer = registry().peers.first(where: { $0.fingerprint == slot.sender }),
-              (peer.registration.pairingRevision ?? Self.legacyPersonalRevision) == slot.revision else { return false }
-        return peer.verifier.isValidSignature(notice.signature, for: slot.signedData)
     }
 
     private func signalingKeys(for peer: Peer) -> ConnectionSignaling {

@@ -65,7 +65,6 @@ final class OutgoingConnections: ObservableObject {
     private var accountChanges: AnyCancellable?
     private var lanChanges: AnyCancellable?
     private var linkChanges: [String: Set<AnyCancellable>] = [:]
-    private var verifiedHosts: [String: AnyCancellable] = [:]
     @Published private var scheduledStarts: [String: SessionModel.OutgoingSignalingMethod] = [:]
     private var startTasks: [String: Task<Void, Never>] = [:]
     private var disconnecting: Set<String> = []
@@ -136,11 +135,8 @@ final class OutgoingConnections: ObservableObject {
         available += registered.filter { devices[$0] == nil }.map { fingerprint in
             let previousName = link(for: fingerprint)?.model.peerDisplayName ?? setup.rememberedDisplayName(for: fingerprint)
             return Target(id: fingerprint, name: previousName ?? "Mac \(fingerprint.suffix(6))", registered: true,
-                          canConnectUsingCloud: setup.outgoingCloudRoute(for: fingerprint) != nil)
+                          canConnectUsingCloud: false)
         }
-        available += setup.sharedMacRegistrationTargets.keys.filter {
-            !registered.contains($0) && devices[$0] == nil
-        }.map { Target(id: $0, name: "Mac \($0.suffix(6))", registered: false, canConnectUsingCloud: false) }
         return available.sorted { first, second in
             let order = first.name.localizedStandardCompare(second.name)
             return order == .orderedSame ? first.id < second.id : order == .orderedAscending
@@ -374,22 +370,17 @@ final class OutgoingConnections: ObservableObject {
         _ = startConnection(to: link.id, using: method, recovering: previous)
     }
 
-    enum Registration { case personal, shared }
-
     var canRegister: Bool {
-        (setup.phase == .idle || setup.phase == .ended) && !setup.cloudBusy && !setup.cloudSharingBusy &&
+        (setup.phase == .idle || setup.phase == .ended) && !setup.cloudBusy &&
             !setup.personalDiscoveryBusy && setup.personalPairing == nil
     }
 
-    func register(_ target: Target) async -> Registration? {
-        guard canRegister, !setup.registeredPeerFingerprints.contains(target.id) else { return nil }
+    func register(_ target: Target) async {
+        guard canRegister, !setup.registeredPeerFingerprints.contains(target.id) else { return }
         if setup.phase == .ended { await setup.reset() }
-        guard canRegister, setup.phase == .idle, !setup.registeredPeerFingerprints.contains(target.id) else { return nil }
-        if let device = setup.personalDevices.first(where: { $0.id == target.id && $0.kind == .mac }) {
-            setup.startPersonalPairing(with: device)
-            return .personal
-        }
-        return setup.selectSharedRegistration(target.id) ? .shared : nil
+        guard canRegister, setup.phase == .idle, !setup.registeredPeerFingerprints.contains(target.id),
+              let device = setup.personalDevices.first(where: { $0.id == target.id && $0.kind == .mac }) else { return }
+        setup.startPersonalPairing(with: device)
     }
 
     @discardableResult
@@ -405,7 +396,7 @@ final class OutgoingConnections: ObservableObject {
 
     @discardableResult
     func connectUsingCloud(to fingerprint: String) -> Link? {
-        guard setup.outgoingCloudRoute(for: fingerprint) != nil else { return nil }
+        guard setup.canConnectUsingPersonalCloud(to: fingerprint) else { return nil }
         return startConnection(to: fingerprint, using: .cloud)
     }
 
@@ -515,7 +506,6 @@ final class OutgoingConnections: ObservableObject {
         await link.model.reset()
         links.removeAll { $0.id == fingerprint }
         linkChanges.removeValue(forKey: fingerprint)
-        verifiedHosts.removeValue(forKey: fingerprint)
         scheduledStarts.removeValue(forKey: fingerprint)
         disconnecting.remove(fingerprint)
     }
@@ -562,18 +552,10 @@ final class OutgoingConnections: ObservableObject {
 
     private func startCloud(_ link: Link, fallbackFrom: LocalDirectRoute? = nil) {
         guard isCurrent(link), link.model.phase == .idle, !link.model.cloudBusy,
-              let route = setup.outgoingCloudRoute(for: link.id) else { return }
+              setup.canConnectUsingPersonalCloud(to: link.id) else { return }
         link.model.useSTUN = setup.useSTUN
         link.model.stunAddress = setup.stunAddress
-        if case .shared(let location) = route {
-            verifiedHosts[link.id] = link.model.$phase
-                .filter { $0 == .connected }.prefix(1)
-                .sink { [weak self] _ in
-                    guard let self, self.isCurrent(link) else { return }
-                    self.setup.rememberOutgoingMac(link.id, at: location)
-                }
-        }
-        link.model.connectOutgoingUsingCloud(via: route, fallbackFrom: fallbackFrom)
+        link.model.connectUsingCloud(fallbackFrom: fallbackFrom)
     }
 
     private func scheduleLinkReconciliation() {

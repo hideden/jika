@@ -131,7 +131,7 @@ struct MacDeviceRegistrationSheet: View {
             Text("connection.code.fingerprint.deadline")
                 .font(.callout).foregroundStyle(JIKAStyle.muted)
         } else if model.personalPairing != nil {
-            Text("cloud.invitation.pairing.required")
+            Text("pairing.device.in.progress")
         } else if model.phase != .idle && model.phase != .ended {
             Text("invitation.disconnect.first")
         } else if !model.canSetUpPush || needsInvitation {

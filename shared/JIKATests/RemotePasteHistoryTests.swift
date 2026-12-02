@@ -18,12 +18,12 @@ final class RemotePasteHistoryTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         var delivered = [String]()
         let accepted = expectation(description: "User-initiated paste reached the destination")
-        let button = RemotePasteKey(width: 40, height: 42, id: "test.paste", history: store) { text in
+        let button = RemotePasteKey(width: 28, height: 42, id: "test.paste", history: store) { text in
             delivered.append(text)
             accepted.fulfill()
             return true
         }
-        let host = UIHostingController(rootView: button)
+        let host = UIHostingController(rootView: button.environment(\.colorScheme, .dark))
         window.rootViewController = host
         window.makeKeyAndVisible()
         defer { window.isHidden = true; previous?.makeKey() }
@@ -34,6 +34,22 @@ final class RemotePasteHistoryTests: XCTestCase {
         }
         let control = try XCTUnwrap(pasteControl(in: host.view))
         let key = try XCTUnwrap(control.superview)
+        // The remote system control can resolve colors using the device's
+        // appearance even when the keyboard uses its own color scheme.
+        let lightDevice = UITraitCollection(userInterfaceStyle: .light)
+        let darkKeyboard = UITraitCollection(userInterfaceStyle: .dark)
+        for (configured, expected) in [(control.configuration.baseBackgroundColor, JIKAStyle.keyboardControlFill),
+                                       (control.configuration.baseForegroundColor, JIKAStyle.keyboardControlInk)] {
+            XCTAssertEqual(try XCTUnwrap(configured).resolvedColor(with: lightDevice).cgColor,
+                           UIColor(expected).resolvedColor(with: darkKeyboard).cgColor)
+        }
+        XCTAssertEqual(key.bounds.width, 28, accuracy: 0.1)
+        XCTAssertGreaterThanOrEqual(control.bounds.width, 44, "UIKit needs room to draw its paste glyph")
+        let hitArea = control.convert(control.bounds, to: key)
+        XCTAssertEqual(hitArea.minX, key.bounds.minX, accuracy: 0.1)
+        XCTAssertEqual(hitArea.minY, key.bounds.minY, accuracy: 0.1)
+        XCTAssertEqual(hitArea.width, key.bounds.width, accuracy: 0.1)
+        XCTAssertEqual(hitArea.height, key.bounds.height, accuracy: 0.1)
         let historyIcon = try XCTUnwrap(key.subviews.compactMap { $0 as? UIImageView }.first)
         let icon = historyIcon.frame
         XCTAssertNotNil(historyIcon.image)
@@ -68,7 +84,20 @@ final class RemotePasteHistoryTests: XCTestCase {
         while host.presentedViewController == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
         }
-        XCTAssertNotNil(host.presentedViewController)
+        let popover = try XCTUnwrap(host.presentedViewController)
+        // Check actual presentation sizes as the height of the list changes.
+        func waitForHeight(_ range: ClosedRange<CGFloat>) async throws {
+            let deadline = ContinuousClock.now + .seconds(3)
+            while !range.contains(popover.preferredContentSize.height) && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertTrue(range.contains(popover.preferredContentSize.height), "\(popover.preferredContentSize)")
+        }
+        try await waitForHeight(72...160)
+        for line in 1...12 {
+            store.record("日本語の長いテキストを貼り付けるときの表示を確認 \(line)")
+        }
+        try await waitForHeight(240...340)
         XCTAssertEqual(delivered, [text], "Opening history must not paste again")
     }
 

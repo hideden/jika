@@ -663,7 +663,9 @@
         if (keyboardLayoutSignature === signature) return;
         cancelTerminalKeyTouches();
         if (!shortcutList.hidden && keyboardRoot.contains(paletteOpener)) showShortcuts(false);
-        window.TerminalKeyboardLayout.render(customRows, closedRow, {width, height, isPad, viewportWidth, safeInsets, full, numberRowOverride});
+        const layout = window.TerminalKeyboardLayout.render(customRows, closedRow,
+            {width, height, isPad, viewportWidth, safeInsets, full, numberRowOverride});
+        notify({type: "closedRowLayout", layout: layout.closedRow});
         for (const microphone of document.querySelectorAll('[data-key="Dictation"]')) {
             microphone.dataset.hold = "PasswordInput";
             microphone.setAttribute("aria-description", label("keyboard.password.input.hold"));

@@ -2157,9 +2157,9 @@ final class TerminalRendererTests: XCTestCase {
 
         try await waitForWebKit { findWebView(in: host.view) != nil }
         let renderer = try XCTUnwrap(findWebView(in: host.view))
-        func pasteKey(in view: UIView) -> UIPasteControl? {
-            if let key = view as? UIPasteControl, key.accessibilityIdentifier == "terminal.accessory.paste" { return key }
-            return view.subviews.lazy.compactMap(pasteKey(in:)).first
+        func pasteKey(in view: UIView, id: String = "terminal.accessory.paste") -> UIPasteControl? {
+            if let key = view as? UIPasteControl, key.accessibilityIdentifier == id { return key }
+            return view.subviews.lazy.compactMap { pasteKey(in: $0, id: id) }.first
         }
         func waitForPasteKey(at row: String) async throws {
             try await waitForWebKit {
@@ -2337,6 +2337,8 @@ final class TerminalRendererTests: XCTestCase {
             }
             return lastResize.duration(to: .now) >= .milliseconds(400)
         }
+        let terminalPaste = try XCTUnwrap(pasteKey(in: reopened.view))
+        let terminalPasteFrame = terminalPaste.convert(terminalPaste.bounds, to: window)
         // The closed-row mic opens a native editor without focusing xterm or the system keyboard.
         _ = try await renderer.evaluateJavaScript("document.querySelector('#terminal-closed-keys [data-key=Dictation]').click()")
         func draftEditor(in view: UIView) -> UITextView? {
@@ -2349,6 +2351,15 @@ final class TerminalRendererTests: XCTestCase {
         XCTAssertNil(reopened.presentedViewController)
         let floatingField = try XCTUnwrap(draftEditor(in: reopened.view))
         XCTAssertFalse(floatingField.isFirstResponder)
+        func checkClosedDraftPasteKey(line: UInt = #line) throws {
+            let localPaste = try XCTUnwrap(pasteKey(in: reopened.view, id: "terminal.dictation.controls.paste"), line: line)
+            let frame = localPaste.convert(localPaste.bounds, to: window)
+            XCTAssertEqual(frame.minX, terminalPasteFrame.minX, accuracy: 1, line: line)
+            XCTAssertEqual(frame.minY, terminalPasteFrame.minY, accuracy: 1, line: line)
+            XCTAssertEqual(frame.width, terminalPasteFrame.width, accuracy: 1, line: line)
+            XCTAssertEqual(frame.height, terminalPasteFrame.height, accuracy: 1, line: line)
+            XCTAssertNil(pasteKey(in: reopened.view), "Only the draft can receive a paste while open", line: line)
+        }
         try await waitForWebKit {
             let field = floatingField.convert(floatingField.bounds, to: window)
             let center = CGPoint(x: field.midX, y: field.midY)
@@ -2357,6 +2368,7 @@ final class TerminalRendererTests: XCTestCase {
                 field.height >= (floatingField.font?.lineHeight ?? 17) * 2 &&
                 window.bounds.contains(field) && (hit?.isDescendant(of: floatingField) == true)
         }
+        try checkClosedDraftPasteKey()
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         let image = UIGraphicsImageRenderer(bounds: reopened.view.bounds, format: format).image { _ in
@@ -2395,6 +2407,7 @@ final class TerminalRendererTests: XCTestCase {
         try await waitForWebKit {
             (try? await terminalViewport()) == closedViewport && reportedRows == closedViewport[2]
         }
+        try checkClosedDraftPasteKey()
         func waitForDockedSystemGrid(file: StaticString = #filePath, line: UInt = #line) async throws {
             try await waitForWebKit({
                 let keyboard = reopened.view.keyboardLayoutGuide.layoutFrame
@@ -2410,6 +2423,20 @@ final class TerminalRendererTests: XCTestCase {
         // the OS keyboard without dismissing the draft.
         XCTAssertTrue(localField.becomeFirstResponder())
         try await waitForDockedSystemGrid()
+        let systemDraftPaste = try XCTUnwrap(pasteKey(in: reopened.view, id: "terminal.dictation.controls.paste"))
+        let dockedKey = systemDraftPaste.convert(systemDraftPaste.bounds, to: window)
+        let keyboardTop = reopened.view.convert(reopened.view.keyboardLayoutGuide.layoutFrame, to: window).minY
+        XCTAssertEqual(dockedKey.maxY, keyboardTop - 6, accuracy: 1)
+        // All twelve keys should still span the usable width above the system keyboard.
+        let usableWidthValue = try await renderer.evaluateJavaScript("""
+            (() => {
+                const deck = getComputedStyle(document.getElementById('terminal-closed-keys'));
+                return document.documentElement.clientWidth - Math.max(6, parseFloat(deck.paddingLeft))
+                    - Math.max(6, parseFloat(deck.paddingRight));
+            })()
+            """)
+        let usableWidth = try XCTUnwrap(usableWidthValue as? CGFloat)
+        XCTAssertEqual(dockedKey.width * 12 + 11 * 3, usableWidth, accuracy: 2)
         localField.modeChanged(.closed)
         try await waitForWebKit {
             (try? await terminalViewport()) == closedViewport && reportedRows == closedViewport[2]
@@ -2518,7 +2545,13 @@ final class TerminalRendererTests: XCTestCase {
         XCTAssertEqual(afterCancel, confirmed)
 
         _ = try await renderer.evaluateJavaScript("document.querySelector('#keys [data-key=keyboard]').click()")
-        try await waitForWebKit { (try? await terminalViewport()) == closedViewport }
+        // Wait for the simulated host to acknowledge the closed grid before it
+        // announces the shared PTY. Its previous resize reply travels through WebKit.
+        try await waitForWebKit {
+            guard (try? await terminalViewport()) == closedViewport else { return false }
+            let hostRows = try? await transportView.evaluateJavaScript("window.terminalTestHostRows") as? Int
+            return hostRows == closedViewport[2]
+        }
         deliver(.terminal(.sizeControl(id: id, canResize: true, shared: true)))
         deliver(.terminal(.grid(id: id, columns: 96, rows: 45)))
         try await waitForWebKit { (try? await terminalViewport()[2]) == 45 }
@@ -2594,6 +2627,7 @@ final class TerminalRendererTests: XCTestCase {
                 if (frame.takeSizeControl) window.terminalTestTakeSizeControl = text;
                 if (frame.resize) {
                     window.terminalTestResizeCount = (window.terminalTestResizeCount || 0) + 1;
+                    window.terminalTestHostRows = frame.resize.rows;
                     // The viewer adopts an acknowledged host grid, just as a live shell does.
                     window.webkit.messageHandlers.peerEvents.postMessage({
                         token, event: 'terminal', value: JSON.stringify({grid: frame.resize})

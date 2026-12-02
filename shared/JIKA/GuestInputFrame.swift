@@ -5,9 +5,9 @@ enum ScreenSystemAction: String, Codable, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .missionControl: L("screen.shortcut.missionControl")
-        case .previousDesktop: L("screen.shortcut.previousDesktop")
-        case .nextDesktop: L("screen.shortcut.nextDesktop")
+        case .missionControl: L(.screenShortcutMissionControl)
+        case .previousDesktop: L(.screenShortcutPreviousDesktop)
+        case .nextDesktop: L(.screenShortcutNextDesktop)
         }
     }
 

@@ -17,6 +17,7 @@ struct RemotePasteKey: View {
     @ObservedObject var history: RemotePasteHistory
     let send: (String) -> Bool
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showsHistory = false
 
     init(width: CGFloat, height: CGFloat = 44, id: String, history: RemotePasteHistory? = nil,
@@ -35,24 +36,18 @@ struct RemotePasteKey: View {
         }, openHistory: {
             if isEnabled { showsHistory = true }
         })
+        .id(colorScheme)
         .frame(width: width, height: height)
         .popover(isPresented: $showsHistory, arrowEdge: .bottom) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("paste.history.title").font(.headline)
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                Divider()
-                ScrollView {
-                    RemotePasteHistoryList(history: history) { text in
-                        showsHistory = false
-                        if isEnabled { history.send(text, recording: false, using: send) }
-                    }
+            ViewerMenuPanel(layout: .pasteHistory, closeID: "paste.history.close",
+                            close: { showsHistory = false }) {
+                RemotePasteHistoryList(history: history) { text in
+                    showsHistory = false
+                    if isEnabled { history.send(text, recording: false, using: send) }
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(idealHeight: min(264, CGFloat(max(1, history.entries.count)) * 44))
             }
-            .frame(idealWidth: 290, maxWidth: 320)
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("paste.history")
-            .presentationCompactAdaptation(.popover)
         }
         .onChange(of: isEnabled) { _, enabled in if !enabled { showsHistory = false } }
         .onDisappear { showsHistory = false }
@@ -66,14 +61,38 @@ struct RemotePasteHistoryList: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if history.entries.isEmpty {
-                Text("paste.history.empty").font(.callout).foregroundStyle(.secondary).padding(12)
+                VStack(spacing: 8) {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .font(.title2)
+                        .accessibilityHidden(true)
+                    Text("paste.history.empty")
+                        .font(.callout)
+                        .multilineTextAlignment(.center)
+                }
+                .foregroundStyle(JIKAStyle.muted)
+                .frame(maxWidth: .infinity)
+                .padding(16)
             } else {
                 ForEach(history.entries) { entry in
+                    if entry.id != history.entries.first?.id {
+                        Divider().padding(.horizontal, 12)
+                    }
                     Button { select(entry.text) } label: {
-                        Text(verbatim: entry.preview)
-                            .font(.callout.monospaced()).lineLimit(2)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            .padding(.horizontal, 12).contentShape(Rectangle())
+                        HStack(spacing: 12) {
+                            Text(verbatim: entry.preview)
+                                .font(.callout.monospaced())
+                                .multilineTextAlignment(.leading)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: "doc.on.clipboard")
+                                .font(.footnote)
+                                .foregroundStyle(JIKAStyle.muted)
+                                .accessibilityHidden(true)
+                        }
+                        .padding(.vertical, 8)
+                        .frame(minHeight: 44)
+                        .padding(.horizontal, 12)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("paste.history." + entry.id.uuidString)
@@ -95,18 +114,27 @@ private struct PasteKeyControl: UIViewRepresentable {
         var openHistory: (() -> Void)?
         private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
 
-        override init(frame: CGRect) {
+        init(colorScheme: ColorScheme) {
+            // The system renders its paste glyph out of process, where dynamic
+            // colors can otherwise resolve against the device's appearance.
+            let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+            let fill = UIColor(JIKAStyle.keyboardControlFill).resolvedColor(with: traits)
+            let ink = UIColor(JIKAStyle.keyboardControlInk).resolvedColor(with: traits)
             let config = UIPasteControl.Configuration()
             config.displayMode = .iconOnly
             config.cornerStyle = .fixed
             config.cornerRadius = 10
-            config.baseBackgroundColor = UIColor(JIKAStyle.keyboardControlFill)
-            config.baseForegroundColor = UIColor(JIKAStyle.keyboardControlInk)
+            config.baseBackgroundColor = fill
+            config.baseForegroundColor = ink
             control = UIPasteControl(configuration: config)
-            super.init(frame: frame)
+            super.init(frame: .zero)
             pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
+            // History remains available even while UIKit dims an empty pasteboard.
+            backgroundColor = fill
+            layer.cornerRadius = 10
+            layer.cornerCurve = .continuous
             addSubview(control)
-            historyIcon.tintColor = .secondaryLabel
+            historyIcon.tintColor = ink
             historyIcon.contentMode = .scaleAspectFit
             historyIcon.isAccessibilityElement = false
             historyIcon.isUserInteractionEnabled = false
@@ -121,7 +149,17 @@ private struct PasteKeyControl: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            control.frame = bounds
+            // On compact rows UIKit drops the glyph when asked to lay the paste
+            // control out below its icon width. Fit a full-size control to the key.
+            if bounds.width > 0, bounds.height > 0 {
+                let layoutWidth = max(44, bounds.width)
+                let scale = bounds.width / layoutWidth
+                control.bounds = CGRect(x: 0, y: 0, width: layoutWidth, height: bounds.height / scale)
+                control.center = CGPoint(x: bounds.midX, y: bounds.midY)
+                control.transform = CGAffineTransform(scaleX: scale, y: scale)
+            } else {
+                control.bounds = .zero
+            }
             let side = min(11, bounds.width * 0.28, bounds.height * 0.24)
             historyIcon.frame = CGRect(x: 3, y: bounds.maxY - side - 3, width: side, height: side)
         }
@@ -132,7 +170,7 @@ private struct PasteKeyControl: UIViewRepresentable {
 
         func update(enabled: Bool) {
             isUserInteractionEnabled = enabled
-            control.target = enabled ? self : nil
+            if enabled != (control.target != nil) { control.target = enabled ? self : nil }
             hold.isEnabled = enabled
             control.accessibilityHint = L("paste.history.hold")
             control.accessibilityCustomActions = enabled ? [
@@ -154,7 +192,7 @@ private struct PasteKeyControl: UIViewRepresentable {
         }
     }
 
-    func makeUIView(context: Context) -> Target { Target(frame: .zero) }
+    func makeUIView(context: Context) -> Target { Target(colorScheme: context.environment.colorScheme) }
 
     func updateUIView(_ target: Target, context: Context) {
         target.control.accessibilityIdentifier = id

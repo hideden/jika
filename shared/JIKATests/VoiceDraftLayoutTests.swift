@@ -58,6 +58,9 @@ final class VoiceDraftLayoutTests: XCTestCase {
     }
 
     func testPanelFitsPortraitAndShortLandscapeEditingAreas() async throws {
+        let suite = "VoiceDraftLayout." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
         let window = UIWindow(windowScene: scene)
@@ -68,6 +71,7 @@ final class VoiceDraftLayoutTests: XCTestCase {
 
         let draft = VoiceDraftEditor(identifierPrefix: "layout.draft", onCancel: {}, onInsert: { _ in true })
             .environment(\.voiceDraftAutoStartsRecording, false)
+            .defaultAppStorage(defaults)
         let host = UIHostingController(rootView: AnyView(EmptyView()))
         host.safeAreaRegions = []
         container.addChild(host)
@@ -155,6 +159,98 @@ final class VoiceDraftLayoutTests: XCTestCase {
                 XCTAssertGreaterThan(abs(face - background), 0.055,
                                      "The \(scheme) card face (\(face)) must be distinct from the backdrop (\(background))")
             }
+        }
+    }
+
+    func testInputPanelsRestoreTheirOwnPositionsAndRecoverAboveKeyboardWhenTheDisplayShrinks() async throws {
+        let suite = "InputPanelPositions." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let container = UIViewController()
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+
+        // Drive the editing area above the IME explicitly, independent of the test device.
+        let host = UIHostingController(rootView: AnyView(EmptyView()))
+        host.safeAreaRegions = []
+        container.addChild(host)
+        container.view.addSubview(host.view)
+        host.didMove(toParent: container)
+        let inner = CGSize(width: 669, height: 951)
+        let outer = CGSize(width: 466, height: 678)
+        func resize(_ size: CGSize) {
+            host.view.frame = CGRect(origin: .zero, size: size)
+            host.view.layoutIfNeeded()
+        }
+        func element(_ id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            return view.subviews.lazy.compactMap { element(id, in: $0) }.first
+        }
+
+        let voicePosition = CGPoint(x: 300, y: 180)
+        let helperPosition = CGPoint(x: 325, y: 125)
+        defaults.set(try JSONEncoder().encode(helperPosition), forKey: DraftPanelPlacement.Kind.helper.storageKey)
+        for kind in [DraftPanelPlacement.Kind.voice, .helper] {
+            let id = kind == .voice ? "position.voice.editor" : "password.input.field"
+            let expected = kind == .voice ? voicePosition : helperPosition
+            func open() {
+                let panel: AnyView = kind == .voice
+                    ? AnyView(VoiceDraftEditor(identifierPrefix: "position.voice", onCancel: {}, onInsert: { _ in true }))
+                    : AnyView(PasswordInputEditor(onCancel: {}, onSend: { _ in true }))
+                host.rootView = AnyView(panel.environment(\.voiceDraftAutoStartsRecording, false).defaultAppStorage(defaults))
+            }
+            func panelFrame() -> CGRect? {
+                host.view.layoutIfNeeded()
+                var ancestor = element(id, in: host.view)?.superview
+                while let current = ancestor {
+                    if current is UIScrollView { return current.convert(current.bounds, to: host.view) }
+                    ancestor = current.superview
+                }
+                return nil
+            }
+            func waitForFrame(line: UInt = #line, _ matches: (CGRect) -> Bool) async throws -> CGRect {
+                let deadline = ContinuousClock.now + .seconds(3)
+                while ContinuousClock.now < deadline {
+                    if let frame = panelFrame(), frame.width > 0, matches(frame) { return frame }
+                    try await Task.sleep(for: .milliseconds(20))
+                }
+                XCTFail("Unexpected \(kind) panel frame \(String(describing: panelFrame()))", line: line)
+                throw CocoaError(.userCancelled)
+            }
+            func atSavedPosition(_ frame: CGRect) -> Bool {
+                abs(frame.minX - expected.x) < 1 && abs(frame.minY - expected.y) < 1
+            }
+
+            resize(inner)
+            open()
+            if kind == .voice {
+                let initial = try await waitForFrame { $0.width > 270 }
+                let editor = try XCTUnwrap(element(id, in: host.view) as? VoiceDraftTextView)
+                let first = CGSize(width: 12, height: -20)
+                editor.movePanel(first)
+                editor.movePanel(CGSize(width: expected.x - initial.minX - first.width,
+                                        height: expected.y - initial.minY - first.height))
+            }
+            _ = try await waitForFrame(atSavedPosition)
+            host.rootView = AnyView(EmptyView())
+            host.view.layoutIfNeeded()
+            XCTAssertNil(element(id, in: host.view))
+            open()
+            _ = try await waitForFrame(atSavedPosition)
+            resize(CGSize(width: inner.height, height: inner.width))
+            _ = try await waitForFrame(atSavedPosition)
+            // The voice editor also owns a 48-point row immediately above the keyboard.
+            for size in [CGSize(width: 678, height: 150), outer] {
+                resize(size)
+                let keyboardTop = size.height - (kind == .voice ? 48 : 0)
+                _ = try await waitForFrame { abs($0.minX - 8) < 1 && abs($0.maxY - (keyboardTop - 8)) < 1 }
+            }
+            resize(inner)
+            _ = try await waitForFrame(atSavedPosition)
         }
     }
 

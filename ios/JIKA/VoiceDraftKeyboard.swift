@@ -5,6 +5,24 @@ enum VoiceDraftKeyboardMode: String {
     case closed, system, custom
 }
 
+/// CSS points from the terminal's own closed row, including its camera and home indicator insets.
+struct TerminalClosedRowLayout: Equatable {
+    let keyHeight: CGFloat
+    let gap: CGFloat
+    let padding: EdgeInsets
+
+    init?(_ values: [String: CGFloat]) {
+        guard let height = values["keyHeight"], let gap = values["gap"],
+              let left = values["left"], let right = values["right"],
+              let top = values["top"], let bottom = values["bottom"],
+              height > 0, [height, gap, left, right, top, bottom].allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+        keyHeight = height
+        self.gap = gap
+        // The web deck has a one-point separator above the top padding.
+        padding = EdgeInsets(top: top + 1, leading: left, bottom: bottom, trailing: right)
+    }
+}
+
 /// The draft's custom keyboard can edit only the text view belonging to this presentation.
 @MainActor
 final class VoiceDraftKeyboardTarget: ObservableObject {
@@ -60,6 +78,7 @@ struct VoiceDraftControlsRow: View {
     let scope: TerminalKeyboardPreferences.Scope
     let input: ScreenAccessoryInput
     let keyboardMode: VoiceDraftKeyboardMode
+    var terminalLayout: TerminalClosedRowLayout?
     var paste: (String) -> Bool = { _ in false }
     let setKeyboard: (VoiceDraftKeyboardMode) -> Void
     let openDictation: () -> Void
@@ -70,16 +89,32 @@ struct VoiceDraftControlsRow: View {
     private static let terminalKeys = TerminalAccessoryLayout(scope: .screenClosed).visibleKeys
         .filter { $0.id != "commandEnter" }
 
+    private var rowPadding: EdgeInsets {
+        guard let terminalLayout else { return EdgeInsets(top: 2, leading: 6, bottom: 2, trailing: 6) }
+        let padding = terminalLayout.padding
+        if keyboardMode == .closed { return padding }
+        // The system accessory has six points around its keys and docks above the IME.
+        // Keep a larger inset whenever the displayed row intersects a window occlusion.
+        return EdgeInsets(top: 7, leading: max(6, padding.leading), bottom: max(6, padding.bottom),
+                          trailing: max(6, padding.trailing))
+    }
+
     var body: some View {
+        let closedLayout = keyboardMode == .closed ? terminalLayout : nil
         ScreenClosedRow(input: input, keysOverride: scope == .terminal ? Self.terminalKeys : nil,
+                        keyHeight: closedLayout?.keyHeight ?? 44, gap: closedLayout?.gap ?? 3,
                         showCommands: showCommands, identifierPrefix: scope.rawValue + ".dictation.controls",
                         hideSystemKeyboard: keyboardMode == .system ? { setKeyboard(.closed) } : nil,
                         paste: paste,
                         openCustom: { setKeyboard(.custom) }, openSystem: { setKeyboard(.system) },
                         openDictation: openDictation)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2)
+            .padding(rowPadding)
             .background(JIKAStyle.canvas)
+            .overlay(alignment: .top) {
+                if terminalLayout != nil {
+                    Rectangle().fill(JIKAStyle.separator).frame(height: 1).allowsHitTesting(false)
+                }
+            }
     }
 }
 

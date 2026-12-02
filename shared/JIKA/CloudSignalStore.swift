@@ -25,7 +25,7 @@ extension CloudSignalStore {
 
 enum CloudSignalStoreError: LocalizedError {
     case account, restricted, invalidRecord, expired, replaced, configuration, storage
-    case invalidInvitation, accountChanged, sharedAccountChanged, sharedUnavailable
+    case accountChanged
     case network(retryAfter: TimeInterval), busy(retryAfter: TimeInterval)
     case service(String)
 
@@ -48,10 +48,7 @@ enum CloudSignalStoreError: LocalizedError {
         case .busy: return L("cloud.busy")
         case .configuration: return L("cloud.container.unavailable")
         case .storage: return L("cloud.storage.insufficient")
-        case .invalidInvitation: return L("cloud.invitation.link.invalid")
         case .accountChanged: return L("cloud.account.changed")
-        case .sharedAccountChanged: return L("cloud.share.account.hint")
-        case .sharedUnavailable: return L("cloud.share.unavailable")
         case let .service(description): return L(.cloudExchangeError(description))
         }
     }
@@ -61,39 +58,28 @@ enum CloudSignalStoreError: LocalizedError {
 // every write, including cleanup, so a late Answer or cleanup cannot alter a newer Offer.
 @MainActor
 final class PrivateCloudSignalStore: CloudSignalStore {
-    private let location: CloudSignalLocation?
-    private lazy var container = CKContainer(identifier: CloudConnectionSharing.containerIdentifier)
+    private lazy var container = CKContainer(identifier: PrivateCloudKit.containerIdentifier)
     private var privateAccount: CKRecord.ID?
 
-    init(location: CloudSignalLocation? = nil) {
-        self.location = location
-    }
-
     func checkAccount() async throws {
-        try await CloudConnectionSharing.withRetry {
-            if let location {
-                _ = try await location.validatedDatabase(in: container)
-            } else {
-                try await CloudConnectionSharing.checkAccount(in: container)
-                try await verifyPrivateAccount()
-            }
+        try await PrivateCloudKit.withRetry {
+            try await PrivateCloudKit.checkAccount(in: container)
+            try await verifyPrivateAccount()
         }
     }
 
     func confirmsSameAppleAccount() async throws -> Bool {
-        // A signal read from the default private zone is scoped to the
-        // local iCloud account. A shared zone does not prove account equality.
-        guard location == nil, privateAccount != nil else { return false }
+        guard privateAccount != nil else { return false }
         try await verifyPrivateAccount()
         return true
     }
 
     func fetch(pair: String) async throws -> CloudSignal? {
         let id = try recordID(pair: pair)
-        return try await CloudConnectionSharing.withRetry {
+        return try await PrivateCloudKit.withRetry {
             let database = try await signalDatabase()
             guard let record = try await load(id, in: database) else { return nil }
-            if location == nil { try await verifyPrivateAccount() }
+            try await verifyPrivateAccount()
             let now = Date()
             if let deadline = record["expiresAt"] as? Date, deadline <= now,
                let name = record["attempt"] as? String, let attempt = UUID(uuidString: name),
@@ -120,11 +106,10 @@ final class PrivateCloudSignalStore: CloudSignalStore {
     private func recordID(pair: String) throws -> CKRecord.ID {
         guard !pair.isEmpty, pair.utf8.count <= 256 else { throw CloudSignalStoreError.invalidRecord }
         let digest = SHA256.hash(data: Data(pair.utf8)).map { String(format: "%02x", $0) }.joined()
-        return CKRecord.ID(recordName: "jika-v1-" + digest, zoneID: location?.zoneID ?? CKRecordZone.default().zoneID)
+        return CKRecord.ID(recordName: "jika-v1-" + digest)
     }
 
     private func signalDatabase() async throws -> CKDatabase {
-        if let location { return try await location.validatedDatabase(in: container) }
         try await verifyPrivateAccount()
         return container.privateCloudDatabase
     }
@@ -145,10 +130,10 @@ final class PrivateCloudSignalStore: CloudSignalStore {
 
     private func write(_ change: Change, pair: String) async throws {
         let id = try recordID(pair: pair)
-        try await CloudConnectionSharing.withRetry {
+        try await PrivateCloudKit.withRetry {
             let database = try await signalDatabase()
             let record = try await load(id, in: database) ?? CKRecord(recordType: "JikaSignal", recordID: id)
-            if location == nil { try await verifyPrivateAccount() }
+            try await verifyPrivateAccount()
             try Task.checkCancellation()
             guard try change.apply(to: record, now: Date()) else { return }
             try await save(record, in: database)

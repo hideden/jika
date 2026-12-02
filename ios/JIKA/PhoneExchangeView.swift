@@ -108,11 +108,15 @@ private struct PhoneGuestSheet: View {
 struct PhoneExchangeSections: View {
     let guests: [OutgoingGuest]
     let open: (GuestExchangeMethod) -> Void
+    let showGuest: (UUID, PhonePeerTool?) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("guest.connection.title").phoneSectionHeading().padding(.leading, 4)
+            ForEach(guests.filter { $0.phase == .connected }) { guest in
+                PhoneGuestHomeCard(guest: guest) { showGuest(guest.id, $0) }
+            }
             let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
             layout {
                 tile(.qr, title: "qr.scan.action", hint: "qr.scan.other.screen", symbol: "qrcode.viewfinder")

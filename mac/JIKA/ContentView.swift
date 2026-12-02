@@ -32,7 +32,6 @@ final class MacWorkspaceNavigation: ObservableObject {
 
 @MainActor
 struct MacUnifiedView: View {
-    @ObservedObject var cloudInvitationInbox: CloudInvitationInbox
     @ObservedObject var model: SessionModel
     @ObservedObject var connections: MacConnections
     @ObservedObject var guestReception: MacGuestReception
@@ -41,10 +40,9 @@ struct MacUnifiedView: View {
     let terminalProfiles: TerminalProfileStore?
     let openTerminal: (SessionModel, String) -> Void
 
-    init(cloudInvitationInbox: CloudInvitationInbox, model: SessionModel, connections: MacConnections,
+    init(model: SessionModel, connections: MacConnections,
          guestReception: MacGuestReception, navigation: MacWorkspaceNavigation,
          terminalProfiles: TerminalProfileStore? = nil, openTerminal: @escaping (SessionModel, String) -> Void) {
-        self.cloudInvitationInbox = cloudInvitationInbox
         self.model = model
         self.connections = connections
         self.guestReception = guestReception
@@ -59,10 +57,8 @@ struct MacUnifiedView: View {
         nonmutating set { navigation.destination = newValue }
     }
 
-    @State private var showingCloudInvitation = false
     @State private var expanded: String?
     @State private var addingMac = false
-    @State private var sharedRegistration: OutgoingConnections.Target?
 
     private var targets: [OutgoingConnections.Target] {
         connections.registered.visibleTargets
@@ -128,34 +124,8 @@ struct MacUnifiedView: View {
             }
         }
         .sheet(isPresented: $addingMac) { MacOutgoingRegistrationSheet(model: model) { addingMac = false } }
-        .sheet(item: $sharedRegistration) { target in
-            VStack(alignment: .leading, spacing: 14) {
-                Text(.devicePairNamed(target.name)).font(.title3.bold())
-                CloudKeyExchangeControls(model: model, expectedPeer: target.id)
-                    .disabled(model.cloudSharingBusy)
-                if let message = model.cloudSharingStatus { Text(message).font(.callout) }
-                if let message = model.error { Text(message).foregroundStyle(JIKAStyle.danger) }
-                Button("action.close") { sharedRegistration = nil }.keyboardShortcut(.cancelAction)
-            }
-            .padding(20)
-            .onChange(of: model.registeredPeerFingerprints.contains(target.id)) { _, registered in
-                if registered { sharedRegistration = nil }
-            }
-        }
         .onChange(of: terminalWorkspace.hasTabs) { _, hasTabs in
             if !hasTabs && navigation.page == .terminal { navigation.page = .home }
-        }
-        .onChange(of: cloudInvitationInbox.invitations.first?.id, initial: true) { _, id in
-            if id != nil { showingCloudInvitation = true }
-        }
-        .sheet(isPresented: $showingCloudInvitation) {
-            VStack(alignment: .trailing) {
-                Form { CloudSharingSection(model: model) }
-                    .formStyle(.grouped)
-                Button("action.close") { showingCloudInvitation = false }
-                    .keyboardShortcut(.cancelAction).padding([.trailing, .bottom], 16)
-            }
-            .frame(width: 460, height: 310)
         }
         .onChange(of: targets.map(\.id)) { _, ids in
             if case let .device(id) = destination, !ids.contains(id) { destination = .permissions }
@@ -163,7 +133,6 @@ struct MacUnifiedView: View {
         .onChange(of: connectedGuests.map(\.id)) { _, ids in
             if case let .guest(id) = destination, !ids.contains(id) { destination = .connectGuest }
         }
-        .modifier(CloudInvitationReceiver(model: model, cloudInvitationInbox: cloudInvitationInbox))
     }
 
     private var home: some View {
@@ -371,7 +340,7 @@ struct MacUnifiedView: View {
                 }
             } else {
                 Button("pairing.confirm.action") {
-                    Task { if await connections.registered.register(target) == .shared { sharedRegistration = target } }
+                    Task { await connections.registered.register(target) }
                 }
                 .buttonStyle(JIKAPrimaryButtonStyle()).disabled(!connections.registered.canRegister)
             }

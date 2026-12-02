@@ -18,7 +18,7 @@ final class WindowSizeTests: XCTestCase {
         navigation.page = .terminal
         let window = UnifiedWorkspaceWindow(workspace: workspace, navigation: navigation, autosaveName: name,
                                             appearancePreferences: preferences) {
-            MacUnifiedView(cloudInvitationInbox: CloudInvitationInbox(), model: model, connections: connections,
+            MacUnifiedView(model: model, connections: connections,
                            guestReception: MacGuestReception(), navigation: navigation, terminalProfiles: profiles,
                            openTerminal: { _, _ in })
         }
@@ -121,7 +121,7 @@ final class WindowSizeTests: XCTestCase {
         let navigation = MacWorkspaceNavigation()
         let window = UnifiedWorkspaceWindow(workspace: connections.terminalWorkspace, navigation: navigation,
                                             autosaveName: name, appearancePreferences: defaults) {
-            MacUnifiedView(cloudInvitationInbox: CloudInvitationInbox(), model: model, connections: connections,
+            MacUnifiedView(model: model, connections: connections,
                            guestReception: MacGuestReception(), navigation: navigation, openTerminal: { _, _ in })
         }
         defer {

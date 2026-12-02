@@ -18,6 +18,8 @@ final class PersonalDiscoveryState {
     var lastRosterRead = Date.distantPast
     var published = false
     var poll: Task<Void, Never>?
+    private var shareRetirement: Task<Void, Never>?
+    private var nextRetirementAttempt = Date.distantPast
     var action: Task<Void, Never>?
     var actionPeer: String?
     var exchange: PersonalDeviceExchange?
@@ -29,8 +31,33 @@ final class PersonalDiscoveryState {
         self.pollInterval = pollInterval
     }
 
+    func retireSharesIfNeeded() {
+        guard let store, shareRetirement == nil, Date.now >= nextRetirementAttempt else { return }
+        shareRetirement = Task { [weak self] in
+            let finished: Bool
+            do {
+                finished = try await store.retireLegacyShares()
+            } catch {
+                guard !Task.isCancelled else { return }
+                GuestDiagnostics.record("icloud.share.retirement.unavailable")
+                finished = false
+            }
+            guard let self, !Task.isCancelled else { return }
+            // A full scan covers this account's invitations from all its devices.
+            nextRetirementAttempt = finished ? .distantFuture : Date.now.addingTimeInterval(60)
+            shareRetirement = nil
+        }
+    }
+
+    func cancelRetirement(accountChanged: Bool) {
+        shareRetirement?.cancel()
+        shareRetirement = nil
+        if accountChanged { nextRetirementAttempt = .distantPast }
+    }
+
     deinit {
         poll?.cancel()
+        shareRetirement?.cancel()
         action?.cancel()
     }
 }
@@ -46,7 +73,7 @@ extension SessionModel {
     }
 
     func stopPersonalDiscovery() {
-        stopSharedWithdrawalSync()
+        personalDiscovery.cancelRetirement(accountChanged: false)
         personalDiscovery.isActive = false
         personalDiscovery.poll?.cancel()
         personalDiscovery.poll = nil
@@ -54,6 +81,7 @@ extension SessionModel {
 
     func personalAccountDidChange() {
         let state = personalDiscovery
+        state.cancelRetirement(accountChanged: true)
         state.poll?.cancel()
         state.action?.cancel()
         state.action = nil
@@ -71,7 +99,6 @@ extension SessionModel {
     func refreshPersonalDevices() {
         personalDiscovery.lastRosterRead = .distantPast
         schedulePersonalPoll()
-        refreshSharedWithdrawalSync()
     }
 
     func republishPersonalRegistration() {
@@ -109,6 +136,7 @@ extension SessionModel {
 
     private func pollPersonalDevices() async -> Duration {
         let state = personalDiscovery
+        state.retireSharesIfNeeded()
         guard let store = state.store, let name = state.deviceName, !ownFingerprint.isEmpty else {
             return state.pollInterval ?? .seconds(15)
         }
@@ -142,7 +170,7 @@ extension SessionModel {
     }
 
     private var canExchangePersonalKeys: Bool {
-        (phase == .idle || phase == .ended) && !cloudBusy && !cloudSharingBusy && cloudPairingFingerprint == nil
+        (phase == .idle || phase == .ended) && !cloudBusy
     }
 
     private func updatePersonalDevices(_ roster: [PersonalDevice]) async {
@@ -263,7 +291,7 @@ extension SessionModel {
                   shown.isIncoming ? acknowledged.targetApproved : acknowledged.sourceApproved else {
                 throw PersonalDeviceDirectoryError.invalidExchange
             }
-            try self.savePersonalPairingCode(shown.isIncoming ? exchange.sourceCode : targetCode, exchangeID: exchange.id)
+            try self.savePairingCode(shown.isIncoming ? exchange.sourceCode : targetCode, pairingRevision: exchange.id)
             self.personalDiscovery.published = false
             #if os(macOS)
             let fingerprint = shown.isIncoming ? exchange.source : exchange.target

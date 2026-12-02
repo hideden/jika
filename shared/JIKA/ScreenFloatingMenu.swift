@@ -30,15 +30,14 @@ struct ScreenFloatingMenu: View {
 
     var menu: some View {
         let target = inputTarget
-        let layout: (title: LocalizedStringKey, height: CGFloat) = switch page {
-        case .pasteHistory: ("paste.history.title", 320)
-        case .settings: ("screen.settings.title", 460)
-        case .main, nil: ("screen.sharing.title", target == nil ? 258 : 346)
+        let layout: ViewerMenuLayout = switch page {
+        case .pasteHistory: .pasteHistory
+        case .settings: .menu(title: "screen.settings.title", height: 460)
+        case .main, nil: .menu(title: "screen.sharing.title", height: target == nil ? 258 : 346)
         }
-        return ViewerMenuPanel(title: layout.title,
-                        backLabel: "screen.menu.back", backID: "screen.controls.settings.back",
-                        closeID: "screen.floating.menu.close", height: layout.height,
-                        back: page == .main ? nil : { page = .main }, close: { page = nil }) {
+        let back = ViewerMenuBackButton(label: "screen.menu.back", id: "screen.controls.settings.back") { page = .main }
+        return ViewerMenuPanel(layout: layout, back: page == .main ? nil : back,
+                               closeID: "screen.floating.menu.close", close: { page = nil }) {
             switch page {
             case .pasteHistory(let originalTarget):
                 if originalTarget == target {
@@ -85,54 +84,98 @@ struct ScreenFloatingMenu: View {
                 }
             }
         }
+        .preferredColorScheme(.dark)
+    }
+}
+
+enum ViewerMenuLayout {
+    case menu(title: LocalizedStringKey, height: CGFloat)
+    case pasteHistory
+
+    var title: LocalizedStringKey {
+        switch self {
+        case .menu(let title, _): title
+        case .pasteHistory: "paste.history.title"
+        }
     }
 }
 
 @MainActor
 struct ViewerMenuPanel<Content: View>: View {
-    let title: LocalizedStringKey
-    let backLabel: LocalizedStringKey
-    let backID: String
+    let layout: ViewerMenuLayout
+    var back: ViewerMenuBackButton? = nil
     let closeID: String
-    let height: CGFloat
-    let back: (() -> Void)?
     let close: () -> Void
     @ViewBuilder let content: () -> Content
 
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @State private var contentHeight: CGFloat?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 8) {
-                    if let back {
-                        Button(action: back) {
-                            Image(systemName: "chevron.backward").frame(width: 44, height: 44)
-                        }
-                        .accessibilityLabel(backLabel)
-                        .accessibilityIdentifier(backID)
+        Group {
+            switch layout {
+            case .menu(_, let height):
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        Divider()
+                        content()
                     }
-                    Text(title)
-                        .font(.headline).accessibilityAddTraits(.isHeader)
-                        .padding(.leading, back == nil ? 12 : 0)
-                    Spacer(minLength: 0)
-                    Button(action: close) {
-                        Image(systemName: "xmark").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("action.close")
-                    .accessibilityIdentifier(closeID)
+                    .padding(6)
                 }
-                Divider()
-                content()
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(idealWidth: 320, idealHeight: height)
+            case .pasteHistory:
+                VStack(spacing: 0) {
+                    header
+                    Divider()
+                    ScrollView {
+                        content()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(idealHeight: min(264, contentHeight ?? 44))
+                }
+                .padding(6)
+                .frame(idealWidth: 320, maxWidth: .infinity)
+                .foregroundStyle(JIKAStyle.ink)
+                .background(JIKAStyle.surface)
+                .presentationBackground(JIKAStyle.surface)
             }
-            .padding(6)
         }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(idealWidth: 320, idealHeight: height)
         .presentationCompactAdaptation(verticalSize == .compact || dynamicType.isAccessibilitySize ? .sheet : .popover)
-        .preferredColorScheme(.dark)
         .accessibilityAction(.escape, close)
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            if let back { back }
+            Text(layout.title)
+                .font(.headline).accessibilityAddTraits(.isHeader)
+                .padding(.leading, back == nil ? 12 : 0)
+            Spacer(minLength: 0)
+            Button(action: close) {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("action.close")
+            .accessibilityIdentifier(closeID)
+        }
+    }
+}
+
+struct ViewerMenuBackButton: View {
+    let label: LocalizedStringKey
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "chevron.backward").frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
     }
 }
 

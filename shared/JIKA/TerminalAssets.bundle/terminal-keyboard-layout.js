@@ -401,7 +401,9 @@
             closed.replaceChildren(...spec.closedRow.map(key => createKey({k: key}, false)));
             closed.setAttribute("aria-label", localized("keyboard.terminal.keys"));
         }
-        return {family, screen: screen.id};
+        return {family, screen: screen.id, closedRow: {
+            keyHeight: screen.keyH, gap: screen.gap, left, right, top: screen.pad.top, bottom
+        }};
     }
 
     window.TerminalKeyboardLayout = {render, showFlickPreview, clearFlickPreview, paintShiftLabels, shiftedValue};

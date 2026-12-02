@@ -75,7 +75,7 @@ final class OutgoingConnectionsTests: XCTestCase {
         await home.disconnect(mac.fingerprint)
     }
 
-    func testOriginalContainerSharesAndLocalPairingAfterUpgrade() throws {
+    func testUpgradeKeepsLocalPairingAndDeviceNameWithoutRestoringAnICloudShare() throws {
         let (identity, preferences) = try device()
         let (mac, _) = try device()
         try identity.pair(with: mac.pairingCode)
@@ -89,15 +89,16 @@ final class OutgoingConnectionsTests: XCTestCase {
         let setup = SessionModel(role: .phone, identityProvider: { identity }, cloudStore: TestCloudMailbox(),
                                  cloudPreferences: preferences, pushRouteStore: TestPushRoutes())
         let isDev = try XCTUnwrap(Bundle.main.bundleIdentifier).hasSuffix(".dev")
-        XCTAssertEqual(CloudConnectionSharing.containerIdentifier, isDev ? "iCloud.dev.hideden.jika.dev" : "iCloud.dev.hideden.jika")
-        XCTAssertEqual(setup.hasSharedCloudConnection, !isDev)
+        XCTAssertEqual(PrivateCloudKit.containerIdentifier, isDev ? "iCloud.dev.hideden.jika.dev" : "iCloud.dev.hideden.jika")
         let target = try XCTUnwrap(OutgoingConnections(setup: setup).targets.first { $0.id == mac.fingerprint })
         XCTAssertTrue(target.registered)
         XCTAssertEqual(target.name, "Studio Mac")
-        XCTAssertEqual(target.canConnectUsingCloud, !isDev)
+        XCTAssertFalse(target.canConnectUsingCloud)
+        XCTAssertNil(preferences.object(forKey: originalKey))
+        XCTAssertNil(preferences.object(forKey: originalKey + ".knownShares"))
     }
 
-    func testCloudEligibilityDoesNotTreatAnUnknownRegisteredDeviceAsPersonal() async throws {
+    func testOnlyPersonalDevicesUseICloudAndFormerShareParticipantsCanStillUsePush() async throws {
         let (phone, preferences) = try device()
         let (unknown, _) = try device()
         let (shared, _) = try device()
@@ -107,12 +108,12 @@ final class OutgoingConnectionsTests: XCTestCase {
         for host in [unknown, shared, previousShare, personal] { try phone.pair(with: host.pairingCode) }
         let location: [String: Any] = ["ownerFingerprint": shared.fingerprint, "isOwner": false,
                                        "zoneOwnerName": "fixture-owner", "accountName": "fixture-account"]
-        preferences.set(try JSONSerialization.data(withJSONObject: location), forKey: SessionModel.Role.current.cloudLocationKey)
+        preferences.set(try JSONSerialization.data(withJSONObject: location), forKey: SessionModel.Role.current.legacyCloudShareKey)
         var priorLocation = location
         priorLocation["ownerFingerprint"] = previousShare.fingerprint
         priorLocation["zoneOwnerName"] = "fixture-previous-owner"
         priorLocation["ownerKind"] = "mac"
-        let knownSharesKey = SessionModel.Role.current.cloudLocationKey + ".knownShares"
+        let knownSharesKey = SessionModel.Role.current.legacyCloudShareKey + ".knownShares"
         var phoneLocation = priorLocation
         phoneLocation["ownerKind"] = "phone"
         phoneLocation["ownerFingerprint"] = sharedPhone.fingerprint
@@ -132,11 +133,13 @@ final class OutgoingConnectionsTests: XCTestCase {
         let home = OutgoingConnections(setup: setup, localDiscovery: nil)
 
         XCTAssertEqual(Set(home.targets.filter(\.canConnectUsingCloud).map(\.id)),
-                       [shared.fingerprint, previousShare.fingerprint, personal.fingerprint])
+                       [personal.fingerprint])
         XCTAssertTrue(home.targets.allSatisfy(\.registered))
-        for mac in [shared, previousShare, personal] {
+        XCTAssertEqual(setup.preferredOutgoingSignaling(for: personal.fingerprint), .cloud)
+        for mac in [shared, previousShare] {
             XCTAssertTrue(setup.canConnectUsingPush(to: mac.fingerprint))
-            XCTAssertEqual(setup.preferredOutgoingSignaling(for: mac.fingerprint), .cloud)
+            XCTAssertEqual(setup.preferredOutgoingSignaling(for: mac.fingerprint), .push)
+            XCTAssertNil(home.connectUsingCloud(to: mac.fingerprint))
         }
         XCTAssertNil(home.connect(to: unknown.fingerprint))
         XCTAssertEqual(setup.peerFingerprint, personal.fingerprint)
@@ -144,12 +147,9 @@ final class OutgoingConnectionsTests: XCTestCase {
         XCTAssertFalse(home.targets.contains { $0.id == sharedPhone.fingerprint })
         XCTAssertTrue(setup.selectRegisteredPeer(previousShare.fingerprint))
         setup.forgetPeer()
-        XCTAssertNotNil(preferences.data(forKey: knownSharesKey))
-        let candidate = try XCTUnwrap(home.targets.first { $0.id == previousShare.fingerprint })
-        XCTAssertFalse(candidate.registered)
-        XCTAssertFalse(candidate.canConnectUsingCloud)
+        XCTAssertNil(preferences.data(forKey: knownSharesKey))
+        XCTAssertFalse(home.targets.contains { $0.id == previousShare.fingerprint })
         XCTAssertNil(home.connect(to: previousShare.fingerprint))
-        XCTAssertTrue(setup.selectSharedRegistration(candidate.id))
     }
 
     func testInvalidPushGrantOnlyBlocksPeersWithoutAnICloudRoute() async throws {
@@ -197,30 +197,6 @@ final class OutgoingConnectionsTests: XCTestCase {
         XCTAssertNil(home.link(for: firstMac.fingerprint))
         XCTAssertTrue(home.link(for: secondMac.fingerprint)?.model === second.model)
         await home.disconnect(secondMac.fingerprint)
-    }
-
-    func testSharedRegistrationCanStartAfterAPreviousConnectionEnded() async throws {
-        let (identity, preferences) = try device()
-        let (connectedMac, _) = try device()
-        let (inviter, _) = try device()
-        try identity.pair(with: connectedMac.pairingCode)
-        let key = SessionModel.Role.current.cloudLocationKey + ".knownShares"
-        let invite: [String: Any] = ["ownerFingerprint": inviter.fingerprint, "isOwner": false, "ownerKind": "mac",
-                                     "zoneOwnerName": "prior-inviter", "accountName": "fixture-account"]
-        preferences.set(try JSONSerialization.data(withJSONObject: [invite]), forKey: key)
-        let mailbox = TestCloudMailbox()
-        mailbox.check = { throw CloudSignalStoreError.account }
-        let setup = SessionModel(identityProvider: { identity }, cloudStore: mailbox, cloudPreferences: preferences)
-        let home = OutgoingConnections(setup: setup, localDiscovery: nil)
-        setup.connectUsingCloud()
-        let deadline = ContinuousClock.now + .seconds(3)
-        while setup.phase != .ended && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertEqual(setup.phase, .ended)
-        let target = try XCTUnwrap(home.targets.first(where: { $0.id == inviter.fingerprint }))
-        let registration = await home.register(target)
-        XCTAssertEqual(registration, .shared)
-        XCTAssertTrue(setup.hasSharedCloudConnection)
-        XCTAssertFalse(setup.registeredPeerFingerprints.contains(inviter.fingerprint))
     }
 
     private func device() throws -> (PairingIdentity, UserDefaults) {
