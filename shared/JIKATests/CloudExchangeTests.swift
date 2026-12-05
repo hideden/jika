@@ -159,6 +159,22 @@ final class CloudExchangeTests: XCTestCase {
     }
 
     #if os(iOS)
+    func testOfflinePhoneDeviceDetailsShowBrowserAndFilePoliciesSeparately() async throws {
+        let (viewer, mac) = try devices(using: TestCloudMailbox())
+        let peer = mac.ownFingerprint
+        let registration = try XCTUnwrap(viewer.mcpRegistration(for: peer))
+        viewer.cloudPreferences.set("allow", forKey: PeerPresentationPolicy.key(for: registration, browser: true))
+        viewer.cloudPreferences.set("deny", forKey: PeerPresentationPolicy.key(for: registration, browser: false))
+        let connections = OutgoingConnections(setup: viewer, localDiscovery: nil)
+        let details = NavigationStack {
+            PhoneRegisteredDeviceSettings(connections: connections, name: "Studio Mac", fingerprint: peer)
+        }
+        let rows = try await renderedRows(details, height: 580, named: "Offline device details")
+        let policyRows = rows.filter { ["Browser", "Open automatically", "Files and images", "Decline"].contains($0) }
+        XCTAssertEqual(policyRows, ["Browser", "Open automatically", "Files and images", "Decline"], rows.description)
+        XCTAssertNil(connections.link(for: peer))
+    }
+
     func testPhoneOpensBrowserAndImageAbovePresentedScreen() async throws {
         let (viewer, host) = try devices(using: TestCloudMailbox())
         let presenter = PhonePeerPresenter()

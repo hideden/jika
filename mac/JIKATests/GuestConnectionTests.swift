@@ -258,18 +258,27 @@ final class GuestConnectionTests: XCTestCase {
 
     func testCompactMacScreenToolbarSendsAudioAndShortcutsToPeer() async throws {
         try await withPeers { host, viewer, stun in
-            host.startHost()
-            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
-            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
-            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
-            try await waitForConnection(host: host, viewer: viewer)
-
-            host.captureDidStart(nil)
-            try await waitFor("The viewer can request audio") { viewer.canRequestScreenAudio }
-            let name = "Screen Sharing Toolbar Test Mac"
-            try await host.transport.sendDisplayName(name)
-            try await waitFor("Use a consistent peer name in the compact layout") { viewer.peerDisplayName == name }
-            let view = NSHostingView(rootView: ScreenStreamView(model: viewer, onReturn: {}))
+            @MainActor func connectAndShare(_ host: GuestConnectionModel, _ viewer: GuestConnectionModel, _ stun: String) async throws {
+                host.startHost()
+                await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+                await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+                await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+                try await waitForConnection(host: host, viewer: viewer)
+                host.captureDidStart(nil)
+                try await waitFor("The viewer can request audio") { viewer.canRequestScreenAudio }
+                let name = "Screen Sharing Toolbar Test Mac"
+                try await host.transport.sendDisplayName(name)
+                try await waitFor("Use a consistent peer name in the compact layout") { viewer.peerDisplayName == name }
+            }
+            try await connectAndShare(host, viewer, stun)
+            let suite = "JIKA.ShortcutForwarding." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            defaults.set(true, forKey: MacScreenSharingPreferences.threeFingerSwipesKey)
+            defer { defaults.removePersistentDomain(forName: suite) }
+            @MainActor func screen() -> some View {
+                ScreenStreamView(model: viewer, onReturn: {}).defaultAppStorage(defaults).id(UUID())
+            }
+            let view = NSHostingView(rootView: screen())
             let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 240),
                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false
@@ -298,6 +307,16 @@ final class GuestConnectionTests: XCTestCase {
                 NSApp.postEvent(try event(.leftMouseUp), atStart: true)
                 panel.sendEvent(try event(.leftMouseDown))
             }
+            @MainActor func visibleControl<T: NSView>(_ type: T.Type, in node: NSView) -> T? {
+                if let control = node as? T, !control.visibleRect.isEmpty { return control }
+                return node.subviews.lazy.compactMap { visibleControl(type, in: $0) }.first
+            }
+            // At the minimum Mac window width the nine icon buttons sit in a row below the peer name.
+            @MainActor func clickCompactIcon(at x: CGFloat) throws { try click(x: x, fromTop: 50) }
+            let shortcutMenuX: CGFloat = 200
+            let forwardingX: CGFloat = 260
+            let threeFingerX: CGFloat = 310
+            let textEntryX: CGFloat = 375
             try await snapshot("view-only")
             try click(x: view.bounds.maxX - 24, fromTop: 20)
             try await waitFor("Pressing the speaker subscribes to host audio") { host.transport.screenAudioRequested }
@@ -308,29 +327,129 @@ final class GuestConnectionTests: XCTestCase {
             try await host.transport.setGuestControlGrant(UUID())
             try await waitFor("A visible, controllable screen offers shortcuts") { viewer.draftInputGrant != nil }
             try await snapshot("control")
-            try click(x: 45, fromTop: 50)
-            try await waitFor("Mission Control reaches the host") { received.contains(.systemAction(.missionControl)) }
+            try clickCompactIcon(at: textEntryX)
+            try await waitFor("The text field icon opens the remote text entry form") {
+                visibleControl(NSTextField.self, in: view)?.placeholderString == L("control.text.to.send")
+            }
+            try clickCompactIcon(at: textEntryX)
+            try await waitFor("Clicking the text field icon again closes the form") {
+                visibleControl(NSTextField.self, in: view)?.placeholderString != L("control.text.to.send")
+            }
+            try clickCompactIcon(at: threeFingerX)
+            try await waitFor("The swipe icon updates the shared preference and the connected screen") {
+                !defaults.bool(forKey: MacScreenSharingPreferences.threeFingerSwipesKey) &&
+                    visibleControl(MacRemoteControlSurface.PointerView.self, in: view)?.swipeMode == nil
+            }
+            try clickCompactIcon(at: threeFingerX)
+            try await waitFor("The swipe icon restores the selected shortcut mode") {
+                visibleControl(MacRemoteControlSurface.PointerView.self, in: view)?.swipeMode == .shortcut
+            }
+            XCTAssertEqual(visibleControl(MacRemoteControlSurface.PointerView.self, in: view)?.sendShortcuts, false)
+            try clickCompactIcon(at: forwardingX)
+            try await waitFor("Enabling shortcut forwarding saves the selection") {
+                defaults.bool(forKey: MacScreenSharingPreferences.sendShortcutsKey)
+            }
+            try await withPeers { otherHost, otherViewer, otherStun in
+                try await connectAndShare(otherHost, otherViewer, otherStun)
+                let otherScreen = NSHostingView(rootView: ScreenStreamView(model: otherViewer).defaultAppStorage(defaults))
+                let otherWindow = NSPanel(contentRect: view.bounds, styleMask: [.borderless, .nonactivatingPanel],
+                                          backing: .buffered, defer: false)
+                otherWindow.isReleasedWhenClosed = false
+                otherWindow.contentView = otherScreen
+                otherWindow.orderBack(nil)
+                defer { otherWindow.close() }
+                _ = try await otherHost.transport.sendGuestVideoPacket(try XCTUnwrap(packets.first))
+                try await otherHost.transport.setGuestControlGrant(UUID())
+                try await waitFor("The second peer opens with the same shortcut setting") {
+                    visibleControl(MacRemoteControlSurface.PointerView.self, in: otherScreen)?.sendShortcuts == true
+                }
+                try clickCompactIcon(at: threeFingerX)
+                try await waitFor("Turning off swipes applies to both viewers without changing keyboard forwarding") {
+                    let other = visibleControl(MacRemoteControlSurface.PointerView.self, in: otherScreen)
+                    return other?.swipeMode == nil && other?.sendShortcuts == true &&
+                        !defaults.bool(forKey: MacScreenSharingPreferences.threeFingerSwipesKey)
+                }
+                try await snapshot("keyboard-on-swipe-off")
+                defaults.set(true, forKey: MacScreenSharingPreferences.threeFingerSwipesKey)
+                try await waitFor("The saved swipe setting enables both connected viewers") {
+                    visibleControl(MacRemoteControlSurface.PointerView.self, in: view)?.swipeMode == .shortcut &&
+                        visibleControl(MacRemoteControlSurface.PointerView.self, in: otherScreen)?.swipeMode == .shortcut
+                }
+                defaults.set(false, forKey: MacScreenSharingPreferences.sendShortcutsKey)
+                try await waitFor("Changing the preference updates both connected peers") {
+                    visibleControl(MacRemoteControlSurface.PointerView.self, in: view)?.sendShortcuts == false &&
+                        visibleControl(MacRemoteControlSurface.PointerView.self, in: otherScreen)?.sendShortcuts == false
+                }
+                try clickCompactIcon(at: forwardingX)
+                try await waitFor("Changing the first toolbar immediately enables shortcuts for the other peer") {
+                    visibleControl(MacRemoteControlSurface.PointerView.self, in: otherScreen)?.sendShortcuts == true
+                }
+            }
+            for (x, action) in [(33, ScreenSystemAction.missionControl), (85, .previousDesktop), (137, .nextDesktop)] {
+                try clickCompactIcon(at: CGFloat(x))
+                try await waitFor("The toolbar sends " + action.rawValue) { received.last == .systemAction(action) }
+            }
             panel.setContentSize(NSSize(width: 1024, height: 240))
             panel.center()
             try await snapshot("wide")
             try click(x: view.bounds.maxX - 24, fromTop: 20)
             try await waitFor("The speaker in the single-row layout stops host audio") { !host.transport.screenAudioRequested }
             panel.setContentSize(NSSize(width: 540, height: 240))
-            view.layoutSubtreeIfNeeded()
+            viewer.stop()
+            try await waitFor("The first connection ends") { host.phase == .ended }
+            try await connectAndShare(host, viewer, stun)
+            view.rootView = screen()
+            _ = try await host.transport.sendGuestVideoPacket(try XCTUnwrap(packets.first))
+            try await host.transport.setGuestControlGrant(UUID())
+            host.transport.onGuestInput = { _, frame in received.append(frame) }
+            try await waitFor("The new connection restores shortcut forwarding on the incoming video") {
+                visibleControl(MacRemoteControlSurface.PointerView.self, in: view)?.sendShortcuts == true
+            }
+            let surface = try XCTUnwrap(visibleControl(MacRemoteControlSurface.PointerView.self, in: view))
+            XCTAssertEqual(surface.swipeMode, .shortcut)
+            defaults.set(ScreenSwipeMode.direct.rawValue, forKey: ScreenSwipeMode.preferenceKey)
+            try await waitFor("Direct mode does not substitute shortcuts on an unsupported host") {
+                surface.swipeMode == nil
+            }
+            try await host.transport.setGuestControlGrant(UUID(), directTrackpad: true)
+            try await waitFor("A capable host receives three contacts in direct mode") { surface.swipeMode == .direct }
+            try clickCompactIcon(at: forwardingX)
+            try await waitFor("Direct swipes stay enabled when keyboard shortcut forwarding is turned off") {
+                !surface.sendShortcuts && surface.allowedTouchTypes.contains(.indirect) &&
+                    defaults.object(forKey: MacScreenSharingPreferences.sendShortcutsKey) as? Bool == false
+            }
+            try clickCompactIcon(at: threeFingerX)
+            try await waitFor("The swipe button stops direct touches") { !surface.allowedTouchTypes.contains(.indirect) }
+            try clickCompactIcon(at: threeFingerX)
+            try await waitFor("Re-enabling swipes restores direct transmission") { surface.swipeMode == .direct }
+            let contacts: [AnyHashable: CGPoint] = [1: .init(x: 0.3, y: 0.2), 2: .init(x: 0.5, y: 0.3), 3: .init(x: 0.7, y: 0.2)]
+            let moved = contacts.mapValues { CGPoint(x: $0.x, y: $0.y + 0.2) }
+            surface.handleSwipe(contacts, beginsSequence: true)
+            surface.handleSwipe(moved, remainingAfterLift: 0)
+            try await waitFor("The peer receives the liftoff") { received.last == .trackpad(.init(phase: .ended, contacts: [])) }
+            let phases = received.compactMap { frame -> TrackpadContactFrame.Phase? in
+                guard case let .trackpad(sample) = frame else { return nil }
+                return sample.phase
+            }
+            XCTAssertEqual(phases, [.began, .moved, .ended])
             // AppKit tracks the open menu on the main run loop.
             let menuTracking = NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
                 .compactMap { $0.object as? NSMenu }
                 .sink { menu in
-                    let selectDesktop: @MainActor @Sendable () -> Void = {
-                        let index = menu.indexOfItem(withTitle: ScreenSystemAction.nextDesktop.title)
+                    let selectCopy: @MainActor @Sendable () -> Void = {
+                        XCTAssertFalse(menu.items.contains { $0.title == L("screen.trackpad.swipes") })
+                        for action in ScreenSystemAction.allCases {
+                            XCTAssertEqual(menu.indexOfItem(withTitle: action.title), -1)
+                        }
+                        let index = menu.items.firstIndex { $0.title.contains("⌘C") }
                         menu.cancelTracking()
-                        if index >= 0 { menu.performActionForItem(at: index) }
+                        if let index { menu.performActionForItem(at: index) }
                     }
-                    RunLoop.main.perform(inModes: [.eventTracking, .default]) { MainActor.assumeIsolated(selectDesktop) }
+                    RunLoop.main.perform(inModes: [.eventTracking, .default]) { MainActor.assumeIsolated(selectCopy) }
                 }
             defer { menuTracking.cancel() }
-            try click(x: 170, fromTop: 50)
-            try await waitFor("The menu switches desktops on the host") { received.last == .systemAction(.nextDesktop) }
+            try clickCompactIcon(at: shortcutMenuX)
+            try await waitFor("The shortcut menu sends Copy with forwarding off") { received.last == .key(.c, modifiers: [.command]) }
             try await host.transport.setGuestControlGrant(nil)
             try await waitFor("Input was revoked") { viewer.draftInputGrant == nil }
             try await snapshot("revoked")

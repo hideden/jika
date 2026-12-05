@@ -273,6 +273,57 @@
         }
       }
     },
+    "device.details.named": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Details for %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@の詳細"
+          }
+        }
+      }
+    },
+    "mcp.viewer.mac.requests": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display requests from this Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacからの表示リクエスト"
+          }
+        }
+      }
+    },
+    "mcp.viewer.open.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Links open in the JIKA browser on this device. Files and images open in a preview."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リンクはこの端末のJIKAブラウザで開きます。ファイルや画像はプレビューで表示します。"
+          }
+        }
+      }
+    },
     "mcp.viewer.incoming": {
       "extractionState": "manual",
       "localizations": {
@@ -14332,6 +14383,125 @@
         }
       }
     },
+    "screen.keyboard.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keyboard"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーボード"
+          }
+        }
+      }
+    },
+    "screen.capture.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Shortcuts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカット送信"
+          }
+        }
+      }
+    },
+    "screen.capture.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on keyboard shortcut forwarding"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカット送信をオンにする"
+          }
+        }
+      }
+    },
+    "screen.capture.disable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off keyboard shortcut forwarding"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ショートカット送信をオフにする"
+          }
+        }
+      }
+    },
+    "screen.capture.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on Send Shortcuts to send shortcuts such as ⌘Tab to the remote Mac while the pointer is over its screen."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「ショートカット送信」をオンにすると、ポインタが共有映像の上にある間だけ、⌘Tabなどのキー操作を接続先に送ります。"
+          }
+        }
+      }
+    },
+    "screen.capture.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send keyboard shortcuts to the remote Mac while the pointer is over its screen. To switch apps there with ⌘Tab, allow JIKA in Accessibility settings on this Mac. This setting applies to all connections."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポインタが共有映像の上にある間、キーボードショートカットを接続先に送ります。⌘Tabで接続先のアプリを切り替えるには、このMacでJIKAにアクセシビリティを許可してください。設定はすべての接続先で共通です。"
+          }
+        }
+      }
+    },
+    "screen.capture.access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable system shortcut capture in Accessibility Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "システムショートカットの転送を許可する（アクセシビリティ設定）"
+          }
+        }
+      }
+    },
     "screen.capture.error": {
       "extractionState": "manual",
       "localizations": {
@@ -14689,6 +14859,23 @@
         }
       }
     },
+    "screen.gesture.control.basic.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move one finger to move the pointer, tap to click, or touch and hold to drag. Move two fingers to scroll, or pinch to zoom."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1本指でカーソルを移動し、タップでクリック、長押しでドラッグします。2本指でスクロール、ピンチで拡大・縮小できます。"
+          }
+        }
+      }
+    },
     "screen.gesture.control.direct.hint": {
       "extractionState": "manual",
       "localizations": {
@@ -14723,6 +14910,108 @@
         }
       }
     },
+    "screen.trackpad.swipes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trackpad Swipes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "トラックパッドのスワイプ"
+          }
+        }
+      }
+    },
+    "screen.trackpad.three.finger.swipes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use three-finger swipes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3本指スワイプを使う"
+          }
+        }
+      }
+    },
+    "screen.trackpad.swipes.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe with three fingers over the shared screen to control the remote Mac. On this Mac, open System Settings → Trackpad → More Gestures and set Mission Control and Swipe between full-screen applications to four fingers."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有映像の上で3本指スワイプをすると、接続先のMacを操作できます。手元のMacでは「システム設定」→「トラックパッド」→「その他のジェスチャ」で「Mission Control」と「操作スペース間をスワイプ」を4本指に設定してください。"
+          }
+        }
+      }
+    },
+    "screen.trackpad.direct.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sends the positions of all three fingers as you move them. The remote Mac needs a version of JIKA with virtual trackpad support. Its trackpad settings determine what each swipe does."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "3本の指の動きを接続先に送ります。接続先には仮想トラックパッドに対応したJIKAが必要です。スワイプの動作は接続先のMacの設定に従います。"
+          }
+        }
+      }
+    },
+    "screen.trackpad.direct.unavailable.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac can’t receive finger movements. To send swipe shortcuts instead, choose Keyboard shortcuts in Settings → Screen Sharing → Trackpad swipes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先が指の動きの受信に対応していません。スワイプでショートカットを送るには、「設定」→「画面共有」→「トラックパッドのスワイプ」で送信方法を「ショートカットキー」に変更してください。"
+          }
+        }
+      }
+    },
+    "screen.trackpad.direct.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac can’t receive finger movements. Choose Keyboard shortcuts under Send as to use three-finger swipes with this connection."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先が指の動きの受信に対応していません。この接続で3本指スワイプを使うには、送信方法で「ショートカットキー」を選んでください。"
+          }
+        }
+      }
+    },
     "screen.gesture.swipe.direct": {
       "extractionState": "manual",
       "localizations": {
@@ -14736,57 +15025,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "指の動きをそのまま送る"
-          }
-        }
-      }
-    },
-    "screen.gesture.swipe.direct.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Experimental. Sends each finger’s position to the Mac’s virtual trackpad as you swipe."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "実験機能です。スワイプ中の各指の位置をMacの仮想トラックパッドに送ります。"
-          }
-        }
-      }
-    },
-    "screen.gesture.swipe.finger.count": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld fingers"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld本指"
-          }
-        }
-      }
-    },
-    "screen.gesture.swipe.fingers": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Swipe with"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スワイプに使う指"
           }
         }
       }
@@ -14838,23 +15076,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "上にスワイプするとMission Controlを開きます。左で次のデスクトップ、右で前のデスクトップに切り替えます。"
-          }
-        }
-      }
-    },
-    "screen.gesture.swipe.unavailable": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Mac uses keyboard shortcuts for %lld-finger swipes because it can’t receive these finger movements directly."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このMacは%lld本指の動きを直接受け取れないため、ショートカットキーを使います。"
           }
         }
       }
@@ -15794,19 +16015,36 @@
         }
       }
     },
+    "screen.shortcut.send.from.menu": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a shortcut to send"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信するショートカットを選ぶ"
+          }
+        }
+      }
+    },
     "screen.shortcut.section": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Remote gestures and shortcuts"
+            "value": "When another device controls this Mac"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "リモートのジェスチャとショートカット"
+            "value": "ほかの端末からこのMacを操作するとき"
           }
         }
       }
@@ -15817,13 +16055,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "If you changed these shortcuts in macOS, enter the same keys here. They apply to everyone controlling this Mac."
+            "value": "JIKA uses these keys on this Mac when another device opens Mission Control or switches desktops. Match each shortcut to the one set in macOS."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "macOSでショートカットを変更した場合は、同じキーをここに登録してください。このMacを操作するすべての接続元に適用されます。"
+            "value": "ほかの端末からMission Controlを開いたり、デスクトップを切り替えたりするときに、このMacで使うキーです。macOSのキーボードショートカットと同じ組み合わせを指定してください。"
           }
         }
       }

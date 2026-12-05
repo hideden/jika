@@ -7,8 +7,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
     let image: CGImage
     let controlEnabled: Bool
     var inputGrant: UUID?
-    var swipeMode: ScreenSwipeMode = .shortcut
-    var swipeFingerCount: ScreenSwipeFingerCount = .four
+    var swipeMode: ScreenSwipeMode?
     var cursorMode: GuestCursorMode = .embedded
     var remoteCursor: CGPoint?
     let didPresentImage: (CGImage) -> Void
@@ -20,7 +19,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
     func updateUIView(_ view: TouchView, context: Context) {
         view.didChangeZoom = didChangeZoom
         view.update(image: image, controlEnabled: controlEnabled && context.environment.isEnabled,
-                    inputGrant: inputGrant, swipeMode: swipeMode, swipeFingerCount: swipeFingerCount,
+                    inputGrant: inputGrant, swipeMode: swipeMode,
                     cursorMode: cursorMode, remoteCursor: remoteCursor)
         view.send = send
         didPresentImage(image)
@@ -58,7 +57,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         private var scrollsRemote = false
 
         override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
-            controlEnabled && multiFinger.fingerCount == .three ? .none : super.editingInteractionConfiguration
+            multiFinger.swipeMode != nil ? .none : super.editingInteractionConfiguration
         }
 
         @MainActor
@@ -154,19 +153,21 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             }
         }
 
-        func update(image: CGImage, controlEnabled: Bool, inputGrant: UUID? = nil, swipeMode: ScreenSwipeMode = .shortcut,
-                    swipeFingerCount: ScreenSwipeFingerCount = .four,
+        func update(image: CGImage, controlEnabled: Bool, inputGrant: UUID? = nil, swipeMode: ScreenSwipeMode? = nil,
                     cursorMode: GuestCursorMode = .embedded, remoteCursor: CGPoint? = nil) {
-            let direct = controlEnabled && swipeMode == .direct
-            let swipeChanged = multiFinger.directEnabled != direct || multiFinger.fingerCount != swipeFingerCount
+            let effectiveMode = controlEnabled ? swipeMode : nil
+            let swipeChanged = multiFinger.swipeMode != effectiveMode
             if (self.controlEnabled && !controlEnabled) || self.inputGrant != inputGrant || swipeChanged {
                 endInteraction()
             }
             self.inputGrant = inputGrant
-            multiFinger.directEnabled = direct
-            multiFinger.fingerCount = swipeFingerCount
+            multiFinger.swipeMode = effectiveMode
             if self.controlEnabled != controlEnabled || swipeChanged || accessibilityHint == nil {
-                accessibilityHint = controlEnabled ? swipeMode.controlHint(fingerCount: swipeFingerCount) : L("screen.gesture.zoom.hint")
+                switch effectiveMode {
+                case .direct: accessibilityHint = L(.screenGestureControlDirectHint(3))
+                case .shortcut: accessibilityHint = L(.screenGestureControlHint(3))
+                case nil: accessibilityHint = controlEnabled ? L("screen.gesture.control.basic.hint") : L("screen.gesture.zoom.hint")
+                }
             }
             if self.cursorMode != cursorMode || !controlEnabled { predictedCursor = nil }
             self.controlEnabled = controlEnabled
@@ -449,42 +450,6 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
     }
 }
 
-/// Keep the newest contact positions while the next sample is waiting for its time slot.
-/// Release includes the final measured movement even for a swipe shorter than one interval.
-struct ScreenTrackpadUpdates {
-    private var last: [TrackpadContact]?
-    private var pending: TrackpadContactFrame?
-    private var nextUpdate: TimeInterval = 0
-    var hasPendingUpdate: Bool { pending != nil }
-
-    mutating func accept(_ frame: TrackpadContactFrame, at time: TimeInterval) -> [TrackpadContactFrame] {
-        switch frame.phase {
-        case .began:
-            guard last == nil else { return [] }
-            last = frame.contacts
-            nextUpdate = time + 1.0 / 30
-            return [frame]
-        case .moved:
-            guard let last else { return [] }
-            pending = frame.contacts == last ? nil : frame
-            return takeUpdate(at: time).map { [$0] } ?? []
-        case .ended, .cancelled:
-            guard last != nil else { return [] }
-            defer { self = Self() }
-            if frame.phase == .ended, let pending { return [pending, frame] }
-            return [frame]
-        }
-    }
-
-    mutating func takeUpdate(at time: TimeInterval) -> TrackpadContactFrame? {
-        guard let pending, time >= nextUpdate else { return nil }
-        last = pending.contacts
-        self.pending = nil
-        nextUpdate = time + 1.0 / 30
-        return pending
-    }
-}
-
 // Decide from the same two touches whether the user is changing their span or moving them
 // in parallel. Competing UIKit pan and pinch recognizers can otherwise scroll the Mac
 // before the pinch wins, particularly when one finger stays in place.
@@ -516,8 +481,7 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
     private(set) var scale: CGFloat = 1
     var onMultiTouch: (() -> Void)?
     var onTrackpad: ((TrackpadContactFrame) -> Void)?
-    var directEnabled = false
-    var fingerCount: ScreenSwipeFingerCount = .four
+    var swipeMode: ScreenSwipeMode?
     var hasMultipleTouches: Bool { fingers.count >= 2 || waitingForLift }
     private(set) var isSystemGesture = false
     private(set) var systemAction: ScreenSystemAction?
@@ -532,31 +496,31 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         fingers.formUnion(touches)
         // Once a third finger joins, suppress pointer/scroll for the rest of this touch sequence.
-        if !isSystemGesture && fingers.count >= 3 {
+        if fingers.count >= 3 {
             isSystemGesture = true
-            if motion != nil { cancelSystemAction() }
+            guard let swipeMode, fingers.count == 3, !waitingForLift, !systemSwipeCancelled, motion == nil else {
+                cancelSystemAction()
+                onMultiTouch?()
+                state = state == .possible ? .failed : .cancelled
+                return
+            }
             if state == .possible {
-                let sum = fingers.reduce(CGPoint.zero) { sum, touch in
-                    let p = touch.location(in: view)
-                    return CGPoint(x: sum.x + p.x, y: sum.y + p.y)
+                let sum = fingers.reduce(CGPoint.zero) { total, touch in
+                    let point = touch.location(in: view)
+                    return CGPoint(x: total.x + point.x, y: total.y + point.y)
                 }
-                startCentroid = CGPoint(x: sum.x / CGFloat(fingers.count), y: sum.y / CGFloat(fingers.count))
+                startCentroid = CGPoint(x: sum.x / 3, y: sum.y / 3)
                 state = .began
             }
+            guard state == .began || state == .changed else { return }
             onMultiTouch?()
-        }
-        if isSystemGesture {
-            if waitingForLift || fingers.count > fingerCount.rawValue {
-                cancelSystemAction()
-            } else if !systemSwipeCancelled && fingers.count == fingerCount.rawValue {
-                if directEnabled {
-                    guard state == .began || state == .changed else { return }
-                    // Keep this exact order until lift, including when two fingers cross.
-                    directTouches = Array(fingers)
-                    reportContacts(.began)
-                } else {
-                    shortcutOrigins = Dictionary(uniqueKeysWithValues: fingers.map { ($0, $0.location(in: view)) })
-                }
+            switch swipeMode {
+            case .direct:
+                // Keep this exact order until lift, including when two fingers cross.
+                directTouches = Array(fingers)
+                reportContacts(.began)
+            case .shortcut:
+                shortcutOrigins = Dictionary(uniqueKeysWithValues: fingers.map { ($0, $0.location(in: view)) })
             }
             return
         }
@@ -602,13 +566,13 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
             } else if !waitingForLift, let origins = shortcutOrigins {
                 let directions = origins.map { touch, origin in
                     let end = touch.location(in: view)
-                    return Self.action(for: CGPoint(x: end.x - origin.x, y: end.y - origin.y))
+                    return ScreenSystemAction.swipe(for: CGPoint(x: end.x - origin.x, y: end.y - origin.y))
                 }
                 if let first = directions[0], directions.allSatisfy({ $0 == first }) { systemAction = first }
             }
             fingers.subtract(touches)
             waitingForLift = true
-            if fingers.isEmpty { state = .ended }
+            if fingers.isEmpty, state == .began || state == .changed { state = .ended }
             return
         }
         if !waitingForLift, let pair = measurement, startSpan > 0 {
@@ -656,15 +620,6 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
         guard !directTouches.isEmpty else { return }
         directTouches.removeAll()
         onTrackpad?(.init(phase: phase, contacts: []))
-    }
-
-    private static func action(for delta: CGPoint) -> ScreenSystemAction? {
-        let (x, y) = (abs(delta.x), abs(delta.y))
-        if x >= 40, x >= 1.25 * y {
-            return delta.x < 0 ? .nextDesktop : .previousDesktop
-        }
-        if delta.y <= -40, y >= 1.25 * x { return .missionControl }
-        return nil
     }
 
     override func reset() {

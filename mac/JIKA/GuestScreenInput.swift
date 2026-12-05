@@ -6,7 +6,7 @@ import WebKit
 @MainActor
 final class GuestScreenInput {
     enum PointerAction {
-        case move, click, doubleClick, secondaryClick, down, drag, up
+        case move, click, doubleClick, secondaryClick, middleClick, backClick, forwardClick, down, drag, up
     }
 
     enum Event {
@@ -257,6 +257,9 @@ final class GuestScreenInput {
             case .movePointer: action = .move
             case .doubleClick, .modifiedPointer(.doubleClick, _, _, _): action = .doubleClick
             case .secondaryClick, .modifiedPointer(.secondaryClick, _, _, _): action = .secondaryClick
+            case .modifiedPointer(.middleClick, _, _, _): action = .middleClick
+            case .modifiedPointer(.backClick, _, _, _): action = .backClick
+            case .modifiedPointer(.forwardClick, _, _, _): action = .forwardClick
             default: action = .click
             }
             var modifiers = flags(with: [])
@@ -295,7 +298,6 @@ final class GuestScreenInput {
             if let reason = applyHeldModifiers(previous) { return reject(reason) }
             return .applied
         case .key(let key, let modifiers):
-            guard drag == nil else { return reject(.invalidGestureState) }
             guard let destination = environment.keyboardDestination(display.bounds) else { return reject(.focusUnavailable) }
             let effective = flags(with: modifiers)
             if Self.isSystemShortcut(key, modifiers: effective) {
@@ -748,6 +750,9 @@ final class GuestScreenInput {
         case .secondaryClick:
             sequence = [(.rightMouseDown, 1), (.rightMouseUp, 1)]
             button = .right
+        case .middleClick, .backClick, .forwardClick:
+            sequence = [(.otherMouseDown, 1), (.otherMouseUp, 1)]
+            button = .center
         case .down:
             sequence = [(.leftMouseDown, 1)]
             button = .left
@@ -762,6 +767,8 @@ final class GuestScreenInput {
             guard let event = CGEvent(mouseEventSource: source, mouseType: step.type,
                                       mouseCursorPosition: point, mouseButton: button) else { return nil }
             event.flags = flags
+            if action == .backClick { event.setIntegerValueField(.mouseEventButtonNumber, value: 3) }
+            if action == .forwardClick { event.setIntegerValueField(.mouseEventButtonNumber, value: 4) }
             event.setIntegerValueField(.mouseEventClickState, value: step.clickCount)
             return event
         }

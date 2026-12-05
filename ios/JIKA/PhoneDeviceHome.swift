@@ -126,7 +126,7 @@ struct PhoneDeviceHome: View {
             ForEach(targets.filter { $0.state == .connected }) { target in
                 if let link = connections.link(for: target.id) {
                     VStack(spacing: 0) {
-                        deviceButton(target)
+                        deviceRow(target)
                         PhoneQuickTools(model: link.model, files: link.model.files, browser: link.model.browser, screenAvailable: link.model.remoteScreenAvailable,
                                         screenID: "peer.screen.open") { showPeer(target.id, $0) }
                     }
@@ -141,7 +141,7 @@ struct PhoneDeviceHome: View {
                 VStack(spacing: 0) {
                     ForEach(otherTargets) { target in
                         if target.id != otherTargets.first?.id { Divider().padding(.leading, 16) }
-                        deviceButton(target)
+                        deviceRow(target)
                     }
                 }
                 .phoneCard()
@@ -193,11 +193,23 @@ struct PhoneDeviceHome: View {
         var priority: Int { offline ? OutgoingDeviceState.unregistered.rawValue + 1 : state.rawValue }
     }
 
+    private func deviceRow(_ item: HomeTarget) -> some View {
+        HStack(spacing: 0) {
+            if !item.offline { deviceButton(item) }
+            if item.target.registered {
+                PhoneDeviceDetailsLink(connections: connections, name: item.target.name, fingerprint: item.id,
+                                       showsOfflineRow: item.offline)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(JIKAStyle.accentText)
+                    .padding(.trailing, 6)
+            }
+        }
+    }
+
     @ViewBuilder
     private func deviceButton(_ item: HomeTarget) -> some View {
         let target = item.target
         let state = item.state
-        let offline = item.offline
         let source: String? = switch state {
         case .connected where connections.link(for: target.id)?.model.usesLocalSignaling == true: connections.link(for: target.id)?.model.localDirectRoute?.title
         case .connected: connections.link(for: target.id)?.model.usesPushSignaling == true ? L("connection.push.title") : "iCloud"
@@ -207,7 +219,7 @@ struct PhoneDeviceHome: View {
         case .ready where item.hasPush: L("connection.push.title")
         default: nil
         }
-        let rowLabel = PhoneDeviceRow(name: target.name, state: state, source: source, offline: offline)
+        let rowLabel = PhoneDeviceRow(name: target.name, state: state, source: source)
         let row = Button {
             switch state {
             case .connected, .working: showPeer(target.id, nil)
@@ -219,7 +231,7 @@ struct PhoneDeviceHome: View {
             rowLabel
         }
         .buttonStyle(.plain)
-        .disabled(offline || (state == .unregistered && !connections.canRegister))
+        .disabled(state == .unregistered && !connections.canRegister)
         .accessibilityLabel(Text(verbatim: target.name))
         .accessibilityValue(Text(verbatim: [rowLabel.status, source].compactMap { $0 }.formatted(.list(type: .and, width: .standard))))
         .accessibilityIdentifier("phone.device.row")
@@ -241,6 +253,34 @@ struct PhoneDeviceHome: View {
 // Names are a presentation hint only. Unknown models use the generic display symbol.
 func phoneMacSymbol(for displayName: String) -> String {
     displayName.localizedCaseInsensitiveContains("MacBook") ? "laptopcomputer" : "display"
+}
+
+@MainActor
+struct PhoneDeviceDetailsLink: View {
+    let connections: OutgoingConnections
+    let name: String
+    let fingerprint: String
+
+    var showsOfflineRow = false
+
+    var body: some View {
+        NavigationLink {
+            PhoneRegisteredDeviceSettings(connections: connections, name: name, fingerprint: fingerprint)
+        } label: {
+            HStack(spacing: 0) {
+                if showsOfflineRow {
+                    PhoneDeviceRow(name: name, state: .ready, source: nil, offline: true)
+                }
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .frame(width: 44, height: 44)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel(Text(.deviceDetailsNamed(name)))
+        .accessibilityValue(showsOfflineRow ? Text("connection.offline") : Text(verbatim: ""))
+        .accessibilityIdentifier("phone.device.details")
+    }
 }
 
 private struct PhoneDeviceRow: View {
@@ -269,7 +309,6 @@ private struct PhoneDeviceRow: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 13)
-        .opacity(offline ? 0.55 : 1)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }

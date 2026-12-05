@@ -44,6 +44,7 @@ struct ScreenKeyboardInput: UIViewRepresentable {
     var prefersLetterRepeat = false
     let isEnabled: Bool
     let send: (GuestInputFrame) -> Void
+    var supportsDirectThreeFingerSwipes: () -> Bool = { false }
     var wakeOnInput = false
     var onKeyboardVisibilityChange: (Bool) -> Void = { _ in }
     var onSoftwareKeyboardDismissed: () -> Void = {}
@@ -56,6 +57,7 @@ struct ScreenKeyboardInput: UIViewRepresentable {
     func updateUIView(_ view: ScreenKeyboardResponder, context: Context) {
         view.send = send
         view.wakeOnInput = wakeOnInput
+        view.supportsDirectThreeFingerSwipes = supportsDirectThreeFingerSwipes
         view.onKeyboardVisibilityChange = onKeyboardVisibilityChange
         view.onSoftwareKeyboardDismissed = onSoftwareKeyboardDismissed
         view.inlineKeyboard = inlineKeyboard
@@ -74,11 +76,13 @@ struct ScreenKeyboardInput: UIViewRepresentable {
 
 @MainActor
 final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
+    var supportsDirectThreeFingerSwipes: () -> Bool = { false }
     var wakeOnInput = false
     override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
         // UIKit asks the first responder about its editing gestures even when the remote keyboard is hidden.
-        if inputEnabled, !wakeOnInput,
-           UserDefaults.standard.integer(forKey: ScreenSwipeFingerCount.preferenceKey) == ScreenSwipeFingerCount.three.rawValue {
+        let defaults = UserDefaults.standard
+        if inputEnabled, !wakeOnInput, defaults.bool(forKey: ThreeFingerSwipePreferences.enabledKey),
+           defaults.string(forKey: ScreenSwipeMode.preferenceKey) != ScreenSwipeMode.direct.rawValue || supportsDirectThreeFingerSwipes() {
             return .none
         }
         return super.editingInteractionConfiguration

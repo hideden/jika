@@ -6,6 +6,16 @@ import XCTest
 
 @MainActor
 final class GuestScreenInputTests: XCTestCase {
+    func testAuxiliaryClicksUseTheRemoteMouseButtonNumber() throws {
+        let source = try XCTUnwrap(CGEventSource(stateID: .privateState))
+        let actions: [GuestScreenInput.PointerAction] = [.middleClick, .backClick, .forwardClick]
+        for (index, action) in actions.enumerated() {
+            let events = try XCTUnwrap(GuestScreenInput.pointerEvents(for: action, at: CGPoint(x: 20, y: 30), source: source))
+            XCTAssertEqual(events.map(\.type), [.otherMouseDown, .otherMouseUp])
+            XCTAssertEqual(events.map { $0.getIntegerValueField(.mouseEventButtonNumber) }, [Int64(index + 2), Int64(index + 2)])
+        }
+    }
+
     private let click = GuestInputFrame.click(x: 0.25, y: 0.5)
 
     func testPhysicalKeyboardKeysRoundTripThroughScreenControl() throws {

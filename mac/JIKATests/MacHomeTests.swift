@@ -7,14 +7,14 @@ import XCTest
 
 @MainActor
 final class MacHomeTests: XCTestCase {
-    func testScreenControlProtectionTogglePersistsWhenSettingsReopen() async throws {
+    func testScreenControlProtectionAndSwipeTogglesPersistWhenSettingsReopen() async throws {
         let suite = "JIKA.ScreenControlSettings." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let owner = try identity(defaults: defaults)
         let model = SessionModel(role: .mac, identityProvider: { owner }, cloudPreferences: defaults)
         let connections = OutgoingConnections(setup: model)
-        let size = NSSize(width: 820, height: 640)
+        let size = NSSize(width: 820, height: 800)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: .titled, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -30,14 +30,50 @@ final class MacHomeTests: XCTestCase {
             window.makeKeyAndOrderFront(nil)
             window.contentView?.layoutSubtreeIfNeeded()
             func visibleSwitches() -> [NSSwitch] {
-                views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }
+                views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }.sorted {
+                    $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY
+                }
             }
-            try await waitUntil { visibleSwitches().count == 1 }
+            try await waitUntil { visibleSwitches().count == 3 }
             let toggle = try XCTUnwrap(visibleSwitches().first)
             XCTAssertEqual(toggle.state, expected ? .on : .off)
             XCTAssertEqual(defaults.bool(forKey: key), expected)
             try click(toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil), in: window)
             try await waitUntil { defaults.bool(forKey: key) == !expected }
+            let forwarding = visibleSwitches()[1]
+            XCTAssertEqual(forwarding.state, expected ? .on : .off)
+            try click(forwarding.convert(NSPoint(x: forwarding.bounds.midX, y: forwarding.bounds.midY), to: nil), in: window)
+            try await waitUntil { defaults.bool(forKey: MacScreenSharingPreferences.sendShortcutsKey) == !expected }
+            let swipes = visibleSwitches()[2]
+            XCTAssertEqual(swipes.state, expected ? .on : .off)
+            func checkGuidance(visible: Bool) throws {
+                let text = try visibleText(in: window, rect: NSRect(origin: .zero, size: size))
+                let compact = text.lowercased().filter { $0.isLetter || $0.isNumber }
+                XCTAssertEqual(compact.contains("4本指") || compact.contains("fourfingers"), visible, text)
+                XCTAssertEqual(compact.contains("送信方法") || compact.contains("sendas"), visible, text)
+                XCTAssertTrue((compact.contains("アクセシ") && compact.contains("許可")) || compact.contains("accessibility"), text)
+                XCTAssertTrue(compact.contains("キーボードショートカット送信") || compact.contains("keyboardsendshortcuts"), text)
+                XCTAssertTrue(compact.contains("トラックパッドのスワイプ3本指") || compact.contains("trackpadswipesusethreefinger"), text)
+                XCTAssertTrue(compact.contains("ほかの端末からこのmacを操作するとき") ||
+                              compact.contains("whenanotherdevicecontrolsthismac"), text)
+            }
+            try checkGuidance(visible: expected)
+            try click(swipes.convert(NSPoint(x: swipes.bounds.midX, y: swipes.bounds.midY), to: nil), in: window)
+            try await waitUntil {
+                defaults.object(forKey: MacScreenSharingPreferences.threeFingerSwipesKey) as? Bool == !expected
+            }
+            try checkGuidance(visible: !expected)
+            if !expected {
+                let content = try XCTUnwrap(window.contentView)
+                content.displayIfNeeded()
+                let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                let attachment = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                               uniformTypeIdentifier: "public.png")
+                attachment.name = "screen-sharing-preferences"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
             window.contentViewController = nil
         }
     }

@@ -105,8 +105,8 @@ final class GuestConnectionModel: ObservableObject {
     private var viewerPreference = ScreenVideoPreference()
     private var qualitySettings: AnyCancellable?
     private var requestedCursorMode: GuestCursorMode = .embedded
-    #if os(iOS)
     @Published private(set) var inputTargetRevision = UUID()
+    #if os(iOS)
     let screenThumbnail: ScreenThumbnailStore
     private var lastPresentedImage: CGImage?
     private var thumbnailNeedsUpdate = false
@@ -1112,8 +1112,8 @@ final class GuestConnectionModel: ObservableObject {
         transport.onGuestInputInterrupted = { [weak self] grant in
             guard let self, self.generation == attempt, self.controlGrant == grant else { return }
             self.discardPendingInput()
-            #if os(iOS)
             self.inputTargetRevision = UUID()
+            #if os(iOS)
             self.accessoryInput.grantEnded()
             #endif
             #if os(macOS)
@@ -1374,6 +1374,15 @@ final class GuestConnectionModel: ObservableObject {
         return controlGrant
     }
 
+    #if os(macOS)
+    func enqueueViewerInput(_ frame: GuestInputFrame, grant: UUID) {
+        // A disappearing view still releases any input it owns on the same grant.
+        let releasesInput = frame == .heldModifiers([]) || frame == .trackpad(.init(phase: .cancelled, contacts: []))
+        guard grant == controlGrant, releasesInput || grant == draftInputGrant else { return }
+        enqueueRemoteControl(frame)
+    }
+    #endif
+
     #if os(iOS)
     var screenInputTarget: UUID? { draftInputGrant == nil ? nil : inputTargetRevision }
 
@@ -1426,6 +1435,7 @@ final class GuestConnectionModel: ObservableObject {
             // the next input, including when a key-up was the frame that exceeded the bound.
             discardPendingInput()
             inputQueue = [.cancel]
+            inputTargetRevision = UUID()
             #if os(iOS)
             accessoryInput.grantEnded()
             #endif

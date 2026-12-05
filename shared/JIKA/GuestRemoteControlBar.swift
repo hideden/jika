@@ -7,6 +7,7 @@ struct GuestRemoteControlBar: View {
     let hasControlGrant: Bool
     @ObservedObject var input: ScreenAccessoryInput
     let menuPresented: Bool
+    var supportsDirectThreeFingerSwipes: () -> Bool = { false }
     var draftPresented = false
     var inputGrant: UUID?
     var isCurrentGrant: (UUID) -> Bool = { _ in false }
@@ -58,6 +59,7 @@ struct GuestRemoteControlBar: View {
                                 presentationRequest: keyboardRequest,
                                 prefersLetterRepeat: prefersLetterRepeat,
                                 isEnabled: inputEnabled, send: input.send,
+                                supportsDirectThreeFingerSwipes: supportsDirectThreeFingerSwipes,
                                 onKeyboardVisibilityChange: { systemKeyboardIsPresented = $0 },
                                 onSoftwareKeyboardDismissed: { keyboardRequest = nil },
                                 inlineKeyboard: inlineBridge)
@@ -483,6 +485,10 @@ struct ScreenKeyStyle: ButtonStyle {
 struct GuestRemoteControlBar: View {
     @ObservedObject var screen: GuestConnectionModel
     var onReturn: (() -> Void)? = nil
+    @Binding var sendShortcuts: Bool
+    @Binding var threeFingerSwipesEnabled: Bool
+    let captureStatus: MacScreenCaptureStatus
+    var directSwipesUnavailable = false
     private var allowsInput: Bool {
         screen.draftInputGrant != nil
     }
@@ -498,24 +504,28 @@ struct GuestRemoteControlBar: View {
                 HStack {
                     connectionInfo
                     Spacer(minLength: 0)
-                    if let grant = screen.draftInputGrant { inputControls(grant: grant) }
-                    qualityButton
-                    ScreenAudioToggle(screen: screen)
+                    toolbarControls
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        connectionInfo
-                        Spacer(minLength: 0)
-                        qualityButton
-                        ScreenAudioToggle(screen: screen)
-                    }
-                    if let grant = screen.draftInputGrant {
-                        HStack { inputControls(grant: grant) }
-                    }
+                    HStack { connectionInfo }
+                    toolbarControls
                 }
             }
             .font(.callout)
             .buttonStyle(.bordered)
+            if allowsInput && directSwipesUnavailable {
+                Text("screen.trackpad.direct.unavailable.mac")
+                    .font(.caption)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if allowsInput && sendShortcuts && (captureStatus == .appEventsOnly || !GuestScreenInput.isTrusted) {
+                Button("screen.capture.access") {
+                    GuestScreenInput.requestAccessibility()
+                    NSWorkspace.shared.open(ReceiverPermissionIssue.accessibility.settingsURL)
+                }
+                .buttonStyle(.link)
+                .font(.caption)
+            }
             if let message = screen.screenAudioMessage {
                 Text(verbatim: message)
                     .font(.callout)
@@ -539,6 +549,7 @@ struct GuestRemoteControlBar: View {
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .background(JIKAStyle.surface)
         .environment(\.colorScheme, .dark)
@@ -565,41 +576,80 @@ struct GuestRemoteControlBar: View {
         .font(.caption.weight(.medium)).foregroundStyle(JIKAStyle.muted)
     }
 
-    private var qualityButton: some View {
-        ScreenQualityPicker(compact: true, screen: screen)
-            .labelStyle(.iconOnly)
-            .help("screen.quality.receive")
+    private var toolbarControls: some View {
+        HStack(spacing: 6) {
+            if let grant = screen.draftInputGrant { inputControls(grant: grant) }
+            ScreenQualityPicker(compact: true, screen: screen)
+                .labelStyle(.iconOnly)
+                .help("screen.quality.receive")
+            ScreenAudioToggle(screen: screen)
+        }
+        .fixedSize()
     }
 
     @ViewBuilder
     private func inputControls(grant: UUID) -> some View {
-        Button(ScreenSystemAction.missionControl.title) {
-            send(.systemAction(.missionControl), grant: grant)
+        ForEach([ScreenSystemAction.missionControl, .previousDesktop, .nextDesktop], id: \.self) { action in
+            Button {
+                send(.systemAction(action), grant: grant)
+            } label: {
+                DesktopActionIcon(action: action)
+            }
+            .help(action.title)
+            .accessibilityLabel(Text(verbatim: action.title))
+            .accessibilityIdentifier("screen.controls.command." + action.rawValue)
         }
-        .accessibilityIdentifier("screen.controls.command.missionControl")
         shortcutMenu(grant: grant)
-        Button(isEnteringText ? L("control.text.close") : L("control.text.enter"), systemImage: "keyboard") {
+        Toggle(isOn: $sendShortcuts) {
+            ForwardingIcon(input: .shortcuts, enabled: sendShortcuts)
+        }
+        .toggleStyle(.button)
+        .help(sendShortcuts ? L("screen.capture.disable") : L("screen.capture.enable"))
+        .accessibilityLabel(Text("screen.capture.title"))
+        .accessibilityHint(Text("screen.capture.description"))
+        .accessibilityIdentifier("screen.controls.capture")
+        Toggle(isOn: $threeFingerSwipesEnabled) {
+            ForwardingIcon(input: .threeFingerSwipe, enabled: threeFingerSwipesEnabled)
+        }
+        .toggleStyle(.button)
+        .accessibilityLabel(Text("screen.trackpad.three.finger.swipes"))
+        .accessibilityIdentifier("screen.controls.threeFingerSwipes")
+        .help("screen.trackpad.three.finger.swipes")
+        Button {
             isEnteringText.toggle()
             if !isEnteringText { textFocused = false }
+        } label: {
+            RoundedRectangle(cornerRadius: 2)
+                .strokeBorder(lineWidth: 1.4)
+                .frame(width: 26, height: 13)
+                .overlay(alignment: .leading) {
+                    HStack(spacing: 1.5) {
+                        Text(verbatim: "Aa").font(.system(size: 8, weight: .medium))
+                        Rectangle().frame(width: 1, height: 8)
+                    }
+                    .padding(.leading, 3.5)
+                }
         }
-        .labelStyle(.iconOnly)
+        .accessibilityLabel(isEnteringText ? L("control.text.close") : L("control.text.enter"))
         .help(isEnteringText ? L("control.text.close") : L("control.text.enter"))
         .accessibilityIdentifier("guest.control.text")
     }
 
     private func shortcutMenu(grant: UUID) -> some View {
-        Menu("keyboard.shortcuts") {
-            ForEach([ScreenSystemAction.previousDesktop, .nextDesktop], id: \.self) { action in
-                Button(action.title) { send(.systemAction(action), grant: grant) }
-            }
+        Menu {
             shortcutButtons(ScreenCommand.navigation, grant: grant)
             Divider()
             shortcutButtons(ScreenCommand.editing, grant: grant)
             Divider()
             shortcutButtons(ScreenCommand.windowAndApp, grant: grant)
+        } label: {
+            Text(verbatim: "⌘+")
+                .font(.system(size: 13, weight: .semibold))
         }
+        .menuIndicator(.visible)
         .fixedSize()
-        .accessibilityLabel("control.mac.shortcuts")
+        .help("screen.shortcut.send.from.menu")
+        .accessibilityLabel("screen.shortcut.send.from.menu")
         .accessibilityIdentifier("screen.controls.shortcuts")
     }
 
@@ -623,6 +673,93 @@ struct GuestRemoteControlBar: View {
         screen.enqueueRemoteControl(.text(draft))
         draft = ""
         textFocused = true
+    }
+}
+
+private struct DesktopActionIcon: View {
+    let action: ScreenSystemAction
+
+    var body: some View {
+        Group {
+            switch action {
+            case .missionControl:
+                Path { path in
+                    for rect in [CGRect(x: 1, y: 1, width: 11, height: 7),
+                                 CGRect(x: 14.5, y: 2, width: 5.5, height: 5),
+                                 CGRect(x: 3, y: 10.5, width: 6, height: 4.5),
+                                 CGRect(x: 11.5, y: 10, width: 9, height: 6)] {
+                        path.addRoundedRect(in: rect, cornerSize: CGSize(width: 1, height: 1))
+                    }
+                }
+                .stroke(lineWidth: 1.4)
+            case .previousDesktop, .nextDesktop:
+                RoundedRectangle(cornerRadius: 2)
+                    .strokeBorder(lineWidth: 1.4)
+                    .frame(width: 20, height: 14)
+                    .overlay {
+                        Image(systemName: action == .previousDesktop ? "arrow.left" : "arrow.right")
+                            .font(.system(size: 9, weight: .bold))
+                    }
+            }
+        }
+        .frame(width: 22, height: 17)
+    }
+}
+
+private struct ForwardingIcon: View {
+    enum Input { case shortcuts, threeFingerSwipe }
+    let input: Input
+    let enabled: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            switch input {
+            case .shortcuts:
+                drawShortcutKeys(in: context)
+            case .threeFingerSwipe:
+                drawSwipe(in: context)
+            }
+            if !enabled {
+                var slash = Path()
+                slash.move(to: CGPoint(x: size.width / 2 - 8.5, y: 1))
+                slash.addLine(to: CGPoint(x: size.width / 2 + 8.5, y: size.height - 1))
+                // The clear margin keeps the slash legible against the keycaps and fingertips.
+                context.blendMode = .clear
+                context.stroke(slash, with: .foreground, style: StrokeStyle(lineWidth: 3.8, lineCap: .round))
+                context.blendMode = .normal
+                context.stroke(slash, with: .foreground, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+            }
+        }
+        .frame(width: input == .shortcuts ? 40 : 22, height: 18)
+    }
+
+    private func drawShortcutKeys(in context: GraphicsContext) {
+        for x in [1.0, 25.5] {
+            let cap = CGRect(x: x, y: 2.5, width: 13.5, height: 13)
+            context.stroke(Path(roundedRect: cap, cornerRadius: 2.4), with: .foreground, lineWidth: 1.3)
+        }
+        context.draw(Image(systemName: "command"), in: CGRect(x: 3.5, y: 4.7, width: 8.5, height: 8.6))
+        var plus = Path()
+        plus.move(to: CGPoint(x: 17.25, y: 9))
+        plus.addLine(to: CGPoint(x: 22.75, y: 9))
+        plus.move(to: CGPoint(x: 20, y: 6.25))
+        plus.addLine(to: CGPoint(x: 20, y: 11.75))
+        context.stroke(plus, with: .foreground, style: StrokeStyle(lineWidth: 1.35, lineCap: .round))
+    }
+
+    private func drawSwipe(in context: GraphicsContext) {
+        for rect in [CGRect(x: 2.5, y: 11, width: 4.5, height: 6.5),
+                     CGRect(x: 8.75, y: 8.75, width: 4.5, height: 8.75),
+                     CGRect(x: 15, y: 10, width: 4.5, height: 7.5)] {
+            context.fill(Path(roundedRect: rect, cornerRadius: rect.width / 2), with: .foreground)
+        }
+        var arrow = Path()
+        arrow.move(to: CGPoint(x: 11, y: 6.6))
+        arrow.addLine(to: CGPoint(x: 11, y: 0.9))
+        arrow.move(to: CGPoint(x: 8.1, y: 3.8))
+        arrow.addLine(to: CGPoint(x: 11, y: 0.9))
+        arrow.addLine(to: CGPoint(x: 13.9, y: 3.8))
+        context.stroke(arrow, with: .foreground, style: StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round))
     }
 }
 #endif

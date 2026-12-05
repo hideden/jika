@@ -13,6 +13,8 @@ enum MacDisplayAwakeMode: String, Codable, CaseIterable, Sendable {
 }
 
 enum MacScreenSharingPreferences {
+    static let sendShortcutsKey = "mac.screen.sendShortcuts"
+    static let threeFingerSwipesKey = "mac.screen.threeFingerSwipesEnabled"
     static let displayAwakeEnabledKey = "mac.screen.displayAwakeEnabled"
     static let displayAwakeModeKey = "mac.screen.displayAwakeMode"
     static let keepAwakeWithLidClosedKey = "mac.screen.keepAwakeWithLidClosed"
@@ -85,6 +87,7 @@ struct MacPreferencesView: View {
     @AppStorage(MacScreenSharingPreferences.displayAwakeModeKey) private var displayAwakeMode = MacDisplayAwakeMode.whileRunning
     @AppStorage(MacScreenSharingPreferences.keepAwakeWithLidClosedKey) private var keepAwakeWithLidClosed = false
     @AppStorage(MacScreenSharingPreferences.blockScreenControlOfJIKAKey) private var blockScreenControlOfJIKA = false
+    @AppStorage(MacScreenSharingPreferences.sendShortcutsKey) private var sendShortcuts = false
     private var model: SessionModel { connections.setup }
 
     var body: some View {
@@ -241,6 +244,22 @@ struct MacPreferencesView: View {
                         if blocked { GuestScreenInput.releaseHeldInput() }
                     }
                 } header: { Text("device.this.mac") }
+                Section("screen.keyboard.section") {
+                    Toggle(isOn: $sendShortcuts) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("screen.capture.title")
+                            Text("screen.capture.hint")
+                                .font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .accessibilityLabel(Text("screen.capture.title"))
+                    .accessibilityHint(Text("screen.capture.hint"))
+                    .accessibilityIdentifier("mac.settings.screen.sendShortcuts")
+                }
+                Section("screen.trackpad.swipes") {
+                    MacScreenSwipeControls()
+                }
                 MacScreenShortcutSettings()
                 ScreenQualitySettings()
             }

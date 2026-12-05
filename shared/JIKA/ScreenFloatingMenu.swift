@@ -16,7 +16,7 @@ struct ScreenFloatingMenu: View {
     @Binding var page: Page?
     let screen: GuestConnectionModel?
     let receivedSize: CGSize?
-    var directSwipeFingerCounts: Set<Int> = []
+    var directSwipeFingerCounts: Set<Int>?
     var inputTarget: UUID?
     let onReturn: () -> Void
 

@@ -48,6 +48,23 @@ final class PhoneViewerMenuTests: XCTestCase {
         }
     }
 
+    func testThreeFingerSwitchShowsSendMethodOnlyWhenEnabled() async throws {
+        let suite = "JIKA.SwipeSettingsMenu." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for enabled in [false, true] {
+            defaults.set(enabled, forKey: ThreeFingerSwipePreferences.enabledKey)
+            let settings = ScreenViewerSettings(receivedSize: nil, directSwipeFingerCounts: [3])
+                .defaultAppStorage(defaults)
+            let rows = try await renderedRows(settings, height: 410, named: "Three-finger swipes \(enabled)")
+            let text = rows.joined().lowercased().filter(\.isLetter)
+            XCTAssertTrue(text.contains("usethreefingerswipes"), rows.description)
+            XCTAssertEqual(text.contains("sendas"), enabled, rows.description)
+            XCTAssertEqual(text.contains("keyboard") && text.contains("shortcuts"), enabled, rows.description)
+            XCTAssertFalse(text.contains("fourfinger"), rows.description)
+        }
+    }
+
     func testViewOnlyScreenMenuCanToggleAudioAndShowsSettingsMetricsAndReturn() async throws {
         let session = SessionModel(role: .phone)
         let viewer = GuestConnectionModel(registeredSession: session, id: UUID(), isHost: false,

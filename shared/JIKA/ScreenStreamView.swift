@@ -10,11 +10,17 @@ struct ScreenStreamView: View {
     #if os(macOS)
     @FocusState private var wakeButtonFocused: Bool
     @State private var presentationID = UUID()
+    @AppStorage(MacScreenSharingPreferences.sendShortcutsKey) private var sendShortcuts = false
+    @State private var captureStatus = MacScreenCaptureStatus.idle
+    @AppStorage(MacScreenSharingPreferences.threeFingerSwipesKey) private var threeFingerSwipesEnabled = false
+    @AppStorage(ScreenSwipeMode.preferenceKey) private var swipeMode = ScreenSwipeMode.shortcut
+    private var directSwipesUnavailable: Bool {
+        threeFingerSwipesEnabled && swipeMode == .direct && !model.directSwipeFingerCounts.contains(3)
+    }
     #elseif os(iOS)
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(ScreenSwipeMode.preferenceKey) private var swipeMode = ScreenSwipeMode.deviceDefault
-    @AppStorage(ScreenSwipeFingerCount.preferenceKey) private var swipeFingerCount = ScreenSwipeFingerCount.four
+    var swipes = ThreeFingerSwipePreferences()
     @State private var viewportSize: CGSize = .zero
     @State private var zoom: (screen: ObjectIdentifier, factor: CGFloat)?
 
@@ -42,7 +48,9 @@ struct ScreenStreamView: View {
         #endif
         VStack(spacing: 0) {
             #if os(macOS)
-            GuestRemoteControlBar(screen: model, onReturn: onReturn)
+            GuestRemoteControlBar(screen: model, onReturn: onReturn, sendShortcuts: $sendShortcuts,
+                                  threeFingerSwipesEnabled: $threeFingerSwipesEnabled, captureStatus: captureStatus,
+                                  directSwipesUnavailable: directSwipesUnavailable)
             #endif
             ZStack {
                 Color.black
@@ -76,8 +84,7 @@ struct ScreenStreamView: View {
                     #if os(iOS)
                     GuestRemoteTouchSurface(image: image, controlEnabled: model.canSendRemoteControl && scenePhase == .active,
                                             inputGrant: inputGrant,
-                                            swipeMode: swipeMode.effective(supportsDirect: model.directSwipeFingerCounts.contains(swipeFingerCount.rawValue)),
-                                            swipeFingerCount: swipeFingerCount,
+                                            swipeMode: swipes.effectiveMode(supportedFingerCounts: model.directSwipeFingerCounts),
                                             cursorMode: model.activeCursorMode, remoteCursor: model.remoteCursorPosition,
                                             didPresentImage: model.didPresentScreenImage,
                                             didChangeZoom: { zoom = (screen, $0) },
@@ -89,13 +96,14 @@ struct ScreenStreamView: View {
                         .accessibilityIdentifier("screen.image")
                         .id(screen)
                     #else
-                    MacRemoteControlSurface(image: image, inputGrant: inputGrant) { frame in
-                        guard let inputGrant, model.draftInputGrant == inputGrant else { return }
-                        model.enqueueRemoteControl(frame)
+                    MacRemoteControlSurface(image: image, inputGrant: inputGrant, sendShortcuts: sendShortcuts,
+                                            swipeMode: threeFingerSwipesEnabled && !directSwipesUnavailable ? swipeMode : nil,
+                                            captureChanged: { captureStatus = $0 }) { frame in
+                        if let inputGrant { model.enqueueViewerInput(frame, grant: inputGrant) }
                     }
                         .accessibilityLabel("screen.sharing.mac.display")
                         .accessibilityIdentifier("screen.image")
-                        .id(ObjectIdentifier(model))
+                        .id(model.inputTargetRevision)
                     #endif
                 } else {
                     ProgressView("screen.video.waiting")
@@ -239,7 +247,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                     .overlay {
                         if draft == nil, password == nil {
                             ScreenFloatingMenu(page: $menuPage, screen: screen, receivedSize: stream.imageSize,
-                                               directSwipeFingerCounts: stream.directSwipeFingerCounts,
+                                               directSwipeFingerCounts: stream.allowsInput ? stream.directSwipeFingerCounts : nil,
                                                inputTarget: scenePhase == .active ? stream.inputTarget : nil,
                                                onReturn: { if let onReturn { onReturn() } else { dismiss() } })
                         }
@@ -250,6 +258,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                 let grant = screen?.draftInputGrant
                 GuestRemoteControlBar(controlEnabled: stream.allowsInput, hasControlGrant: stream.hasControlGrant,
                                       input: input, menuPresented: menuPage != nil,
+                                      supportsDirectThreeFingerSwipes: { [weak screen] in screen?.directSwipeFingerCounts.contains(3) == true },
                                       draftPresented: draft != nil || password != nil, inputGrant: grant,
                                       isCurrentGrant: { [weak screen] in screen?.draftInputGrant == $0 },
                                       openDictation: { keyboardOpen in

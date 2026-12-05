@@ -1,91 +1,51 @@
 import SwiftUI
-import UIKit
 
-enum ScreenSwipeFingerCount: Int, CaseIterable {
-    case three = 3, four = 4
+struct ThreeFingerSwipePreferences: DynamicProperty {
+    static let enabledKey = "screen.threeFingerSwipes.enabled"
+    @AppStorage(Self.enabledKey) var enabled = false
+    @AppStorage(ScreenSwipeMode.preferenceKey) var mode = ScreenSwipeMode.shortcut
 
-    static let preferenceKey = "screen.swipe.fingerCount"
-}
-
-enum ScreenSwipeMode: String {
-    case shortcut, direct
-
-    static let preferenceKey = "screen.swipe.mode"
-
-    static func migratePreferences(in defaults: UserDefaults) {
-        guard defaults.object(forKey: ScreenSwipeFingerCount.preferenceKey) == nil else { return }
-        let useThree = defaults.bool(forKey: "screen.threeFingerSwipe.shortcuts")
-        if defaults.object(forKey: preferenceKey) == nil {
-            let oldMode = defaults.string(forKey: "screen.fourFingerSwipe.mode").flatMap(Self.init(rawValue:))
-            if let mode = useThree ? .shortcut : oldMode {
-                defaults.set(mode.rawValue, forKey: preferenceKey)
-            }
-        }
-        let count: ScreenSwipeFingerCount = useThree ? .three : .four
-        defaults.set(count.rawValue, forKey: ScreenSwipeFingerCount.preferenceKey)
-    }
-
-    static func defaultMode(for idiom: UIUserInterfaceIdiom) -> Self {
-        idiom == .pad ? .direct : .shortcut
-    }
-
-    @MainActor static var deviceDefault: Self { defaultMode(for: UIDevice.current.userInterfaceIdiom) }
-
-    func effective(supportsDirect: Bool) -> Self {
-        supportsDirect ? self : .shortcut
-    }
-
-    func controlHint(fingerCount: ScreenSwipeFingerCount) -> String {
-        switch self {
-        case .direct: L(.screenGestureControlDirectHint(fingerCount.rawValue))
-        case .shortcut: L(.screenGestureControlHint(fingerCount.rawValue))
-        }
+    func effectiveMode(supportedFingerCounts: Set<Int>) -> ScreenSwipeMode? {
+        guard enabled, mode == .shortcut || supportedFingerCounts.contains(3) else { return nil }
+        return mode
     }
 }
 
 struct ScreenSwipeModePicker: View {
     var directSwipeFingerCounts: Set<Int>?
-    @AppStorage(ScreenSwipeMode.preferenceKey) private var mode = ScreenSwipeMode.deviceDefault
-    @AppStorage(ScreenSwipeFingerCount.preferenceKey) private var fingerCount = ScreenSwipeFingerCount.four
-
-    private var supportsDirect: Bool {
-        directSwipeFingerCounts?.contains(fingerCount.rawValue) ?? true
-    }
+    var swipes = ThreeFingerSwipePreferences()
 
     var body: some View {
-        LabeledContent("screen.gesture.swipe.fingers") {
-            Picker("screen.gesture.swipe.fingers", selection: $fingerCount) {
-                ForEach(ScreenSwipeFingerCount.allCases, id: \.self) { count in
-                    Text(.screenGestureSwipeFingerCount(count.rawValue)).tag(count)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("screen.gesture.swipe.fingers")
-        }
+        Toggle("screen.trackpad.three.finger.swipes", isOn: swipes.$enabled)
+            .accessibilityIdentifier("screen.gesture.threeFingerSwipes")
 
-        VStack(alignment: .leading, spacing: 4) {
-            LabeledContent("screen.gesture.swipe.mode") {
-                Picker("screen.gesture.swipe.mode", selection: $mode) {
-                    Text("screen.gesture.swipe.direct").tag(ScreenSwipeMode.direct)
-                    Text("screen.gesture.swipe.shortcut").tag(ScreenSwipeMode.shortcut)
+        if swipes.enabled {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text("screen.gesture.swipe.mode")
+                    Spacer(minLength: 4)
+                    Picker("screen.gesture.swipe.mode", selection: swipes.$mode) {
+                        Text("screen.gesture.swipe.direct").tag(ScreenSwipeMode.direct)
+                        Text("screen.gesture.swipe.shortcut").tag(ScreenSwipeMode.shortcut)
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .layoutPriority(1)
+                    .accessibilityIdentifier("screen.gesture.swipe.mode")
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("screen.gesture.swipe.mode")
-            }
-            Group {
-                if mode == .direct && !supportsDirect {
-                    Text(.screenGestureSwipeUnavailable(fingerCount.rawValue))
-                } else if mode == .direct {
-                    Text("screen.gesture.swipe.direct.hint")
-                } else {
-                    Text("screen.gesture.swipe.shortcut.hint")
+                Group {
+                    if swipes.mode == .direct && directSwipeFingerCounts?.contains(3) == false {
+                        Text("screen.trackpad.direct.unavailable")
+                    } else if swipes.mode == .direct {
+                        Text("screen.trackpad.direct.hint")
+                    } else {
+                        Text("screen.gesture.swipe.shortcut.hint")
+                    }
                 }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

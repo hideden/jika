@@ -190,10 +190,6 @@ private struct PhonePeerDetail: View {
                                  screenID: "peer.screen.open", canControlScreen: model.registeredScreen?.canSendRemoteControl == true,
                                  showTerminal: { show(.terminal) },
                                  showScreen: { show(.screen) })
-                if let registration = model.browserDataStoreIdentifier {
-                    PeerPresentationPreferences(registration: registration, defaults: model.cloudPreferences)
-                        .padding(.horizontal)
-                }
                 ConnectionStatusSections(model: model, peerName: displayName, isVisible: tool == nil)
             } else if let error = model.error, !waitingToReconnect {
                 VStack(spacing: 16) {
@@ -245,6 +241,13 @@ private struct PhonePeerDetail: View {
         }
         .navigationTitle(model.phase == .connected ? "" : displayName)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if model.phase == .connected {
+                ToolbarItem(placement: .topBarTrailing) {
+                    PhoneDeviceDetailsLink(connections: connections, name: displayName, fingerprint: link.id)
+                }
+            }
+        }
         .fullScreenCover(item: presentedTool) { selected in
             switch selected {
             case .terminal:
@@ -461,7 +464,7 @@ private struct PhoneAppLockSettings: View {
 }
 
 @MainActor
-private struct PhoneRegisteredDeviceSettings: View {
+struct PhoneRegisteredDeviceSettings: View {
     @ObservedObject var connections: OutgoingConnections
     let name: String
     let fingerprint: String
@@ -470,12 +473,23 @@ private struct PhoneRegisteredDeviceSettings: View {
     @Environment(\.dismiss) private var dismiss
 
     private var linkActive: Bool {
+        if connections.isStartingConnection(to: fingerprint) { return true }
         guard let model = connections.link(for: fingerprint)?.model else { return false }
         return model.cloudBusy || (model.phase != .idle && model.phase != .ended)
     }
 
     var body: some View {
         Form {
+            if let registration = connections.setup.mcpRegistration(for: fingerprint) {
+                Section {
+                    PeerPresentationPreferences(registration: registration, defaults: connections.setup.cloudPreferences)
+                } header: {
+                    Text("mcp.viewer.mac.requests")
+                } footer: {
+                    Text("mcp.viewer.open.hint")
+                }
+                .listRowBackground(JIKAStyle.surface)
+            }
             Section("pairing.key.fingerprint") {
                 Text(verbatim: groupedFingerprint(fingerprint))
                     .font(.body.monospaced())
@@ -492,7 +506,9 @@ private struct PhoneRegisteredDeviceSettings: View {
             .listRowBackground(JIKAStyle.surface)
         }
         .phoneGroupedSurface()
+        .textCase(nil)
         .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("pairing.unpair.device.prompt", isPresented: $removing, titleVisibility: .visible) {
             Button("pairing.unpair", role: .destructive) {
                 guard !linkActive else { return }

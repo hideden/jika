@@ -121,3 +121,43 @@ struct GuestGestureUpdates {
     }
 }
 
+/// Keep the newest contact positions while the next sample is waiting for its time slot.
+/// Release includes the final measured movement even for a swipe shorter than one interval.
+struct ScreenTrackpadUpdates {
+    private var last: [TrackpadContact]?
+    private var pending: TrackpadContactFrame?
+    private var nextUpdate: TimeInterval = 0
+    var hasActiveContacts: Bool { last != nil }
+    var hasPendingUpdate: Bool { pending != nil }
+
+    func delayUntilNextUpdate(at time: TimeInterval) -> Duration {
+        .seconds(max(0, nextUpdate - time))
+    }
+
+    mutating func accept(_ frame: TrackpadContactFrame, at time: TimeInterval) -> [TrackpadContactFrame] {
+        switch frame.phase {
+        case .began:
+            guard last == nil else { return [] }
+            last = frame.contacts
+            nextUpdate = time + 1.0 / 30
+            return [frame]
+        case .moved:
+            guard let last else { return [] }
+            pending = frame.contacts == last ? nil : frame
+            return takeUpdate(at: time).map { [$0] } ?? []
+        case .ended, .cancelled:
+            guard last != nil else { return [] }
+            defer { self = Self() }
+            if frame.phase == .ended, let pending { return [pending, frame] }
+            return [frame]
+        }
+    }
+
+    mutating func takeUpdate(at time: TimeInterval) -> TrackpadContactFrame? {
+        guard let pending, time >= nextUpdate else { return nil }
+        last = pending.contacts
+        self.pending = nil
+        nextUpdate = time + 1.0 / 30
+        return pending
+    }
+}

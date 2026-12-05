@@ -9,10 +9,6 @@ struct JIKAApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var appLock = PhoneAppLock()
 
-    init() {
-        ScreenSwipeMode.migratePreferences(in: .standard)
-    }
-
     private var isUnitTestHost: Bool {
         #if DEBUG
         ProcessInfo.processInfo.environment["JIKA_UNIT_TEST_HOST"] == "1"

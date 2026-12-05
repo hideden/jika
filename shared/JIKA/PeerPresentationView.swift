@@ -6,28 +6,73 @@ import Quartz
 #endif
 
 struct PeerPresentationPreferences: View {
-    @AppStorage private var browser: String
-    @AppStorage private var file: String
+    @AppStorage private var browser: PeerPresentationPolicy
+    @AppStorage private var file: PeerPresentationPolicy
 
     init(registration: UUID, defaults: UserDefaults) {
-        _browser = AppStorage(wrappedValue: PeerPresentationPolicy.ask.rawValue,
+        _browser = AppStorage(wrappedValue: .ask,
                               PeerPresentationPolicy.key(for: registration, browser: true), store: defaults)
-        _file = AppStorage(wrappedValue: PeerPresentationPolicy.ask.rawValue,
+        _file = AppStorage(wrappedValue: .ask,
                            PeerPresentationPolicy.key(for: registration, browser: false), store: defaults)
     }
 
     var body: some View {
+        #if os(iOS)
+        preferenceRow("browser.title", icon: "globe", selection: $browser)
+        preferenceRow("mcp.viewer.files", icon: "doc", selection: $file)
+        #else
         DisclosureGroup("mcp.viewer.incoming") {
             picker("browser.title", selection: $browser)
             picker("mcp.viewer.files", selection: $file)
         }
+        #endif
     }
 
-    private func picker(_ title: LocalizedStringKey, selection: Binding<String>) -> some View {
+    private func picker(_ title: LocalizedStringKey, selection: Binding<PeerPresentationPolicy>) -> some View {
         Picker(title, selection: selection) {
-            Text("mcp.viewer.ask").tag(PeerPresentationPolicy.ask.rawValue)
-            Text("mcp.viewer.allow").tag(PeerPresentationPolicy.allow.rawValue)
-            Text("mcp.viewer.deny").tag(PeerPresentationPolicy.deny.rawValue)
+            ForEach(PeerPresentationPolicy.allCases, id: \.self) { policy in
+                Text(policy.title).tag(policy)
+            }
+        }
+    }
+
+    #if os(iOS)
+    private func preferenceRow(_ title: LocalizedStringKey, icon: String, selection: Binding<PeerPresentationPolicy>) -> some View {
+        Menu {
+            picker(title, selection: selection).pickerStyle(.inline)
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(JIKAStyle.accentText)
+                    .frame(width: 36, height: 36)
+                    .background(JIKAStyle.accentSoft, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.body.weight(.semibold)).foregroundStyle(JIKAStyle.ink)
+                    Text(selection.wrappedValue.title).font(.subheadline).foregroundStyle(JIKAStyle.muted)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(JIKAStyle.muted)
+            }
+            .padding(.vertical, 4)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(title))
+        .accessibilityValue(Text(selection.wrappedValue.title))
+    }
+    #endif
+}
+
+private extension PeerPresentationPolicy {
+    var title: LocalizedStringKey {
+        switch self {
+        case .ask: "mcp.viewer.ask"
+        case .allow: "mcp.viewer.allow"
+        case .deny: "mcp.viewer.deny"
         }
     }
 }

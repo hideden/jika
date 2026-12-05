@@ -2,6 +2,47 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
+struct MacScreenSwipeControls: View {
+    @AppStorage(MacScreenSharingPreferences.threeFingerSwipesKey) private var enabled = false
+    @AppStorage(ScreenSwipeMode.preferenceKey) private var mode = ScreenSwipeMode.shortcut
+
+    var body: some View {
+        Toggle(isOn: $enabled) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("screen.trackpad.three.finger.swipes")
+                if enabled {
+                    Text("screen.trackpad.swipes.hint")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .toggleStyle(.switch)
+        .accessibilityLabel(Text("screen.trackpad.three.finger.swipes"))
+        .accessibilityIdentifier("mac.settings.screen.threeFingerSwipes")
+        if enabled {
+            VStack(alignment: .leading, spacing: 4) {
+                Picker("screen.gesture.swipe.mode", selection: $mode) {
+                    Text("screen.gesture.swipe.direct").tag(ScreenSwipeMode.direct)
+                    Text("screen.gesture.swipe.shortcut").tag(ScreenSwipeMode.shortcut)
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("mac.settings.screen.swipeMode")
+                Group {
+                    if mode == .direct {
+                        Text("screen.trackpad.direct.hint")
+                    } else {
+                        Text("screen.gesture.swipe.shortcut.hint")
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+
 struct MacScreenShortcutSettings: View {
     var body: some View {
         Section {

@@ -1,7 +1,21 @@
 import Foundation
 
+enum ScreenSwipeMode: String {
+    case shortcut, direct
+
+    static let preferenceKey = "screen.swipe.mode"
+}
+
 enum ScreenSystemAction: String, Codable, CaseIterable, Sendable {
     case missionControl, previousDesktop, nextDesktop
+
+    /// Finger travel in points, with positive Y pointing down.
+    static func swipe(for delta: CGPoint, minimumTravel: CGFloat = 40) -> Self? {
+        let (x, y) = (abs(delta.x), abs(delta.y))
+        if x >= minimumTravel, x >= 1.25 * y { return delta.x < 0 ? .nextDesktop : .previousDesktop }
+        if delta.y <= -minimumTravel, y >= 1.25 * x { return .missionControl }
+        return nil
+    }
 
     var title: String {
         switch self {
@@ -87,7 +101,9 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
         case shift, control, option, command
     }
 
-    enum PointerPress: String, Codable, Sendable { case click, doubleClick, secondaryClick, beginDrag }
+    enum PointerPress: String, Codable, Sendable {
+        case click, doubleClick, secondaryClick, beginDrag, middleClick, backClick, forwardClick
+    }
 
     case wakeDisplay
     case heldModifiers([Modifier])
