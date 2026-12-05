@@ -50,6 +50,39 @@ final class BrowserLoopbackTests: XCTestCase {
         }
     }
 
+    func testPortTicketIsBoundToOneRequestAndItsPreflight() throws {
+        let origin = try XCTUnwrap(BrowserLoopbackOrigin(URL(string: "http://[::1]:80")!))
+        let source = origin.replacingPort(with: 3000)
+        XCTAssertEqual(origin.webOrigin, "http://[::1]")
+        XCTAssertEqual(source.webOrigin, "http://[::1]:3000")
+        let destination = RemoteBrowserTab.restoringLocalPort(in: URL(string: "http://[::1]/api")!)
+        XCTAssertEqual(try BrowserLoopbackOrigin(destination), origin)
+        let grant = BrowserLoopbackGrant(origin: origin)
+        let ticket = BrowserPortTicket(id: UUID(), holder: UUID(), source: source.webOrigin,
+                                       path: "/api?one=1%202", method: "POST")
+        func authorize(_ method: String, path: String? = nil,
+                       sourceOrigin: String? = nil, preflight: String? = nil) -> BrowserForwardedRequest? {
+            let tagged = (path ?? ticket.path) + "&" + BrowserPortTicket.queryKey + "=" + ticket.id.uuidString
+            var lines = [method + " " + tagged + " HTTP/1.1", "Host: [::1]", "Origin: " + (sourceOrigin ?? source.webOrigin)]
+            if let preflight { lines.append("Access-Control-Request-Method: " + preflight) }
+            return grant.authenticatedRequest(Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8),
+                                              reader: BrowserHTTPReader())
+        }
+        grant.register(ticket)
+        XCTAssertNil(authorize("GET"))
+        XCTAssertNil(authorize("POST", path: "/elsewhere?q=1"))
+        XCTAssertNil(authorize("POST", sourceOrigin: "http://other.invalid"))
+        XCTAssertNil(authorize("OPTIONS", preflight: "DELETE"))
+        XCTAssertNotNil(authorize("OPTIONS", preflight: "POST"))
+        XCTAssertNil(authorize("OPTIONS", preflight: "POST"))
+        let accepted = try XCTUnwrap(authorize("POST"))
+        XCTAssertTrue(String(decoding: accepted.headers, as: UTF8.self).hasPrefix("POST /api?one=1%202 HTTP/1.1\r\n"))
+        XCTAssertNil(authorize("POST"))
+        grant.register(ticket)
+        grant.revokeTickets(for: ticket.holder)
+        XCTAssertNil(authorize("POST"))
+    }
+
     func testCredentialInstalledHttpOnlyThenRemovedOnRetirement() async throws {
         let dataStore = WKWebsiteDataStore.nonPersistent()
         defer { withExtendedLifetime(dataStore) {} }

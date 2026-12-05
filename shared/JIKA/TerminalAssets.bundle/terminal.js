@@ -24,6 +24,7 @@
     let host = false, active = false, backgroundReplies = false, replying = false;
     let draftOpen = false;
     let sharedViewport = false, followSharedCursor = false;
+    let imageAddon, imageQueryHandlers = [], previousImageID = 0;
     // Only the host answers a terminal application's capability/position queries.
     // Both renderers continue to receive the same bytes and accept real keystrokes.
     function handleHostQuery() {
@@ -56,6 +57,29 @@
     viewport.className = "terminal-viewport";
     panel.append(viewport);
     terminal.open(viewport);
+    function setInlineImages(enabled) {
+        if (enabled === Boolean(imageAddon)) return;
+        if (!enabled) {
+            // Buffer cells retain their image IDs even after the add-on is disposed.
+            previousImageID = imageAddon._storage._lastId;
+            imageQueryHandlers.forEach(handler => handler.dispose());
+            imageQueryHandlers = [];
+            imageAddon.dispose();
+            imageAddon = undefined;
+            return;
+        }
+        imageAddon = new ImageAddon.ImageAddon({
+            iipSupport: false, enableSizeReports: false, showPlaceholder: false,
+            pixelLimit: 2_000_000, sixelSizeLimit: 2 * 1024 * 1024, storageLimit: 8
+        });
+        terminal.loadAddon(imageAddon);
+        imageAddon._storage._lastId = imageAddon._storage._lowestId = previousImageID;
+        // Register last so the host-only reply policy also covers the add-on's handlers.
+        imageQueryHandlers = [
+            terminal.parser.registerCsiHandler({final: "c"}, handleHostQuery),
+            terminal.parser.registerCsiHandler({prefix: "?", final: "S"}, handleHostQuery)
+        ];
+    }
     // A native system/keyboard paste reaches xterm as a trusted DOM event.
     // Native accessory and menu actions call terminal.paste directly.
     viewport.addEventListener("paste", event => {
@@ -64,6 +88,12 @@
         const text = event.clipboardData?.getData("text/plain");
         if (text) notify({type: "systemPaste", text});
     }, true);
+    const webLinks = installTerminalWebLinks(terminal, () => cellSize(), canOpenLinkWithMouse);
+    function openLink(link) {
+        if (link.startsWith("/")) notify({type: "openSharedPath", path: link});
+        else notify({type: "openURL", url: link});
+    }
+    let pressedLink, ownsApplicationMousePress = false;
     let previouslySelected = false;
     terminal.onSelectionChange(() => {
         const selected = terminal.hasSelection();
@@ -90,17 +120,12 @@
         if (document.activeElement === terminal.textarea) terminal.blur();
         terminal.focus();
     }
-    function showKeyboardFromTap() {
-        if (!active || !viewportActive || draftOpen) return;
-        if (!host && panel.classList.contains("phone-input")) {
-            if (keyboardMode !== "custom" && !keyboardVisible) {
-                performTerminalKeyboardAction("OpenSystem");
-                return;
-            }
-        }
-        showKeyboard();
-    }
     const doubleTapInterval = 350;
+    const reportsMouse = () => terminal.modes.mouseTrackingMode !== "none";
+    function canOpenLinkWithMouse(event) {
+        return !host && viewportActive && !draftOpen && !event.shiftKey && !event.ctrlKey && !event.altKey &&
+            (!active || !reportsMouse() || event.metaKey);
+    }
     let touchStart, previousPasteTap, touchWheelPan, momentumFrame = null, ignoreTouchClickUntil = 0;
     function suppressTouchClick(event) {
         if (event.cancelable) event.preventDefault();
@@ -112,12 +137,62 @@
         cancelPan: cancelTerminalPan, panViewport: panTerminalViewport,
         copy: text => notify({type: "copySelection", text})
     });
+    panel.addEventListener("pointerdown", event => {
+        if (event.pointerType === "mouse") ignoreTouchClickUntil = 0;
+    }, true);
+    panel.addEventListener("mousedown", event => {
+        pressedLink = undefined;
+        if (panel.classList.contains("phone-input") && performance.now() < ignoreTouchClickUntil) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            return;
+        }
+        if (event.isTrusted && event.button === 0 && canOpenLinkWithMouse(event) && !hasSelectedText()) {
+            pressedLink = webLinks.at(event.clientX, event.clientY);
+        }
+        // Keep the down, drag and up for a viewer link out of the application.
+        ownsApplicationMousePress = Boolean(pressedLink) && reportsMouse();
+        if (ownsApplicationMousePress) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+        }
+    }, true);
+    document.addEventListener("mousemove", event => {
+        if (ownsApplicationMousePress && event.buttons & 1) event.stopImmediatePropagation();
+    }, true);
+    document.addEventListener("mouseup", event => {
+        if (event.button !== 0 || !ownsApplicationMousePress) return;
+        ownsApplicationMousePress = false;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, true);
+    window.addEventListener("blur", () => { pressedLink = undefined; ownsApplicationMousePress = false; });
     panel.addEventListener("click", event => {
-        if (event.detail > 0 && event.pointerType !== "mouse" && performance.now() < ignoreTouchClickUntil) return;
-        showKeyboardFromTap();
+        if (panel.classList.contains("phone-input") && performance.now() < ignoreTouchClickUntil) return;
+        const link = pressedLink;
+        pressedLink = undefined;
+        if (link && event.isTrusted && event.detail === 1 && !host && viewportActive && !draftOpen &&
+            !hasSelectedText() && link === webLinks.at(event.clientX, event.clientY)) {
+            openLink(link);
+            return;
+        }
+        if (active && viewportActive && !draftOpen && !panel.classList.contains("phone-input")) showKeyboard();
     });
     function hasSelectedText() {
         return terminal.hasSelection() || window.getSelection()?.isCollapsed === false;
+    }
+    function sendTouchClick(point) {
+        // Use xterm's cell and pixel coordinates and its negotiated mouse encoding.
+        const core = terminal._core;
+        const screen = core.screenElement;
+        const bounds = screen.getBoundingClientRect();
+        if (point.clientX < bounds.left || point.clientX >= bounds.right ||
+            point.clientY < bounds.top || point.clientY >= bounds.bottom) return;
+        const coords = core._mouseService.getMouseReportCoords(point, screen);
+        if (!coords) return;
+        const click = {...coords, button: 0, ctrl: false, alt: false, shift: false};
+        core.coreMouseService.triggerMouseEvent({...click, action: 1});
+        core.coreMouseService.triggerMouseEvent({...click, action: 0});
     }
     document.addEventListener("touchstart", event => {
         if (!panel.contains(event.target)) previousPasteTap = null;
@@ -128,7 +203,7 @@
         ignoreTouchClickUntil = braking ? performance.now() + 500 : 0;
         touchStart = event.touches.length === 1 && !hasSelectedText()
             ? {id: point.identifier, x: point.clientX, y: point.clientY, time: event.timeStamp, wheelMode: applicationWheelMode(),
-               pan: null, braking, previousPasteTap}
+               pan: null, braking, previousPasteTap, link: webLinks.at(point.clientX, point.clientY)}
             : null;
         previousPasteTap = null;
     }, {capture: true, passive: true});
@@ -178,33 +253,27 @@
             }
             return;
         }
-        if (host || !active || hasSelectedText()) return;
         const elapsed = event.timeStamp - start.time;
-        if (elapsed < 500 && tapped) {
-            if (!start.moved && viewportActive && !draftOpen &&
-                panel.classList.contains("phone-input")) {
+        if (host || hasSelectedText() || !panel.classList.contains("phone-input")) return;
+        if (!start.moved && tapped && elapsed < doubleTapInterval && viewportActive && !draftOpen && paneFocused) {
+            const buffer = terminal.buffer.active;
+            if (active && reportsMouse() && buffer.viewportY === buffer.baseY) {
+                suppressTouchClick(event);
+                sendTouchClick(point);
+            } else if (event.isTrusted && start.link && start.link === webLinks.at(point.clientX, point.clientY)) {
+                suppressTouchClick(event);
+                openLink(start.link);
+            } else if (active) {
+                suppressTouchClick(event);
                 const previous = start.previousPasteTap;
                 if (previous && event.timeStamp - previous.time <= doubleTapInterval &&
                     Math.hypot(point.clientX - previous.x, point.clientY - previous.y) <= 24) {
-                    suppressTouchClick(event);
                     if (event.isTrusted) notify({type: "doubleTapPaste"});
-                    return;
-                }
-                const tap = {x: point.clientX, y: point.clientY, time: event.timeStamp};
-                previousPasteTap = tap;
-                if (keyboardMode !== "custom" && !keyboardVisible) {
-                    // Opening the IME on the first tap could move the viewport under the second.
-                    suppressTouchClick(event);
-                    setTimeout(() => {
-                        if (previousPasteTap !== tap) return;
-                        previousPasteTap = null;
-                        showKeyboardFromTap();
-                    }, doubleTapInterval);
-                    return;
+                } else {
+                    previousPasteTap = {x: point.clientX, y: point.clientY, time: event.timeStamp};
                 }
             }
-            showKeyboardFromTap();
-        } else if (!sharedOverflow("x") && panel.classList.contains("phone-input") && elapsed <= 600 &&
+        } else if (active && !sharedOverflow("x") && elapsed <= 600 &&
                    Math.abs(dx) >= 55 && Math.abs(dx) >= 1.5 * Math.abs(dy)) {
             notify({type: "switchTab", forward: dx < 0});
         }
@@ -247,6 +316,9 @@
     let lastModifier, lastTapTime = -Infinity;
     function setModifier(key, mode) {
         modifiers[key] = mode;
+        if (usesSharedKeyboard && paneFocused && (key === "ctrl" || key === "alt")) {
+            notify({type: "accessoryModifiers", ctrl: modifiers.ctrl || "", alt: modifiers.alt || ""});
+        }
         paintTerminalKeyModifiers();
         const button = keys.querySelector('[data-key="' + key + '"]');
         if (!button) return;
@@ -301,10 +373,43 @@
         if ((modifiers.ctrl || modifiers.alt) && !event.isComposing && !event.metaKey &&
             !event.getModifierState?.("AltGraph")) keyEvent = event;
     }
+    const textarea = terminal.textarea;
+    const compositionView = terminal.element.querySelector(".composition-view");
+    const compositionSegments = new Intl.Segmenter(undefined, {granularity: "grapheme"});
+    let compositionCellWidth;
+    function alignComposition() {
+        if (!compositionView.classList.contains("active")) return;
+        if (panel.classList.contains("phone-input")) {
+            // iOS also uses its native text input to display marked text.
+            textarea.style.setProperty("--ime-font-family", terminal.options.fontFamily);
+            textarea.style.setProperty("--ime-font-size", terminal.options.fontSize + "px");
+        }
+        const {width} = cellSize();
+        if (!width || (compositionView.firstElementChild && compositionCellWidth === width)) return;
+        const text = compositionView.textContent;
+        if (!text) return;
+        // xterm replaces the overlay text on compositionupdate. Give its glyphs
+        // the same advances as the buffer without changing the text that the IME commits.
+        const fragment = document.createDocumentFragment();
+        const unicode = terminal._core.unicodeService;
+        for (const {segment} of compositionSegments.segment(text)) {
+            const glyph = document.createElement("span");
+            glyph.textContent = segment;
+            glyph.style.width = (width * unicode.getStringCellWidth(segment)) + "px";
+            fragment.append(glyph);
+        }
+        compositionView.replaceChildren(fragment);
+        compositionCellWidth = width;
+        // WebKit positions the IME using the textarea's rectangle.
+        textarea.style.width = Math.max(compositionView.getBoundingClientRect().width, 1) + "px";
+    }
+    textarea.addEventListener("compositionstart", alignComposition);
+    textarea.addEventListener("compositionupdate", alignComposition);
+    terminal.onRender(alignComposition);
+
     // WebKit can commit text while a key is down without firing keypress.
     // xterm ignores composed insertText in that interval. Take the committed
     // text before the textarea changes, unless xterm already sent this key.
-    const textarea = terminal.textarea;
     let composingOnPhone = false;
     // The iOS keyboard only repeats Backspace while its focused editor has
     // something to erase. xterm sends DEL and cancels the edit. This local
@@ -387,56 +492,18 @@
     const cursorKeys = {up: "A", down: "B", right: "C", left: "D", home: "H", end: "F"};
     const keyboardButton = keys.querySelector('[data-key="keyboard"]');
     const strip = keys.querySelector(".shortcut-keys");
-    const pinnedReturn = keys.querySelector("[data-pinned]");
     const ctrlButton = strip.querySelector('[data-key="ctrl"]');
     const shortcutList = document.getElementById("shortcut-list");
     const shortcutOverlay = document.getElementById("shortcut-overlay");
     const shortcutBackdrop = document.getElementById("shortcut-backdrop");
     const catalogue = window.jikaProgrammingAccessory;
-    const accessoryButtons = new Map([...strip.children].map(button => [button.dataset.key, button]));
-    for (const {id, label, accessibilityLabel, group} of catalogue?.terminalKeys ?? []) {
-        const button = accessoryButtons.get(id) ?? document.createElement("button");
-        button.type = "button";
-        if (id.length === 1) button.dataset.literal = id;
-        else button.dataset.key = id;
-        button.textContent = label;
-        if (accessibilityLabel) button.setAttribute("aria-label", accessibilityLabel);
-        button.dataset.group = group;
-        accessoryButtons.set(id, button);
-    }
-    let accessoryLayout;
-    function updateReturnButtons() {
-        pinnedReturn.hidden = keyboardVisible;
-        const scrollableReturn = accessoryButtons.get("enter");
-        if (scrollableReturn) scrollableReturn.hidden = !keyboardVisible || !accessoryLayout.includes("enter");
-    }
-    function setAccessoryLayout(ids) {
-        if (!Array.isArray(ids)) return;
-        const visible = new Set(ids.filter(id => accessoryButtons.has(id)));
-        const next = [...visible];
-        if (accessoryLayout && next.length === accessoryLayout.length && next.every((id, i) => id === accessoryLayout[i])) return;
+    const {setAccessoryLayout, updateReturnButtons} = makeTerminalAccessoryLayout(keys, catalogue, () => keyboardVisible, visible => {
         cancelAccessoryTouch();
         showShortcuts(false);
         for (const key of ["ctrl", "alt"]) {
             if (!visible.has(key)) setModifier(key, false);
         }
-        accessoryLayout = next;
-        let previousGroup;
-        for (const id of next) {
-            const button = accessoryButtons.get(id);
-            button.hidden = false;
-            button.classList.toggle("group-start", previousGroup !== undefined && previousGroup !== button.dataset.group);
-            previousGroup = button.dataset.group;
-            strip.append(button);
-        }
-        for (const [id, button] of accessoryButtons) {
-            if (!visible.has(id)) {
-                button.hidden = true;
-                strip.append(button);
-            }
-        }
-        updateReturnButtons();
-    }
+    });
     for (const shortcut of catalogue?.shortcuts ?? []) {
         const button = document.createElement("button");
         button.type = "button";
@@ -454,9 +521,11 @@
         if (shortcutList.hidden) return;
         // WKWebView's viewport units can include the area behind the keyboard.
         const visibleTop = window.visualViewport?.offsetTop ?? 0;
-        const custom = keyboardRoot.contains(paletteOpener);
+        const shared = usesSharedKeyboard && !draftOpen;
+        const custom = shared || keyboardRoot.contains(paletteOpener);
         const bar = custom ? keyboardRoot : keys;
-        const space = Math.max(0, bar.getBoundingClientRect().top - visibleTop);
+        const bottom = shared ? panel.getBoundingClientRect().bottom : bar.getBoundingClientRect().top;
+        const space = Math.max(0, bottom - visibleTop);
         shortcutOverlay.style.top = visibleTop + "px";
         shortcutOverlay.style.height = space + "px";
         shortcutOverlay.classList.toggle("custom", custom);
@@ -501,6 +570,21 @@
         if (control) setModifier("ctrl", false);
         finishKeystroke();
     }
+    function canUseSharedKeyboard() {
+        return usesSharedKeyboard && paneFocused && active && viewportActive && !draftOpen && keyboardMode === "custom";
+    }
+    function sendSharedKeyboardKey(name, literal, flags) {
+        if (!canUseSharedKeyboard()) return;
+        const names = {leftArrow: "left", rightArrow: "right", upArrow: "up", downArrow: "down",
+            returnKey: "enter"};
+        const held = new Set();
+        if (flags.includes("control")) held.add("Ctrl");
+        if (flags.includes("option")) held.add("Alt");
+        let key = names[name] ?? name;
+        if (flags.includes("shift") && name === "tab") key = "backtab";
+        if (flags.includes("shift") && name === "returnKey") literal = "\n";
+        sendTerminalKey(key, literal, undefined, held);
+    }
     const customKeyAliases = {Esc: "escape", ShiftTab: "backtab", PageUp: "pageUp", PageDown: "pageDown"};
     function sendCustomTerminalKey(key, shifted, held, opener) {
         if (key === "Shortcuts") {
@@ -527,62 +611,14 @@
         send: sendCustomTerminalKey, modifiersChanged: paintTerminalKeyModifiers
     });
     function cancelTerminalKeyTouches() { keyboardTouches.cancel(); }
-    const repeatingKeys = new Set(["left", "right", "up", "down", "escape", "tab"]);
-    let accessoryTouch, ignoredClick;
-    function endAccessoryTouch(suppressClick) {
-        if (!accessoryTouch) return;
-        const {timer, button, id, handled} = accessoryTouch;
-        clearTimeout(timer);
-        if (suppressClick || handled) ignoredClick = {button, id, until: performance.now() + 650};
-        accessoryTouch = null;
-    }
-    function cancelAccessoryTouch() { endAccessoryTouch(true); }
-    function holdAccessory() {
-        const touch = accessoryTouch;
-        if (!touch) return;
-        const {button} = touch;
-        if (!active || !button.isConnected || button.disabled || button.hidden) {
-            cancelAccessoryTouch();
-            return;
-        }
-        touch.handled = true;
-        if (button.dataset.hold) {
-            if (keys.style.display !== "none") performTerminalKeyboardAction(button.dataset.hold);
-        } else if (button.dataset.key === "ctrl") {
+    const {cancelAccessoryTouch, consumesClick} = installTerminalAccessoryTouch(keys, () => active, () => repeatDelayMs, key => {
+        if (key === "HoldCtrl") {
             lastModifier = null;
             if (!modifiers.ctrl) setModifier("ctrl", "once");
-            showShortcuts(true, button);
-        } else {
-            sendAccessoryKey(button);
-            touch.timer = setTimeout(holdAccessory, 80);
-        }
-    }
-    keys.addEventListener("pointerdown", event => {
-        cancelAccessoryTouch();
-        if (event.isPrimary === false) return;
-        ignoredClick = null;
-        const button = event.target.closest("button");
-        if (!active || !button || button.disabled || button.hidden || event.button !== 0) return;
-        const key = button.dataset.key;
-        let delay = terminalKeyboardRepeatDelayMs(repeatDelayMs);
-        if (button.dataset.hold) delay = 450;
-        else if (key === "ctrl") delay = 480;
-        else if (!repeatingKeys.has(key)) return;
-        accessoryTouch = {button, id: event.pointerId, x: event.clientX, y: event.clientY,
-            handled: false, timer: setTimeout(holdAccessory, delay)};
+            showShortcuts(true, ctrlButton);
+        } else if (key === "PasswordInput") performTerminalKeyboardAction(key);
+        else sendTerminalKey(key, key.length === 1 ? key : undefined);
     });
-    document.addEventListener("pointermove", event => {
-        const touch = accessoryTouch;
-        if (touch?.id === event.pointerId && Math.hypot(event.clientX - touch.x, event.clientY - touch.y) > 10) {
-            cancelAccessoryTouch();
-        }
-    }, true);
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-        document.addEventListener(type, event => {
-            if (accessoryTouch?.id === event.pointerId) endAccessoryTouch(type !== "pointerup");
-        }, true);
-    }
-    window.addEventListener("blur", cancelAccessoryTouch);
     window.addEventListener("pagehide", () => {
         cancelAccessoryTouch();
         cancelTerminalPan();
@@ -593,9 +629,6 @@
             cancelTerminalPan();
             showShortcuts(false);
         }
-    });
-    keys.addEventListener("contextmenu", event => {
-        if (event.target.closest('[data-key="ctrl"], [data-hold]')) event.preventDefault();
     });
     strip.addEventListener("scroll", () => {
         cancelAccessoryTouch();
@@ -636,8 +669,21 @@
         });
     }
 
+    let paneFocused = true, usesSharedKeyboard = false;
+    function setPaneFocused(focused, shared = false) {
+        if (focused === paneFocused && usesSharedKeyboard === shared) return;
+        paneFocused = focused;
+        usesSharedKeyboard = shared;
+        if (!focused) {
+            previousPasteTap = null;
+            restorePhoneKeyboard("closed");
+        }
+        renderKeyboardRows();
+        fitViewport();
+    }
+
     function renderKeyboardRows() {
-        const phone = panel.classList.contains("phone-input");
+        const phone = paneFocused && panel.classList.contains("phone-input");
         const mode = draftOpen ? draftKeyboardMode : keyboardMode;
         // Native draft controls draw over these inert rows. Keep the normal
         // closed/system footprints, and fit custom keys to the actual native deck.
@@ -646,8 +692,8 @@
         // The IME can have focus with only a hardware keyboard attached. Its
         // frame, rather than a focus request, tells us when to show the accessory.
         const system = mode === "system" && (draftOpen || keyboardVisible);
-        keys.style.display = phone && system ? "" : "none";
-        keyboardRoot.hidden = !phone || system;
+        keys.style.display = phone && system && (!usesSharedKeyboard || draftOpen) ? "" : "none";
+        keyboardRoot.hidden = !phone || system || (usesSharedKeyboard && !draftOpen);
         customRows.hidden = keyboardRoot.hidden || mode !== "custom";
         closedRow.hidden = keyboardRoot.hidden || mode === "custom";
         schedulePasteKeyFrame();
@@ -705,9 +751,14 @@
     controlsObserver.observe(keyboardRoot);
     controlsObserver.observe(panel);
 
+    function updatePhoneInputMode() {
+        if (panel.classList.contains("phone-input") && keyboardMode !== "system") textarea.setAttribute("inputmode", "none");
+        else if (originalInputMode === null) textarea.removeAttribute("inputmode");
+        else textarea.setAttribute("inputmode", originalInputMode);
+    }
+
     function restorePhoneKeyboard(next, physicalKeyboard = false, resuming = false) {
-        // A tap on the terminal can reach WebKit before the draft's dismissal
-        // callback reaches this page. Only resume the keyboard that still owns input.
+        // Only resume the keyboard that still owns input when a draft closes.
         if (resuming && (next !== keyboardMode || (next === "closed" && !physicalKeyboard))) return;
         // WebKit can keep the IME onscreen when blur and focus happen in one
         // gesture. Return hardware input to xterm after UIKit reports the hide.
@@ -721,9 +772,7 @@
             resetModifiers();
         }
         keyboardMode = next;
-        if (next === "custom" || (next === "closed" && physicalKeyboard)) textarea.setAttribute("inputmode", "none");
-        else if (originalInputMode === null) textarea.removeAttribute("inputmode");
-        else textarea.setAttribute("inputmode", originalInputMode);
+        updatePhoneInputMode();
         renderKeyboardRows();
         if (focusCustomAfterDismissal || (next === "closed" && !physicalKeyboard)) terminal.blur();
         else reopenKeyboard();
@@ -775,11 +824,7 @@
         const button = event.target.closest("button");
         if (!active || button?.disabled) return;
         if (!button || button.hidden) return;
-        if (ignoredClick?.button === button &&
-            (performance.now() <= ignoredClick.until || (event.detail > 0 && event.pointerId === ignoredClick.id))) {
-            ignoredClick = null;
-            return;
-        }
+        if (consumesClick(event, button)) return;
         const {key, control} = button.dataset;
         if (key !== "ctrl" && key !== "alt") lastModifier = null;
         if (key === "shortcuts") {
@@ -1030,7 +1075,7 @@
     terminal.onScroll(scheduleSharedReveal);
 
     function stableRowsForVisibleRows(rows) {
-        if (!panel.classList.contains("phone-input") || !unobscuredViewport) return rows;
+        if ((!paneFocused && !usesSharedKeyboard) || !panel.classList.contains("phone-input") || !unobscuredViewport) return rows;
         // A shared PTY uses the one-row accessory even while a larger keyboard covers the viewer.
         const keyStyle = getComputedStyle(keyboardRoot);
         const closedStyle = getComputedStyle(closedRow);
@@ -1039,7 +1084,7 @@
         const accessoryHeight = (cssNumber(keyStyle.getPropertyValue("--key-height")) || 44) +
             cssNumber(keyStyle.borderTopWidth) + cssNumber(closedStyle.paddingTop) + unobscuredViewport.bottomInset;
         const terminalPadding = cssNumber(panelStyle.paddingTop) + cssNumber(panelStyle.paddingBottom);
-        return Math.floor((unobscuredViewport.height - accessoryHeight - terminalPadding) / cellSize().height);
+        return Math.floor((unobscuredViewport.height - (paneFocused || usesSharedKeyboard ? accessoryHeight : 0) - terminalPadding) / cellSize().height);
     }
 
     function applyFontMetrics(size, family) {
@@ -1110,11 +1155,14 @@
             viewport.style.setProperty("--terminal-grid-width", (fixedGrid.cols * cellSize().width + scrollGutter()) + "px");
             scheduleSharedReveal();
         }
-        const report = [cols, rows, stableCols, stableRows].join("/");
+        const metrics = cellSize();
+        const cellWidth = host ? metrics.width : 0;
+        const cellHeight = host ? metrics.height : 0;
+        const report = [cols, rows, stableCols, stableRows, cellWidth, cellHeight].join("/");
         if (report !== lastGridReport) {
             lastGridReport = report;
             lastCols = cols; lastRows = rows;
-            notify({type: "resize", cols, rows, stableCols, stableRows});
+            notify({type: "resize", cols, rows, stableCols, stableRows, cellWidth, cellHeight});
         }
     }
     new ResizeObserver(fitViewport).observe(viewport);
@@ -1138,6 +1186,7 @@
             if (!value) restoreHostFont();
             host = value;
             panel.classList.toggle("phone-input", touchControls);
+            updatePhoneInputMode();
             renderKeyboardRows();
             if (!touchControls) {
                 cancelAccessoryTouch();
@@ -1145,6 +1194,9 @@
                 resetModifiers();
             }
         },
+        setWebLinksEnabled(value) { webLinks.setEnabled(!host && value); },
+        setSharedPathRoots(values, home) { webLinks.setSharedRoots(host ? [] : values, host ? "" : home); },
+        setInlineImages,
         setViewportActive(value) {
             if (!value) {
                 selection.pause();
@@ -1224,6 +1276,7 @@
         selectedText() { return terminal.getSelection(); },
         selectAll() { selection.cancel(); terminal.selectAll(); },
         paste(text) { if (active) terminal.paste(text); },
+        imagePasteBracketed() { return active && !draftOpen ? terminal.modes.bracketedPasteMode : null; },
         setDraftOpen(open) {
             draftOpen = open;
             panel.inert = open;
@@ -1354,7 +1407,20 @@
             }
             return found;
         },
-        setKeyboardVisible, setAccessoryLayout, setKeyboardGeometry, setCustomKeyboardPreferences, restorePhoneKeyboard,
+        setPaneFocused, setKeyboardVisible, setAccessoryLayout, setKeyboardGeometry, setCustomKeyboardPreferences, restorePhoneKeyboard,
+        sendSharedKeyboardKey,
+        performSharedAccessoryKey(key) {
+            if (!usesSharedKeyboard || !paneFocused || !active || !viewportActive || draftOpen || keyboardMode === "custom") return;
+            if (["Dictation", "PasswordInput", "OpenCustom", "OpenSystem"].includes(key)) performTerminalKeyboardAction(key);
+            else if (key === "HoldCtrl") {
+                lastModifier = null;
+                if (!modifiers.ctrl) setModifier("ctrl", "once");
+                showShortcuts(true, ctrlButton);
+            } else if (key === "ctrl" || key === "alt") tapModifier(key);
+            else if (key === "shortcuts") showShortcuts(shortcutList.hidden);
+            else sendTerminalKey(key, key.length === 1 ? key : undefined);
+        },
+        toggleSharedKeyboardShortcuts() { if (canUseSharedKeyboard()) showShortcuts(shortcutList.hidden); },
         dismissShortcuts() { cancelTerminalPan(); cancelAccessoryTouch(); showShortcuts(false); },
         hideKeyboard() { selection.pause(); cancelTerminalPan(); focusCustomAfterDismissal = false; cancelAccessoryTouch(); cancelTerminalKeyTouches(); showShortcuts(false); terminal.blur(); },
         write(base64) {

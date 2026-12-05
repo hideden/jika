@@ -41,10 +41,15 @@ private final class ScriptReceiver: NSObject, WKScriptMessageHandler, WKScriptMe
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
                                replyHandler: @escaping (Any?, String?) -> Void) {
         guard message.frameInfo.isMainFrame, let owner, let payload = message.body as? [String: Any],
-              let token = payload["token"] as? Int, let sdp = payload["sdp"] as? String else {
+              let token = payload["token"] as? Int else {
             replyHandler(nil, "transport.connection.changed")
             return
         }
+        if message.name == "gatewayMapping" {
+            Task { replyHandler(await owner.handleGatewayMapping(payload, token: token), nil) }
+            return
+        }
+        guard let sdp = payload["sdp"] as? String else { replyHandler(nil, "transport.connection.changed"); return }
         Task {
             do { replyHandler(try await owner.scopedDescription(sdp, generation: token, complete: payload["complete"] as? Bool == true), nil) }
             catch { replyHandler(nil, "transport.connection.changed") }
@@ -71,6 +76,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var registeredScreenID: UUID? {
         didSet {
             if oldValue != registeredScreenID {
+                resetScreenAudio()
                 directTrackpadGrant = nil
                 guestVideoViewerPaused = false
                 requestedVideoCodec = .h264
@@ -83,6 +89,12 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     private(set) var guestVideoViewerPaused = false
     var onGuestVideoViewerPaused: ((Bool) -> Void)?
     var onGuestVideoPacket: ((Data) -> Void)?
+    private(set) var screenAudioRequested = false
+    var onScreenAudioRequested: ((Bool) -> Void)?
+    var onScreenAudioPacket: ((Data) -> Void)?
+    var onScreenAudioUnavailable: (() -> Void)?
+    private var screenAudioHostRevision = 0
+    private var screenAudioViewerRevision = 0
     var onGuestVideoReset: (() -> Void)?
     var onGuestManualPeerConfirmed: (() -> Void)?
     var onGuestScreenAvailable: ((Bool) -> Void)?
@@ -95,12 +107,19 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var onGuestCursorPosition: ((CGPoint?) -> Void)?
     var onGuestControlAvailable: ((Bool) -> Void)?
     var onGuestControlGrant: ((UUID?) -> Void)?
-    private(set) var directTrackpadGrant: UUID?
+    private var directTrackpadGrant: (id: UUID, fingerCounts: Set<Int>)?
+
+    func directSwipeFingerCounts(for grant: UUID?) -> Set<Int> {
+        guard let directTrackpadGrant, directTrackpadGrant.id == grant else { return [] }
+        return directTrackpadGrant.fingerCounts
+    }
     var onGuestInputInterrupted: ((UUID) -> Void)?
     var onGuestInput: ((UUID, GuestInputFrame) -> Void)?
     private var ready = false
     private var loadError: String?
     private var hotspotAddresses: HotspotICEAddresses?
+    private var gatewayMapping = GatewayMappingSession()
+    private var allowsGatewayMapping = false
     private var statisticsSessionID = UUID()
     private var interfaceSample: (time: ContinuousClock.Instant, addresses: LANInterfaceAddresses.Snapshot)?
     private var routeSample: (time: ContinuousClock.Instant, peer: String, port: UInt16, source: String?)?
@@ -110,7 +129,11 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     private(set) var connectionWasInterrupted = false
     private var generation = 0 {
         didSet {
+            gatewayMapping.stop()
+            gatewayMapping = GatewayMappingSession()
+            allowsGatewayMapping = false
             hotspotAddresses = nil
+            resetScreenAudio()
             directTrackpadGrant = nil
             connectionWasEstablished = false
             connectionWasInterrupted = false
@@ -134,6 +157,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         let receiver = ScriptReceiver()
         configuration.userContentController.add(receiver, name: "peerEvents")
         configuration.userContentController.addScriptMessageHandler(receiver, contentWorld: .page, name: "scopedICE")
+        configuration.userContentController.addScriptMessageHandler(receiver, contentWorld: .page, name: "gatewayMapping")
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         receiver.owner = self
@@ -167,6 +191,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         let interrupted = connectionWasEstablished
+        recordConnectionDiagnostic("connection.web-content.terminated")
         generation += 1
         connectionWasInterrupted = interrupted
         onEvent?(.failed(L("transport.process.stopped")))
@@ -181,6 +206,9 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         switch event {
         case "localICE":
             if hotspotAddresses != nil, value.hasPrefix("direct.ice.") { GuestDiagnostics.record(value) }
+        case "iceDiagnostic":
+            guard value.hasPrefix("ice.") else { return }
+            recordConnectionDiagnostic(value, detail: payload["detail"] as? String)
         case "browserReady": onBrowserReady?()
         case "browserClosed": onBrowserClosed?()
         case "browserFrame":
@@ -236,15 +264,31 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         case "guestDiagnostic": GuestDiagnostics.record(value)
         case "connecting": onEvent?(.connecting)
         case "connected":
+            gatewayMapping.didConnect()
             connectionWasEstablished = true
             connectionWasInterrupted = false
             onEvent?(.connected(route: value))
         case "disconnected":
+            gatewayMapping.stop()
             connectionWasEstablished = false
             connectionWasInterrupted = false
             deviceNameChanges = nil
             onEvent?(.disconnected)
         case "message": onEvent?(.message(value))
+        case "guestScreenAudioRequested":
+            guard let revision = payload["audioRevision"] as? Int, revision > 0,
+                  value == "0" || value == "1" else { return }
+            screenAudioHostRevision = revision
+            screenAudioRequested = value == "1"
+            onScreenAudioRequested?(screenAudioRequested)
+        case "guestScreenAudioUnavailable":
+            if Int(value) == screenAudioViewerRevision { onScreenAudioUnavailable?() }
+        case "guestScreenAudioPacket":
+            if let onScreenAudioPacket, payload["audioRevision"] as? Int == screenAudioViewerRevision,
+               !value.isEmpty, value.utf8.count <= ((ScreenAudioFormat.maxPayload + 2) / 3) * 4,
+               let data = Data(base64Encoded: value), !data.isEmpty, data.count <= ScreenAudioFormat.maxPayload {
+                onScreenAudioPacket(data)
+            }
         case "guestVideoPacket":
             if let onGuestVideoPacket,
                value.utf8.count <= ((GuestVideoPacket.maximumPacketBytes + 2) / 3) * 4,
@@ -287,7 +331,11 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         case "guestControlAvailable": onGuestControlAvailable?(value == "1")
         case "guestControlGrant":
             let grant = UUID(uuidString: value)
-            directTrackpadGrant = payload["directTrackpad"] as? Bool == true ? grant : nil
+            if let grant, payload["directTrackpad"] as? Bool == true {
+                directTrackpadGrant = (grant, payload["threeFingerTrackpad"] as? Bool == true ? [3, 4] : [4])
+            } else {
+                directTrackpadGrant = nil
+            }
             onGuestControlGrant?(grant)
         case "guestInputInterrupted":
             if let grant = UUID(uuidString: value) { onGuestInputInterrupted?(grant) }
@@ -311,6 +359,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                 }
             }
         case "failed":
+            gatewayMapping.stop()
             connectionWasInterrupted = connectionWasEstablished && payload["networkInterrupted"] as? Bool == true
             connectionWasEstablished = false
             deviceNameChanges = nil
@@ -325,6 +374,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func exchangeDescription(answering offer: String?, stunURL: String?) async throws -> String {
         generation += 1
+        configureGatewayMapping(stunURL: stunURL)
         var options = ["stunURL": stunURL ?? "", "mode": "keyExchange"]
         if let offer { options["sdp"] = offer }
         return try await call(offer == nil ? "createOffer" : "createAnswer", options)
@@ -343,13 +393,14 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         generation += 1
         let token = generation
         self.hotspotAddresses = hotspotAddresses
+        configureGatewayMapping(stunURL: hotspotAddresses == nil ? stunURL : nil)
         var options = [String: String]()
         if let hotspotAddresses {
             options["hotspotPeer"] = hotspotAddresses.peer
         } else {
             options["stunURL"] = stunURL ?? ""
         }
-        if let offer { options["sdp"] = try hotspotAddresses?.remoteDescription(offer) ?? offer }
+        if let offer { options["sdp"] = try remoteDescription(offer, kind: "offer") }
         let sdp = try await call(offer == nil ? "createOffer" : "createAnswer", options)
         guard let hotspotAddresses else { return sdp }
         try Task.checkCancellation()
@@ -377,14 +428,64 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         return ""
     }
 
+    private func configureGatewayMapping(stunURL: String?) {
+        allowsGatewayMapping = stunURL?.isEmpty == false
+        let interfaces = LANInterfaceAddresses.current()
+        var details = ["stun=\(stunURL ?? "")", "interfaceAddresses=\(interfaces.onDevice.joined(separator: " "))"]
+        if let hotspotAddresses {
+            details += ["local=\(hotspotAddresses.local)", "peer=\(hotspotAddresses.peer)"]
+        }
+        recordConnectionDiagnostic("ice.network", detail: details.joined(separator: "\n"))
+        gatewayMapping.observePorts(for: stunURL)
+    }
+
+    func recordConnectionDiagnostic(_ event: String, detail: String? = nil) {
+        DebugLogStore.shared.recordConnection("\(event) connection=\(statisticsSessionID)", detail: detail)
+    }
+
+    private func remoteDescription(_ sdp: String, kind: String) throws -> String {
+        guard let hotspotAddresses else { return sdp }
+        do {
+            let scoped = try hotspotAddresses.remoteDescription(sdp)
+            if scoped != sdp { recordConnectionDiagnostic("ice.\(kind).before-scope", detail: sdp) }
+            return scoped
+        } catch {
+            recordConnectionDiagnostic("ice.\(kind).scope-failed", detail: "\(error.localizedDescription)\n\(sdp)")
+            throw error
+        }
+    }
+
+    fileprivate func handleGatewayMapping(_ payload: [String: Any], token: Int) async -> Any {
+        guard generation == token, allowsGatewayMapping else { return false }
+        switch payload["op"] as? String {
+        case "prepare":
+            guard let sdp = payload["sdp"] as? String else { return "" }
+            let endpoints = gatewayMapping.prepare(sdp)
+            let differentPorts = gatewayMapping.hasPortDifferenceHint
+            if differentPorts {
+                GuestDiagnostics.record("gateway.mapping.stun-ports-differ")
+            }
+            return ["endpoints": endpoints, "differentPorts": differentPorts] as [String: Any]
+        case "open":
+            guard let count = payload["count"] as? Int, (1...3).contains(count) else { return false }
+            return await gatewayMapping.open(candidateCount: count)
+        case "iceConnected": gatewayMapping.iceConnected()
+        case "stop": gatewayMapping.stop()
+        default: break
+        }
+        return false
+    }
+
     func createGuestOffer(stunURL: String?, preference: ScreenVideoPreference = ScreenVideoPreference()) async throws -> String {
         generation += 1
+        configureGatewayMapping(stunURL: stunURL)
         return try await call("createOffer", ["stunURL": stunURL ?? "", "mode": "guestScreen", "quality": preference.wireValue,
                                               "codec": preferredReceiveCodec.rawValue])
     }
 
     func createGuestAnswer(sdp: String, stunURL: String?, deferRemoteCandidates: Bool = false) async throws -> String {
         generation += 1
+        configureGatewayMapping(stunURL: stunURL)
         return try await call("createAnswer", ["sdp": sdp, "stunURL": stunURL ?? "", "mode": "guestScreen",
                                                "deferRemoteCandidates": deferRemoteCandidates ? "1" : "0"])
     }
@@ -412,6 +513,36 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func closeRegisteredScreen(_ id: UUID) async {
         if ready { _ = try? await call("closeRegisteredScreen", ["id": id.uuidString]) }
+    }
+
+    private func resetScreenAudio() {
+        screenAudioViewerRevision += 1
+        screenAudioHostRevision = 0
+        if screenAudioRequested {
+            screenAudioRequested = false
+            onScreenAudioRequested?(false)
+        }
+    }
+
+    func requestScreenAudio(_ enabled: Bool, screenID: UUID? = nil) async throws {
+        guard screenID == registeredScreenID else { throw CancellationError() }
+        screenAudioViewerRevision += 1
+        _ = try await call("requestScreenAudio", ["enabled": enabled ? "1" : "0", "revision": String(screenAudioViewerRevision)],
+                           screenScope: screenID?.uuidString ?? "")
+    }
+
+    func sendScreenAudioPacket(_ data: Data, screenID: UUID? = nil) async throws {
+        guard screenAudioRequested else { return }
+        guard !data.isEmpty, data.count <= ScreenAudioFormat.maxPayload else {
+            throw TransportError(message: L("transport.screen.data.size"))
+        }
+        _ = try await call("sendScreenAudioPacket", ["packet": data.base64EncodedString(), "revision": String(screenAudioHostRevision)],
+                           screenScope: screenID?.uuidString ?? "")
+    }
+
+    func reportScreenAudioUnavailable(screenID: UUID? = nil) async {
+        _ = try? await call("reportScreenAudioUnavailable", ["revision": String(screenAudioHostRevision)],
+                            screenScope: screenID?.uuidString ?? "")
     }
 
     func sendGuestVideoPacket(_ data: Data, screenID: UUID? = nil) async throws -> GuestVideoDelivery {
@@ -520,7 +651,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func acceptAnswer(sdp: String) async throws {
-        let remote = try hotspotAddresses?.remoteDescription(sdp) ?? sdp
+        let remote = try remoteDescription(sdp, kind: "answer")
         _ = try await call("acceptAnswer", ["sdp": remote])
     }
 
@@ -612,11 +743,32 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func sendFileFrame(_ frame: FileTransferFrame) async throws {
+        try await sendFileFrames([frame])
+    }
+
+    func sendFileFrames(_ frames: [FileTransferFrame]) async throws {
+        guard (1...FileTransferSession.maximumChunkWindow).contains(frames.count) else { throw FileTransferError.invalidResponse }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.withoutEscapingSlashes]
-        let data = try encoder.encode(frame)
-        guard data.count <= FileTransferFrame.maximumBytes else { throw FileTransferError.invalidResponse }
-        _ = try await call("sendFileFrame", ["text": String(decoding: data, as: UTF8.self)])
+        // At most 16 wire frames cross the WebKit bridge at once, within the 1 MiB SCTP send budget.
+        let token = generation
+        for start in stride(from: 0, to: frames.count, by: FileTransferFrame.bridgeBatchSize) {
+            guard token == generation else { throw CancellationError() }
+            try Task.checkCancellation()
+            let end = min(start + FileTransferFrame.bridgeBatchSize, frames.count)
+            let texts = try frames[start..<end].map { frame in
+                let data = try encoder.encode(frame)
+                guard data.count <= FileTransferFrame.maximumBytes else { throw FileTransferError.invalidResponse }
+                return String(decoding: data, as: UTF8.self)
+            }
+            let method = texts.count == 1 ? "sendFileFrame" : "sendFileBatch"
+            let options: [String: Any] = texts.count == 1 ? ["text": texts[0]] : ["texts": texts]
+            while try await call(method, options) == "busy" {
+                // The channel drained. Honor cancellation before submitting this group again.
+                guard token == generation else { throw CancellationError() }
+                try Task.checkCancellation()
+            }
+        }
     }
 
     func sendDisplayName(_ name: String) async throws {
@@ -660,7 +812,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         if ready { _ = try? await call("close", [:]) }
     }
 
-    private func call(_ method: String, _ options: [String: String], screenScope: String? = nil) async throws -> String {
+    private func call(_ method: String, _ options: [String: Any], screenScope: String? = nil) async throws -> String {
         let token = generation
         let deadline = ContinuousClock.now + .seconds(8)
         while !ready {

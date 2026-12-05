@@ -260,7 +260,7 @@ final class APNSGatewayTests: XCTestCase {
                                                                         route: outgoing, identity: client))
             XCTAssertThrowsError(try APNSGateway.bilateralReplyRequest(answer, session: accepted.id, expires: .distantPast,
                                                                         route: reply.route, identity: host))
-            host.forgetPeer()
+            try host.forgetPeer()
             XCTAssertThrowsError(try APNSGateway.bilateralReplyRequest(answer, session: accepted.id, expires: expires,
                                                                         route: reply.route, identity: host))
         }
@@ -429,6 +429,15 @@ final class APNSGatewayTests: XCTestCase {
         XCTAssertFalse(late)
         await mac.receiveRegistrationNotice(try XCTUnwrap(notice))
         XCTAssertEqual(submitted, 2)
+        ConnectionRoute.apns.setEnabled(false, in: defaults)
+        mac.connectionRoutesDidChange()
+        await mac.receiveRegistrationNotice(try XCTUnwrap(notice))
+        ConnectionRoute.apns.setEnabled(true, in: defaults)
+        mac.connectionRoutesDidChange()
+        await mac.receiveRegistrationNotice(try XCTUnwrap(notice))
+        mac.updatePushDeviceToken(Data(repeating: 0xb7, count: 32), environment: macEnvironment)
+        await mac.receiveRegistrationNotice(try XCTUnwrap(notice))
+        XCTAssertEqual(submitted, 2)
         XCTAssertEqual(mac.registeredPeerFingerprints, [phoneKey.fingerprint])
         let offer = try phoneKey.makeOffer(sdp: "v=0")
         let received = try macKey.readOffer(offer.token)
@@ -500,7 +509,7 @@ final class APNSGatewayTests: XCTestCase {
         XCTAssertThrowsError(try APNSGateway.pushRequest(offer.token, expires: now, route: p.toMac, identity: p.phone, now: now))
         let oversized = "PLS1." + Data(repeating: 4, count: 3200).base64EncodedString()
         XCTAssertThrowsError(try APNSGateway.pushRequest(oversized, expires: offer.deadline, route: p.toMac, identity: p.phone, now: now))
-        p.phone.forgetPeer()
+        try p.phone.forgetPeer()
         XCTAssertThrowsError(try APNSGateway.pushRequest(offer.token, expires: offer.deadline, route: p.toMac, identity: p.phone, now: now))
         XCTAssertThrowsError(try APNSGateway.endpointURL("http://gateway.test"))
         XCTAssertThrowsError(try APNSGateway.endpointURL("https://secret@gateway.test"))

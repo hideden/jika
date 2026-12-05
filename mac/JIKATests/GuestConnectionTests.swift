@@ -7,6 +7,50 @@ import XCTest
 
 @MainActor
 final class GuestConnectionTests: XCTestCase {
+    func testDisablingRoutesInvalidatesGuestInvitationsAndBlocksTheirEntryPoints() async throws {
+        let suite = "JIKA.GuestRoutes." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let hosts = MacGuestReception(preferences: prefs)
+        let viewers = OutgoingGuests(preferences: prefs)
+        let qr = try hosts.open(.qr) { nil }
+        let (_, invite, notice) = try issueKeyInvitation(host: qr.model)
+        let code = try viewers.open(.code) { nil }
+        let manual = try hosts.open(.manual) { nil }
+        let registered = SessionModel(role: .mac, identityProvider: { throw CocoaError(.featureUnsupported) }, cloudPreferences: prefs)
+
+        ConnectionRoute.apns.setEnabled(false, in: prefs)
+        XCTAssertEqual(qr.model.phase, .ended)
+        XCTAssertNil(qr.model.keyInvitation)
+        XCTAssertEqual(code.phase, .ended)
+        XCTAssertEqual(manual.model.phase, .idle)
+        XCTAssertThrowsError(try registered.makeGuestKeyInvite(guestCode: try XCTUnwrap(invite.guestCode))) { error in
+            XCTAssertTrue(error is GuestExchangeMethod.Disabled)
+        }
+        let accepted = await hosts.handleKeyExchange(notice, setup: registered)
+        XCTAssertFalse(accepted)
+        for method in [GuestExchangeMethod.qr, .code] {
+            XCTAssertThrowsError(try hosts.open(method) { XCTFail("Disabled route looked up STUN"); return nil })
+            XCTAssertThrowsError(try viewers.open(method) { XCTFail("Disabled route looked up STUN"); return nil })
+        }
+        ConnectionRoute.guest.setEnabled(false, in: prefs)
+        XCTAssertEqual(manual.model.phase, .ended)
+        await manual.model.startManualOffer(stunURL: nil)
+        XCTAssertEqual(manual.model.phase, .ended)
+        ConnectionRoute.apns.setEnabled(true, in: prefs)
+        for method in GuestExchangeMethod.allCases {
+            XCTAssertThrowsError(try hosts.open(method) { nil })
+            XCTAssertThrowsError(try viewers.open(method) { nil })
+        }
+        ConnectionRoute.guest.setEnabled(true, in: prefs)
+        let fresh = try hosts.open(.qr) { nil }
+        XCTAssertNotEqual(fresh.id, qr.id)
+        XCTAssertNil(fresh.model.keyInvitation)
+        XCTAssertNil(fresh.services.displayID)
+        XCTAssertFalse(fresh.services.screenControl)
+        XCTAssertEqual(fresh.services.terminal, .off)
+    }
+
     func testSingleGuestQRConnectsWithoutRegistrationOrSharingAndCannotBeReused() async throws {
         try await withPeers { host, viewer, stun in
             let (owner, invite, notice) = try issueKeyInvitation(host: host)
@@ -176,6 +220,123 @@ final class GuestConnectionTests: XCTestCase {
         }
     }
 
+    func testScreenAudioRequiresOptInForEachShareAndAudioFailureKeepsScreenConnected() async throws {
+        try await withPeers { host, viewer, stun in
+            host.startHost()
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            try await waitForConnection(host: host, viewer: viewer)
+            viewer.setScreenAudioEnabled(true)
+            XCTAssertFalse(viewer.screenAudioEnabled)
+
+            // Announce a test screen without capturing the test machine's output.
+            host.captureDidStart(nil)
+            try await waitFor("The viewer can request audio") { viewer.canRequestScreenAudio }
+            XCTAssertFalse(viewer.screenAudioEnabled)
+            XCTAssertFalse(host.transport.screenAudioRequested)
+            XCTAssertFalse(viewer.canSendRemoteControl)
+            viewer.setScreenAudioEnabled(true)
+            try await waitFor("The host receives the audio subscription") { host.transport.screenAudioRequested }
+            await host.transport.reportScreenAudioUnavailable()
+            try await waitFor("A capture error turns off audio and offers a retry") {
+                !viewer.screenAudioEnabled && viewer.screenAudioMessage != nil
+            }
+            XCTAssertEqual(viewer.phase, .connected)
+            viewer.setScreenAudioEnabled(true)
+            try await waitFor("The viewer can retry") { host.transport.screenAudioRequested }
+            host.stopScreenSharing()
+            try await waitFor("Withdrawing sharing also stops audio") {
+                !viewer.canRequestScreenAudio && !viewer.screenAudioEnabled && !host.transport.screenAudioRequested
+            }
+            host.captureDidStart(nil)
+            try await waitFor("The next share becomes available") { viewer.canRequestScreenAudio }
+            XCTAssertFalse(viewer.screenAudioEnabled)
+            XCTAssertFalse(host.transport.screenAudioRequested)
+        }
+    }
+
+    func testCompactMacScreenToolbarSendsAudioAndShortcutsToPeer() async throws {
+        try await withPeers { host, viewer, stun in
+            host.startHost()
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            try await waitForConnection(host: host, viewer: viewer)
+
+            host.captureDidStart(nil)
+            try await waitFor("The viewer can request audio") { viewer.canRequestScreenAudio }
+            let name = "Screen Sharing Toolbar Test Mac"
+            try await host.transport.sendDisplayName(name)
+            try await waitFor("Use a consistent peer name in the compact layout") { viewer.peerDisplayName == name }
+            let view = NSHostingView(rootView: ScreenStreamView(model: viewer, onReturn: {}))
+            let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 240),
+                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.contentView = view
+            panel.center()
+            panel.orderFront(nil)
+            defer { panel.close() }
+            @MainActor func snapshot(_ name: String) async throws {
+                try await Task.sleep(for: .milliseconds(120))
+                view.layoutSubtreeIfNeeded()
+                let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                let attachment = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                               uniformTypeIdentifier: "public.png")
+                attachment.name = name
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            @MainActor func click(x: CGFloat, fromTop y: CGFloat) throws {
+                let location = view.convert(NSPoint(x: x, y: view.isFlipped ? y : view.bounds.height - y), to: nil)
+                @MainActor func event(_ kind: NSEvent.EventType) throws -> NSEvent {
+                    try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: location, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
+                        context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+                }
+                NSApp.postEvent(try event(.leftMouseUp), atStart: true)
+                panel.sendEvent(try event(.leftMouseDown))
+            }
+            try await snapshot("view-only")
+            try click(x: view.bounds.maxX - 24, fromTop: 20)
+            try await waitFor("Pressing the speaker subscribes to host audio") { host.transport.screenAudioRequested }
+            let packets = try await GuestVideoTestSource.packets(width: 320, height: 192, count: 1)
+            _ = try await host.transport.sendGuestVideoPacket(try XCTUnwrap(packets.first))
+            var received: [GuestInputFrame] = []
+            host.transport.onGuestInput = { _, frame in received.append(frame) }
+            try await host.transport.setGuestControlGrant(UUID())
+            try await waitFor("A visible, controllable screen offers shortcuts") { viewer.draftInputGrant != nil }
+            try await snapshot("control")
+            try click(x: 45, fromTop: 50)
+            try await waitFor("Mission Control reaches the host") { received.contains(.systemAction(.missionControl)) }
+            panel.setContentSize(NSSize(width: 1024, height: 240))
+            panel.center()
+            try await snapshot("wide")
+            try click(x: view.bounds.maxX - 24, fromTop: 20)
+            try await waitFor("The speaker in the single-row layout stops host audio") { !host.transport.screenAudioRequested }
+            panel.setContentSize(NSSize(width: 540, height: 240))
+            view.layoutSubtreeIfNeeded()
+            // AppKit tracks the open menu on the main run loop.
+            let menuTracking = NotificationCenter.default.publisher(for: NSMenu.didBeginTrackingNotification)
+                .compactMap { $0.object as? NSMenu }
+                .sink { menu in
+                    let selectDesktop: @MainActor @Sendable () -> Void = {
+                        let index = menu.indexOfItem(withTitle: ScreenSystemAction.nextDesktop.title)
+                        menu.cancelTracking()
+                        if index >= 0 { menu.performActionForItem(at: index) }
+                    }
+                    RunLoop.main.perform(inModes: [.eventTracking, .default]) { MainActor.assumeIsolated(selectDesktop) }
+                }
+            defer { menuTracking.cancel() }
+            try click(x: 170, fromTop: 50)
+            try await waitFor("The menu switches desktops on the host") { received.last == .systemAction(.nextDesktop) }
+            try await host.transport.setGuestControlGrant(nil)
+            try await waitFor("Input was revoked") { viewer.draftInputGrant == nil }
+            try await snapshot("revoked")
+        }
+    }
+
     func testClosingGuestConnectionDetailsKeepsThePeerConnected() async throws {
         try await withPeers { host, viewer, stun in
             host.startHost()
@@ -330,7 +491,7 @@ final class GuestConnectionTests: XCTestCase {
         }
     }
 
-    func testIndependentScreenWindowFollowsItsGuestGrantAndLeavesTheConnectionOpen() async throws {
+    func testScreenTabFollowsItsGuestGrantAndLeavesTheConnectionOpen() async throws {
         try await withPeers { host, viewer, stun in
             host.startHost()
             await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
@@ -338,33 +499,79 @@ final class GuestConnectionTests: XCTestCase {
             await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
             try await waitForConnection(host: host, viewer: viewer)
             let terminal = try XCTUnwrap(viewer.terminalSession)
-            let windows = MacPeerWindows()
-            @MainActor func openScreen() -> NSWindow? {
-                windows.showScreen(model: terminal, guest: viewer, name: "Test device")
-            }
+            let workspace = TerminalWorkspace(model: terminal)
+            let peer = TerminalWorkspace.RemotePeer(session: terminal, name: "Test device", guest: viewer)
+            workspace.setRemotePeers([peer])
+            @MainActor func openScreen() -> MacPeerToolTab? { workspace.openTool(.screen, for: peer) }
             XCTAssertNil(openScreen())
 
             try await host.transport.setGuestScreenAvailable(true)
-            try await waitFor("Guest grants screen sharing") { viewer.remoteScreenAvailable }
+            try await waitFor("The plus menu offers the guest screen without shell access") { workspace.toolDestinations.map(\.kind) == [.screen] }
             let first = try XCTUnwrap(openScreen())
-            XCTAssertTrue(first.isVisible)
+            XCTAssertEqual(workspace.selectedTabID, first.id)
             XCTAssertTrue(openScreen() === first)
-            first.close()
+            XCTAssertTrue(workspace.toolDestinations.isEmpty)
+            workspace.closeTab(first.id)
+            XCTAssertEqual(workspace.toolDestinations.map(\.kind), [.screen])
             XCTAssertEqual(viewer.phase, .connected)
             XCTAssertTrue(viewer.remoteScreenAvailable)
 
             let second = try XCTUnwrap(openScreen())
             XCTAssertFalse(first === second)
+            let sibling = workspace.makeSibling()
+            XCTAssertTrue(workspace.transferTab(second.id, to: sibling, at: 0))
+            XCTAssertTrue(sibling.toolTabs.first === second)
+            XCTAssertTrue(openScreen() === second)
+            XCTAssertFalse(workspace.hasTabs)
             try await host.transport.setGuestScreenAvailable(false)
-            try await waitFor("Revoking the screen grant closes its independent viewer") { !second.isVisible }
+            try await waitFor("Revoking the screen grant closes its tab in the current window") { !sibling.hasTabs }
             XCTAssertNil(openScreen())
             XCTAssertEqual(viewer.phase, .connected)
 
             try await host.transport.setGuestScreenAvailable(true)
             try await waitFor("Guest grants screen sharing again") { viewer.remoteScreenAvailable }
-            let last = try XCTUnwrap(openScreen())
+            _ = try XCTUnwrap(openScreen())
             host.stop()
-            try await waitFor("A disconnection also closes the viewer") { !last.isVisible }
+            try await waitFor("A disconnection also closes the viewer") { !workspace.hasTabs }
+        }
+    }
+
+    func testHiddenGuestScreenPausesTheSenderUntilTheViewerReturns() async throws {
+        try await withPeers { host, viewer, stun in
+            host.startHost()
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            try await waitForConnection(host: host, viewer: viewer)
+            let recording = try await startSyntheticDisplay(on: host)
+            try recording.emitFrame(1, width: 320, height: 192)
+            try await waitFor("Guest screen is available") { viewer.remoteScreenAvailable }
+
+            let terminal = try XCTUnwrap(viewer.terminalSession)
+            let workspace = TerminalWorkspace(model: terminal)
+            defer { workspace.closeAll() }
+            let pane = NSHostingView(rootView: TerminalWorkspaceView(workspace: workspace))
+            pane.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+            try XCTUnwrap(viewer.transport.webView.superview).addSubview(pane)
+            let other = try XCTUnwrap(workspace.createLocalTerminalForPeer(environment: ["SHELL":"/bin/sh", "PATH":"/bin:/usr/bin"]))
+            let tab = try XCTUnwrap(workspace.openTool(.screen, for: .init(session: terminal, name: "Guest Mac", guest: viewer)))
+            try await waitFor("The selected guest screen decodes the desktop") { viewer.receivedImage != nil }
+            workspace.selectTab(other)
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertFalse(host.transport.guestVideoViewerPaused)
+            try await waitFor("Host pauses video when the tab stays hidden") { host.transport.guestVideoViewerPaused }
+            let pausedBytes = try XCTUnwrap(viewer.receivedVideoCounters?.packetBytes)
+            try recording.emitFrame(2, width: 320, height: 192)
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(viewer.receivedVideoCounters?.packetBytes, pausedBytes)
+            XCTAssertNil(viewer.receivedImage)
+            XCTAssertTrue(viewer.terminalSession === terminal)
+            XCTAssertEqual(viewer.phase, .connected)
+            workspace.selectTab(tab.id)
+            try await waitFor("The visible tab resumes the host and decodes the retained desktop") {
+                !host.transport.guestVideoViewerPaused && viewer.receivedImage != nil &&
+                    (viewer.receivedVideoCounters?.packetBytes ?? 0) > pausedBytes
+            }
         }
     }
 
@@ -448,22 +655,8 @@ final class GuestConnectionTests: XCTestCase {
                 if let packet = GuestVideoPacket.parse(data) { packets.append(packet) }
                 receive(data)
             }
-            var environment = GuestScreenCapture.Environment()
-            let bounds = CGRect(x: 0, y: 0, width: 320, height: 192)
-            environment.center = NotificationCenter()
-            environment.sessionActive = { true }
-            environment.hasAccess = { true }
-            environment.displayState = { _ in .awake(bounds) }
-            environment.inputBounds = { _ in bounds }
-            var recording: GuestDisplaySleepTests.Recording?
-            environment.makeRecorder = { _, _, _, onStop in
-                let created = GuestDisplaySleepTests.Recording(onStop: onStop)
-                recording = created
-                return created
-            }
-            await host.startSharing(displayID: 91, environment: environment)
-            try await waitFor("Synthetic display is ready") { recording != nil }
-            try XCTUnwrap(recording).emitFrame(1, width: 320, height: 192)
+            let recording = try await startSyntheticDisplay(on: host)
+            try recording.emitFrame(1, width: 320, height: 192)
             try await waitFor("One captured picture is decoded") {
                 viewer.receivedImage?.width == 320 && viewer.receivedVideoCodec == initialCodec
             }
@@ -630,7 +823,8 @@ final class GuestConnectionTests: XCTestCase {
                 XCTAssertFalse(phone.remoteTerminalAllowed)
                 XCTAssertFalse(viewer.remoteScreenAvailable)
                 if session == 1 {
-                    mac.setGuestTerminalAllowed(true)
+                    XCTAssertFalse(mac.guestTerminalInputConsent)
+                    mac.setGuestTerminalAllowed(true, acceptsInput: true)
                     try await waitFor("Viewer receives this session's terminal grant") { phone.remoteTerminalAllowed }
                     XCTAssertFalse(viewer.remoteScreenAvailable)
                     phone.openTerminal(columns: 80, rows: 24)
@@ -678,7 +872,8 @@ final class GuestConnectionTests: XCTestCase {
                     XCTAssertNotEqual(phone.selectedRemoteTerminalTabID, guestTab)
                     host.captureDidStart(nil)
                     try await waitFor("Sharing starts again on the same connection") { viewer.remoteScreenAvailable }
-                    mac.setGuestTerminalAllowed(false)
+                    mac.setGuestTerminalAllowed(false, acceptsInput: false)
+                    XCTAssertFalse(mac.guestTerminalInputConsent)
                     try await waitFor("Guest grant is revoked") {
                         !phone.remoteTerminalAllowed && phone.terminalState != .active && !mac.remoteTerminalAttached
                     }
@@ -686,7 +881,7 @@ final class GuestConnectionTests: XCTestCase {
                     XCTAssertTrue(viewer.remoteScreenAvailable)
                     XCTAssertEqual(host.phase, .connected)
                     XCTAssertEqual(viewer.phase, .connected)
-                    mac.setGuestTerminalAllowed(true)
+                    mac.setGuestTerminalAllowed(true, acceptsInput: false)
                     try await waitFor("Viewer receives the fresh grant") { phone.remoteTerminalAllowed }
                 }
                 viewer.stop()
@@ -751,7 +946,11 @@ final class GuestConnectionTests: XCTestCase {
             XCTFail("The manual route requested external STUN configuration")
             throw APNSGatewayError.invalidURL
         }
-        let hosts = MacGuestReception(), viewers = OutgoingGuests()
+        let suite = "JIKA.ManualGuestRoute." + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        ConnectionRoute.apns.setEnabled(false, in: preferences)
+        let hosts = MacGuestReception(preferences: preferences), viewers = OutgoingGuests(preferences: preferences)
         let host = try hosts.open(.manual, stunURL: externalSTUN)
         let client = try viewers.open(.manual, stunURL: externalSTUN)
         XCTAssertNil(host.stunURL)
@@ -760,7 +959,6 @@ final class GuestConnectionTests: XCTestCase {
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { hosts.remove(host); client.model.stop(); window.close() }
-        let preferences = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let registered = SessionModel(role: .mac, identityProvider: { throw CocoaError(.featureUnsupported) },
                                       cloudPreferences: preferences)
         let badge = NSHostingView(rootView: MacConnectedDeviceBadge(
@@ -788,7 +986,11 @@ final class GuestConnectionTests: XCTestCase {
         await client.model.approve(stunURL: client.stunURL)
         try await waitForConnection(host: host.model, viewer: client.model)
         try await waitFor("A connected incoming guest appears in the unified title bar") { badge.fittingSize.width > 30 }
-        hosts.remove(host)
+        ConnectionRoute.guest.setEnabled(false, in: preferences)
+        XCTAssertEqual(host.model.phase, .ended)
+        XCTAssertEqual(client.model.phase, .ended)
+        XCTAssertNil(host.model.terminalSession)
+        XCTAssertNil(client.model.terminalSession)
         try await waitFor("Disconnecting the last guest removes the title bar badge") { badge.fittingSize.width < 1 }
     }
 
@@ -860,13 +1062,15 @@ final class GuestConnectionTests: XCTestCase {
                 try await waitFor("Mac denies guest shell access before approval") { phone.remoteTerminalTabsAvailable }
                 XCTAssertTrue(phone.remoteTerminalTabs.isEmpty)
                 XCTAssertFalse(mac.remoteTerminalAttached)
-                mac.setGuestTerminalAllowed(true)
+                XCTAssertFalse(mac.guestTerminalInputConsent)
+                XCTAssertFalse(host.guestControlRequested)
+                mac.setGuestTerminalAllowed(true, acceptsInput: false)
                 try await waitFor("Mac grants access to this manual guest") { phone.remoteTerminalAllowed }
                 phone.openTerminal(columns: 80, rows: 24)
                 try await waitFor("Manual guest opens its temporary shell") {
                     phone.terminalState == .active && mac.remoteTerminalAttached
                 }
-                mac.setGuestTerminalAllowed(false)
+                mac.setGuestTerminalAllowed(false, acceptsInput: false)
                 try await waitFor("Mac revokes access without disconnecting") {
                     !phone.remoteTerminalAllowed && !mac.remoteTerminalAttached
                 }
@@ -965,6 +1169,25 @@ final class GuestConnectionTests: XCTestCase {
             XCTAssertFalse(host.isSelectingScreen)
             XCTAssertFalse(host.isSharing)
         }
+    }
+
+    private func startSyntheticDisplay(on host: GuestConnectionModel) async throws -> GuestDisplaySleepTests.Recording {
+        var environment = GuestScreenCapture.Environment()
+        let bounds = CGRect(x: 0, y: 0, width: 320, height: 192)
+        environment.center = NotificationCenter()
+        environment.sessionActive = { true }
+        environment.hasAccess = { true }
+        environment.displayState = { _ in .awake(bounds) }
+        environment.inputBounds = { _ in bounds }
+        var recording: GuestDisplaySleepTests.Recording?
+        environment.makeRecorder = { _, _, _, onStop in
+            let created = GuestDisplaySleepTests.Recording(onStop: onStop)
+            recording = created
+            return created
+        }
+        await host.startSharing(displayID: 91, environment: environment)
+        try await waitFor("Synthetic display is ready") { recording != nil }
+        return try XCTUnwrap(recording)
     }
 
     private func withPeers(hostPreferences: UserDefaults = .standard, viewerPreferences: UserDefaults = .standard,

@@ -1,6 +1,7 @@
 #if os(macOS)
 import XCTest
 import CryptoKit
+import Security
 import AppKit
 import SwiftUI
 @testable import JIKA
@@ -39,6 +40,74 @@ final class ShellHostTests: XCTestCase {
         XCTAssertTrue(transcript.contains(context.directory.resolvingSymlinksInPath().path), transcript)
         XCTAssertTrue(transcript.contains("FINAL=café\r\n"), transcript)
         XCTAssertThrowsError(try host.write(Data([1])))
+    }
+
+    func testCommandPathPreferenceAppliesToNewLoginShells() async throws {
+        let defaults = try isolatedPreferences()
+        let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
+        for enabled: Bool? in [nil, false, true] {
+            if let enabled { defaults.set(enabled, forKey: MacLaunchPreferences.addCommandToPathKey) }
+            let context = try shellContext(shell: "/bin/zsh")
+            let existing = context.directory.appendingPathComponent("Existing Tools").path
+            var environment = context.environment
+            environment["PATH"] = existing + ":/usr/bin:/bin"
+            if enabled == true {
+                environment["PATH"] = helpers + "/:" + helpers + ":" + environment["PATH"]!
+            }
+            var exited = false
+            let host = ShellHost()
+            defer { host.stop() }
+            host.onExit = { _, _ in exited = true }
+            try host.launch(in: context.directory, environment: environment, enableSixel: enabled == true, preferences: defaults)
+            try host.open(columns: 80, rows: 24)
+            try host.write(Data("""
+                print -r -- "$PATH" > shell-path
+                command -v jika > resolved && jika --help > usage
+                exit
+
+                """.utf8))
+            try await waitFor { exited }
+            let path = try String(contentsOf: context.directory.appendingPathComponent("shell-path"), encoding: .utf8)
+                .trimmingCharacters(in: .newlines).components(separatedBy: ":")
+            let resolved = try String(contentsOf: context.directory.appendingPathComponent("resolved"), encoding: .utf8)
+                .trimmingCharacters(in: .newlines)
+            XCTAssertTrue(path.contains(existing))
+            if enabled == false {
+                XCTAssertFalse(path.contains(helpers))
+                XCTAssertNotEqual(resolved, helpers + "/jika")
+            } else {
+                XCTAssertEqual(path.filter { $0 == helpers || $0 == helpers + "/" }.count, 1)
+                XCTAssertEqual(resolved, helpers + "/jika")
+                let usage = try String(contentsOf: context.directory.appendingPathComponent("usage"), encoding: .utf8)
+                XCTAssertTrue(usage.contains("jika send"))
+            }
+        }
+    }
+
+    func testSixelShellUsesPackagedTerminalDefinition() async throws {
+        let host = ShellHost()
+        defer { host.stop() }
+        let context = try shellContext()
+        var environment = context.environment
+        environment["TERM_PROGRAM"] = "Apple_Terminal"
+        var bytes = Data()
+        var exited = false
+        host.onOutput = { bytes.append($0) }
+        host.onExit = { _, _ in exited = true }
+        try host.launch(in: context.directory, environment: environment, enableSixel: true)
+        XCTAssertTrue(host.sixelEnabled)
+        try host.open(columns: 80, rows: 24, pixels: CGSize(width: 640, height: 384))
+        try host.write(Data("""
+            stty -echo
+            printf '\\nTERM=%s\\nPROGRAM=%s\\n' "$TERM" "${TERM_PROGRAM-unset}"
+            /usr/bin/infocmp "$TERM" >/dev/null && printf '\\nTERMINFO_OK\\n'
+            exit
+
+            """.utf8))
+        try await waitFor { exited }
+        let transcript = String(decoding: bytes, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+        XCTAssertTrue(transcript.contains("\nTERM=jika-sixel\nPROGRAM=unset\n"), transcript)
+        XCTAssertTrue(transcript.contains("\nTERMINFO_OK\n"), transcript)
     }
 
     func testShellOutputPausesAndResumesWithoutLosingFinalBytes() async throws {
@@ -109,6 +178,24 @@ final class ShellHostTests: XCTestCase {
         try await checkRemoteTerminal(initiatorRole: .phone)
     }
 
+    func testSplitPermissionsDecodeAcrossProtocolVersions() throws {
+        enum Legacy: Codable, Equatable { case permission(Bool, allowsInput: Bool? = nil) }
+        let old = Legacy.permission(true, allowsInput: false)
+        enum SplitVersion: Codable, Equatable { case permission(Bool, allowsInput: Bool?, supportsSplit: Bool?) }
+        let new = TerminalFrame.permission(true, allowsInput: false, supportsSplit: true, maximumAttachments: 20)
+        let split = SplitVersion.permission(true, allowsInput: false, supportsSplit: true)
+        XCTAssertEqual(try JSONDecoder().decode(SplitVersion.self, from: JSONEncoder().encode(new)), split)
+        XCTAssertEqual(try JSONDecoder().decode(TerminalFrame.self, from: JSONEncoder().encode(split)),
+                       .permission(true, allowsInput: false, supportsSplit: true))
+        XCTAssertEqual(try JSONDecoder().decode(Legacy.self, from: JSONEncoder().encode(new)), old)
+        XCTAssertEqual(try JSONDecoder().decode(TerminalFrame.self, from: JSONEncoder().encode(old)),
+                       .permission(true, allowsInput: false))
+    }
+
+    func testSplitTerminalRoutesInputAndLetsOnePaneContinueWhenTheOtherIsStalled() async throws {
+        try await checkRemoteTerminal(initiatorRole: .phone, exerciseSplit: true)
+    }
+
     func testRemoteTerminalWaitsForRenderingDuringLargeOutputAndStaysOpen() async throws {
         try await checkRemoteTerminal(initiatorRole: .phone, exerciseOutputBurst: true)
     }
@@ -122,7 +209,9 @@ final class ShellHostTests: XCTestCase {
             mac.markTerminalDeviceAsSameAccount(device.fingerprint)
         }
         XCTAssertEqual(try personID(for: phone.fingerprint, in: mac), try personID(for: laptop.fingerprint, in: mac))
-        XCTAssertTrue(mac.receiverServices(for: phone.fingerprint).terminalInputAllowed)
+        XCTAssertFalse(mac.receiverServices(for: phone.fingerprint).terminalInputAllowed)
+        XCTAssertFalse(mac.receiverServices(for: phone.fingerprint).terminalImagePasteAllowed)
+        mac.setReceiverTerminalImagePasteAllowed(true, for: phone.fingerprint)
         let display = CGMainDisplayID()
         mac.setReceiverTerminalEnabled(true, for: phone.fingerprint)
         mac.setReceiverTerminalInputAllowed(false, for: phone.fingerprint)
@@ -135,14 +224,133 @@ final class ShellHostTests: XCTestCase {
         mac.setReceiverTerminalEnabled(false, for: laptop.fingerprint)
         let restarted = try load()
         XCTAssertEqual(restarted.receiverServices(for: phone.fingerprint),
-                       ReceiverServices(terminalEnabled: true, terminalInputAllowed: false, screenEnabled: true,
+                       ReceiverServices(terminalEnabled: true, terminalInputAllowed: false, terminalImagePasteAllowed: true, screenEnabled: true,
                                         screenDisplayID: display, screenControlAllowed: true))
         XCTAssertFalse(restarted.receiverServices(for: laptop.fingerprint).terminalEnabled)
+        XCTAssertFalse(restarted.receiverServices(for: laptop.fingerprint).terminalImagePasteAllowed)
         XCTAssertNil(restarted.receiverServices(for: laptop.fingerprint).screenDisplayID)
         restarted.setReceiverScreenDisplay(nil, for: phone.fingerprint)
         restarted.setReceiverScreenControlAllowed(true, for: phone.fingerprint)
         XCTAssertFalse(restarted.receiverServices(for: phone.fingerprint).screenControlAllowed)
         XCTAssertNil(try load().receiverServices(for: phone.fingerprint).screenDisplayID)
+    }
+
+    func testProtectedReceiverGrantsPersistAndDoNotFollowAReplacementRegistration() throws {
+        let defaults = try isolatedPreferences()
+        let service = "JIKA.test.receiver-grants." + UUID().uuidString
+        defer {
+            SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service,
+                           kSecUseDataProtectionKeychain: true] as CFDictionary)
+        }
+        let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+        func loadIdentity() throws -> PairingIdentity {
+            try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init,
+                                trustStore: ProtectedTrustStore(service: service))
+        }
+        let host = try loadIdentity(), peer = try isolatedIdentity()
+        try host.pair(with: peer.pairingCode)
+        let id = peer.fingerprint
+        let folder = try shellContext().directory
+        let displayID = CGMainDisplayID()
+        func reload() -> SessionModel {
+            SessionModel(role: .mac, identityProvider: loadIdentity, cloudPreferences: defaults)
+        }
+        let settings = reload()
+        settings.setReceiverTerminalPermissions(enabled: true, allowsInput: true, for: id)
+        settings.setReceiverScreenDisplay(displayID, for: id)
+        settings.setReceiverScreenControlAllowed(true, for: id)
+        settings.setBrowserAllowed(true, for: id)
+        try settings.setSharedFolder(folder, access: .readOnly, for: id)
+        let originalGrant = try XCTUnwrap(settings.sharedFolder(for: id))
+        let initial = reload()
+        XCTAssertTrue(initial.receiverServices(for: id).terminalInputAllowed)
+        XCTAssertTrue(initial.receiverServices(for: id).screenControlAllowed)
+        XCTAssertEqual(initial.receiverServices(for: id).screenDisplayID, displayID)
+        XCTAssertTrue(initial.browserAllowed(for: id))
+        XCTAssertEqual(initial.sharedFolder(for: id), originalGrant)
+
+        initial.setBrowserAllowed(false, for: id)
+        initial.setReceiverTerminalInputAllowed(false, for: id)
+        initial.setReceiverScreenControlAllowed(false, for: id)
+        let restarted = reload()
+        XCTAssertFalse(restarted.browserAllowed(for: id))
+        XCTAssertFalse(restarted.receiverServices(for: id).terminalInputAllowed)
+        XCTAssertFalse(restarted.receiverServices(for: id).screenControlAllowed)
+        XCTAssertFalse(restarted.receiverServices(for: id).terminalImagePasteAllowed)
+        XCTAssertEqual(restarted.sharedFolder(for: id), originalGrant)
+
+        // Simulate an interruption after a peer was forgotten, before its grants were cleaned up.
+        try host.forgetPeer(id, announceToAccount: false)
+        try host.pair(with: peer.pairingCode)
+        let replacement = reload()
+        XCTAssertEqual(replacement.receiverServices(for: id), ReceiverServices())
+        XCTAssertNil(replacement.sharedFolder(for: id))
+        XCTAssertFalse(replacement.browserAllowed(for: id))
+    }
+
+    func testUnreadableProtectedPermissionsClosePreviouslyAvailableServices() throws {
+        let defaults = try isolatedPreferences()
+        let host = try isolatedIdentity(), peer = try isolatedIdentity()
+        try host.pair(with: peer.pairingCode)
+        let model = SessionModel(role: .mac, identityProvider: { host }, cloudPreferences: defaults)
+        model.setReceiverTerminalEnabled(true, for: peer.fingerprint)
+        model.setBrowserAllowed(true, for: peer.fingerprint)
+        XCTAssertTrue(model.browserAllowed(for: peer.fingerprint))
+        let store = TerminalPeopleStore(identity: host)
+        _ = try host.trustStore.update(account: store.account, initial: { throw CocoaError(.fileNoSuchFile) }) { _ in Data([0xFF]) }
+        model.setBrowserAllowed(false, for: peer.fingerprint)
+        XCTAssertNotNil(model.error)
+        XCTAssertEqual(model.receiverServices(for: peer.fingerprint), ReceiverServices())
+        XCTAssertFalse(model.browserAllowed(for: peer.fingerprint))
+        XCTAssertNil(model.sharedFolder(for: peer.fingerprint))
+    }
+
+    func testUnmarkedMacIgnoresUnsignedAndPreviouslyImportedReceiverGrantsOnEveryLaunch() throws {
+        let defaults = try isolatedPreferences()
+        let service = "JIKA.test.unmarked-receiver." + UUID().uuidString
+        let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+        let keyQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                       kSecAttrAccount as String: "device"]
+        var unmarkedKey = keyQuery
+        unmarkedKey[kSecValueData as String] = keys
+        unmarkedKey[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        XCTAssertEqual(SecItemAdd(unmarkedKey as CFDictionary, nil), errSecSuccess)
+        defer { SecItemDelete(keyQuery as CFDictionary) }
+        let host = try PairingIdentity(keychainService: service, defaults: defaults)
+        let previousService = service + ".trust." + host.fingerprint
+        defer {
+            for name in [previousService, service + ".trust.v2." + host.fingerprint] {
+                SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: name,
+                               kSecUseDataProtectionKeychain: true] as CFDictionary)
+            }
+        }
+        let peer = try isolatedIdentity()
+        try host.pair(with: peer.pairingCode)
+        let id = peer.fingerprint, registration = try XCTUnwrap(host.browserDataStoreIdentifier(for: id))
+        let displayUUID = try XCTUnwrap(CGDisplayCreateUUIDFromDisplayID(CGMainDisplayID())?.takeRetainedValue())
+        let folder = try MacSharedFolderGrant(url: shellContext().directory, access: .readWrite)
+        var person = TerminalPerson(device: .init(id: id, name: "Tablet", registrationID: registration, isListed: true,
+                                                 terminalEnabled: true, terminalInputAllowed: true, terminalImagePasteAllowed: true,
+                                                 screenDisplayUUID: CFUUIDCreateString(nil, displayUUID) as String,
+                                                 screenControlAllowed: true, fileShare: folder, browserAllowed: true))
+        person.setTerminalAllowed(true)
+        let forged = try JSONEncoder().encode([person])
+        let oldPreferencesKey = "terminal.people.v1.mac"
+        defaults.set(forged, forKey: oldPreferencesKey)
+        let previous = ProtectedTrustStore(service: previousService)
+        _ = try previous.update(account: TerminalPeopleStore(identity: host).account, initial: { forged }) { _ in forged }
+
+        func assertDenied(_ identity: PairingIdentity) {
+            let model = SessionModel(role: .mac, identityProvider: { identity }, cloudPreferences: defaults)
+            XCTAssertEqual(identity.registeredPeerFingerprints, [id])
+            XCTAssertEqual(model.receiverServices(for: id), ReceiverServices())
+            XCTAssertFalse(model.browserAllowed(for: id))
+            XCTAssertNil(model.sharedFolder(for: id))
+        }
+        assertDenied(host)
+        defaults.set(forged, forKey: oldPreferencesKey)
+        assertDenied(try PairingIdentity(keychainService: service, defaults: defaults))
+        XCTAssertNil(defaults.object(forKey: oldPreferencesKey))
     }
 
     func testTerminalPermissionGroupsRegisteredDevicesAndPersistsAcrossReloads() throws {
@@ -163,7 +371,7 @@ final class ShellHostTests: XCTestCase {
         fresh.moveTerminalDevice(mac.fingerprint, to: firstPerson)
         fresh.selectRegisteredPeer(phone.fingerprint)
         fresh.markTerminalDeviceAsSameAccount(phone.fingerprint)
-        XCTAssertTrue(fresh.remoteTerminalPreference)
+        XCTAssertFalse(fresh.remoteTerminalPreference)
         try fresh.savePairingCode(otherPhone.pairingCode)
         let secondPerson = try personID(for: otherPhone.fingerprint, in: fresh)
         XCTAssertNotEqual(firstPerson, secondPerson)
@@ -176,7 +384,7 @@ final class ShellHostTests: XCTestCase {
         XCTAssertFalse(cold.remoteTerminalPreference)
         cold.markTerminalDeviceAsSameAccount(phone.fingerprint)
         XCTAssertEqual(try personID(for: phone.fingerprint, in: cold), firstPerson)
-        XCTAssertTrue(cold.remoteTerminalPreference)
+        XCTAssertFalse(cold.remoteTerminalPreference)
         cold.setTerminalAllowed(true, for: secondPerson)
         cold.setTerminalAllowed(false, for: firstPerson)
         cold.selectRegisteredPeer(otherPhone.fingerprint)
@@ -221,7 +429,81 @@ final class ShellHostTests: XCTestCase {
         XCTAssertFalse(enabled.remoteTerminalPreference)
     }
 
-    func testAutomaticallyGroupedDevicesRequireTheirOwnFreshProofAfterReload() async throws {
+    func testNewGroupMembersNeedAnExplicitTerminalGrant() throws {
+        let reload = try reloadableMac()
+        let host = try reload()
+        let original = try isolatedIdentity(), automatic = try isolatedIdentity(), moved = try isolatedIdentity()
+        try host.savePairingCode(original.pairingCode)
+        host.markTerminalDeviceAsSameAccount(original.fingerprint)
+        let person = try personID(for: original.fingerprint, in: host)
+        host.setTerminalAllowed(true, for: person)
+        try host.savePairingCode(automatic.pairingCode)
+        host.markTerminalDeviceAsSameAccount(automatic.fingerprint)
+        try host.savePairingCode(moved.pairingCode)
+        host.moveTerminalDevice(moved.fingerprint, to: person)
+        let restarted = try reload()
+        XCTAssertTrue(restarted.receiverServices(for: original.fingerprint).terminalInputAllowed)
+        for device in [automatic, moved] {
+            XCTAssertEqual(try personID(for: device.fingerprint, in: restarted), person)
+            XCTAssertEqual(restarted.receiverServices(for: device.fingerprint), ReceiverServices())
+            XCTAssertFalse(restarted.browserAllowed(for: device.fingerprint))
+            XCTAssertNil(restarted.sharedFolder(for: device.fingerprint))
+        }
+        restarted.setReceiverTerminalInputAllowed(false, for: moved.fingerprint)
+        restarted.setTerminalAllowed(true, for: person)
+        XCTAssertTrue(restarted.receiverServices(for: automatic.fingerprint).terminalInputAllowed)
+        XCTAssertTrue(restarted.receiverServices(for: moved.fingerprint).terminalEnabled)
+        XCTAssertFalse(restarted.receiverServices(for: moved.fingerprint).terminalInputAllowed)
+    }
+
+    func testProtectedGroupGrantsWithoutMemberSnapshotsPreserveOnlyUnambiguousPermissions() throws {
+        let defaults = try isolatedPreferences(), host = try isolatedIdentity()
+        var groups: [TerminalPerson] = []
+        var viewOnly: [String] = [], denied: [String] = []
+        for sameAccount in [true, false] {
+            let first = try isolatedIdentity(), moved = try isolatedIdentity()
+            for device in [first, moved] { try host.pair(with: device.pairingCode) }
+            let registrations = try host.registeredPeerDataStoreIdentifiers()
+            var group = TerminalPerson(device: .init(id: first.fingerprint, name: "First",
+                                                     registrationID: try XCTUnwrap(registrations[first.fingerprint]), terminalEnabled: true))
+            group.devices.append(.init(id: moved.fingerprint, name: "Moved",
+                                       registrationID: try XCTUnwrap(registrations[moved.fingerprint]), manuallyAssigned: true))
+            group.isDefaultSelf = sameAccount
+            group.permissionOverride = true
+            groups.append(group)
+            viewOnly.append(first.fingerprint)
+            denied.append(moved.fingerprint)
+        }
+        // Other members may have been forgotten, leaving the newcomer alone in the group.
+        for sameAccount in [true, false] {
+            let last = try isolatedIdentity()
+            try host.pair(with: last.pairingCode)
+            let registration = try XCTUnwrap(host.browserDataStoreIdentifier(for: last.fingerprint))
+            var group = TerminalPerson(device: .init(id: last.fingerprint, name: "Last", registrationID: registration,
+                                                     manuallyAssigned: !sameAccount))
+            group.isDefaultSelf = sameAccount
+            group.permissionOverride = true
+            groups.append(group)
+            denied.append(last.fingerprint)
+        }
+        let single = try isolatedIdentity()
+        try host.pair(with: single.pairingCode)
+        let registration = try XCTUnwrap(host.browserDataStoreIdentifier(for: single.fingerprint))
+        var explicitlyGranted = TerminalPerson(device: .init(id: single.fingerprint, name: "Single", registrationID: registration))
+        explicitlyGranted.permissionOverride = true
+        groups.append(explicitlyGranted)
+        _ = try host.trustStore.read(account: TerminalPeopleStore(identity: host).account) { try JSONEncoder().encode(groups) }
+        let model = SessionModel(role: .mac, identityProvider: { host }, cloudPreferences: defaults)
+        XCTAssertTrue(model.receiverServices(for: single.fingerprint).terminalInputAllowed)
+        for fingerprint in viewOnly {
+            XCTAssertEqual(model.receiverServices(for: fingerprint), ReceiverServices(terminalEnabled: true))
+        }
+        for fingerprint in denied {
+            XCTAssertEqual(model.receiverServices(for: fingerprint), ReceiverServices())
+        }
+    }
+
+    func testAutomaticallyGroupedDevicesRequireManualTerminalPermissionAfterReload() async throws {
         let loadMac = try reloadableMac()
         let phone = try isolatedIdentity(), mac = try isolatedIdentity()
         let verified = try loadMac()
@@ -231,7 +513,7 @@ final class ShellHostTests: XCTestCase {
         try verified.savePairingCode(mac.pairingCode)
         verified.markTerminalDeviceAsSameAccount(mac.fingerprint)
         XCTAssertEqual(try personID(for: mac.fingerprint, in: verified), person)
-        XCTAssertTrue(verified.remoteTerminalPreference)
+        XCTAssertFalse(verified.remoteTerminalPreference)
 
         let cold = try loadMac()
         for device in [phone, mac] {
@@ -241,7 +523,7 @@ final class ShellHostTests: XCTestCase {
         }
         XCTAssertTrue(cold.selectRegisteredPeer(phone.fingerprint))
         cold.markTerminalDeviceAsSameAccount(phone.fingerprint)
-        XCTAssertTrue(cold.remoteTerminalPreference)
+        XCTAssertFalse(cold.remoteTerminalPreference)
         XCTAssertTrue(cold.selectRegisteredPeer(mac.fingerprint))
 
         try mac.pair(with: cold.ownCode)
@@ -287,7 +569,7 @@ final class ShellHostTests: XCTestCase {
         let person = try personID(for: phoneIdentity.fingerprint, in: mac)
         XCTAssertFalse(mac.remoteTerminalPreference)
         mac.markTerminalDeviceAsSameAccount(phoneIdentity.fingerprint)
-        XCTAssertTrue(mac.remoteTerminalPreference)
+        XCTAssertFalse(mac.remoteTerminalPreference)
         mac.setTerminalAllowed(false, for: person)
         let workspace = TerminalWorkspace(model: mac)
         let context = try shellContext()
@@ -753,6 +1035,286 @@ final class ShellHostTests: XCTestCase {
         XCTAssertEqual(workspace.localTerminals.count, 20)
     }
 
+    func testWorkspaceMixesRemoteTabsAndSharesOnlyLocalShellsWithAnIncomingViewer() async throws {
+        let localKeys = try isolatedIdentity()
+        let firstKeys = try isolatedIdentity()
+        let secondKeys = try isolatedIdentity()
+        let viewerKeys = try isolatedIdentity()
+        for peer in [firstKeys, secondKeys, viewerKeys] {
+            try localKeys.pair(with: peer.pairingCode)
+            try peer.pair(with: localKeys.pairingCode)
+        }
+        func session(_ keys: PairingIdentity) throws -> SessionModel {
+            SessionModel(role: .mac, identityProvider: { keys }, cloudPreferences: try isolatedPreferences())
+        }
+        let local = try session(localKeys), viewer = try session(viewerKeys)
+        let firstHost = try session(firstKeys), firstLink = try session(localKeys)
+        let secondHost = try session(secondKeys), secondLink = try session(localKeys)
+        firstHost.setReceiverTerminalEnabled(true, for: localKeys.fingerprint)
+        secondHost.setReceiverTerminalPermissions(enabled: true, allowsInput: true, for: localKeys.fingerprint)
+        local.setReceiverTerminalEnabled(true, for: viewerKeys.fingerprint)
+        // A manual offer uses the active paired peer.
+        try firstLink.savePairingCode(firstKeys.pairingCode)
+        try secondLink.savePairingCode(secondKeys.pairingCode)
+
+        let workspace = TerminalWorkspace(model: local)
+        let firstWorkspace = TerminalWorkspace(model: firstHost)
+        let secondWorkspace = TerminalWorkspace(model: secondHost)
+        let context = try shellContext()
+        func addShell(to workspace: TerminalWorkspace) -> UUID? {
+            workspace.createLocalTerminalForPeer(in: context.directory, environment: context.environment)
+        }
+        secondHost.onCreateLocalTerminal = { addShell(to: secondWorkspace) }
+        let localID = try XCTUnwrap(addShell(to: workspace))
+        let firstIDs = try [XCTUnwrap(addShell(to: firstWorkspace)), XCTUnwrap(addShell(to: firstWorkspace))]
+        let secondID = try XCTUnwrap(addShell(to: secondWorkspace))
+
+        let stun = try LoopbackSTUN()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 160),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let sessions = [local, viewer, firstHost, firstLink, secondHost, secondLink]
+        for (index, device) in sessions.enumerated() {
+            device.stunAddress = stun.url
+            device.transport.webView.frame = NSRect(x: 100 * index, y: 0, width: 100, height: 100)
+            window.contentView?.addSubview(device.transport.webView)
+        }
+        window.orderBack(nil)
+        defer {
+            secondHost.onCreateLocalTerminal = nil
+            for workspace in [workspace, firstWorkspace, secondWorkspace] { workspace.closeAll() }
+            window.close()
+            stun.stop()
+        }
+        func connect(_ client: SessionModel, to host: SessionModel) async throws {
+            await client.createOffer()
+            host.inbound = client.outbound
+            await host.createAnswer()
+            client.inbound = host.outbound
+            await client.acceptAnswer()
+            try await waitFor(timeout: 20) { client.remoteTerminalAllowed && client.terminalChannelReady }
+        }
+        let first = TerminalWorkspace.RemotePeer(session: firstLink, name: "macbook")
+        let second = TerminalWorkspace.RemotePeer(session: secondLink, name: "macmini")
+        workspace.setRemotePeers([first, second])
+        try await connect(firstLink, to: firstHost)
+        try await waitFor { workspace.remoteDestinations == [first] }
+        XCTAssertFalse(workspace.canCreateOnRemote(first))
+        XCTAssertTrue(workspace.openRemote(firstLink, name: first.name))
+        try await waitFor { workspace.tabs.compactMap(\.remote?.shell?.id) == firstIDs }
+        let firstTabs = workspace.tabs.compactMap(\.remote)
+        XCTAssertNil(workspace.remoteNumber(first))
+        for tab in firstTabs {
+            let shell = try XCTUnwrap(tab.shell)
+            XCTAssertEqual(workspace.remoteTitle(tab), "\(shell.number) \(shell.title)")
+        }
+        workspace.selectTab(localID)
+        workspace.selectAdjacentTab(forward: true)
+        XCTAssertEqual(workspace.selectedTabID, firstTabs[0].id)
+        workspace.selectAdjacentTab(forward: true)
+        XCTAssertEqual(firstLink.selectedRemoteTerminalTabID, firstIDs[1])
+
+        try await connect(secondLink, to: secondHost)
+        try await waitFor { workspace.remoteDestinations == [first, second] }
+        let bar = NSHostingView(rootView: MacWorkspaceBar(
+            workspace: workspace, page: .terminal, openHome: {}, openSettings: {},
+            openTab: workspace.selectTab, newTab: workspace.openLocal
+        ) { EmptyView() })
+        bar.frame = NSRect(x: 0, y: 110, width: 600, height: 32)
+        window.contentView?.addSubview(bar)
+        window.makeKeyAndOrderFront(nil)
+        let visibleWindows = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+        func pickerWindow() -> NSWindow? {
+            NSApp.windows.first { $0.isVisible && !visibleWindows.contains($0.windowNumber) }
+        }
+        workspace.showingNewTabDestinations = true
+        try await waitFor { pickerWindow()?.contentView?.bounds.height ?? 0 >= 124 }
+        let popover = try XCTUnwrap(pickerWindow())
+        let picker = try XCTUnwrap(popover.contentView)
+        XCTAssertGreaterThanOrEqual(picker.bounds.width, 268)
+        func attach(_ view: NSView, name: String) throws {
+            let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+            view.cacheDisplay(in: view.bounds, to: bitmap)
+            let preview = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                        uniformTypeIdentifier: "public.png")
+            preview.name = name
+            preview.lifetime = .keepAlways
+            add(preview)
+        }
+        try attach(picker, name: "mac-terminal-tab-destinations")
+        // Click the empty space at the end of the second remote row.
+        let point = picker.convert(NSPoint(x: picker.bounds.maxX - 36,
+                                          y: picker.isFlipped ? picker.bounds.maxY - 38 : picker.bounds.minY + 38), to: nil)
+        func mouseEvent(_ type: NSEvent.EventType) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: popover.windowNumber, context: nil,
+                                             eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        NSApp.postEvent(try mouseEvent(.leftMouseUp), atStart: true)
+        popover.sendEvent(try mouseEvent(.leftMouseDown))
+        try await waitFor { pickerWindow() == nil }
+        try await waitFor(timeout: 15) {
+            secondWorkspace.localTerminals.count == 2 &&
+                workspace.selectedTab?.remote?.shell?.id == secondWorkspace.localTerminals.last?.id
+        }
+        XCTAssertEqual(workspace.tabs.compactMap(\.remote?.shell?.id),
+                       firstIDs + [secondID] + secondWorkspace.localTerminals.dropFirst().map(\.id))
+        XCTAssertEqual(workspace.remoteNumber(first), 1)
+        XCTAssertEqual(workspace.remoteNumber(second), 2)
+        let firstShell = try XCTUnwrap(firstTabs[0].shell)
+        XCTAssertEqual(workspace.remoteTitle(firstTabs[0]), "1-\(firstShell.number) \(firstShell.title)")
+        let current = try XCTUnwrap(workspace.selectedTab?.remote)
+        let currentShell = try XCTUnwrap(current.shell)
+        XCTAssertEqual(workspace.remoteTitle(current), "2-\(currentShell.number) \(currentShell.title)")
+        bar.layoutSubtreeIfNeeded()
+        try attach(bar, name: "mac-workspace-cloud-tabs")
+
+        try await connect(viewer, to: local)
+        viewer.openTerminal(columns: 80, rows: 24)
+        try await waitFor { viewer.remoteTerminalTabsAvailable }
+        XCTAssertEqual(viewer.remoteTerminalTabs.map(\.id), [localID])
+        let anotherLocal = try XCTUnwrap(addShell(to: workspace))
+        try await waitFor { viewer.remoteTerminalTabs.map(\.id) == [localID, anotherLocal] }
+        XCTAssertEqual(workspace.selectedTabID, current.id)
+
+        // Place a local tab and another peer between shells of the first Mac.
+        XCTAssertTrue(workspace.moveTab(firstTabs[0].id, relativeTo: anotherLocal, after: true))
+        XCTAssertTrue(workspace.moveTab(localID, relativeTo: firstTabs[1].id, after: true))
+        XCTAssertEqual(workspace.selectedTabID, current.id)
+        let arranged = workspace.tabs.map(\.id)
+        let added = try XCTUnwrap(addShell(to: firstWorkspace))
+        try await waitFor { workspace.tabs.contains { $0.remote?.shell?.id == added } }
+        XCTAssertEqual(workspace.tabs.filter { $0.remote?.shell?.id != added }.map(\.id), arranged)
+
+        workspace.closeTab(current.id)
+        XCTAssertEqual(secondWorkspace.localTerminals.count, 2)
+        XCTAssertFalse(workspace.tabs.contains(where: { $0.id == current.id }))
+        await firstLink.reset()
+        try await waitFor { workspace.remoteDestinations == [second] && workspace.openRemotes == [second] }
+        XCTAssertEqual(workspace.localTerminals.map(\.id), [localID, anotherLocal])
+        let remaining = try XCTUnwrap(workspace.tabs.compactMap(\.remote).first)
+        let remainingShell = try XCTUnwrap(remaining.shell)
+        XCTAssertNil(workspace.remoteNumber(second))
+        XCTAssertEqual(workspace.remoteTitle(remaining), "\(remainingShell.number) \(remainingShell.title)")
+        XCTAssertEqual(viewer.remoteTerminalTabs.map(\.id), [localID, anotherLocal])
+        for device in sessions { await device.reset() }
+    }
+
+    func testThreeWindowsUseIndependentShellsOnOneConnection() async throws {
+        let hostKeys = try isolatedIdentity(), viewerKeys = try isolatedIdentity()
+        try hostKeys.pair(with: viewerKeys.pairingCode)
+        try viewerKeys.pair(with: hostKeys.pairingCode)
+        let host = SessionModel(role: .mac, identityProvider: { hostKeys }, cloudPreferences: try isolatedPreferences())
+        let viewer = SessionModel(role: .mac, identityProvider: { viewerKeys }, cloudPreferences: try isolatedPreferences())
+        host.setReceiverTerminalPermissions(enabled: true, allowsInput: true, for: viewerKeys.fingerprint)
+        let hosted = TerminalWorkspace(model: host), otherHostWindow = hosted.makeSibling()
+        let first = TerminalWorkspace(model: viewer), second = first.makeSibling(), third = first.makeSibling()
+        let context = try shellContext()
+        func addShell(_ window: TerminalWorkspace) throws -> UUID {
+            try XCTUnwrap(window.createLocalTerminalForPeer(in: context.directory, environment: context.environment))
+        }
+        let a = try addShell(hosted), b = try addShell(otherHostWindow)
+        host.onCreateLocalTerminal = { hosted.createLocalTerminalForPeer(in: context.directory, environment: context.environment) }
+        host.onCloseLocalTerminal = hosted.closeHostedTab
+        let stun = try LoopbackSTUN()
+        let windows = [first, second, third].map { workspace in
+            let window = NSWindow(contentRect: .init(x: 0, y: 0, width: 500, height: 280),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            let pane = NSHostingView(rootView: TerminalWorkspaceView(workspace: workspace))
+            pane.frame = window.contentView?.bounds ?? .zero
+            pane.autoresizingMask = [.width, .height]
+            window.contentView?.addSubview(pane)
+            window.orderBack(nil)
+            return window
+        }
+        defer {
+            host.onCloseLocalTerminal = nil
+            host.onCreateLocalTerminal = nil
+            first.closeAll()
+            hosted.closeAll()
+            windows.forEach { $0.close() }
+            stun.stop()
+        }
+        for device in [host, viewer] {
+            device.stunAddress = stun.url
+            windows[0].contentView?.addSubview(device.transport.webView)
+        }
+        await viewer.createOffer()
+        host.inbound = viewer.outbound
+        await host.createAnswer()
+        viewer.inbound = host.outbound
+        await viewer.acceptAnswer()
+        try await waitFor(timeout: 20) { viewer.terminalChannelReady && viewer.remoteTerminalInputAllowed }
+        let peer = TerminalWorkspace.RemotePeer(session: viewer, name: "Host")
+        XCTAssertTrue(first.openRemote(viewer, name: peer.name))
+        try await waitFor { first.tabs.compactMap(\.remote?.shell?.id) == [a, b] }
+        let tab = try XCTUnwrap(first.tabs.last)
+        // Old hosts advertised either one pane or split view. Preserve both limits.
+        try await host.transport.sendTerminal(.permission(true, allowsInput: true))
+        try await waitFor { viewer.remoteAttachmentLimit == 1 }
+        XCTAssertFalse(first.transferTab(tab.id, to: second, at: 0))
+        XCTAssertFalse(second.canCreateOnRemote(peer))
+        XCTAssertTrue(second.tabs.isEmpty)
+        try await host.transport.sendTerminal(.permission(true, allowsInput: true, supportsSplit: true))
+        try await waitFor { viewer.remoteAttachmentLimit == 2 }
+        XCTAssertTrue(second.openRemote(viewer, name: peer.name))
+        XCTAssertEqual(second.selectedTabID, tab.id)
+        XCTAssertFalse(third.canCreateOnRemote(peer))
+        try await host.transport.sendTerminal(.permission(true, allowsInput: true, supportsSplit: true,
+                                                         maximumAttachments: TerminalTabInfo.maximumOpenTabs))
+        try await waitFor { third.canCreateOnRemote(peer) }
+        XCTAssertTrue(third.createOnRemote(peer))
+        try await waitFor { third.selectedTab?.remote?.shell != nil }
+        let c = try XCTUnwrap(third.selectedTab?.remote?.shell?.id)
+        XCTAssertEqual(Set(viewer.remoteTerminalTabs.map(\.id)), [a, b, c])
+        let workspaces = [first, second, third]
+        let streams = try workspaces.map { try XCTUnwrap($0.attachment(for: peer)) }
+        try await waitFor { streams.allSatisfy { $0.state == .active && $0.display.onInput != nil } }
+        XCTAssertEqual(streams.compactMap(\.tabID), [a, b, c])
+        let streamIDs = streams.compactMap(\.id)
+        XCTAssertEqual(Set(streamIDs).count, 3)
+        for (index, stream) in streams.enumerated() {
+            stream.display.onInput?(Data("stty -echo; value=window\(index); printf '\\nPTY=%s\\n' \"$value\"\n".utf8))
+        }
+        for (index, stream) in streams.enumerated() {
+            try await waitForScreen(stream.display, "PTY=window\(index)")
+            let text = String(decoding: try await stream.display.snapshot(), as: UTF8.self)
+            for other in streams.indices where other != index { XCTAssertFalse(text.contains("PTY=window\(other)")) }
+        }
+
+        for (index, stream) in streams.enumerated() {
+            let columns = 72 + 4 * index, rows = 20 + index
+            stream.display.onRemoteResize?(columns, rows, columns, rows)
+            stream.display.onInput?(Data("printf 'GRID='; stty size\n".utf8))
+            try await waitForScreen(stream.display, "GRID=\(rows) \(columns)")
+        }
+
+        // Moving the host's PTY between windows must not detach any incoming stream.
+        XCTAssertTrue(otherHostWindow.transferTab(b, to: hosted, at: 0))
+        try await waitFor { viewer.remoteTerminalTabs.map(\.id) == [b, a, c] }
+        XCTAssertEqual(streams.compactMap(\.id), streamIDs)
+        // Move the active viewer to a fourth window without replacing its live stream or renderer.
+        let detached = first.makeSibling()
+        XCTAssertTrue(second.transferTab(tab.id, to: detached, at: 0))
+        XCTAssertTrue(detached.attachment(for: peer) === streams[1])
+        XCTAssertTrue(detached.transferTab(tab.id, to: first, at: 1))
+        XCTAssertTrue(first.attachment(for: peer) === streams[1])
+        first.closeTab(tab.id)
+        XCTAssertEqual(first.selectedTab?.remote?.shell?.id, a)
+        XCTAssertEqual(Set(hosted.localTerminals.map(\.id)), [a, b, c])
+        streams[2].display.onInput?(Data("printf 'AFTER_CLOSE=%s\\n' \"$value\"\n".utf8))
+        try await waitForScreen(streams[2].display, "AFTER_CLOSE=window2")
+        hosted.closeHostedTab(a)
+        try await waitFor { first.tabs.isEmpty && viewer.remoteTerminalTabs.count == 2 }
+        XCTAssertEqual(third.selectedTab?.remote?.shell?.id, c)
+        XCTAssertEqual(streams[2].id, streamIDs[2])
+        await viewer.reset()
+        try await waitFor { third.tabs.isEmpty }
+        await host.reset()
+    }
+
     func testWorkspaceRemovesOnlyTabsWhoseShellExited() async throws {
         let identity = try isolatedIdentity()
         let model = SessionModel(role: .mac, identityProvider: { identity }, cloudPreferences: try isolatedPreferences())
@@ -790,7 +1352,7 @@ final class ShellHostTests: XCTestCase {
         XCTAssertNil(workspace.selectedTabID)
     }
 
-    private func checkRemoteTerminal(initiatorRole: SessionModel.Role, exerciseOutputBurst: Bool = false) async throws {
+    private func checkRemoteTerminal(initiatorRole: SessionModel.Role, exerciseOutputBurst: Bool = false, exerciseSplit: Bool = false) async throws {
         let macIdentity = try isolatedIdentity(), clientIdentity = try isolatedIdentity()
         let profiles = TerminalProfileStore(defaults: try isolatedPreferences())
         var hostProfile = profiles.profile
@@ -893,6 +1455,12 @@ final class ShellHostTests: XCTestCase {
         try await waitFor(timeout: 12) { client.terminalState == .active && mac.remoteTerminalAttached }
         XCTAssertEqual(client.selectedRemoteTerminalTabID, local.id)
         XCTAssertEqual(client.remoteTerminalAppearance, hostProfile)
+        if exerciseSplit {
+            try await checkSplitDelivery(client: client, mac: mac, other: other, person: person)
+            await client.reset()
+            await mac.reset()
+            return
+        }
         if exerciseOutputBurst {
             try await checkOutputBurst(client: client, local: local, attachment: try XCTUnwrap(currentAttachment))
             await client.reset()
@@ -990,6 +1558,66 @@ final class ShellHostTests: XCTestCase {
         local.sendInput(Data("printf 'OFFLINE=%s\\n' \"$shared\"\n".utf8))
         try await waitForScreen(local.display, "OFFLINE=after")
         await mac.reset()
+    }
+
+    /// Hold all ACKs from the second viewer pane as if its renderer were stalled.
+    private func checkSplitDelivery(client: SessionModel, mac: SessionModel, other: LocalTerminalSession, person: UUID) async throws {
+        let right = UUID()
+        let receiver = client.transport.onEvent
+        var rightBytes = Data()
+        var closed = Set<UUID>()
+        var opened = Set<UUID>()
+        client.transport.onEvent = { event in
+            receiver?(event)
+            switch event {
+            case let .terminal(.output(id, bytes)) where id == right: rightBytes.append(bytes)
+            case let .terminal(.ended(id, _)): closed.insert(id)
+            case let .terminal(.opened(id)): opened.insert(id)
+            default: break
+            }
+        }
+        defer { client.transport.onEvent = receiver }
+
+        try await client.transport.sendTerminal(.openTab(id: right, tabID: other.id, columns: 72, rows: 24,
+                                                        supportsSharedSize: true, supportsOutputFlow: true))
+        try await waitFor { opened.contains(right) && String(decoding: rightBytes, as: UTF8.self).contains("OTHER=second") }
+        try await client.transport.sendTerminal(.input(id: right, bytes: Data("printf 'RIGHT=%s\\n' \"$shared\"\n".utf8)))
+        try await waitFor { String(decoding: rightBytes, as: UTF8.self).contains("RIGHT=second") }
+        try await client.transport.sendTerminal(.takeSizeControl(id: right, columns: 77, rows: 21))
+        try await client.transport.sendTerminal(.resize(id: right, columns: 89, rows: 27))
+        try await client.transport.sendTerminal(.input(id: right, bytes: Data("printf 'RIGHT_GRID='; stty size\n".utf8)))
+        try await waitFor { String(decoding: rightBytes, as: UTF8.self).contains("RIGHT_GRID=27 89") }
+
+        mac.setReceiverTerminalInputAllowed(false, for: try XCTUnwrap(mac.peerFingerprint))
+        try await waitFor { !client.remoteTerminalInputAllowed }
+        try await client.transport.sendTerminal(.input(id: right, bytes: Data("shared=unexpected\n".utf8)))
+        let duplicate = UUID()
+        try await client.transport.sendTerminal(.openTab(id: duplicate, tabID: other.id, columns: 72, rows: 24))
+        try await waitFor { closed.contains(duplicate) }
+        mac.setReceiverTerminalInputAllowed(true, for: try XCTUnwrap(mac.peerFingerprint))
+        try await waitFor { client.remoteTerminalInputAllowed }
+        try await client.transport.sendTerminal(.input(id: right, bytes: Data("printf 'AFTER_READONLY=%s\\n' \"$shared\"\n".utf8)))
+        try await waitFor { String(decoding: rightBytes, as: UTF8.self).contains("AFTER_READONLY=second") }
+
+        // Generate more than one receive window. The left terminal must still accept and echo input.
+        other.sendInput(Data("head -c 300000 /dev/zero | base64; echo\n".utf8))
+        try await waitFor(timeout: 12) { rightBytes.count > TerminalFrame.outputWindow - TerminalFrame.maxChunk }
+        client.sendTerminalInput(Data("printf 'LEFT=%s\\n' \"$shared\"\n".utf8))
+        try await waitForScreen(client.terminalDisplay, "LEFT=before")
+        XCTAssertFalse(String(decoding: rightBytes, as: UTF8.self).contains("LEFT=before"))
+        try await client.transport.sendTerminal(.close(id: right))
+        client.sendTerminalInput(Data("printf 'AFTER_CLOSE=%s\\n' \"$shared\"\n".utf8))
+        try await waitForScreen(client.terminalDisplay, "AFTER_CLOSE=before")
+        XCTAssertTrue(mac.remoteTerminalAttached)
+        XCTAssertEqual(other.state, .active)
+
+        let rejoined = UUID()
+        try await client.transport.sendTerminal(.openTab(id: rejoined, tabID: other.id, columns: 72, rows: 24,
+                                                        supportsSharedSize: true, supportsOutputFlow: true))
+        try await waitFor { opened.contains(rejoined) }
+        mac.setTerminalAllowed(false, for: person)
+        try await waitFor { closed.contains(rejoined) && !mac.remoteTerminalAttached && !client.remoteTerminalAllowed }
+        XCTAssertEqual(other.state, .active)
     }
 
     private func personID(for fingerprint: String, in model: SessionModel) throws -> UUID {

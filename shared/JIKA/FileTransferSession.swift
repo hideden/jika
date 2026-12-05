@@ -6,6 +6,18 @@ enum FileTransferAccess: String, Codable {
     case off, readOnly, readWrite
 }
 
+struct FileTransferProgress: Equatable {
+    enum Direction { case download, upload }
+
+    let direction: Direction
+    let transferredBytes: Int64
+    let totalBytes: Int64
+
+    var fractionCompleted: Double {
+        totalBytes == 0 ? 1 : Double(transferredBytes) / Double(totalBytes)
+    }
+}
+
 struct FileTransferEntry: Codable, Hashable, Identifiable {
     let name: String
     let isDirectory: Bool
@@ -13,11 +25,31 @@ struct FileTransferEntry: Codable, Hashable, Identifiable {
     var id: String { name }
 }
 
+struct SharedFolderLocation: Identifiable {
+    let grant: UUID
+    let path: [String]
+    let id = UUID()
+}
+
+struct SharedFileRoot: Codable, Equatable, Identifiable {
+    let grant: UUID
+    let name: String
+    let terminalPaths: [String]?
+    var id: UUID { grant }
+}
+
+struct SharedFolderListing {
+    let path: [String]
+    let entries: [FileTransferEntry]
+    let revealedFile: String?
+}
+
 enum FileTransferRequest: Codable {
     case list(path: [String], offset: Int)
     case openRead(path: [String])
     case read
     case openWrite(path: [String], size: Int64)
+    case openTerminalImage(size: Int64)
     case write(Data)
     case finish
     case cancel
@@ -27,6 +59,7 @@ enum FileTransferResponse: Codable {
     case listing([FileTransferEntry], next: Int?)
     case opened(size: Int64)
     case chunk(Data)
+    case savedTerminalImage(path: String)
     case ok
     case failure(String)
 }
@@ -34,7 +67,14 @@ enum FileTransferResponse: Codable {
 enum FileTransferFrame: Codable {
     // Below SCTP's default 64 KiB message limit, including JSON and base64 overhead.
     static let maximumBytes = 60 * 1024
-    case permission(grant: UUID, access: FileTransferAccess, name: String)
+    static let bridgeBatchSize = 16
+    // Leave room for two PATH_MAX-length paths per folder, JSON escaping and the other permission fields.
+    static let maximumSharedFolders = 12
+    case presentationSupported
+    case present(id: UUID, content: PeerPresentation)
+    case presentationResult(id: UUID, state: PeerPresentationState)
+    case permission(grant: UUID, access: FileTransferAccess, name: String, terminalImageGrant: UUID? = nil,
+                    terminalPathRoots: [String]? = nil, additionalFolders: [SharedFileRoot]? = nil, terminalHome: String? = nil)
     case request(grant: UUID, operation: UUID, id: UUID, body: FileTransferRequest)
     case response(id: UUID, body: FileTransferResponse)
     case cancel(operation: UUID)
@@ -45,7 +85,8 @@ extension Notification.Name {
 }
 
 enum FileTransferError: LocalizedError {
-    case unavailable, busy, invalidResponse, timeout, tooManyEntries
+    case unavailable, busy, invalidResponse, timeout, tooManyEntries, imageTooLarge, terminalImagesUnsupported
+    case previewTooLarge, linkUnavailable
     case remote(String)
     var errorDescription: String? {
         switch self {
@@ -54,6 +95,10 @@ enum FileTransferError: LocalizedError {
         case .invalidResponse: return L("files.transfer.data.invalid")
         case .timeout: return L("files.transfer.timeout")
         case .tooManyEntries: return L("files.folder.item.limit")
+        case .imageTooLarge: return L("files.terminal.image.too.large")
+        case .terminalImagesUnsupported: return L("files.terminal.image.unsupported")
+        case .previewTooLarge: return L("files.preview.too.large")
+        case .linkUnavailable: return L("files.link.target.unavailable")
         case .remote(let text): return text
         }
     }
@@ -61,24 +106,103 @@ enum FileTransferError: LocalizedError {
 
 @MainActor
 final class FileTransferSession: ObservableObject {
-    nonisolated static let chunkSize = 16 * 1024
+    nonisolated static let chunkSize = 32 * 1024
+    nonisolated static let maximumChunkWindow = 256  // 8 MiB of file data per acknowledgement window.
+    nonisolated static let maximumTerminalImageBytes = 32 * 1024 * 1024
+    nonisolated static let pngSignature = Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 
     @Published private(set) var access = FileTransferAccess.off
-    @Published private(set) var rootName = ""
-    @Published private(set) var progress: Double?
+    @Published private(set) var terminalImageGrant: UUID?
+    @Published private(set) var sharedFolders: [SharedFileRoot] = []
+    @Published private(set) var terminalHome: String?
+    var rootName: String { sharedFolders.first?.name ?? "" }
+    var terminalPathRoots: [String] { sharedFolders.flatMap { $0.terminalPaths ?? [] } }
+    var supportsTerminalImages: Bool { terminalImageGrant != nil }
+    @Published private(set) var progress: FileTransferProgress?
 
     private weak var session: SessionModel?
     @Published private(set) var grant: UUID?
     private var operation: UUID?
-    private var waiting: (id: UUID, continuation: CheckedContinuation<FileTransferResponse, Error>)?
+    private var operationGrant: UUID?
+    private final class PendingBatch {
+        var indices: [UUID: Int]
+        var responses: [FileTransferResponse?]
+        let requests: [FileTransferRequest]
+        let startingProgress: FileTransferProgress?
+        var acknowledged: Int64 = 0
+        var lastActivity = ContinuousClock.now
+        var lastProgressUpdate = ContinuousClock.now
+        let continuation: CheckedContinuation<[FileTransferResponse], Error>
+
+        init(ids: [UUID], requests: [FileTransferRequest], progress: FileTransferProgress?,
+             continuation: CheckedContinuation<[FileTransferResponse], Error>) {
+            self.indices = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset) })
+            self.responses = Array(repeating: nil, count: ids.count)
+            self.requests = requests
+            self.startingProgress = progress
+            self.continuation = continuation
+        }
+
+        func partialProgress(for index: Int, response: FileTransferResponse) -> FileTransferProgress? {
+            guard let start = startingProgress else { return nil }
+            let count: Int
+            switch (requests[index], response) {
+            case (.read, .chunk(let data)), (.write(let data), .ok): count = data.count
+            default: return nil
+            }
+            guard count <= FileTransferSession.chunkSize,
+                  Int64(count) <= start.totalBytes - start.transferredBytes - acknowledged else { return nil }
+            acknowledged += Int64(count)
+            guard lastActivity - lastProgressUpdate >= .milliseconds(120) else { return nil }
+            lastProgressUpdate = lastActivity
+            return FileTransferProgress(direction: start.direction, transferredBytes: start.transferredBytes + acknowledged,
+                                        totalBytes: start.totalBytes)
+        }
+    }
+    private var waiting: PendingBatch?
     private var requestTask: Task<Void, Never>?
     #if os(macOS)
     private var host: MacFileTransferHost?
     private var hostGrant: UUID?
+    private var hostFolders: [(token: UUID, folder: MacSharedFolderGrant)] = []
+    private var hostImageGrant: UUID?
+    private var announcedTerminalAccess = false
     private var hostOperation: UUID?
-    private var handling: UUID?
+    private var hostOperationGrant: UUID?
+    private var hostIsUploadingTerminalImage: Bool { hostOperationGrant != nil && hostOperationGrant == hostImageGrant }
+    private var hostTask: Task<Void, Never>?
+    private var queuedRequests: [(id: UUID, request: FileTransferRequest)] = []
     private var hostExpiry: Task<Void, Never>?
     private var permissionObserver: AnyCancellable?
+    #endif
+
+    private(set) var canRequestPresentation = false
+    private(set) var presentations: [UUID: PeerPresentationState] = [:]
+    private var presentationOrder: [UUID] = []
+
+    #if os(macOS)
+    func presentationForFile(_ path: String) throws -> PeerPresentation {
+        guard let host else { throw FileTransferError.unavailable }
+        let matches = hostFolders.flatMap { item in
+            host.terminalPaths(for: item.folder).compactMap { root -> (UUID, [String])? in
+                guard let components = Self.relativeTerminalPath(path, in: root), !components.isEmpty else { return nil }
+                return (item.token, components)
+            }
+        }
+        guard let match = matches.min(by: { $0.1.count < $1.1.count }) else { throw FileTransferError.linkUnavailable }
+        return .preview(folder: match.0, path: match.1)
+    }
+
+    func requestPresentation(_ content: PeerPresentation) async throws -> UUID {
+        guard let session, session.registeredScreenPeer != nil, canRequestPresentation else { throw FileTransferError.unavailable }
+        let id = UUID()
+        if presentationOrder.count >= 32 { presentations[presentationOrder.removeFirst()] = nil }
+        presentations[id] = .requested
+        presentationOrder.append(id)
+        do { try await session.transport.sendFileFrame(.present(id: id, content: content)) }
+        catch { presentations[id] = .unavailable; throw error }
+        return id
+    }
     #endif
 
     init(session: SessionModel) { self.session = session }
@@ -103,12 +227,19 @@ final class FileTransferSession: ObservableObject {
     }
 
     func disconnected() {
+        canRequestPresentation = false
+        presentationOrder.removeAll()
+        presentations.removeAll()
         grant = nil
         cancel()
-        rootName = ""
         access = .off
+        terminalImageGrant = nil
+        sharedFolders = []
+        terminalHome = nil
         #if os(macOS)
         hostGrant = nil
+        hostFolders = []
+        hostImageGrant = nil
         permissionObserver = nil
         stopHostOperation()
         host = nil
@@ -117,18 +248,52 @@ final class FileTransferSession: ObservableObject {
 
     func receive(_ frame: FileTransferFrame) {
         switch frame {
-        case let .permission(newGrant, level, name):
+        case .presentationSupported:
+            #if os(macOS)
+            if session?.registeredScreenPeer != nil { canRequestPresentation = true }
+            #endif
+        case let .present(id, content):
+            guard isViewer, let session else { return }
+            let request = PeerPresentationRequest(id: id, content: content, model: session)
+            guard content.allowed(in: session) else { request.report(.unavailable); return }
+            guard request.policy != .deny else { request.report(.declined); return }
+            NotificationCenter.default.post(name: PeerPresentationRequest.received, object: request)
+            if !request.claimed { request.report(.unavailable) }
+        case let .presentationResult(id, state):
+            if presentations[id] == .requested, state != .requested { presentations[id] = state }
+        case let .permission(newGrant, level, name, imageGrant, pathRoots, additional, home):
             guard isViewer else { return }
-            if grant != newGrant { cancel() }
+            // A permission frame proves the host has authorized and opened this data channel.
+            // Earlier traffic can reach the WebRTC peer before its file channel is ready.
+            if grant == nil, let session {
+                Task { [weak self] in
+                    guard self?.isViewer == true else { return }
+                    try? await session.transport.sendFileFrame(.presentationSupported)
+                }
+            }
+            var seen = Set<UUID>()
+            let first = SharedFileRoot(grant: newGrant, name: name, terminalPaths: pathRoots)
+            let advertised = level == .off ? [] : [first] + Array((additional ?? []).prefix(FileTransferFrame.maximumSharedFolders - 1))
+            let folders = advertised.compactMap { folder -> SharedFileRoot? in
+                guard folder.grant != imageGrant, seen.insert(folder.grant).inserted else { return nil }
+                let paths = (folder.terminalPaths ?? []).prefix(4).filter { Self.absolutePathComponents($0) != nil }
+                return SharedFileRoot(grant: folder.grant, name: String(folder.name.prefix(255)), terminalPaths: paths)
+            }
+            if let operationGrant, operationGrant != imageGrant, !folders.contains(where: { $0.grant == operationGrant }) { cancel() }
             grant = newGrant
-            rootName = String(name.prefix(255))
-            access = level
+            access = folders.isEmpty ? .off : level
+            terminalImageGrant = imageGrant
+            sharedFolders = folders
+            terminalHome = folders.isEmpty ? nil : home.flatMap { Self.absolutePathComponents($0) == nil ? nil : $0 }
         case let .response(id, response):
-            guard isViewer, waiting?.id == id else { return }
+            guard isViewer, let waiting, let index = waiting.indices.removeValue(forKey: id) else { return }
             if case let .failure(reason) = response {
                 resolve(.failure(FileTransferError.remote(String(reason.prefix(512)))))
             } else {
-                resolve(.success(response))
+                waiting.responses[index] = response
+                waiting.lastActivity = .now
+                if waiting.indices.isEmpty { resolve(.success(waiting.responses.compactMap { $0 })) }
+                else if let update = waiting.partialProgress(for: index, response: response) { progress = update }
             }
         case let .request(token, op, id, request):
             #if os(macOS)
@@ -143,8 +308,11 @@ final class FileTransferSession: ObservableObject {
 
     #if os(macOS)
     private func stopHostOperation() {
-        handling = nil
+        hostTask?.cancel()
+        hostTask = nil
+        queuedRequests.removeAll()
         hostOperation = nil
+        hostOperationGrant = nil
         hostExpiry?.cancel()
         hostExpiry = nil
         host?.cancel()
@@ -154,66 +322,149 @@ final class FileTransferSession: ObservableObject {
         if host != nil { publishPermission() }
     }
 
+    func hostTerminalPermissionChanged() {
+        guard hostGrant != nil, let host else { return }
+        let imageAllowed = host.terminalImageAllowed
+        if imageAllowed != (hostImageGrant != nil) {
+            if hostIsUploadingTerminalImage { stopHostOperation() }
+            hostImageGrant = imageAllowed ? UUID() : nil
+        } else if session?.allowRemoteTerminal == announcedTerminalAccess {
+            return
+        }
+        sendPermissions()
+    }
+
+    private func rejectHostRequest(_ id: UUID) {
+        guard let session else { return }
+        Task { try? await session.transport.sendFileFrame(.response(id: id, body: .failure(FileTransferError.unavailable.localizedDescription))) }
+    }
+
     private func publishPermission() {
         guard let host, let session else { return }
-        stopHostOperation()
+        if !hostIsUploadingTerminalImage || !host.terminalImageAllowed { stopHostOperation() }
         let token = UUID()
         hostGrant = token
-        let permission = session.registeredScreenPeer.map { host.permission(for: $0) } ?? (.off, "")
+        let folders = session.registeredScreenPeer.map { host.sharedFolders(for: $0) } ?? []
+        hostFolders = folders.prefix(FileTransferFrame.maximumSharedFolders).enumerated().map { index, folder in
+            (token: index == 0 ? token : UUID(), folder: folder)
+        }
+        if !host.terminalImageAllowed { hostImageGrant = nil }
+        else if hostImageGrant == nil { hostImageGrant = UUID() }
+        sendPermissions()
+    }
+
+    private func sendPermissions() {
+        guard let token = hostGrant, let session, let host else { return }
+        let imageGrant = hostImageGrant
+        let terminalAccess = session.allowRemoteTerminal
+        let access = hostFolders.first?.folder.access ?? .off
+        let folders = hostFolders.map { item in
+            let name = item.folder.name.components(separatedBy: .controlCharacters).joined(separator: "?")
+            let paths = terminalAccess ? host.terminalPaths(for: item.folder).filter { Self.absolutePathComponents($0) != nil } : nil
+            return SharedFileRoot(grant: item.token, name: name, terminalPaths: paths)
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+        let sharesHomePath = folders.flatMap { $0.terminalPaths ?? [] }.contains { path in
+            Self.relativeTerminalPath(path, in: home) != nil || Self.relativeTerminalPath(home, in: path) != nil
+        }
+        announcedTerminalAccess = terminalAccess
         Task { [weak self] in
-            guard self?.hostGrant == token else { return }
-            try? await session.transport.sendFileFrame(.permission(grant: token, access: permission.0, name: permission.1))
+            guard self?.hostGrant == token, self?.hostImageGrant == imageGrant,
+                  self?.announcedTerminalAccess == terminalAccess else { return }
+            try? await session.transport.sendFileFrame(.permission(grant: token, access: access, name: folders.first?.name ?? "",
+                terminalImageGrant: imageGrant, terminalPathRoots: folders.first?.terminalPaths,
+                additionalFolders: folders.count > 1 ? Array(folders.dropFirst()) : nil, terminalHome: sharesHomePath ? home : nil))
         }
     }
 
     private func serve(token: UUID, operation op: UUID, id: UUID, request: FileTransferRequest) {
-        guard let session, let peer = session.registeredScreenPeer, token == hostGrant, let host else { return }
-        let level = host.permission(for: peer).access
-        var permitted = level != .off
+        guard let session, let peer = session.registeredScreenPeer, let host else { return }
+        let image = token == hostImageGrant
+        let folder = hostFolders.first { $0.token == token }?.folder
+        guard image || folder != nil || token == hostGrant else { return }
+        let level = folder?.access ?? .off
+        let permitted: Bool
         switch request {
-        case .openWrite, .write: permitted = level == .readWrite
-        default: break
+        case .openTerminalImage: permitted = image && host.terminalImageAllowed
+        case .openWrite: permitted = !image && level == .readWrite
+        case .openRead, .list, .read: permitted = !image && level != .off
+        case .write: permitted = image ? host.terminalImageAllowed : level == .readWrite
+        case .finish, .cancel: permitted = image ? host.terminalImageAllowed : level != .off
         }
         guard permitted else {
-            if hostOperation != nil { stopHostOperation() }
+            rejectHostRequest(id)
             return
         }
-        guard handling == nil else { return }
-        switch request {
-        case .list, .openRead, .openWrite:
-            if hostOperation != op { stopHostOperation() }
-            hostOperation = op
-        default:
-            guard hostOperation == op else { return }
+        if case let .write(data) = request, data.isEmpty || data.count > Self.chunkSize {
+            rejectHostRequest(id)
+            return
         }
-        hostExpiry?.cancel()
-        handling = id
-        Task { [weak self] in
-            guard let self, handling == id else { return }
-            let response: FileTransferResponse
-            do {
-                response = try await host.handle(request, peer: peer)
-            } catch {
-                response = .failure(error.localizedDescription)
-            }
-            guard handling == id, token == hostGrant, session.registeredScreenPeer == peer else { return }
-            handling = nil
-            switch (request, response) {
-            case (_, .failure), (.finish, _), (.cancel, _), (.list, .listing(_, next: nil)):
-                stopHostOperation()
+        if hostTask != nil {
+            guard hostOperation == op, hostOperationGrant == token else { rejectHostRequest(id); return }
+        } else {
+            switch request {
+            case .list, .openRead, .openWrite, .openTerminalImage:
+                if hostOperation != op || hostOperationGrant != token { stopHostOperation() }
+                hostOperation = op
+                hostOperationGrant = token
             default:
-                // Release open descriptors and incomplete uploads if a peer disappears.
-                hostExpiry = Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(60))
-                    if !Task.isCancelled, self?.hostOperation == op { self?.stopHostOperation() }
+                guard hostOperation == op, hostOperationGrant == token else { rejectHostRequest(id); return }
+            }
+        }
+        guard queuedRequests.count < Self.maximumChunkWindow else {
+            stopHostOperation()
+            rejectHostRequest(id)
+            return
+        }
+        queuedRequests.append((id, request))
+        guard hostTask == nil else { return }
+        hostExpiry?.cancel()
+        hostTask = Task { [weak self] in
+            await self?.drainHostRequests(host: host, session: session, peer: peer, folder: folder, operation: op, token: token)
+        }
+    }
+
+    private func drainHostRequests(host: MacFileTransferHost, session: SessionModel, peer: String,
+                                   folder: MacSharedFolderGrant?, operation: UUID, token: UUID) async {
+        while !Task.isCancelled, !queuedRequests.isEmpty {
+            // Keep file I/O in channel order and return several responses in one WebKit call.
+            var frames: [FileTransferFrame] = []
+            var ended = false
+            while !ended, !queuedRequests.isEmpty, frames.count < FileTransferFrame.bridgeBatchSize {
+                let next = queuedRequests.removeFirst()
+                var response: FileTransferResponse
+                do { response = try await host.handle(next.request, peer: peer, folder: folder) }
+                catch { response = .failure(error.localizedDescription) }
+                guard !Task.isCancelled, hostOperation == operation, hostOperationGrant == token,
+                      session.registeredScreenPeer == peer else { return }
+                if token == hostImageGrant, !host.terminalImageAllowed {
+                    response = .failure(FileTransferError.unavailable.localizedDescription)
+                }
+                frames.append(.response(id: next.id, body: response))
+                switch (next.request, response) {
+                case (_, .failure), (.finish, _), (.cancel, _), (.list, .listing(_, next: nil)):
+                    ended = true
+                    hostTask = nil
+                    stopHostOperation()
+                default: break
                 }
             }
             do {
-                try await session.transport.sendFileFrame(.response(id: id, body: response))
+                try await session.transport.sendFileFrames(frames)
             } catch {
-                if hostOperation == op { stopHostOperation() }
-                try? await session.transport.sendFileFrame(.response(id: id, body: .failure(FileTransferError.invalidResponse.localizedDescription)))
+                guard !Task.isCancelled else { return }
+                if !ended { hostTask = nil; stopHostOperation() }
+                if case let .response(id, _)? = frames.last { rejectHostRequest(id) }
+                return
             }
+            if ended { return }
+        }
+        guard !Task.isCancelled else { return }
+        hostTask = nil
+        // Release open descriptors and incomplete uploads if a peer disappears.
+        hostExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(60))
+            if !Task.isCancelled, self?.hostOperation == operation { self?.stopHostOperation() }
         }
     }
     #endif
@@ -226,13 +477,14 @@ final class FileTransferSession: ObservableObject {
     private func abort(_ id: UUID) {
         guard operation == id else { return }
         operation = nil
+        operationGrant = nil
         progress = nil
         resolve(.failure(CancellationError()))
         guard grant != nil, let session, isViewer else { return }
         Task { try? await session.transport.sendFileFrame(.cancel(operation: id)) }
     }
 
-    private func resolve(_ result: Result<FileTransferResponse, Error>) {
+    private func resolve(_ result: Result<[FileTransferResponse], Error>) {
         let waiter = waiting
         waiting = nil
         requestTask?.cancel()
@@ -240,11 +492,20 @@ final class FileTransferSession: ObservableObject {
         waiter?.continuation.resume(with: result)
     }
 
-    private func start(requiresWrite: Bool = false) throws -> UUID {
+    private enum OperationAccess { case read, write, terminalImage }
+
+    private func start(_ purpose: OperationAccess = .read, folder: UUID? = nil) throws -> UUID {
         try Task.checkCancellation()
         guard operation == nil else { throw FileTransferError.busy }
-        guard isViewer, grant != nil, access != .off, !requiresWrite || access == .readWrite else {
-            throw FileTransferError.unavailable
+        guard isViewer else { throw FileTransferError.unavailable }
+        switch purpose {
+        case .read, .write:
+            guard let token = folder ?? sharedFolders.first?.grant, hasFolder(token),
+                  purpose != .write || access == .readWrite else { throw FileTransferError.unavailable }
+            operationGrant = token
+        case .terminalImage:
+            guard let terminalImageGrant, session?.remoteTerminalInputAllowed == true else { throw FileTransferError.terminalImagesUnsupported }
+            operationGrant = terminalImageGrant
         }
         let id = UUID()
         operation = id
@@ -254,37 +515,54 @@ final class FileTransferSession: ObservableObject {
     private func complete(_ id: UUID) {
         if operation == id {
             operation = nil
+            operationGrant = nil
             progress = nil
         }
     }
 
     private func request(_ body: FileTransferRequest, for op: UUID) async throws -> FileTransferResponse {
+        let responses = try await requestBatch([body], for: op)
+        guard let response = responses.first else { throw FileTransferError.invalidResponse }
+        return response
+    }
+
+    private func requestBatch(_ bodies: [FileTransferRequest], for op: UUID) async throws -> [FileTransferResponse] {
         try Task.checkCancellation()
-        guard operation == op, waiting == nil, let grant, let transport = session?.transport else {
+        guard operation == op, waiting == nil, let grant = operationGrant, let transport = session?.transport else {
             throw CancellationError()
         }
-        let id = UUID()
-        return try await withTaskCancellationHandler {
+        let ids = bodies.map { _ in UUID() }
+        let responses: [FileTransferResponse] = try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
-                waiting = (id, continuation)
+                let batch = PendingBatch(ids: ids, requests: bodies, progress: progress, continuation: continuation)
+                waiting = batch
                 requestTask = Task { [weak self] in
-                    guard self?.waiting?.id == id else { return }
+                    guard self?.waiting === batch else { return }
                     do {
-                        try await transport.sendFileFrame(.request(grant: grant, operation: op, id: id, body: body))
-                        try await Task.sleep(for: .seconds(45))
-                        throw FileTransferError.timeout
+                        let frames = zip(ids, bodies).map { FileTransferFrame.request(grant: grant, operation: op, id: $0, body: $1) }
+                        try await transport.sendFileFrames(frames)
+                        batch.lastActivity = .now
+                        while self?.waiting === batch {
+                            try await Task.sleep(until: batch.lastActivity + .seconds(45), clock: .continuous)
+                            if ContinuousClock.now - batch.lastActivity >= .seconds(45) { throw FileTransferError.timeout }
+                        }
                     } catch {
-                        if self?.waiting?.id == id { self?.resolve(.failure(error)) }
+                        if self?.waiting === batch { self?.resolve(.failure(error)) }
                     }
                 }
             }
         } onCancel: {
             Task { @MainActor [weak self] in self?.abort(op) }
         }
+        try Task.checkCancellation()
+        guard operation == op else { throw CancellationError() }
+        return responses
     }
 
-    func list(_ path: [String]) async throws -> [FileTransferEntry] {
-        let op = try start()
+    func hasFolder(_ token: UUID) -> Bool { sharedFolders.contains { $0.grant == token } }
+
+    func list(_ path: [String], folder: UUID? = nil) async throws -> [FileTransferEntry] {
+        let op = try start(folder: folder)
         do {
             var entries: [FileTransferEntry] = []
             var offset = 0
@@ -308,32 +586,92 @@ final class FileTransferSession: ObservableObject {
     }
 
     nonisolated static func validComponent(_ value: String) -> Bool {
-        !value.isEmpty && value != "." && value != ".." && !value.contains("/") &&
+        // POSIX interprets separators as bytes, even when Swift groups them with a combining mark.
+        !value.isEmpty && value != "." && value != ".." && !value.utf8.contains(UInt8(ascii: "/")) &&
         !value.utf8.contains(0) && value.utf8.count <= 1024
     }
 
-    func download(_ path: [String], to destination: URL) async throws {
-        let op = try start()
+    func terminalLocation(for literalPath: String) -> SharedFolderLocation? {
+        guard isViewer, access != .off, session?.remoteTerminalAllowed == true else { return nil }
+        let path: String
+        if literalPath.utf8.starts(with: [UInt8(ascii: "~"), UInt8(ascii: "/")]) {
+            guard let terminalHome else { return nil }
+            let home = terminalHome == "/" ? "" : terminalHome
+            path = home + String(decoding: literalPath.utf8.dropFirst(), as: UTF8.self)
+        } else { path = literalPath }
+        return sharedFolders.flatMap { folder in
+            (folder.terminalPaths ?? []).compactMap { root in
+                Self.relativeTerminalPath(path, in: root).map { SharedFolderLocation(grant: folder.grant, path: $0) }
+            }
+        }.min { $0.path.count < $1.path.count }
+    }
+
+    func list(opening location: SharedFolderLocation) async throws -> SharedFolderListing {
+        guard hasFolder(location.grant) else { throw CancellationError() }
+        let parent = Array(location.path.dropLast())
+        let siblings = try await list(parent, folder: location.grant)
+        guard hasFolder(location.grant) else { throw CancellationError() }
+        guard let name = location.path.last else {
+            return SharedFolderListing(path: [], entries: siblings, revealedFile: nil)
+        }
+        let exact = siblings.first { $0.name.utf8.elementsEqual(name.utf8) }
+        let equivalent = exact == nil ? siblings.filter { $0.name == name } : []
+        guard let target = exact ?? (equivalent.count == 1 ? equivalent.first : nil) else { throw FileTransferError.linkUnavailable }
+        if target.isDirectory {
+            let path = parent + [target.name]
+            let children = try await list(path, folder: location.grant)
+            guard hasFolder(location.grant) else { throw CancellationError() }
+            return SharedFolderListing(path: path, entries: children, revealedFile: nil)
+        }
+        return SharedFolderListing(path: parent, entries: siblings, revealedFile: target.name)
+    }
+
+    nonisolated static func relativeTerminalPath(_ path: String, in root: String) -> [String]? {
+        guard let target = absolutePathComponents(path), let root = absolutePathComponents(root),
+              target.starts(with: root, by: { $0.utf8.elementsEqual($1.utf8) }) else { return nil }
+        let relative = target.dropFirst(root.count)
+        guard relative.count <= 128 else { return nil }
+        return Array(relative)
+    }
+
+    private nonisolated static func absolutePathComponents(_ path: String) -> [String]? {
+        let separator = UInt8(ascii: "/")
+        guard path.utf8.first == separator, path.utf8.count < Int(PATH_MAX),
+              path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else { return nil }
+        if path == "/" { return [] }
+        let end = path.utf8.last == separator ? path.utf8.index(before: path.utf8.endIndex) : path.utf8.endIndex
+        let components = path.utf8[..<end].dropFirst().split(separator: separator, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+        return !components.isEmpty && components.allSatisfy(validComponent) ? components : nil
+    }
+
+    func download(_ path: [String], to destination: URL, maximumSize: Int64? = nil, folder: UUID? = nil) async throws {
+        let op = try start(folder: folder)
         var created = false
         do {
             guard case let .opened(size) = try await request(.openRead(path: path), for: op), size >= 0 else {
                 throw FileTransferError.invalidResponse
             }
+            if let maximumSize, size > maximumSize { throw FileTransferError.previewTooLarge }
             let descriptor = Darwin.open(destination.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0o600)
             guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
             created = true
             let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
             defer { try? file.close() }
-            progress = 0
             var received: Int64 = 0
+            progress = FileTransferProgress(direction: .download, transferredBytes: received, totalBytes: size)
             while received < size {
-                guard case let .chunk(data) = try await request(.read, for: op), !data.isEmpty,
-                      data.count <= Self.chunkSize, Int64(data.count) <= size - received else {
-                    throw FileTransferError.invalidResponse
+                let count = min(Int64(Self.maximumChunkWindow), 1 + (size - received - 1) / Int64(Self.chunkSize))
+                let responses = try await requestBatch(Array(repeating: .read, count: Int(count)), for: op)
+                for response in responses {
+                    guard case let .chunk(data) = response, !data.isEmpty,
+                          data.count <= Self.chunkSize, Int64(data.count) <= size - received else {
+                        throw FileTransferError.invalidResponse
+                    }
+                    try file.write(contentsOf: data)
+                    received += Int64(data.count)
                 }
-                try file.write(contentsOf: data)
-                received += Int64(data.count)
-                progress = Double(received) / Double(size)
+                progress = FileTransferProgress(direction: .download, transferredBytes: received, totalBytes: size)
             }
             guard case .ok = try await request(.finish, for: op) else { throw FileTransferError.invalidResponse }
             try file.close()
@@ -345,29 +683,75 @@ final class FileTransferSession: ObservableObject {
         }
     }
 
-    func upload(_ source: URL, to path: [String]) async throws {
-        let op = try start(requiresWrite: true)
+    func upload(_ source: URL, to path: [String], folder: UUID? = nil) async throws {
+        let file = try FileHandle(forReadingFrom: source)
+        defer { try? file.close() }
+        try await upload(file, to: path, folder: folder)
+    }
+
+    func upload(_ file: FileHandle, to path: [String], folder: UUID?) async throws {
+        let length = try file.seekToEnd()
+        guard let size = Int64(exactly: length) else { throw FileTransferError.invalidResponse }
+        try file.seek(toOffset: 0)
+        guard case .ok = try await streamUpload(size: size, opening: .openWrite(path: path, size: size), folder: folder, read: { _, count in
+            try file.read(upToCount: count)
+        }) else { throw FileTransferError.invalidResponse }
+    }
+
+    func uploadTerminalImage(_ png: Data) async throws -> String {
+        guard png.count <= Self.maximumTerminalImageBytes else { throw FileTransferError.imageTooLarge }
+        guard png.starts(with: Self.pngSignature) else { throw FileTransferError.invalidResponse }
+        let size = Int64(png.count)
+        let response = try await streamUpload(size: size, opening: .openTerminalImage(size: size)) { offset, count in
+            let start = png.startIndex + Int(offset)
+            return png.subdata(in: start..<(start + count))
+        }
+        guard case let .savedTerminalImage(path) = response, Self.validTerminalImagePath(path) else { throw FileTransferError.invalidResponse }
+        return path
+    }
+
+    nonisolated static func validTerminalImagePath(_ path: String) -> Bool {
+        let separator = UInt8(ascii: "/")
+        guard path.utf8.first == separator, path.utf8.count < Int(PATH_MAX),
+              path.rangeOfCharacter(from: .controlCharacters.union(.newlines)) == nil else { return false }
+        let components = path.utf8.dropFirst().split(separator: separator, omittingEmptySubsequences: false)
+            .map { String(decoding: $0, as: UTF8.self) }
+        guard components.allSatisfy(validComponent), let name = components.last,
+              name.hasPrefix("JIKA-"), name.hasSuffix(".png") else { return false }
+        return UUID(uuidString: String(name.dropFirst(5).dropLast(4))) != nil
+    }
+
+    private func streamUpload(size: Int64, opening: FileTransferRequest, folder: UUID? = nil,
+                              read: (Int64, Int) throws -> Data?) async throws -> FileTransferResponse {
+        let op: UUID
+        if case .openTerminalImage = opening { op = try start(.terminalImage) }
+        else { op = try start(.write, folder: folder) }
         do {
-            let file = try FileHandle(forReadingFrom: source)
-            defer { try? file.close() }
-            let length = try file.seekToEnd()
-            guard let size = Int64(exactly: length) else { throw FileTransferError.invalidResponse }
-            try file.seek(toOffset: 0)
-            guard case .ok = try await request(.openWrite(path: path, size: size), for: op) else {
+            guard case .ok = try await request(opening, for: op) else {
                 throw FileTransferError.invalidResponse
             }
-            progress = 0
             var sent: Int64 = 0
+            progress = FileTransferProgress(direction: .upload, transferredBytes: sent, totalBytes: size)
             while sent < size {
-                guard let data = try file.read(upToCount: Int(min(Int64(Self.chunkSize), size - sent))), !data.isEmpty else {
-                    throw FileTransferError.invalidResponse
+                var chunks: [FileTransferRequest] = []
+                var offset = sent
+                while chunks.count < Self.maximumChunkWindow && offset < size {
+                    let count = Int(min(Int64(Self.chunkSize), size - offset))
+                    guard let data = try read(offset, count), !data.isEmpty, data.count <= count else {
+                        throw FileTransferError.invalidResponse
+                    }
+                    chunks.append(.write(data))
+                    offset += Int64(data.count)
                 }
-                guard case .ok = try await request(.write(data), for: op) else { throw FileTransferError.invalidResponse }
-                sent += Int64(data.count)
-                progress = Double(sent) / Double(size)
+                for response in try await requestBatch(chunks, for: op) {
+                    guard case .ok = response else { throw FileTransferError.invalidResponse }
+                }
+                sent = offset
+                progress = FileTransferProgress(direction: .upload, transferredBytes: sent, totalBytes: size)
             }
-            guard case .ok = try await request(.finish, for: op) else { throw FileTransferError.invalidResponse }
+            let response = try await request(.finish, for: op)
             complete(op)
+            return response
         } catch {
             abort(op)
             throw error

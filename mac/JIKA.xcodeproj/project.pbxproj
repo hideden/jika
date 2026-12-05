@@ -10,8 +10,11 @@
 		B30000000000000000000034 /* ShellHelper/main.c in Sources */ = {isa = PBXBuildFile; fileRef = B30000000000000000000022 /* ShellHelper/main.c */; };
 		B30000000000000000000035 /* jika-shell in Embed shell helper */ = {isa = PBXBuildFile; fileRef = B30000000000000000000021 /* jika-shell */; };
 		C30000000000000000000034 /* LidPowerProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000022 /* LidPowerProtocol.swift */; };
+		D30000000000000000000034 /* CommandSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30000000000000000000022 /* CommandSocket.swift */; };
 		C30000000000000000000035 /* LidPowerProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = C30000000000000000000022 /* LidPowerProtocol.swift */; };
+		D30000000000000000000035 /* CommandSocket.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30000000000000000000022 /* CommandSocket.swift */; };
 		C30000000000000000000036 /* jika-lid-power in Embed lid power helper */ = {isa = PBXBuildFile; fileRef = C30000000000000000000021 /* jika-lid-power */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
+		D30000000000000000000036 /* jika in Embed command */ = {isa = PBXBuildFile; fileRef = D30000000000000000000021 /* jika */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		C30000000000000000000037 /* dev.hideden.jika.lid-power.plist in Embed launch daemon plist */ = {isa = PBXBuildFile; fileRef = C30000000000000000000023 /* dev.hideden.jika.lid-power.plist */; };
 /* End PBXBuildFile section */
 
@@ -37,6 +40,13 @@
 			remoteGlobalIDString = C30000000000000000000010;
 			remoteInfo = "jika-lid-power";
 		};
+		D30000000000000000000031 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A30000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = D30000000000000000000010;
+			remoteInfo = JIKACLI;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -60,6 +70,15 @@
 			name = "Embed lid power helper";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D30000000000000000000042 /* Embed command */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = Contents/Helpers;
+			dstSubfolderSpec = 1;
+			files = (D30000000000000000000036 /* jika in Embed command */, );
+			name = "Embed command";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C30000000000000000000043 /* Embed launch daemon plist */ = {
 			isa = PBXCopyFilesBuildPhase;
 			buildActionMask = 2147483647;
@@ -80,7 +99,9 @@
 		B30000000000000000000021 /* jika-shell */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "jika-shell"; sourceTree = BUILT_PRODUCTS_DIR; };
 		B30000000000000000000022 /* ShellHelper/main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ShellHelper/main.c; sourceTree = SOURCE_ROOT; };
 		C30000000000000000000021 /* jika-lid-power */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "jika-lid-power"; sourceTree = BUILT_PRODUCTS_DIR; };
+		D30000000000000000000021 /* jika */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "jika"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C30000000000000000000022 /* LidPowerProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LidPowerProtocol.swift; sourceTree = "<group>"; };
+		D30000000000000000000022 /* CommandSocket.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommandSocket.swift; sourceTree = "<group>"; };
 		C30000000000000000000023 /* dev.hideden.jika.lid-power.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "dev.hideden.jika.lid-power.plist"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -90,6 +111,7 @@
 		A30000000000000000000008 /* Shared Sources */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = "Shared Sources"; path = ../shared/JIKA; sourceTree = "<group>"; };
 		A30000000000000000000009 /* Shared Tests */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); name = "Shared Tests"; path = ../shared/JIKATests; sourceTree = "<group>"; };
 		C30000000000000000000006 /* LidPowerHelper */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = LidPowerHelper; sourceTree = "<group>"; };
+		D30000000000000000000006 /* JikaCLI */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = JikaCLI; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -117,7 +139,9 @@
 				A30000000000000000000008 /* Shared Sources */,
 				B30000000000000000000022 /* ShellHelper/main.c */,
 				C30000000000000000000006 /* LidPowerHelper */,
+				D30000000000000000000006 /* JikaCLI */,
 				C30000000000000000000022 /* LidPowerProtocol.swift */,
+				D30000000000000000000022 /* CommandSocket.swift */,
 				A30000000000000000000007 /* JIKATests */,
 				A30000000000000000000009 /* Shared Tests */,
 				A30000000000000000000004 /* Configuration */,
@@ -132,6 +156,7 @@
 				A30000000000000000000021 /* JIKATests.xctest */,
 				B30000000000000000000021 /* jika-shell */,
 				C30000000000000000000021 /* jika-lid-power */,
+				D30000000000000000000021 /* jika */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -159,6 +184,7 @@
 				A30000000000000000000043 /* Resources */,
 				B30000000000000000000042 /* Embed shell helper */,
 				C30000000000000000000042 /* Embed lid power helper */,
+				D30000000000000000000042 /* Embed command */,
 				C30000000000000000000043 /* Embed launch daemon plist */,
 			);
 			buildRules = (
@@ -166,6 +192,7 @@
 			dependencies = (
 				B30000000000000000000030 /* PBXTargetDependency */,
 				C30000000000000000000030 /* PBXTargetDependency */,
+				D30000000000000000000030 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A30000000000000000000006 /* JIKA */,
@@ -225,6 +252,18 @@
 			productReference = C30000000000000000000021 /* jika-lid-power */;
 			productType = "com.apple.product-type.tool";
 		};
+		D30000000000000000000010 /* jika */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D30000000000000000000051 /* Build configuration list for PBXNativeTarget "JIKACLI" */;
+			buildPhases = (D30000000000000000000041 /* Sources */, );
+			buildRules = ();
+			dependencies = ();
+			fileSystemSynchronizedGroups = (D30000000000000000000006 /* JikaCLI */, );
+			name = JIKACLI;
+			productName = "jika";
+			productReference = D30000000000000000000021 /* jika */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -268,6 +307,7 @@
 				A30000000000000000000011 /* JIKATests */,
 				B30000000000000000000010 /* jika-shell */,
 				C30000000000000000000010 /* jika-lid-power */,
+				D30000000000000000000010 /* jika */,
 			);
 		};
 /* End PBXProject section */
@@ -295,6 +335,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				C30000000000000000000034 /* LidPowerProtocol.swift in Sources */,
+				D30000000000000000000034 /* CommandSocket.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -319,6 +360,12 @@
 			files = (C30000000000000000000035 /* LidPowerProtocol.swift in Sources */, );
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		D30000000000000000000041 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (D30000000000000000000035 /* CommandSocket.swift in Sources */, );
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -336,6 +383,11 @@
 			isa = PBXTargetDependency;
 			target = C30000000000000000000010 /* jika-lid-power */;
 			targetProxy = C30000000000000000000031 /* PBXContainerItemProxy */;
+		};
+		D30000000000000000000030 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = D30000000000000000000010 /* jika */;
+			targetProxy = D30000000000000000000031 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -375,6 +427,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A30000000000000000000022 /* App.xcconfig */;
 			buildSettings = {
+
 			};
 			name = Debug;
 		};
@@ -382,6 +435,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A30000000000000000000022 /* App.xcconfig */;
 			buildSettings = {
+
 			};
 			name = Release;
 		};
@@ -428,11 +482,31 @@
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.hideden.jika.lid-power;
 				PRODUCT_NAME = "jika-lid-power";
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		D30000000000000000000062 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.hideden.jika.command;
+				PRODUCT_NAME = "jika";
+				PRODUCT_MODULE_NAME = JIKACommandLine;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/CommandChannel";
 				SKIP_INSTALL = YES;
 			};
 			name = Debug;
@@ -444,11 +518,31 @@
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Automatic;
 				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+
 				ENABLE_DEBUG_DYLIB = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = dev.hideden.jika.lid-power;
 				PRODUCT_NAME = "jika-lid-power";
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		D30000000000000000000063 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_IDENTITY = "Apple Development";
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CODE_SIGN_STYLE = Automatic;
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+
+				ENABLE_DEBUG_DYLIB = NO;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.hideden.jika.command;
+				PRODUCT_NAME = "jika";
+				PRODUCT_MODULE_NAME = JIKACommandLine;
+				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/CommandChannel";
 				SKIP_INSTALL = YES;
 			};
 			name = Release;
@@ -497,6 +591,15 @@
 			buildConfigurations = (
 				C30000000000000000000062 /* Debug */,
 				C30000000000000000000063 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D30000000000000000000051 /* Build configuration list for PBXNativeTarget "JIKACLI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D30000000000000000000062 /* Debug */,
+				D30000000000000000000063 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

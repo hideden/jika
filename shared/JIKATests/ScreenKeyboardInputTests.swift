@@ -7,6 +7,20 @@ import XCTest
 
 @MainActor
 final class ScreenKeyboardInputTests: XCTestCase {
+    func testUndockedKeyboardCanFloatInTheMiddleOrTouchTheBottomEdge() {
+        let bounds = CGRect(x: 0, y: 0, width: 834, height: 1210)
+        func isUndocked(_ rect: CGRect) -> Bool {
+            DockedKeyboardAvoidance.isUndocked(keyboardFrame: rect, in: bounds, pixel: 0.5)
+        }
+        XCTAssertFalse(isUndocked(CGRect(x: 0, y: 870, width: 834, height: 340)))
+        let floating = CGRect(x: 243, y: 734.5, width: 334, height: 335.5)
+        XCTAssertTrue(isUndocked(floating))
+        XCTAssertTrue(isUndocked(floating.offsetBy(dx: 0, dy: bounds.maxY - floating.maxY)))
+        XCTAssertTrue(isUndocked(CGRect(x: 0, y: 400, width: 834, height: 340)))
+        XCTAssertFalse(isUndocked(.zero))
+        XCTAssertFalse(isUndocked(CGRect(x: 0, y: bounds.maxY, width: 834, height: 340)))
+    }
+
     func testVoiceDraftKeepsKeyboardClosedUntilEditingFromCollapsedRow() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let previous = scene.keyWindow
@@ -82,6 +96,8 @@ final class ScreenKeyboardInputTests: XCTestCase {
             try await wait { field.isFirstResponder && child(ScreenRepeatKeyboard.self, in: host.view)?.isReady == true }
             let keyboard = try XCTUnwrap(child(ScreenRepeatKeyboard.self, in: host.view))
             let web = try XCTUnwrap(child(WKWebView.self, in: keyboard))
+            try await assertTerminalKeyboardIcons(in: web, row: "terminal-custom-keys", host: host.view,
+                                                  label: "\(scope) voice draft")
             func tap(_ key: String) async throws {
                 _ = try await web.callAsyncJavaScript("document.querySelector('[data-key=' + key + ']').click()",
                                                       arguments: ["key": key], in: nil, contentWorld: .page)
@@ -154,6 +170,99 @@ final class ScreenKeyboardInputTests: XCTestCase {
             }
             let starts = alpha.indices.filter { alpha[$0] > 127 && ($0 == 0 || alpha[$0 - 1] <= 127) }
             XCTAssertEqual(starts.count, count)
+        }
+    }
+
+    func testNativeAccessoryIconsArePaintedOnScreenSharingAndBothDraftEditors() async throws {
+        let suite = "JIKA.screen.accessory.icons." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defaults.set(false, forKey: "screen.keyboard.prefersLetterRepeat")
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: AnyView(EmptyView()))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+
+        func control(_ id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == id { return view }
+            return view.subviews.lazy.compactMap { control(id, in: $0) }.first
+        }
+        for scope in [nil, TerminalKeyboardPreferences.Scope.terminal, .screen] {
+            for open in [false, true] {
+                let mode = open ? "system" : "closed"
+                for style in [UIUserInterfaceStyle.light, .dark] {
+                    let name = "\(scope.map { $0.rawValue + " draft" } ?? "screen sharing") \(mode) \(style == .dark ? "dark" : "light")"
+                    window.overrideUserInterfaceStyle = style
+                    let content: AnyView
+                    let micID: String
+                    let pasteID: String
+                    if let scope {
+                        let draft = VoiceDraftEditor(identifierPrefix: "test.draft", openWithSystemKeyboard: open,
+                                                     keyboardScope: scope, onCancel: {}, onInsert: { _ in false })
+                        content = AnyView(draft.environment(\.voiceDraftAutoStartsRecording, false))
+                        micID = "\(scope.rawValue).dictation.controls.dictation"
+                        pasteID = "\(scope.rawValue).dictation.controls.paste"
+                    } else {
+                        let bar = GuestRemoteControlBar(controlEnabled: true, hasControlGrant: true,
+                            input: ScreenAccessoryInput { _ in }, menuPresented: false, openDictation: { _ in false },
+                            keyboardRequest: open ? UUID() : nil)
+                        content = AnyView(VStack(spacing: 0) { Spacer(); bar })
+                        micID = open ? "screen.controls.openDictation" : "screen.closed.dictation"
+                        pasteID = open ? "screen.controls.paste" : "screen.closed.paste"
+                    }
+                    host.rootView = AnyView(content.id(name).defaultAppStorage(defaults).environment(\.scenePhase, .active))
+                    let deadline = ContinuousClock.now + .seconds(5)
+                    while ContinuousClock.now < deadline {
+                        host.view.layoutIfNeeded()
+                        let keyboardUp = host.view.keyboardLayoutGuide.layoutFrame.height > window.safeAreaInsets.bottom + 80
+                        if keyboardUp == open, control(micID, in: host.view)?.bounds.width ?? 0 > 10,
+                           (control(pasteID, in: host.view) as? UIPasteControl)?.target != nil { break }
+                        try await Task.sleep(for: .milliseconds(25))
+                    }
+                    let mic = try XCTUnwrap(control(micID, in: host.view), name)
+                    let control = try XCTUnwrap(control(pasteID, in: host.view) as? UIPasteControl, name)
+                    let paste = try XCTUnwrap(control.superview, name)
+                    XCTAssertFalse(paste.isHidden, name)
+                    XCTAssertNotNil(control.target, name)
+                    XCTAssertEqual(host.view.keyboardLayoutGuide.layoutFrame.height > window.safeAreaInsets.bottom + 80,
+                                   open, name)
+                    let micFrame = mic.convert(mic.bounds, to: host.view)
+                    let pasteFrame = paste.convert(paste.bounds, to: host.view)
+                    XCTAssertEqual(pasteFrame.width, micFrame.width, accuracy: 0.5, name)
+                    XCTAssertEqual(pasteFrame.height, micFrame.height, accuracy: 0.5, name)
+                    let pitch = pasteFrame.midX - micFrame.midX
+                    XCTAssertGreaterThan(pitch, micFrame.width, name)
+                    let first = micFrame.offsetBy(dx: -2 * pitch, dy: 0)
+                    let strip = first.union(pasteFrame).integral
+                    XCTAssertTrue(host.view.bounds.insetBy(dx: -1, dy: -1).contains(strip), name)
+                    let snapshot = UIGraphicsImageRenderer(size: strip.size).image { context in
+                        context.cgContext.translateBy(x: -strip.minX, y: -strip.minY)
+                        host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+                    }
+                    let attachment = XCTAttachment(image: snapshot)
+                    attachment.name = name
+                    attachment.lifetime = .keepAlways
+                    add(attachment)
+                    var regions = [String: CGRect]()
+                    // Only sample the centre of each key. A border or a long-press hint cannot pass for the glyph.
+                    for (index, key) in [open ? "hide" : "JIKA", open ? "JIKA" : "globe", "microphone", "paste"].enumerated() {
+                        let center = CGPoint(x: first.midX + CGFloat(index) * pitch - strip.minX, y: micFrame.midY - strip.minY)
+                        regions[name + " " + key] = CGRect(x: center.x - 9, y: center.y - 8, width: 18, height: 16)
+                    }
+                    if scope == nil {
+                        let side = min(11, micFrame.width * 0.28)
+                        regions[name + " input helper"] = CGRect(x: micFrame.minX - strip.minX + 3,
+                            y: micFrame.maxY - strip.minY - 12, width: side, height: 10)
+                    }
+                    let historySide = min(11, pasteFrame.width * 0.28, pasteFrame.height * 0.24)
+                    regions[name + " paste history"] = CGRect(x: pasteFrame.minX - strip.minX + 3,
+                        y: pasteFrame.maxY - strip.minY - historySide - 3, width: historySide, height: historySide)
+                    try assertKeyboardInk(in: snapshot, regions: regions)
+                }
+            }
         }
     }
 
@@ -437,6 +546,21 @@ final class ScreenKeyboardInputTests: XCTestCase {
         NotificationCenter.default.post(name: UIResponder.keyboardDidShowNotification, object: scene.screen,
                                         userInfo: [UIResponder.keyboardFrameEndUserInfoKey: keyboardFrame])
         XCTAssertEqual(keyboardVisibility.last, true)
+        // iPadOS can issue hide notifications while changing to its floating keyboard.
+        let floatingFrame = CGRect(x: window.bounds.midX - 100, y: window.bounds.midY,
+                                   width: 200, height: 150)
+        let floatingInfo = [UIResponder.keyboardFrameEndUserInfoKey: window.convert(floatingFrame, to: scene.screen.coordinateSpace)]
+        NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: scene.screen, userInfo: floatingInfo)
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: scene.screen)
+        XCTAssertEqual(dismissals, 0)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: scene.screen)
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: scene.screen, userInfo: floatingInfo)
+        XCTAssertEqual(dismissals, 0)
+        NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: scene.screen)
+        NotificationCenter.default.post(name: UIResponder.keyboardDidChangeFrameNotification, object: scene.screen, userInfo: floatingInfo)
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: scene.screen)
+        XCTAssertEqual(dismissals, 0)
+        XCTAssertEqual(keyboardVisibility.last, true)
         NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: scene.screen)
         responder.configure(enabled: false, softwareKeyboardVisible: false)
         responder.configure(enabled: true, softwareKeyboardVisible: true, presentationRequest: UUID())
@@ -447,9 +571,16 @@ final class ScreenKeyboardInputTests: XCTestCase {
         NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: scene.screen)
         NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: scene.screen)
         XCTAssertEqual(dismissals, 1, "Closing the standard software keyboard clears its display request")
+        responder.configure(enabled: true, softwareKeyboardVisible: true, presentationRequest: UUID())
+        NotificationCenter.default.post(name: UIResponder.keyboardDidShowNotification, object: scene.screen, userInfo: floatingInfo)
+        let hiddenFrame = floatingFrame.offsetBy(dx: 0, dy: window.bounds.height)
+        let hiddenInfo = [UIResponder.keyboardFrameEndUserInfoKey: window.convert(hiddenFrame, to: scene.screen.coordinateSpace)]
+        NotificationCenter.default.post(name: UIResponder.keyboardWillHideNotification, object: scene.screen, userInfo: hiddenInfo)
+        NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: scene.screen, userInfo: hiddenInfo)
+        XCTAssertEqual(dismissals, 2, "A floating keyboard that actually leaves the window closes its display request")
         responder.configure(enabled: true, softwareKeyboardVisible: false)
         NotificationCenter.default.post(name: UIResponder.keyboardDidHideNotification, object: scene.screen)
-        XCTAssertEqual(dismissals, 1)
+        XCTAssertEqual(dismissals, 2)
         XCTAssertEqual(keyboardVisibility.last, false)
         XCTAssertTrue(responder.isFirstResponder)
         responder.deleteBackward()
@@ -768,13 +899,17 @@ final class ScreenKeyboardInputTests: XCTestCase {
         let failures = try await keyboard.run(#"""
             const failures = [];
             const screens = window.jikaKeyboardSpec.screens;
-            const kinds = Object.fromEntries(screens.map(s => [s.id, s.family]));
-            if (Object.keys(kinds).length !== 6) failures.push('expected six reference screens');
+            for (const device of ['iphone', 'duo-outer', 'duo-inner', 'ipad']) {
+                for (const orientation of ['portrait', 'landscape']) {
+                    const id = device + '-' + orientation;
+                    if (!screens.some(screen => screen.id === id)) failures.push('missing reference ' + id);
+                }
+            }
             const closed = document.getElementById('terminal-closed-keys');
             function snapshot(screen, full, sharing) {
                 const {width, height, pad} = screen;
                 custom.parentElement.style.width = width + 'px';
-                TerminalKeyboardLayout.render(custom, closed, {width, height, viewportWidth:width, full,
+                TerminalKeyboardLayout.render(custom, closed, {width, height, viewportWidth:width, full, isPad:screen.id.startsWith('ipad-'),
                     safeInsets:{left:pad.side, right:pad.side, bottom:pad.bottom}, screenSharing:sharing});
                 for (const shifted of [true, false]) {
                     TerminalKeyboardLayout.paintShiftLabels(custom, shifted);
@@ -1064,7 +1199,28 @@ final class ScreenKeyboardInputTests: XCTestCase {
         }
 
         try await assertLabels("a2-/")
-        try await keyboard.tap("Shift")
+        // Hold the native tap in the paste queue while a separate modifier update reaches the page.
+        var pending = [() -> Void]()
+        keyboard.view.afterPendingPaste = { pending.append($0) }
+        let releasedLabel = try await keyboard.run("""
+            pointer('Shift', 'pointerdown');
+            pointer('Shift', 'pointerup');
+            return key('a').querySelector('.key-label').textContent;
+            """)
+        XCTAssertEqual(releasedLabel as? String, "A")
+        keyboard.input.tap(.control)
+        let whilePending = try await keyboard.run("""
+            const deadline = performance.now() + 2000;
+            while (key('Ctrl').getAttribute('aria-pressed') !== 'true' && performance.now() < deadline) {
+                await new Promise(resolve => setTimeout(resolve, 10));
+            }
+            return [key('Ctrl').getAttribute('aria-pressed'), key('a').querySelector('.key-label').textContent];
+            """)
+        XCTAssertEqual(whilePending as? [String], ["true", "A"])
+        keyboard.input.tap(.control)
+        pending.forEach { $0() }
+        keyboard.view.afterPendingPaste = { $0() }
+        XCTAssertEqual(keyboard.input.state(of: .shift), .once)
         try await assertLabels("A@_?")
         try await keyboard.tap("2")
         try await assertLabels("a2-/")
@@ -1081,6 +1237,9 @@ final class ScreenKeyboardInputTests: XCTestCase {
         try await keyboard.run("pointer('Shift', 'pointerup');")
         try await assertLabels("a2-/")
         XCTAssertEqual(sent.suffix(3), [.heldModifiers([.shift]), .key(.a, modifiers: [.shift]), .heldModifiers([])])
+        try await keyboard.run("pointer('Shift', 'pointerdown'); pointer('Shift', 'pointercancel');")
+        try await assertLabels("a2-/")
+        XCTAssertEqual(keyboard.input.state(of: .shift), .off)
     }
 
     func testScreenKeyboardDistinguishesSpecialKeysInLightAndDarkAppearance() async throws {
@@ -1088,6 +1247,8 @@ final class ScreenKeyboardInputTests: XCTestCase {
         defer { keyboard.close() }
         try await keyboard.waitUntilReady()
         let web = try XCTUnwrap(keyboard.view.subviews.compactMap { $0 as? WKWebView }.first)
+        try await assertTerminalKeyboardIcons(in: web, row: "terminal-custom-keys", host: keyboard.window,
+                                              label: "Screen sharing")
         try await assertKeyboardKeyColors(in: web)
     }
 
@@ -1152,14 +1313,16 @@ final class ScreenKeyboardInputTests: XCTestCase {
         keyboard.view.setNeedsLayout()
         keyboard.view.layoutIfNeeded()
         sent.removeAll()
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
         try await keyboard.run("""
-            pointer('CursorPad', 'pointerdown'); pointer('CursorPad', 'pointermove', 50);
+            const name = isPad ? 'Right' : 'CursorPad';
+            pointer(name, 'pointerdown'); pointer(name, 'pointermove', isPad ? 0 : 50, isPad ? 50 : 0);
             await new Promise(resolve => setTimeout(resolve, 300));
-            pointer('CursorPad', 'pointercancel');
-            """)
+            pointer(name, 'pointercancel');
+            """, arguments: ["isPad": isPad])
         XCTAssertGreaterThanOrEqual(sent.count, 2)
         let repeated = sent
-        XCTAssertEqual(repeated, Array(repeating: .key(.rightArrow, modifiers: []), count: repeated.count))
+        XCTAssertEqual(repeated, Array(repeating: .key(isPad ? .end : .rightArrow, modifiers: []), count: repeated.count))
         try await Task.sleep(for: .milliseconds(180))
         XCTAssertEqual(sent, repeated)
     }
@@ -1173,13 +1336,19 @@ final class ScreenKeyboardInputTests: XCTestCase {
 
         try await keyboard.run("flick('g', 0, -50); flick('g', 0, 50);")
         XCTAssertEqual(sent, [.text("<"), .text("<")])
-        let gestures: [(String, Int, Int, GuestInputFrame, String)] = [
+        var gestures: [(String, Int, Int, GuestInputFrame, String)] = [
             ("g", 0, -50, .text("<"), "pointerup"),
             ("w", 0, 50, .text("@"), "pointercancel"),
-            ("Tab", 0, -50, .key(.tab, modifiers: [.shift]), "pointerup"),
-            ("CursorPad", -50, 0, .key(.leftArrow, modifiers: []), "pointerup"),
-            ("PagePad", 50, 0, .key(.end, modifiers: []), "pointerup")
+            ("Tab", 0, -50, .key(.tab, modifiers: [.shift]), "pointerup")
         ]
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            // iPad gives each arrow a key with a navigation flick instead of the phone's two pads.
+            gestures += [("Left", 0, 50, .key(.home, modifiers: []), "pointerup"),
+                         ("Right", 0, 50, .key(.end, modifiers: []), "pointerup")]
+        } else {
+            gestures += [("CursorPad", -50, 0, .key(.leftArrow, modifiers: []), "pointerup"),
+                         ("PagePad", 50, 0, .key(.end, modifiers: []), "pointerup")]
+        }
         for (name, dx, dy, expected, end) in gestures {
             sent.removeAll()
             let arguments: [String: Any] = ["name": name, "dx": dx, "dy": dy, "end": end]
@@ -1546,7 +1715,7 @@ func assertKeyboardKeyColors(in web: WKWebView, file: StaticString = #filePath, 
             if (root.dataset.full === 'true') key('NumberRow').click();
             checkSpecial('NumberRow');
             key('NumberRow').click();
-            for (const name of ['1', '/', '-', '~']) {
+            for (const name of ['1', '/', '-', ...(root.dataset.family === 'c10' ? ['~'] : [])]) {
                 if (color(name) !== color('a')) issues.push(name + ' should match letter keys');
             }
             for (const name of ['Esc', 'Tab', 'Ctrl', 'Shift', 'Space', 'Backspace', 'Enter', 'Left', 'Right', 'Up', 'Down']) {

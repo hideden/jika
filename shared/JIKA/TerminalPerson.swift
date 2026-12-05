@@ -6,6 +6,7 @@ import CoreGraphics
 struct ReceiverServices: Equatable {
     var terminalEnabled = false
     var terminalInputAllowed = false
+    var terminalImagePasteAllowed = false
     var screenEnabled = false
     var screenDisplayID: CGDirectDisplayID?
     var screenControlAllowed = false
@@ -15,16 +16,29 @@ struct TerminalPerson: Codable, Equatable, Identifiable {
     struct Device: Codable, Equatable, Identifiable {
         let id: String
         var name: String
+        let registrationID: UUID
         var manuallyAssigned = false
+        // An explicit group choice applies to members present when the user makes it.
+        var groupTerminalAllowed: Bool?
         // Earlier records only tracked service permissions and may predate a completed connection.
         var isListed: Bool?
         var terminalEnabled: Bool?
         var terminalInputAllowed: Bool?
+        var terminalImagePasteAllowed: Bool?
         // Store the physical display identity across launches, never fall back to another screen.
         var screenDisplayUUID: String?
         var screenControlAllowed: Bool?
         var fileShare: MacSharedFolderGrant?
+        var additionalFileShares: [MacSharedFolderGrant]?
         var browserAllowed: Bool?
+
+        var sharedFolders: [MacSharedFolderGrant] {
+            get { (fileShare.map { [$0] } ?? []) + (additionalFileShares ?? []) }
+            set {
+                fileShare = newValue.first
+                additionalFileShares = newValue.count > 1 ? Array(newValue.dropFirst()) : nil
+            }
+        }
 
         var displayName: String {
             name.isEmpty ? L(.deviceGeneratedName(String(id.prefix(8)))) : name
@@ -53,7 +67,12 @@ struct TerminalPerson: Codable, Equatable, Identifiable {
     }
 
     var name: String { customName ?? (isDefaultSelf && sharesAppleAccount ? L("person.me") : devices.first?.displayName ?? L("connection.peer")) }
-    var terminalAllowed: Bool { permissionOverride ?? sharesAppleAccount }
+    var terminalAllowed: Bool { permissionOverride == true }
+
+    mutating func setTerminalAllowed(_ allowed: Bool) {
+        permissionOverride = allowed
+        for index in devices.indices { devices[index].groupTerminalAllowed = allowed }
+    }
 
     init(device: Device) {
         id = UUID()
@@ -71,19 +90,31 @@ struct TerminalPerson: Codable, Equatable, Identifiable {
     }
 }
 
+@MainActor
 struct TerminalPeopleStore {
-    private static let key = "terminal.people.v1.mac"
-    let preferences: UserDefaults
+    let identity: PairingIdentity
+    var account: String { "mac.receiver-permissions." + identity.fingerprint }
 
-    func update(_ change: (inout [TerminalPerson]) -> Void) -> [TerminalPerson] {
-        let stored = preferences.data(forKey: Self.key)
-            .flatMap { try? JSONDecoder().decode([TerminalPerson].self, from: $0) } ?? []
-        var people = stored
-        change(&people)
-        if people != stored, let updated = try? JSONEncoder().encode(people) {
-            preferences.set(updated, forKey: Self.key)
+    func update(registrations: [String: UUID], _ change: (inout [TerminalPerson]) -> Void) throws -> [TerminalPerson] {
+        let decoder = JSONDecoder(), encoder = JSONEncoder()
+        let bytes = try identity.trustStore.update(account: account, initial: {
+            try encoder.encode([TerminalPerson]())
+        }) { data in
+            let stored = try decoder.decode([TerminalPerson].self, from: data)
+            var people = stored.compactMap { original -> TerminalPerson? in
+                var person = original
+                person.devices.removeAll { registrations[$0.id] != $0.registrationID }
+                // A protected group choice predating member snapshots is unambiguous only for its original single device.
+                let singleDeviceGrant = original.devices.count == 1 && !person.isDefaultSelf && person.terminalAllowed
+                for index in person.devices.indices where person.devices[index].groupTerminalAllowed == nil {
+                    person.devices[index].groupTerminalAllowed = singleDeviceGrant && !person.devices[index].manuallyAssigned
+                }
+                return person.devices.isEmpty ? nil : person
+            }
+            change(&people)
+            return people == stored ? data : try encoder.encode(people)
         }
-        return people
+        return try decoder.decode([TerminalPerson].self, from: bytes)
     }
 
     static func groupSameAccountDevice(_ fingerprint: String, confirmed: Set<String>, in people: inout [TerminalPerson]) {

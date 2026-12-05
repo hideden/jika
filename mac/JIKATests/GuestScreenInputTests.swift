@@ -8,9 +8,27 @@ import XCTest
 final class GuestScreenInputTests: XCTestCase {
     private let click = GuestInputFrame.click(x: 0.25, y: 0.5)
 
-    private func swipe(_ phase: TrackpadContactFrame.Phase, y: Double = 0.5) -> GuestInputFrame {
+    func testPhysicalKeyboardKeysRoundTripThroughScreenControl() throws {
+        for key in GuestInputFrame.Key.allCases {
+            let captured = try XCTUnwrap(GuestInputFrame.Key(virtualCode: key.virtualCode))
+            let frame = GuestInputFrame.key(captured, modifiers: [.shift])
+            let wire = String(decoding: try JSONEncoder().encode(frame), as: UTF8.self)
+            XCTAssertEqual(GuestInputFrame.decode(wire), .key(key, modifiers: [.shift]))
+        }
+        XCTAssertEqual(GuestInputFrame.Key(virtualCode: CGKeyCode(kVK_JIS_Eisu)), .jisEisu)
+        XCTAssertEqual(GuestInputFrame.Key(virtualCode: CGKeyCode(kVK_JIS_Kana)), .jisKana)
+        XCTAssertEqual(GuestInputFrame.Key(virtualCode: CGKeyCode(kVK_ANSI_KeypadEnter)), .keypadEnter)
+        XCTAssertEqual(GuestInputFrame.Key(virtualCode: CGKeyCode(kVK_F12)), .f12)
+        // Lowercase function-key IDs belong to the iOS accessory's browser-key handler.
+        XCTAssertNil(GuestInputFrame.Key(rawValue: "f12"))
+        XCTAssertEqual(GuestInputFrame.Key(rawValue: "F12"), .f12)
+        XCTAssertNil(GuestInputFrame.Key(virtualCode: CGKeyCode(kVK_Command)))
+        XCTAssertNil(GuestInputFrame.Key(virtualCode: .max))
+    }
+
+    private func swipe(_ phase: TrackpadContactFrame.Phase, count: UInt8 = 4, y: Double = 0.5) -> GuestInputFrame {
         let contacts = phase == .began || phase == .moved
-            ? (0..<4).map { TrackpadContact(id: $0, x: Double($0) / 4, y: y) } : []
+            ? (0..<count).map { TrackpadContact(id: $0, x: Double($0) / Double(count), y: y) } : []
         return .trackpad(.init(phase: phase, contacts: contacts))
     }
 
@@ -33,11 +51,16 @@ final class GuestScreenInputTests: XCTestCase {
         XCTAssertTrue(input.supportsDirectSwipes)
         XCTAssertEqual(input.handle(swipe(.moved)), .temporarilyUnavailable(.invalidGestureState))
         XCTAssertTrue(fixture.contacts.isEmpty)
-        XCTAssertEqual(input.handle(swipe(.began)), .applied)
-        XCTAssertEqual(input.handle(swipe(.moved, y: 0.25)), .applied)
-        XCTAssertEqual(input.handle(swipe(.ended)), .applied)
-        XCTAssertEqual(fixture.contacts.map(\.count), [4, 4, 0])
-        XCTAssertEqual(fixture.contacts[1].map(\.y), [0.25, 0.25, 0.25, 0.25])
+        for count: UInt8 in [3, 4] {
+            XCTAssertEqual(input.handle(swipe(.began, count: count)), .applied)
+            XCTAssertEqual(input.handle(swipe(.moved, count: count, y: 0.25)), .applied)
+            XCTAssertEqual(fixture.contacts.last?.map(\.y), Array(repeating: 0.25, count: Int(count)))
+            XCTAssertEqual(input.handle(swipe(.ended)), .applied)
+        }
+        XCTAssertEqual(fixture.contacts.map(\.count), [3, 3, 0, 4, 4, 0])
+        XCTAssertEqual(input.handle(swipe(.began, count: 3)), .applied)
+        XCTAssertEqual(input.handle(swipe(.moved, count: 4)), .temporarilyUnavailable(.invalidGestureState))
+        XCTAssertEqual(fixture.contacts.suffix(2).map(\.count), [3, 0])
         XCTAssertTrue(fixture.posts.isEmpty)
         input.revoke()
         XCTAssertFalse(input.supportsDirectSwipes)

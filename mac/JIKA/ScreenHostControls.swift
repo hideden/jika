@@ -75,32 +75,49 @@ struct MacPermissionPicker<Option: Hashable>: View {
 
 @MainActor
 struct MacReceiverServices: View {
+    enum Layout {
+        case columns, popover, detail
+    }
+
     @ObservedObject var model: SessionModel
     let fingerprint: String
     var columnWidth: CGFloat = MacServicePicker.width
     var columnCount = 4
     var showsColumnLabels = false
     var showsDisplayPicker = true
-
-    var popoverLayout = false
+    var layout: Layout = .columns
 
     var body: some View {
         let services = model.receiverServices(for: fingerprint)
-        let terminal = MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: Binding(get: {
-            MacServiceLevel(enabled: services.terminalEnabled, input: services.terminalInputAllowed)
-        }, set: { level in
-            model.setReceiverTerminalInputAllowed(level == .interact, for: fingerprint)
-            model.setReceiverTerminalEnabled(level != .off, for: fingerprint)
-        }))
-        .help("terminal.input.permission.hint")
-        .accessibilityIdentifier("receive.terminal")
+        let terminal = VStack(alignment: .leading, spacing: 5) {
+            MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: Binding(get: {
+                MacServiceLevel(enabled: services.terminalEnabled, input: services.terminalInputAllowed)
+            }, set: { level in
+                model.setReceiverTerminalPermissions(enabled: level != .off, allowsInput: level == .interact, for: fingerprint)
+            }))
+            .help("terminal.input.permission.hint")
+            .accessibilityIdentifier("receive.terminal")
+
+            Toggle("terminal.image.paste.allow", isOn: Binding(
+                get: { services.terminalImagePasteAllowed },
+                set: { model.setReceiverTerminalImagePasteAllowed($0, for: fingerprint) }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .disabled(!services.terminalEnabled || !services.terminalInputAllowed)
+            .help("terminal.image.paste.allow.hint")
+            .accessibilityHint("terminal.image.paste.allow.hint")
+            .accessibilityIdentifier("receive.terminal.imagePaste")
+            .frame(maxWidth: layout == .detail ? 204 : nil, alignment: .leading)
+        }
         let screen = ReceiverScreenControls(enabled: services.screenEnabled, displayID: services.screenDisplayID,
                                             allowsControl: services.screenControlAllowed, showsDisplayPicker: showsDisplayPicker,
                                             setDisplay: { model.setReceiverScreenDisplay($0, for: fingerprint) },
                                             setControl: { model.setReceiverScreenControlAllowed($0, for: fingerprint) })
         let files = MacSharedFolderControls(model: model, peer: fingerprint)
         let browser = MacBrowserPermissionControl(model: model, peer: fingerprint)
-        if popoverLayout {
+        switch layout {
+        case .popover:
             VStack(spacing: 8) {
                 LabeledContent("terminal.title") { terminal }
                 Divider()
@@ -110,7 +127,15 @@ struct MacReceiverServices: View {
                 Divider()
                 LabeledContent("browser.title") { browser }
             }
-        } else {
+        case .detail:
+            let column = GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .topLeading)
+            LazyVGrid(columns: [column], alignment: .leading, spacing: 12) {
+                permissionCard("terminal.title", icon: "terminal") { terminal }
+                permissionCard("screen.sharing.title", icon: "display") { screen }
+                permissionCard("files.sharing.title", icon: "folder") { files }
+                permissionCard("browser.title", icon: "globe") { browser }
+            }
+        case .columns:
             let column = GridItem(.fixed(columnWidth), spacing: 0, alignment: .topLeading)
             LazyVGrid(columns: Array(repeating: column, count: columnCount), alignment: .leading, spacing: 10) {
                 serviceColumn("terminal.title") { terminal }
@@ -120,6 +145,20 @@ struct MacReceiverServices: View {
             }
             .frame(width: columnWidth * CGFloat(columnCount), alignment: .leading)
         }
+    }
+
+    private func permissionCard<Control: View>(_ title: LocalizedStringKey, icon: String,
+                                               @ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(JIKAStyle.ink)
+                .accessibilityAddTraits(.isHeader)
+            control()
+        }
+        .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
+        .padding(12)
+        .dashboardSurface()
     }
 
     private func serviceColumn<Control: View>(_ title: LocalizedStringKey,

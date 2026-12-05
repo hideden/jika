@@ -5,7 +5,9 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var connections: OutgoingConnections
     let lifecycle: PhoneConnectionLifecycle
+    @ObservedObject var appLock: PhoneAppLock
     @StateObject private var guests = OutgoingGuests()
+    @StateObject private var presenter = PhonePeerPresenter()
     @State private var path: [Destination] = []
 
     private enum Destination: Hashable {
@@ -19,7 +21,7 @@ struct ContentView: View {
         }
     }
 
-    var body: some View {
+    private var navigation: some View {
         PhoneExchangeContent(connections: connections, guests: guests) { openGuestExchange, registerMac in
             NavigationStack(path: $path) {
                 PhoneDeviceHome(connections: connections, guests: guests, addMac: registerMac,
@@ -48,41 +50,76 @@ struct ContentView: View {
                 }
             }
         }
+    }
+
+    var body: some View {
+        ZStack {
+            if appLock.isLocked {
+                JIKAStyle.canvas.ignoresSafeArea()
+            } else {
+                navigation
+            }
+        }
+        .environmentObject(appLock)
+        .environmentObject(presenter)
         .tint(JIKAStyle.accentText)
+        .background { PhoneAppLockOverlay(appLock: appLock) }
         .background(alignment: .bottomTrailing) {
-            // Keep every peer's transport attached, including when a different peer's terminal is visible.
+            // Live transports outlast the navigation stack, including while the app is locked.
             ZStack {
                 TransportView(transport: connections.setup.transport)
                 ForEach(connections.links) { link in
                     TransportView(transport: link.model.transport)
                         .id(ObjectIdentifier(link.model.transport))
                 }
+                ForEach(guests.sessions) { session in
+                    TransportView(transport: session.model.transport)
+                }
             }
             .frame(width: 1, height: 1)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
+        .background { PresentationWindowReader(presenter: presenter).frame(width: 0, height: 0) }
+        .onReceive(NotificationCenter.default.publisher(for: PeerPresentationRequest.received)) { notice in
+            guard let request = notice.object as? PeerPresentationRequest, !request.claimed,
+                  scenePhase == .active, !appLock.isShielded,
+                  connections.links.contains(where: { $0.model === request.model }) else { return }
+            presenter.present(request)
+        }
+        .onChange(of: appLock.isShielded || scenePhase == .background) { _, shielded in
+            if shielded { presenter.dismiss() }
+        }
         .onAppear { lifecycle.observeGuests(guests) }
+        .onChange(of: appLock.isLocked, initial: true) { _, locked in
+            if locked {
+                path.removeAll()
+                connections.forgetVisibleTool()
+            }
+        }
         .onChange(of: path) { previous, current in
             if let id = previous.last?.registeredPeer, id != current.last?.registeredPeer {
                 connections.forgetVisibleTool(for: id)
             }
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .active {
+        .onChange(of: scenePhase == .active && !appLock.isShielded, initial: true) { _, accessible in
+            if accessible {
                 GuestDiagnostics.record("viewer.app.active")
                 lifecycle.becameActive()
                 connections.setup.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
-                if path.isEmpty, let target = connections.restoreVisibleTool() {
+                if !appLock.isEnabled, path.isEmpty, let target = connections.restoreVisibleTool() {
                     path.append(.peer(target.fingerprint, target.tool, previousConnection: target.source))
                 }
-            } else if phase == .background {
+            }
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .background {
                 GuestDiagnostics.record("viewer.app.background")
                 connections.setup.stopPersonalDiscovery()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: DeviceDisplayName.didChange)) { _ in
-            if scenePhase == .active {
+            if scenePhase == .active && !appLock.isShielded {
                 connections.setup.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
             }
         }
@@ -153,6 +190,10 @@ private struct PhonePeerDetail: View {
                                  screenID: "peer.screen.open", canControlScreen: model.registeredScreen?.canSendRemoteControl == true,
                                  showTerminal: { show(.terminal) },
                                  showScreen: { show(.screen) })
+                if let registration = model.browserDataStoreIdentifier {
+                    PeerPresentationPreferences(registration: registration, defaults: model.cloudPreferences)
+                        .padding(.horizontal)
+                }
                 ConnectionStatusSections(model: model, peerName: displayName, isVisible: tool == nil)
             } else if let error = model.error, !waitingToReconnect {
                 VStack(spacing: 16) {
@@ -207,8 +248,8 @@ private struct PhonePeerDetail: View {
         .fullScreenCover(item: presentedTool) { selected in
             switch selected {
             case .terminal:
-                TerminalPage(model: model, display: model.terminalDisplay, peerName: displayName,
-                             onReturn: { show(nil) })
+                PhoneRegisteredTerminal(model: model, browser: model.browser, peerName: displayName,
+                                        onReturn: { show(nil) })
             case .screen:
                 RegisteredPeerScreenContent(model: model, onReturn: { show(nil) })
             }
@@ -247,13 +288,96 @@ private struct PhonePeerDetail: View {
 }
 
 @MainActor
+struct PhoneRegisteredTerminal: View {
+    private struct BrowserLink: Identifiable {
+        let url: URL
+        var id: URL { url }
+    }
+
+    let model: SessionModel
+    @ObservedObject var browser: BrowserTunnelSession
+    let peerName: String
+    let onReturn: () -> Void
+    @EnvironmentObject private var presenter: PhonePeerPresenter
+    @State private var link: BrowserLink?
+
+    var body: some View {
+        TerminalPage(model: model, peerName: peerName,
+                     onReturn: onReturn, onOpenURL: linkHandler,
+                     presentation: presenter.terminalRequest.flatMap { $0.model === model ? $0 : nil },
+                     closePresentation: presenter.closeTerminalRequest)
+            .background { PresentationWindowReader(presenter: presenter, terminal: model).frame(width: 0, height: 0) }
+            .onDisappear {
+                if let request = presenter.terminalRequest, request.model === model {
+                    presenter.closeTerminalRequest(request)
+                }
+            }
+            .fullScreenCover(item: $link) { destination in
+                RemoteBrowserView(session: browser, initialURL: destination.url, onBack: { link = nil })
+            }
+            .onChange(of: browser.allowed) { _, allowed in
+                if !allowed { link = nil }
+            }
+    }
+
+    private var linkHandler: ((URL) -> Void)? {
+        guard browser.allowed else { return nil }
+        return { url in
+            guard link == nil, browser.allowed, model.phase == .connected else { return }
+            link = BrowserLink(url: url)
+        }
+    }
+}
+
+@MainActor
 struct PhoneSettings: View {
     @ObservedObject var connections: OutgoingConnections
     @AppStorage(DeviceDisplayName.preferenceKey) private var savedName = ""
 
     var body: some View {
+        settingsForm("settings.title") {
+            Section {
+                NavigationLink { connectionSettings } label: {
+                    Label("connection.list.title", systemImage: "network")
+                }
+                NavigationLink {
+                    settingsForm("screen.sharing.title") {
+                        ScreenQualitySettings().listRowBackground(JIKAStyle.surface)
+                    }
+                } label: {
+                    Label("screen.sharing.title", systemImage: "display")
+                }
+                NavigationLink { generalSettings } label: {
+                    Label("settings.general", systemImage: "gearshape")
+                }
+            }
+            .listRowBackground(JIKAStyle.surface)
+            Section {
+                NavigationLink {
+                    DebugLogView()
+                } label: {
+                    Label("debug.log.title", systemImage: "list.bullet.rectangle")
+                }
+                .accessibilityIdentifier("phone.settings.debugLog")
+            }
+            .listRowBackground(JIKAStyle.surface)
+        }
+    }
+
+    private var generalSettings: some View {
+        settingsForm("settings.general") {
+            Section("appearance.app.title") {
+                JIKAAppearancePicker()
+            }
+            .listRowBackground(JIKAStyle.surface)
+            PhoneAppLockSettings()
+                .listRowBackground(JIKAStyle.surface)
+        }
+    }
+
+    private var connectionSettings: some View {
         let setup = connections.setup
-        return Form {
+        return settingsForm("connection.list.title") {
             Section(DeviceConnectionDiagram.localDeviceLabel) {
                 NavigationLink {
                     DeviceNameSettings()
@@ -264,18 +388,12 @@ struct PhoneSettings: View {
                 OwnFingerprintRow(model: setup)
             }
             .listRowBackground(JIKAStyle.surface)
-            Section("appearance.title") {
-                JIKAAppearancePicker()
-            }
-            .listRowBackground(JIKAStyle.surface)
-            ScreenQualitySettings()
-                .listRowBackground(JIKAStyle.surface)
             RegisteredConnectionSettings(model: setup)
                 .listRowBackground(JIKAStyle.surface)
             CloudDeviceDirectorySettings(model: setup)
                 .listRowBackground(JIKAStyle.surface)
             if !setup.registeredPeerFingerprints.isEmpty {
-                Section("pairing.devices.title") {
+                Section("pairing.paired") {
                     ForEach(setup.registeredPeerFingerprints, id: \.self) { fingerprint in
                         let name = connections.targets.first { $0.id == fingerprint }?.name
                             ?? setup.rememberedDisplayName(for: fingerprint) ?? L("pairing.device.title")
@@ -297,20 +415,48 @@ struct PhoneSettings: View {
             }
             PairingResetSection(connections: connections)
                 .listRowBackground(JIKAStyle.surface)
-            Section {
-                NavigationLink {
-                    DebugLogView()
-                } label: {
-                    Label("debug.log.title", systemImage: "list.bullet.rectangle")
-                }
-                .accessibilityIdentifier("phone.settings.debugLog")
-            }
-            .listRowBackground(JIKAStyle.surface)
         }
-        .phoneGroupedSurface()
-        .textCase(nil)
-        .navigationTitle("settings.title")
-        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func settingsForm<Content: View>(_ title: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
+        Form(content: content)
+            .phoneGroupedSurface()
+            .textCase(nil)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+@MainActor
+private struct PhoneAppLockSettings: View {
+    @EnvironmentObject private var appLock: PhoneAppLock
+
+    var body: some View {
+        Section {
+            Toggle("app.lock.settings.toggle", isOn: Binding(get: { appLock.isEnabled }, set: { appLock.setEnabled($0) }))
+                .disabled(appLock.isAuthenticating)
+                .accessibilityIdentifier("phone.settings.appLock")
+            if appLock.isEnabled {
+                Picker("app.lock.delay", selection: $appLock.reauthenticationMinutes) {
+                    Text("app.lock.delay.immediately").tag(0)
+                    ForEach(1...30, id: \.self) { minutes in
+                        Text(.appLockDelayMinutes(minutes)).tag(minutes)
+                    }
+                }
+                .pickerStyle(.navigationLink)
+                .accessibilityIdentifier("phone.settings.appLockDelay")
+            }
+        } header: {
+            Text("app.lock.settings.title")
+        } footer: {
+            if let error = appLock.errorMessage {
+                Text(verbatim: error).foregroundStyle(.red)
+            } else if appLock.isEnabled {
+                Text("app.lock.delay.hint")
+            } else {
+                Text("app.lock.settings.hint")
+            }
+        }
     }
 }
 
@@ -320,6 +466,7 @@ private struct PhoneRegisteredDeviceSettings: View {
     let name: String
     let fingerprint: String
     @State private var removing = false
+    @State private var removalError: String?
     @Environment(\.dismiss) private var dismiss
 
     private var linkActive: Bool {
@@ -340,6 +487,7 @@ private struct PhoneRegisteredDeviceSettings: View {
                     .disabled(linkActive)
             } footer: {
                 if linkActive { Text("pairing.unpair.disconnect.first") }
+                if let removalError { Text(verbatim: removalError).foregroundStyle(.red) }
             }
             .listRowBackground(JIKAStyle.surface)
         }
@@ -347,8 +495,11 @@ private struct PhoneRegisteredDeviceSettings: View {
         .navigationTitle(name)
         .confirmationDialog("pairing.unpair.device.prompt", isPresented: $removing, titleVisibility: .visible) {
             Button("pairing.unpair", role: .destructive) {
-                guard !linkActive, connections.setup.selectRegisteredPeer(fingerprint) else { return }
-                connections.setup.forgetPeer()
+                guard !linkActive else { return }
+                guard connections.setup.selectRegisteredPeer(fingerprint), connections.setup.forgetPeer() else {
+                    removalError = connections.setup.error
+                    return
+                }
                 dismiss()
             }
         }

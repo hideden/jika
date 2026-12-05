@@ -132,7 +132,7 @@ struct MacConnectedDeviceBadge: View {
                     VStack {
                         switch peer {
                         case .registered(let id, _, _, _):
-                            MacReceiverServices(model: model, fingerprint: id, showsDisplayPicker: false, popoverLayout: true)
+                            MacReceiverServices(model: model, fingerprint: id, showsDisplayPicker: false, layout: .popover)
                         case .guest(let entry):
                             MacGuestServices(guest: entry.model, invitation: entry.services, showsDisplayPicker: false)
                         }

@@ -52,17 +52,40 @@ final class OutgoingConnections: ObservableObject {
                          try await connection.exchange(offer) { link.model.localOfferDidSend(offer) }
                      }
                  }, shouldRecheckLAN: {
-                     let rules = LANConnectionMonitor.shared.rules
-                     return rules.isEnabled && !(rules.mode == .ssid ? rules.ssids : rules.gateways).isEmpty
+                     LANConnectionMonitor.shared.rules.hasActiveRules
                  }, refreshLAN: { await LANConnectionMonitor.shared.refresh() })
         }
     }
 
     let setup: SessionModel
+    #if os(macOS)
+    enum TerminalLinkEvent { case interrupted, ended }
+    var onWorkspaceTerminalEvent: ((Link, TerminalLinkEvent) -> Void)?
+
+    func reconnectWorkspaceTerminal(on link: Link, replacing connectionID: UUID?, shell: UUID) {
+        guard isCurrent(link) else { return }
+        if link.model.phase == .connected {
+            if !link.model.terminalChannelReady, let source = link.model.connectedAt {
+                Task { await link.model.recoverTerminalChannel(tab: shell, source: source) }
+            } else if link.model.remoteTerminalAllowed {
+                link.model.requestWorkspaceCatalogIfNeeded()
+            }
+            return
+        }
+        guard let method = automaticMethod(for: link.id) else {
+            link.model.reportLocalSignalingFailure(URLError(.notConnectedToInternet))
+            return
+        }
+        let previous = BackgroundLink(terminalTabID: shell, terminalConnectionStart: nil,
+                                      screenConnectionStart: nil, connectionID: connectionID)
+        _ = startConnection(to: link.id, using: method, recovering: previous)
+    }
+    #endif
     private let localDiscovery: LocalDiscovery?
     @Published private(set) var links: [Link] = []
     private var setupChanges: AnyCancellable?
     private var accountChanges: AnyCancellable?
+    private var routeChanges: AnyCancellable?
     private var lanChanges: AnyCancellable?
     private var linkChanges: [String: Set<AnyCancellable>] = [:]
     @Published private var scheduledStarts: [String: SessionModel.OutgoingSignalingMethod] = [:]
@@ -122,11 +145,23 @@ final class OutgoingConnections: ObservableObject {
         accountChanges = NotificationCenter.default.publisher(for: .CKAccountChanged)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.closeCloudLinks() }
+        routeChanges = NotificationCenter.default.publisher(for: .connectionRoutesChanged, object: self.setup.cloudPreferences)
+            .sink { [weak self] _ in self?.applyRouteSettings() }
+    }
+
+    private func applyRouteSettings() {
+        for (id, method) in scheduledStarts where !method.connectionRoute.isEnabled(in: setup.cloudPreferences) {
+            startTasks[id]?.cancel()
+        }
+        setup.connectionRoutesDidChange()
+        for link in links { link.model.connectionRoutesDidChange() }
+        objectWillChange.send()
     }
 
     var targets: [Target] {
         let registered = Set(setup.registeredPeerFingerprints)
-        let devices = Dictionary(setup.personalDevices.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let roster = ConnectionRoute.icloud.isEnabled(in: setup.cloudPreferences) ? setup.personalDevices : []
+        let devices = Dictionary(roster.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var available = devices.values.filter { $0.kind == .mac }.map {
             let trusted = registered.contains($0.id)
             return Target(id: $0.id, name: link(for: $0.id)?.model.peerDisplayName ?? $0.name,
@@ -148,22 +183,35 @@ final class OutgoingConnections: ObservableObject {
     }
 
     var availableLocalRoutes: [LocalDirectRoute] {
-        localDiscovery?.availableRoutes() ?? []
+        (localDiscovery?.availableRoutes() ?? []).filter { $0.connectionRoute.isEnabled(in: setup.cloudPreferences) }
     }
 
     func startingLocalRoute(_ fingerprint: String) -> LocalDirectRoute? { scheduledStarts[fingerprint]?.localRoute }
 
-    private func automaticMethod(for fingerprint: String) -> SessionModel.OutgoingSignalingMethod? {
-        guard setup.registeredPeerFingerprints.contains(fingerprint) else { return nil }
-        if let route = availableLocalRoutes.first { return .local(route) }
+    func isStartingConnection(to fingerprint: String) -> Bool { scheduledStarts[fingerprint] != nil }
+
+    func canConnect(to fingerprint: String) -> Bool {
+        guard setup.registeredPeerFingerprints.contains(fingerprint) else { return false }
+        return preferredLocalRoute != nil || setup.canConnectUsingPersonalCloud(to: fingerprint) || setup.canConnectUsingPush(to: fingerprint)
+    }
+
+    private var preferredLocalRoute: LocalDirectRoute? {
+        if let route = availableLocalRoutes.first { return route }
         // The monitor clears its cache before reading the new network. Do not
         // commit an automatic connection to CloudKit while that read is pending.
-        if localDiscovery?.shouldRecheckLAN() == true { return .local(.sameNetwork) }
+        if ConnectionRoute.lan.isEnabled(in: setup.cloudPreferences), localDiscovery?.shouldRecheckLAN() == true { return .sameNetwork }
+        return nil
+    }
+
+    private func automaticMethod(for fingerprint: String) -> SessionModel.OutgoingSignalingMethod? {
+        guard setup.registeredPeerFingerprints.contains(fingerprint) else { return nil }
+        if let route = preferredLocalRoute { return .local(route) }
         GuestDiagnostics.record("direct.skipped reason=no-eligible-interface")
         return setup.preferredOutgoingSignaling(for: fingerprint)
     }
 
     func receivePushNotification(_ info: [AnyHashable: Any]) async -> Bool {
+        guard ConnectionRoute.apns.isEnabled(in: setup.cloudPreferences) else { return false }
         switch info["kind"] as? String {
         case "enrollment-reply":
             return await setup.receiveBilateralRegistration(info)
@@ -178,13 +226,31 @@ final class OutgoingConnections: ObservableObject {
         }
     }
 
-    func resetPairings() async {
+    @discardableResult
+    func resetPairings() async -> [String] {
         if let savedTool { forgetVisibleTool(for: savedTool.fingerprint) }
-        let fingerprints = setup.registeredPeerFingerprints
+        let fingerprints: [String]
+        do {
+            fingerprints = try setup.registeredPeersForRemoval()
+        } catch {
+            // End live sessions even when the protected list cannot be enumerated for removal.
+            #if os(macOS)
+            for session in setup.incomingRegisteredSessions {
+                if let peer = session.peerFingerprint { await setup.disconnectRegisteredDevice(peer) }
+            }
+            #endif
+            if let peer = setup.peerFingerprint { await setup.disconnectRegisteredDevice(peer) }
+            for link in links { await disconnect(link.id) }
+            return [error.localizedDescription]
+        }
+        var failures: [String] = []
         for fingerprint in fingerprints {
-            await setup.unregisterDevice(fingerprint)
+            if let reason = await setup.unregisterDevice(fingerprint) {
+                failures.append("\(fingerprint)\n\(reason)")
+            }
             await disconnect(fingerprint)
         }
+        return failures
     }
 
     func refresh() {
@@ -268,6 +334,10 @@ final class OutgoingConnections: ObservableObject {
 
     func forgetVisibleTool(for fingerprint: String) {
         guard let target = savedTool, target.fingerprint == fingerprint else { return }
+        forgetVisibleTool()
+    }
+
+    func forgetVisibleTool() {
         cancelRestoreRetry()
         restoringTool = nil
         savedTool = nil
@@ -371,7 +441,7 @@ final class OutgoingConnections: ObservableObject {
     }
 
     var canRegister: Bool {
-        (setup.phase == .idle || setup.phase == .ended) && !setup.cloudBusy &&
+        ConnectionRoute.icloud.isEnabled(in: setup.cloudPreferences) && (setup.phase == .idle || setup.phase == .ended) && !setup.cloudBusy &&
             !setup.personalDiscoveryBusy && setup.personalPairing == nil
     }
 
@@ -408,6 +478,7 @@ final class OutgoingConnections: ObservableObject {
 
     private func startConnection(to fingerprint: String, using method: SessionModel.OutgoingSignalingMethod,
                                  recovering: BackgroundLink? = nil) -> Link? {
+        guard method.connectionRoute.isEnabled(in: setup.cloudPreferences) else { return nil }
         guard let link = selectLink(to: fingerprint) else { return nil }
         guard scheduledStarts[fingerprint] == nil, !link.model.cloudBusy, !link.model.pushBusy,
               link.model.phase == .idle || link.model.phase == .ended else { return link }
@@ -501,6 +572,9 @@ final class OutgoingConnections: ObservableObject {
     func disconnect(_ fingerprint: String) async {
         forgetVisibleTool(for: fingerprint)
         guard let link = link(for: fingerprint), disconnecting.insert(fingerprint).inserted else { return }
+        #if os(macOS)
+        onWorkspaceTerminalEvent?(link, .ended)
+        #endif
         startTasks.removeValue(forKey: fingerprint)?.cancel()
         backgroundLinks.removeValue(forKey: fingerprint)
         await link.model.reset()
@@ -517,29 +591,41 @@ final class OutgoingConnections: ObservableObject {
         guard let model = setup.makeOutgoingSession(for: fingerprint) else { return nil }
         let link = Link(id: target.id, fallbackName: target.name, model: model)
         model.onViewerToolDenied = { [weak self, weak model] tool in
-            guard let self, self.link(for: fingerprint)?.model === model,
-                  self.savedTool?.tool == tool else { return }
+            guard let self, let current = self.link(for: fingerprint), current.model === model else { return }
+            #if os(macOS)
+            if tool == .terminal { self.onWorkspaceTerminalEvent?(current, .ended) }
+            #endif
+            guard self.savedTool?.tool == tool else { return }
             self.forgetVisibleTool(for: fingerprint)
         }
         model.onConnectionInterrupted = { [weak self, weak model] in
             guard let self, let current = self.link(for: fingerprint), current.model === model else { return }
+            #if os(macOS)
+            self.onWorkspaceTerminalEvent?(current, .interrupted)
+            #endif
             self.reconnectInterruptedLink(current)
         }
         model.onTerminalChannelClosed = { [weak self, weak model] in
             guard let self, let current = self.link(for: fingerprint), current.model === model else { return }
+            #if os(macOS)
+            self.onWorkspaceTerminalEvent?(current, .interrupted)
+            #endif
             self.repairClosedTerminal(current)
         }
         var changes = Set<AnyCancellable>()
         model.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &changes)
-        if resumePreferences != nil {
-            // @Published supplies the new phase before updating the old one. A
-            // deliberate end while viewing should not reopen on the next launch.
-            model.$phase.sink { [weak self, weak model] next in
-                guard let self, let model, !self.clientAway, next == .ended, model.phase == .connected,
-                      !model.transport.connectionWasInterrupted else { return }
-                self.forgetVisibleTool(for: fingerprint)
-            }.store(in: &changes)
-        }
+        // @Published supplies the new phase before updating the old one. A deliberate
+        // end while connected must also dismiss any pending terminal recovery.
+        model.$phase.sink { [weak self, weak model] next in
+            guard let self, let model, next == .ended, model.phase == .connected,
+                  !model.transport.connectionWasInterrupted else { return }
+            #if os(macOS)
+            if let current = self.link(for: fingerprint), current.model === model {
+                self.onWorkspaceTerminalEvent?(current, .ended)
+            }
+            #endif
+            if self.resumePreferences != nil, !self.clientAway { self.forgetVisibleTool(for: fingerprint) }
+        }.store(in: &changes)
         linkChanges[fingerprint] = changes
         links.append(link)
         return link

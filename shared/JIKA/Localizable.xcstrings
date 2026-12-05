@@ -1,6 +1,1043 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mcp.session.approve": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow this MCP session?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMCPセッションを許可しますか？"
+          }
+        }
+      }
+    },
+    "mcp.session.approve.details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This client can use the operations enabled in JIKA’s MCP settings until it disconnects. You can revoke this session in Settings → AI Integration (MCP). A new connection requires approval."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このクライアントは切断するまで、JIKAのMCP設定で有効な操作を実行できます。設定 → AI連携（MCP）で承認を取り消せます。つなぎ直すと再承認が必要です。"
+          }
+        }
+      }
+    },
+    "mcp.session.client": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP client"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPクライアント"
+          }
+        }
+      }
+    },
+    "mcp.session.client.label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Client-reported name: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クライアントの申告名：%@"
+          }
+        }
+      }
+    },
+    "mcp.session.denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA did not approve this MCP session. Reconnect to request approval again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKAでこのMCPセッションが承認されませんでした。再度申請するには接続し直してください。"
+          }
+        }
+      }
+    },
+    "mcp.session.revoked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA revoked this MCP session. Reconnect to request approval again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKAでこのMCPセッションの承認が取り消されました。再度申請するには接続し直してください。"
+          }
+        }
+      }
+    },
+    "mcp.sessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP Sessions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPセッション"
+          }
+        }
+      }
+    },
+    "mcp.sessions.processes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved processes"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可中のプロセス数"
+          }
+        }
+      }
+    },
+    "mcp.sessions.approved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approved sessions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可中のセッション数"
+          }
+        }
+      }
+    },
+    "mcp.sessions.revoke": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revoke Approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認を取り消す"
+          }
+        }
+      }
+    },
+    "command.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可"
+          }
+        }
+      }
+    },
+    "command.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another JIKA approval is open. Try again after it closes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の承認を確認中です。閉じてからもう一度お試しください。"
+          }
+        }
+      }
+    },
+    "command.revoked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA permission expired or was revoked."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKAの許可が失効しました。"
+          }
+        }
+      }
+    },
+    "command.declined": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA did not approve the request."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKAで承認されませんでした。"
+          }
+        }
+      }
+    },
+    "command.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to this Mac once?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacに今回接続しますか？"
+          }
+        }
+      }
+    },
+    "command.sendonce": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send this file once?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このファイルを今回だけ送信しますか？"
+          }
+        }
+      }
+    },
+    "mcp.viewer.incoming": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Display requests from this device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末から届く表示依頼"
+          }
+        }
+      }
+    },
+    "mcp.viewer.files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files and images"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル・画像"
+          }
+        }
+      }
+    },
+    "mcp.viewer.ask": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask each time"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "毎回確認"
+          }
+        }
+      }
+    },
+    "mcp.viewer.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open automatically"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動で開く"
+          }
+        }
+      }
+    },
+    "mcp.viewer.deny": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decline"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拒否"
+          }
+        }
+      }
+    },
+    "action.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除"
+          }
+        }
+      }
+    },
+    "action.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解除"
+          }
+        }
+      }
+    },
+    "mcp.access.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to the selected Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先Macに接続"
+          }
+        }
+      }
+    },
+    "mcp.access.filelist": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "List shared files on the remote Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先Macの共有ファイル一覧を取得"
+          }
+        }
+      }
+    },
+    "mcp.access.keyboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Type on the shared display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有画面にキー・文字を入力"
+          }
+        }
+      }
+    },
+    "mcp.access.pointer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click the shared display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有画面をクリック"
+          }
+        }
+      }
+    },
+    "mcp.access.screenview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "View the shared display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有画面を取得"
+          }
+        }
+      }
+    },
+    "mcp.access.terminalinput": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create and type in remote shells"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リモートシェルの作成・入力"
+          }
+        }
+      }
+    },
+    "mcp.access.terminalview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "List and read remote terminals"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リモートターミナルの一覧・出力を取得"
+          }
+        }
+      }
+    },
+    "mcp.access.upload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Upload to the remote Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先Macにアップロード"
+          }
+        }
+      }
+    },
+    "mcp.choosefolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a folder…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォルダを選択…"
+          }
+        }
+      }
+    },
+    "mcp.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続する"
+          }
+        }
+      }
+    },
+    "mcp.connectprompt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Codex to connect to this Mac?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CodexからこのMacに接続しますか？"
+          }
+        }
+      }
+    },
+    "mcp.common.permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared MCP permissions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPの共通権限"
+          }
+        }
+      }
+    },
+    "mcp.common.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to a paired Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング済みのMacに接続"
+          }
+        }
+      }
+    },
+    "mcp.common.guestget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get guest invitations, offers and answers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲスト用の招待・オファー・応答を取得"
+          }
+        }
+      }
+    },
+    "mcp.common.guestinput": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter guest invitations, offers and answers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲスト用の招待・オファー・応答を入力"
+          }
+        }
+      }
+    },
+    "mcp.common.joinpairing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter a pairing invitation code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング用の招待コードを入力"
+          }
+        }
+      }
+    },
+    "mcp.common.localcreate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a local shell"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカルシェルを追加"
+          }
+        }
+      }
+    },
+    "mcp.common.localinput": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send input to local shells"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカルシェルに入力"
+          }
+        }
+      }
+    },
+    "mcp.common.localread": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "List and read local shells"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカルシェルの一覧・出力を取得"
+          }
+        }
+      }
+    },
+    "mcp.common.pairingcode": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get a pairing invitation code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング用の招待コードを取得"
+          }
+        }
+      }
+    },
+    "mcp.common.pairingqr": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Get a pairing QR code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング用QRコードを取得"
+          }
+        }
+      }
+    },
+    "mcp.common.peers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "List paired devices and their connection status"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング済みの端末と接続状態を取得"
+          }
+        }
+      }
+    },
+    "mcp.common.power": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read and change sleep-prevention settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スリープ防止設定を取得・変更"
+          }
+        }
+      }
+    },
+    "mcp.common.browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request browser display on incoming devices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続してきた端末にブラウザ表示を依頼"
+          }
+        }
+      }
+    },
+    "mcp.common.file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request file display on incoming devices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続してきた端末にファイル表示を依頼"
+          }
+        }
+      }
+    },
+    "mcp.registration.commands": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP registration commands"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPの登録コマンド"
+          }
+        }
+      }
+    },
+    "mcp.list.expose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expose to MCP"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPに公開"
+          }
+        }
+      }
+    },
+    "connection.route.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No connection method is currently available."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在利用できる接続方法がありません。"
+          }
+        }
+      }
+    },
+    "mcp.destination.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Device settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先の設定"
+          }
+        }
+      }
+    },
+    "mcp.device.location": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To edit MCP permissions, select a Mac from the Paired list under Connect to Another Mac on Home."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先ごとの権限は、ホームの「別のMacに接続」→「ペアリング済み」でMacを選び、「MCPの権限設定」から変更できます。"
+          }
+        }
+      }
+    },
+    "mcp.device.globaloff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP is turned off in JIKA settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKAの設定でMCP全体がオフになっています。"
+          }
+        }
+      }
+    },
+    "mcp.device.permissions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCP permissions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPの権限設定"
+          }
+        }
+      }
+    },
+    "mcp.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow local MCP clients to use JIKA"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカルMCPクライアントからJIKAを使う"
+          }
+        }
+      }
+    },
+    "mcp.exportfolder": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local folder for MCP uploads"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MCPで送信するローカルフォルダ"
+          }
+        }
+      }
+    },
+    "mcp.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開く"
+          }
+        }
+      }
+    },
+    "mcp.presentationrequest": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open on this device?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で開きますか？"
+          }
+        }
+      }
+    },
+    "mcp.receiving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Receiving file…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを受信中…"
+          }
+        }
+      }
+    },
+    "mcp.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI Integration (MCP)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AI連携（MCP）"
+          }
+        }
+      }
+    },
     "action.add": {
       "extractionState": "manual",
       "localizations": {
@@ -409,6 +1446,193 @@
         }
       }
     },
+    "app.lock.delay": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Require authentication after"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再認証までの時間"
+          }
+        }
+      }
+    },
+    "app.lock.delay.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time away from JIKA before it locks again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリを離れてから再認証が必要になるまでの時間です。"
+          }
+        }
+      }
+    },
+    "app.lock.delay.immediately": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Immediately"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すぐ"
+          }
+        }
+      }
+    },
+    "app.lock.delay.minutes": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld min"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld分"
+          }
+        }
+      }
+    },
+    "app.lock.enable.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm your identity to turn on App Lock."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリロックを有効にするために本人確認をします。"
+          }
+        }
+      }
+    },
+    "app.lock.settings.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Face ID or Touch ID to unlock JIKA when it opens."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起動時にFace IDまたはTouch IDでロックを解除します。"
+          }
+        }
+      }
+    },
+    "app.lock.settings.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "App Lock"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アプリロック"
+          }
+        }
+      }
+    },
+    "app.lock.settings.toggle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lock with biometrics"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "生体認証でロック"
+          }
+        }
+      }
+    },
+    "app.lock.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA is locked"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKAはロックされています"
+          }
+        }
+      }
+    },
+    "app.lock.unlock": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unlock"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ロック解除"
+          }
+        }
+      }
+    },
+    "app.lock.unlock.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Confirm your identity to unlock JIKA."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKAのロックを解除するために本人確認をします。"
+          }
+        }
+      }
+    },
     "app.show.in.finder": {
       "extractionState": "manual",
       "localizations": {
@@ -545,6 +1769,23 @@
         }
       }
     },
+    "browser.address.clear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アドレスをクリア"
+          }
+        }
+      }
+    },
     "browser.bookmarks.add": {
       "extractionState": "manual",
       "localizations": {
@@ -630,6 +1871,108 @@
         }
       }
     },
+    "browser.certificate.fingerprint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SHA-256 fingerprint"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SHA-256指紋"
+          }
+        }
+      }
+    },
+    "browser.certificate.issuer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Issuer"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "発行元"
+          }
+        }
+      }
+    },
+    "browser.certificate.show": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Certificate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "証明書を表示"
+          }
+        }
+      }
+    },
+    "browser.certificate.site": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Website"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先"
+          }
+        }
+      }
+    },
+    "browser.certificate.subject": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Issued to"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "発行先"
+          }
+        }
+      }
+    },
+    "browser.certificate.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server Certificate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバー証明書"
+          }
+        }
+      }
+    },
     "browser.connection.back": {
       "extractionState": "manual",
       "localizations": {
@@ -643,6 +1986,74 @@
           "stringUnit": {
             "state": "translated",
             "value": "接続画面に戻る"
+          }
+        }
+      }
+    },
+    "browser.dialog.input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your response"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答"
+          }
+        }
+      }
+    },
+    "browser.dialog.ok": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
+          }
+        }
+      }
+    },
+    "browser.dialog.website": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Website"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Webサイト"
+          }
+        }
+      }
+    },
+    "browser.find.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find on Page"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページ内検索"
           }
         }
       }
@@ -677,6 +2088,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "このlocalhostを開くには、ポート番号を含むURLをアドレス欄に入力してください。"
+          }
+        }
+      }
+    },
+    "browser.menu.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser menu"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザメニュー"
+          }
+        }
+      }
+    },
+    "browser.open.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Browser"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザを開く"
           }
         }
       }
@@ -749,6 +2194,210 @@
         }
       }
     },
+    "browser.ports.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加"
+          }
+        }
+      }
+    },
+    "browser.ports.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可"
+          }
+        }
+      }
+    },
+    "browser.ports.allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allowed Ports"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可したポート"
+          }
+        }
+      }
+    },
+    "browser.ports.granted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port %@ is allowed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@番ポートを許可しました"
+          }
+        }
+      }
+    },
+    "browser.ports.inactive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a localhost page in this tab to add ports."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポートを追加するには、このタブで localhost のページを開いてください。"
+          }
+        }
+      }
+    },
+    "browser.ports.new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Port number"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ポート番号"
+          }
+        }
+      }
+    },
+    "browser.ports.notice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page references another port."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページは別のポートを参照しています"
+          }
+        }
+      }
+    },
+    "browser.ports.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除"
+          }
+        }
+      }
+    },
+    "browser.ports.requested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This page references port %@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページは%@番ポートを参照しています"
+          }
+        }
+      }
+    },
+    "browser.ports.review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認"
+          }
+        }
+      }
+    },
+    "browser.ports.suggested": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ports Used by This Page"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページが使うポート"
+          }
+        }
+      }
+    },
+    "browser.ports.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Additional Ports"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加のポート"
+          }
+        }
+      }
+    },
     "browser.reload": {
       "extractionState": "manual",
       "localizations": {
@@ -762,6 +2411,193 @@
           "stringUnit": {
             "state": "translated",
             "value": "ページを再読み込み"
+          }
+        }
+      }
+    },
+    "browser.settings.cache.clear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Cache"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャッシュを削除"
+          }
+        }
+      }
+    },
+    "browser.settings.cache.cleared": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cache cleared."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャッシュを削除しました。"
+          }
+        }
+      }
+    },
+    "browser.settings.cache.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Removes cached pages, images, and other files. You stay signed in."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ページや画像などのキャッシュを削除します。ログイン状態は保持されます。"
+          }
+        }
+      }
+    },
+    "browser.settings.clearing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clearing…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "削除中…"
+          }
+        }
+      }
+    },
+    "browser.settings.data.clear": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear All Website Data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "すべてのサイトデータを削除"
+          }
+        }
+      }
+    },
+    "browser.settings.data.cleared": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Website data cleared."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイトデータを削除しました。"
+          }
+        }
+      }
+    },
+    "browser.settings.data.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear website data for this connection?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この接続先のサイトデータを削除しますか？"
+          }
+        }
+      }
+    },
+    "browser.settings.data.confirmation.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cookies, local storage, and caches for this connection will be deleted from this device. You may need to sign in to websites again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末に保存したCookie、ローカルストレージ、キャッシュなどを削除します。サイトによっては再ログインが必要です。"
+          }
+        }
+      }
+    },
+    "browser.settings.data.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device stores cookies and other website data separately for each Mac you connect to."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cookieなどのサイトデータは、この端末に接続先のMacごとに保存されます。"
+          }
+        }
+      }
+    },
+    "browser.settings.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザ設定"
+          }
+        }
+      }
+    },
+    "browser.stop.loading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Loading"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "読み込みを中止"
           }
         }
       }
@@ -800,6 +2636,40 @@
         }
       }
     },
+    "browser.tab.pin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pin Tab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブをピン留め"
+          }
+        }
+      }
+    },
+    "browser.tab.unpin": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unpin Tab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブのピン留めを外す"
+          }
+        }
+      }
+    },
     "browser.tabs.title": {
       "extractionState": "manual",
       "localizations": {
@@ -817,6 +2687,23 @@
         }
       }
     },
+    "browser.terminal.back": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to Terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルに戻る"
+          }
+        }
+      }
+    },
     "browser.title": {
       "extractionState": "manual",
       "localizations": {
@@ -830,6 +2717,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "ブラウザ"
+          }
+        }
+      }
+    },
+    "browser.url.copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy URL"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URLをコピー"
           }
         }
       }
@@ -864,6 +2768,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "検索またはURLを入力"
+          }
+        }
+      }
+    },
+    "browser.url.share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share URL"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URLを共有"
           }
         }
       }
@@ -1718,6 +3639,40 @@
         }
       }
     },
+    "connection.connect.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to a Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macに接続"
+          }
+        }
+      }
+    },
+    "connection.connect.new.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect to a New Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいMacに接続"
+          }
+        }
+      }
+    },
     "connection.connect.other.mac": {
       "extractionState": "manual",
       "localizations": {
@@ -1850,23 +3805,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "接続情報を読み取れません。もう一度接続してください。"
-          }
-        }
-      }
-    },
-    "connection.direct.sharing.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Share your screen or use Terminal over a direct connection."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "画面共有とターミナル。通信は端末どうしで直接。"
           }
         }
       }
@@ -2228,74 +4166,6 @@
         }
       }
     },
-    "connection.lan.address": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selecting this network’s local IP address."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このネットワークで使うローカルIPアドレスを選んでいます。"
-          }
-        }
-      }
-    },
-    "connection.lan.searching": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Looking for the Mac on this network…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このネットワーク上のMacを探しています…"
-          }
-        }
-      }
-    },
-    "connection.lan.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local network"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同一ネットワーク直結"
-          }
-        }
-      }
-    },
-    "connection.lan.waiting": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for the Mac to reply on this network."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このネットワーク経由でMacからの応答を待っています。"
-          }
-        }
-      }
-    },
     "connection.ice.role": {
       "extractionState": "manual",
       "localizations": {
@@ -2398,6 +4268,74 @@
         }
       }
     },
+    "connection.lan.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selecting this network’s local IP address."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このネットワークで使うローカルIPアドレスを選んでいます。"
+          }
+        }
+      }
+    },
+    "connection.lan.searching": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Looking for the Mac on this network…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このネットワーク上のMacを探しています…"
+          }
+        }
+      }
+    },
+    "connection.lan.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local network"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同一ネットワーク直結"
+          }
+        }
+      }
+    },
+    "connection.lan.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for the Mac to reply on this network."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このネットワーク経由でMacからの応答を待っています。"
+          }
+        }
+      }
+    },
     "connection.list.title": {
       "extractionState": "manual",
       "localizations": {
@@ -2466,23 +4404,6 @@
         }
       }
     },
-    "connection.mac.direct.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connect directly to your Mac."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mac に、じかにつなぐ。"
-          }
-        }
-      }
-    },
     "connection.mac.duplicate": {
       "extractionState": "manual",
       "localizations": {
@@ -2513,6 +4434,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "接続先のMacは同時接続の上限に達しています。1台切断してからやり直してください。"
+          }
+        }
+      }
+    },
+    "connection.mac.list.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Macs available to connect"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先のMacが見つかりません"
           }
         }
       }
@@ -3350,6 +5288,23 @@
         }
       }
     },
+    "connection.route.disabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This connection method is turned off in Settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この接続方法は設定でオフになっています。"
+          }
+        }
+      }
+    },
     "connection.route.internet": {
       "extractionState": "manual",
       "localizations": {
@@ -3397,6 +5352,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "中継"
+          }
+        }
+      }
+    },
+    "connection.routes.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enabled connection methods"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用する接続方法"
           }
         }
       }
@@ -3584,6 +5556,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "未接続"
+          }
+        }
+      }
+    },
+    "connection.state.unregistered": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not paired"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未登録"
           }
         }
       }
@@ -4104,13 +6093,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The latest 1,000 lines are kept until you quit JIKA. The saved file includes the OS and JIKA versions."
+            "value": "JIKA keeps up to 1,000 entries (8 MB) until you quit. The saved file includes the OS and JIKA versions."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "最新1,000行をこの起動中だけ保持します。保存するファイルにはOSとJIKAのバージョンを含みます。"
+            "value": "この起動中の最新1,000件（最大8 MB）を保持します。保存するファイルにはOSとJIKAのバージョンを含みます。"
           }
         }
       }
@@ -4145,6 +6134,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "ログを保存できませんでした"
+          }
+        }
+      }
+    },
+    "debug.log.save.warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This log contains IP addresses and other connection details. Be careful when sharing the saved file."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPアドレスなどの接続情報が含まれます。保存したファイルの共有にはご注意ください。"
           }
         }
       }
@@ -4196,6 +6202,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "接続先の Mac を追加"
+          }
+        }
+      }
+    },
+    "device.add.new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a New Device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい端末を追加"
           }
         }
       }
@@ -4387,23 +6410,6 @@
         }
       }
     },
-    "device.personal.macs": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "My Macs"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "マイ Mac"
-          }
-        }
-      }
-    },
     "device.refresh": {
       "extractionState": "manual",
       "localizations": {
@@ -4417,23 +6423,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "端末一覧を更新"
-          }
-        }
-      }
-    },
-    "device.refresh.pull": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pull to refresh"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下に引いて更新"
           }
         }
       }
@@ -4570,23 +6559,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "デバイス"
-          }
-        }
-      }
-    },
-    "device.your.mac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your Mac"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "あなたの Mac"
           }
         }
       }
@@ -5543,6 +7515,23 @@
         }
       }
     },
+    "exchange.manual.issue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Issue Manual Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手動コードを発行"
+          }
+        }
+      }
+    },
     "exchange.manual.receive": {
       "extractionState": "manual",
       "localizations": {
@@ -5815,6 +7804,23 @@
         }
       }
     },
+    "files.folder.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Folder…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォルダを追加…"
+          }
+        }
+      }
+    },
     "files.folder.change": {
       "extractionState": "manual",
       "localizations": {
@@ -5838,7 +7844,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a folder this device can download from."
+            "value": "Choose folders this device can download from."
           }
         },
         "ja": {
@@ -5855,7 +7861,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a folder this device can download from and upload to."
+            "value": "Choose folders this device can download from and upload to."
           }
         },
         "ja": {
@@ -5985,6 +7991,23 @@
         }
       }
     },
+    "files.folder.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Sharing This Folder"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このフォルダの共有を解除"
+          }
+        }
+      }
+    },
     "files.folder.set.failed": {
       "extractionState": "manual",
       "localizations": {
@@ -6008,13 +8031,47 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Share This Folder"
+            "value": "Share"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このフォルダを共有"
+            "value": "共有"
+          }
+        }
+      }
+    },
+    "files.folder.share.limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to 12 folders can be shared with one device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1台につき12個までのフォルダを共有できます。"
+          }
+        }
+      }
+    },
+    "files.folder.shared": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared Folders"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有フォルダ"
           }
         }
       }
@@ -6066,6 +8123,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "ファイルを読み書きできません。アクセス権と空き容量を確認してください。"
+          }
+        }
+      }
+    },
+    "files.link.target.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This item is no longer available in the shared folder."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有フォルダ内でこの項目を開けませんでした。"
           }
         }
       }
@@ -6155,6 +8229,57 @@
         }
       }
     },
+    "files.preview.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preview file"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルをプレビュー"
+          }
+        }
+      }
+    },
+    "files.preview.too.large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file is too large to preview. Use Download to save it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プレビューできるサイズを超えています。ダウンロードで保存できます。"
+          }
+        }
+      }
+    },
+    "files.sharing.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open File Sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル共有を開く"
+          }
+        }
+      }
+    },
     "files.sharing.title": {
       "extractionState": "manual",
       "localizations": {
@@ -6185,6 +8310,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "ファイル共有を利用できません。"
+          }
+        }
+      }
+    },
+    "files.terminal.image.too.large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The image is too large to paste. Choose an image of 32 MiB or less."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像が大きすぎます。32 MiB以下の画像を選んでください。"
+          }
+        }
+      }
+    },
+    "files.terminal.image.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow terminal input and image paste for this device in JIKA on the connected Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先のMacのJIKAで、この端末のターミナル操作と画像の貼り付けを許可してください。"
           }
         }
       }
@@ -7447,6 +9606,23 @@
         }
       }
     },
+    "invitation.code.enter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter Invitation Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待コードを入力"
+          }
+        }
+      }
+    },
     "invitation.code.expired": {
       "extractionState": "manual",
       "localizations": {
@@ -7477,6 +9653,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "招待コードの残り時間"
+          }
+        }
+      }
+    },
+    "invitation.code.issue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Issue Invitation Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待コードを発行"
           }
         }
       }
@@ -7691,13 +9884,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The custom keyboard and globe always occupy the first two positions."
+            "value": "The JIKA Keyboard and globe buttons always occupy the first two positions."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "先頭の独自キーボードと地球儀は固定です。"
+            "value": "先頭のJIKAキーボードと地球儀のボタンは固定です。"
           }
         }
       }
@@ -7776,13 +9969,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open custom keyboard"
+            "value": "Open JIKA Keyboard"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "独自キーボードを開く"
+            "value": "JIKAキーボードを開く"
           }
         }
       }
@@ -7793,13 +9986,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Custom keyboard"
+            "value": "JIKA Keyboard"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "独自キーボード"
+            "value": "JIKAキーボード"
           }
         }
       }
@@ -8467,6 +10660,23 @@
         }
       }
     },
+    "keyboard.system.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "System keyboard"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標準キーボード"
+          }
+        }
+      }
+    },
     "keyboard.tab": {
       "extractionState": "manual",
       "localizations": {
@@ -8569,19 +10779,70 @@
         }
       }
     },
-    "lan.gateway.hint": {
+    "lan.direct.hint": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device uses Bonjour for direct connections on networks with a listed gateway IP. Different networks can use the same gateway IP."
+            "value": "Connect directly when the Wi-Fi name matches, or when both the IP and MAC addresses match a listed gateway."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末は、ゲートウェイのIPアドレスがリストと一致するネットワークで直結にBonjourを使います。別のネットワークでも同じIPアドレスを使うことがあります。"
+            "value": "登録したWi-Fi名（SSID）が一致するか、登録したゲートウェイのIPアドレスとMACアドレスが両方一致すると直結できます。"
+          }
+        }
+      }
+    },
+    "lan.direct.ssid.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect directly when the current Wi-Fi name matches one on your list."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のWi-Fi名（SSID）が登録した名前と一致すると直結できます。"
+          }
+        }
+      }
+    },
+    "lan.entry.type": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add by"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加する項目"
+          }
+        }
+      }
+    },
+    "lan.gateway.access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use gateway information"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲートウェイ情報の使用を許可"
           }
         }
       }
@@ -8603,24 +10864,41 @@
         }
       }
     },
-    "lan.gateway.unavailable": {
+    "lan.gateway.legacy": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Current gateway unavailable"
+            "value": "For entries showing only an IP address, reconnect to that network and add the gateway again to register its MAC address."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "現在のゲートウェイを取得できません"
+            "value": "IPアドレスだけの項目は直結に使えません。そのネットワークに接続してゲートウェイを追加し直すと、MACアドレスも登録されます。"
           }
         }
       }
     },
-    "lan.match.gateway": {
+    "lan.gateway.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gateway MAC address"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲートウェイのMACアドレス"
+          }
+        }
+      }
+    },
+    "lan.gateway.name": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -8632,41 +10910,109 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "デフォルトゲートウェイを指定する"
+            "value": "デフォルトゲートウェイ"
           }
         }
       }
     },
-    "lan.match.method": {
+    "lan.gateway.permission.allow": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Identify the network by"
+            "value": "Allow"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ネットワークの判定方法"
+            "value": "許可する"
           }
         }
       }
     },
-    "lan.match.ssid": {
+    "lan.gateway.permission.message": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wi-Fi name (SSID)"
+            "value": "JIKA reads the router’s IP and MAC addresses to recognize networks you choose for LAN direct connections, even when another network uses the same IP. Registered addresses are saved on this device. You can turn off access here at any time."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "SSIDを指定する"
+            "value": "別のネットワークで同じIPアドレスが使われていても、登録したLANを識別できるよう、ルーターのIPアドレスとMACアドレスを読み取ります。登録したアドレスはこの端末に保存し、LAN直結の判定に使います。許可はこの画面でいつでも取り消せます。"
+          }
+        }
+      }
+    },
+    "lan.gateway.permission.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow JIKA to read gateway addresses?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲートウェイ情報の読み取りを許可しますか？"
+          }
+        }
+      }
+    },
+    "lan.gateway.revoke": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop reading gateway information"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ゲートウェイ情報の読み取りを停止"
+          }
+        }
+      }
+    },
+    "lan.gateway.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The current gateway’s IP and MAC addresses are unavailable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在のゲートウェイのIPアドレスとMACアドレスを確認できません。"
+          }
+        }
+      }
+    },
+    "lan.list.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No entries"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録なし"
           }
         }
       }
@@ -8790,24 +11136,7 @@
         }
       }
     },
-    "lan.ssid.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This device uses Bonjour for direct connections only on the Wi-Fi networks listed here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この端末は、登録したSSIDのWi-Fiに接続しているときだけ、同一ネットワークでの直結にBonjourを使います。"
-          }
-        }
-      }
-    },
-    "lan.ssid.input": {
+    "lan.ssid.name": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -9058,6 +11387,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "ウインドウを閉じる"
+          }
+        }
+      }
+    },
+    "menu.window.new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Window"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新規ウインドウ"
           }
         }
       }
@@ -10303,6 +12649,23 @@
         }
       }
     },
+    "pairing.no.paired.macs": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No paired Macs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング済みのMacはありません"
+          }
+        }
+      }
+    },
     "pairing.open.remote.app.hint": {
       "extractionState": "manual",
       "localizations": {
@@ -10316,6 +12679,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "相手の Mac で JIKA を開く"
+          }
+        }
+      }
+    },
+    "pairing.paired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paired"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング済み"
           }
         }
       }
@@ -10898,6 +13278,40 @@
         }
       }
     },
+    "paste.image.dimensions.too.large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This image exceeds 40 megapixels. Crop it and paste it again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像が4,000万画素を超えています。範囲を切り取ってから、もう一度貼り付けてください。"
+          }
+        }
+      }
+    },
+    "paste.image.unreadable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the clipboard image. Copy the image and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリップボードの画像を読み込めませんでした。画像をコピーし直してください。"
+          }
+        }
+      }
+    },
     "permission.accessibility.required": {
       "extractionState": "manual",
       "localizations": {
@@ -11323,6 +13737,23 @@
         }
       }
     },
+    "qr.code.display": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show QR Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QRコード表示"
+          }
+        }
+      }
+    },
     "qr.code.display.failed": {
       "extractionState": "manual",
       "localizations": {
@@ -11404,6 +13835,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "新しい QR を表示"
+          }
+        }
+      }
+    },
+    "qr.code.scan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan QR Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QRコード読み取り"
+          }
+        }
+      }
+    },
+    "qr.code.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR Code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QRコード"
           }
         }
       }
@@ -11761,6 +14226,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "画像・コードを使う"
+          }
+        }
+      }
+    },
+    "screen.audio.listen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listen to Mac Audio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macの音を聞く"
+          }
+        }
+      }
+    },
+    "screen.audio.playback.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t play audio from the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macの音声を再生できませんでした。"
+          }
+        }
+      }
+    },
+    "screen.audio.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio from this Mac is unavailable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacの音声を受信できません。"
           }
         }
       }
@@ -12179,13 +14695,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll the Mac, or pinch to zoom. Move four fingers to send their positions to the Mac."
+            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll, or pinch to zoom. Swipe with %lld fingers to send their movements to the Mac."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとMacをスクロールし、ピンチで拡大・縮小します。4本指で触れると、指の位置をMacに送ります。"
+            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとスクロールし、ピンチで拡大・縮小します。%lld本指でスワイプすると、指の動きをそのままMacに送ります。"
           }
         }
       }
@@ -12196,13 +14712,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll the Mac, or pinch to zoom. Swipe up with four fingers for Mission Control, or sideways to switch desktops."
+            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll, or pinch to zoom. With %lld fingers, swipe up for Mission Control, left for the next desktop, or right for the previous desktop."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとMacをスクロールし、指の間隔を変えると表示を拡大・縮小します。4本指で上にスワイプするとMission Controlを開き、左右にスワイプするとデスクトップを切り替えます。"
+            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとスクロールし、ピンチで拡大・縮小します。%lld本指で上にスワイプするとMission Controlを開きます。左で次のデスクトップ、右で前のデスクトップに切り替えます。"
           }
         }
       }
@@ -12213,13 +14729,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Send finger movements"
+            "value": "Finger movements"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "指の動きを送る"
+            "value": "指の動きをそのまま送る"
           }
         }
       }
@@ -12230,13 +14746,47 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Experimental. Sends live touch positions to Macs that support a virtual trackpad."
+            "value": "Experimental. Sends each finger’s position to the Mac’s virtual trackpad as you swipe."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "実験機能です。仮想トラックパッドに対応したMacに、スワイプ中の4本の指の位置を送ります。"
+            "value": "実験機能です。スワイプ中の各指の位置をMacの仮想トラックパッドに送ります。"
+          }
+        }
+      }
+    },
+    "screen.gesture.swipe.finger.count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld fingers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld本指"
+          }
+        }
+      }
+    },
+    "screen.gesture.swipe.fingers": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe with"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スワイプに使う指"
           }
         }
       }
@@ -12247,13 +14797,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Four-finger swipes"
+            "value": "Send as"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "4本指スワイプ"
+            "value": "送信方法"
           }
         }
       }
@@ -12264,13 +14814,30 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Shortcut"
+            "value": "Keyboard shortcuts"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ショートカット"
+            "value": "ショートカットキー"
+          }
+        }
+      }
+    },
+    "screen.gesture.swipe.shortcut.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swipe up for Mission Control, left for the next desktop, or right for the previous desktop."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上にスワイプするとMission Controlを開きます。左で次のデスクトップ、右で前のデスクトップに切り替えます。"
           }
         }
       }
@@ -12281,13 +14848,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finger movement is unavailable on this Mac. Swipes use its shortcuts."
+            "value": "This Mac uses keyboard shortcuts for %lld-finger swipes because it can’t receive these finger movements directly."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このMacでは指の動きを送れないため、スワイプにはショートカットを使います。"
+            "value": "このMacは%lld本指の動きを直接受け取れないため、ショートカットキーを使います。"
           }
         }
       }
@@ -12326,6 +14893,23 @@
         }
       }
     },
+    "screen.keyboard.click.to.type": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Click the shared screen to type on the remote Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有画面をクリックすると、接続先のMacにキーボードで入力できます。"
+          }
+        }
+      }
+    },
     "screen.keyboard.hide": {
       "extractionState": "manual",
       "localizations": {
@@ -12349,13 +14933,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Switch to the key-repeat keyboard"
+            "value": "Switch to JIKA Keyboard"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "英字連射キーボードに切り替える"
+            "value": "JIKAキーボードに切り替える"
           }
         }
       }
@@ -13584,6 +16168,23 @@
         }
       }
     },
+    "settings.general": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "General"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共通"
+          }
+        }
+      }
+    },
     "settings.open": {
       "extractionState": "manual",
       "localizations": {
@@ -13699,6 +16300,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "アプリ切替"
+          }
+        }
+      }
+    },
+    "startup.at.login": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start JIKA at login"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログイン時にJIKAを起動"
+          }
+        }
+      }
+    },
+    "startup.at.login.approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow JIKA in Login Items in System Settings to finish enabling automatic startup."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動起動を有効にするには、システム設定の「ログイン項目」でJIKAを許可してください。"
           }
         }
       }
@@ -14587,6 +17222,159 @@
         }
       }
     },
+    "terminal.image.paste.allow": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow image paste"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像貼り付けを許可"
+          }
+        }
+      }
+    },
+    "terminal.image.paste.allow.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Images pasted from this device are saved in the TerminalImages folder on this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末から貼り付けた画像を、このMacのTerminalImagesフォルダに保存します。"
+          }
+        }
+      }
+    },
+    "terminal.image.paste.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t paste image"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像を貼り付けられませんでした"
+          }
+        }
+      }
+    },
+    "terminal.image.paste.path.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The image was saved, but its path could not be inserted in this terminal."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像は保存されましたが、このターミナルにパスを入力できませんでした。"
+          }
+        }
+      }
+    },
+    "terminal.image.paste.uploading": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasting image…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画像を貼り付け中…"
+          }
+        }
+      }
+    },
+    "terminal.command.path": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add the jika command to PATH"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "jikaコマンドをPATHに加える"
+          }
+        }
+      }
+    },
+    "terminal.inline.images": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Inline images (SIXEL)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル内の画像（SIXEL）"
+          }
+        }
+      }
+    },
+    "terminal.inline.images.ios.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable inline images on the connected Mac and open a new shell there."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先のMacでも画像をオンにして、新しいシェルを開いてください。"
+          }
+        }
+      }
+    },
+    "terminal.inline.images.mac.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "SIXEL is advertised in new shells. For remote viewing, turn this on on the viewing device as well."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいシェルにSIXEL対応を通知します。リモートで表示する場合は、接続する端末でもオンにしてください。"
+          }
+        }
+      }
+    },
     "terminal.input.closed": {
       "extractionState": "manual",
       "localizations": {
@@ -14644,13 +17432,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Input allows typing and opening or closing tabs."
+            "value": "Terminal access is off by default. Input allows typing and opening or closing tabs."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「入力」はキー入力とタブの作成・終了を許可します。"
+            "value": "ターミナルは初期設定でオフです。「入力」はキー入力とタブの作成・終了を許可します。"
           }
         }
       }
@@ -15008,6 +17796,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "ターミナルのプレビュー"
+          }
+        }
+      }
+    },
+    "terminal.reconnect.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection interrupted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続が中断されました"
           }
         }
       }
@@ -15522,6 +18327,142 @@
         }
       }
     },
+    "terminal.split.browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Browser on the Right"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザを右に開く"
+          }
+        }
+      }
+    },
+    "terminal.split.close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close Split View"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分割を閉じる"
+          }
+        }
+      }
+    },
+    "terminal.split.focus.left": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus Left Terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左のターミナルを操作"
+          }
+        }
+      }
+    },
+    "terminal.split.focus.right": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focus Right Terminal"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右のターミナルを操作"
+          }
+        }
+      }
+    },
+    "terminal.split.new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Terminal on the Right"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいタブを右に開く"
+          }
+        }
+      }
+    },
+    "terminal.split.right.terminal": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal on the Right"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "右に表示するターミナル"
+          }
+        }
+      }
+    },
+    "terminal.split.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split View"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分割表示"
+          }
+        }
+      }
+    },
+    "terminal.split.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This connection has reached its limit for simultaneous terminal tabs."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この接続で同時に表示できるターミナルタブの上限に達しました。"
+          }
+        }
+      }
+    },
     "terminal.sync.failed": {
       "extractionState": "manual",
       "localizations": {
@@ -15773,6 +18714,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "タブを作成中"
+          }
+        }
+      }
+    },
+    "terminal.tab.destination.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose where to open a terminal tab (⌘T)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルタブを開く場所を選ぶ（⌘T）"
+          }
+        }
+      }
+    },
+    "terminal.tab.destination.label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Terminal · %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル・%@"
           }
         }
       }
@@ -17048,6 +20023,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "この端末では WebRTC を利用できません。"
+          }
+        }
+      }
+    },
+    "workspace.tab.choose": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a tab to open (⌘T)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開くタブを選ぶ（⌘T）"
+          }
+        }
+      }
+    },
+    "workspace.tab.new": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open a new tab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しいタブを開く"
           }
         }
       }

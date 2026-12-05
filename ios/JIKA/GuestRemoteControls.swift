@@ -8,6 +8,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
     let controlEnabled: Bool
     var inputGrant: UUID?
     var swipeMode: ScreenSwipeMode = .shortcut
+    var swipeFingerCount: ScreenSwipeFingerCount = .four
     var cursorMode: GuestCursorMode = .embedded
     var remoteCursor: CGPoint?
     let didPresentImage: (CGImage) -> Void
@@ -18,7 +19,8 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
 
     func updateUIView(_ view: TouchView, context: Context) {
         view.didChangeZoom = didChangeZoom
-        view.update(image: image, controlEnabled: controlEnabled && context.environment.isEnabled, inputGrant: inputGrant, swipeMode: swipeMode,
+        view.update(image: image, controlEnabled: controlEnabled && context.environment.isEnabled,
+                    inputGrant: inputGrant, swipeMode: swipeMode, swipeFingerCount: swipeFingerCount,
                     cursorMode: cursorMode, remoteCursor: remoteCursor)
         view.send = send
         didPresentImage(image)
@@ -54,6 +56,10 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         private var gestureAnchor: CGPoint?
         private var lastCentroid: CGPoint?
         private var scrollsRemote = false
+
+        override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
+            controlEnabled && multiFinger.fingerCount == .three ? .none : super.editingInteractionConfiguration
+        }
 
         @MainActor
         private final class DisplayLinkTarget: NSObject {
@@ -149,17 +155,18 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         }
 
         func update(image: CGImage, controlEnabled: Bool, inputGrant: UUID? = nil, swipeMode: ScreenSwipeMode = .shortcut,
+                    swipeFingerCount: ScreenSwipeFingerCount = .four,
                     cursorMode: GuestCursorMode = .embedded, remoteCursor: CGPoint? = nil) {
             let direct = controlEnabled && swipeMode == .direct
-            let modeChanged = multiFinger.directEnabled != direct
-            if (self.controlEnabled && !controlEnabled) || self.inputGrant != inputGrant || modeChanged {
+            let swipeChanged = multiFinger.directEnabled != direct || multiFinger.fingerCount != swipeFingerCount
+            if (self.controlEnabled && !controlEnabled) || self.inputGrant != inputGrant || swipeChanged {
                 endInteraction()
             }
             self.inputGrant = inputGrant
             multiFinger.directEnabled = direct
-            if self.controlEnabled != controlEnabled || modeChanged || accessibilityHint == nil {
-                if direct { accessibilityHint = L("screen.gesture.control.direct.hint") }
-                else { accessibilityHint = controlEnabled ? L("screen.gesture.control.hint") : L("screen.gesture.zoom.hint") }
+            multiFinger.fingerCount = swipeFingerCount
+            if self.controlEnabled != controlEnabled || swipeChanged || accessibilityHint == nil {
+                accessibilityHint = controlEnabled ? swipeMode.controlHint(fingerCount: swipeFingerCount) : L("screen.gesture.zoom.hint")
             }
             if self.cursorMode != cursorMode || !controlEnabled { predictedCursor = nil }
             self.controlEnabled = controlEnabled
@@ -510,10 +517,11 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
     var onMultiTouch: (() -> Void)?
     var onTrackpad: ((TrackpadContactFrame) -> Void)?
     var directEnabled = false
+    var fingerCount: ScreenSwipeFingerCount = .four
     var hasMultipleTouches: Bool { fingers.count >= 2 || waitingForLift }
     private(set) var isSystemGesture = false
     private(set) var systemAction: ScreenSystemAction?
-    private var fourFingerOrigins: [UITouch: CGPoint]?
+    private var shortcutOrigins: [UITouch: CGPoint]?
     private var directTouches: [UITouch] = []
     private var systemSwipeCancelled = false
 
@@ -538,16 +546,16 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
             onMultiTouch?()
         }
         if isSystemGesture {
-            if waitingForLift || fingers.count > 4 {
+            if waitingForLift || fingers.count > fingerCount.rawValue {
                 cancelSystemAction()
-            } else if fingers.count == 4 && !systemSwipeCancelled {
+            } else if !systemSwipeCancelled && fingers.count == fingerCount.rawValue {
                 if directEnabled {
                     guard state == .began || state == .changed else { return }
                     // Keep this exact order until lift, including when two fingers cross.
                     directTouches = Array(fingers)
                     reportContacts(.began)
                 } else {
-                    fourFingerOrigins = Dictionary(uniqueKeysWithValues: fingers.map { ($0, $0.location(in: view)) })
+                    shortcutOrigins = Dictionary(uniqueKeysWithValues: fingers.map { ($0, $0.location(in: view)) })
                 }
             }
             return
@@ -586,12 +594,12 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         if isSystemGesture {
-            // Freeze the four paired positions on the first lift. Remaining fingers
+            // Freeze the paired positions on the first lift. Remaining fingers
             // cannot move the result or produce a late pointer, click or scroll.
             if !directTouches.isEmpty {
                 reportContacts(.moved)
                 finishContacts(.ended)
-            } else if !waitingForLift, let origins = fourFingerOrigins {
+            } else if !waitingForLift, let origins = shortcutOrigins {
                 let directions = origins.map { touch, origin in
                     let end = touch.location(in: view)
                     return Self.action(for: CGPoint(x: end.x - origin.x, y: end.y - origin.y))
@@ -626,7 +634,7 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
     func cancelSystemAction() {
         if !fingers.isEmpty { systemSwipeCancelled = true }
         finishContacts(.cancelled)
-        fourFingerOrigins = nil
+        shortcutOrigins = nil
         systemAction = nil
     }
 
@@ -665,7 +673,7 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
         fingers.removeAll()
         waitingForLift = false
         isSystemGesture = false
-        fourFingerOrigins = nil
+        shortcutOrigins = nil
         systemSwipeCancelled = false
         systemAction = nil
         startSpan = 0

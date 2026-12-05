@@ -23,18 +23,20 @@ struct PairingResetSection: View {
     @ObservedObject var connections: OutgoingConnections
     @State private var confirming = false
     @State private var resetting = false
+    @State private var resetFailures: [String] = []
 
     var body: some View {
         Section {
             Button("pairing.remove.all", role: .destructive) { confirming = true }
-                .disabled(resetting || connections.setup.registeredPeerFingerprints.isEmpty ||
+                .disabled(resetting || (try? connections.setup.registeredPeersForRemoval().isEmpty) == true ||
                           connections.setup.personalPairing != nil)
                 .confirmationDialog("pairing.remove.all.prompt", isPresented: $confirming,
                                     titleVisibility: .visible) {
                     Button("pairing.remove.all", role: .destructive) {
                         resetting = true
+                        resetFailures = []
                         Task {
-                            await connections.resetPairings()
+                            resetFailures = await connections.resetPairings()
                             resetting = false
                         }
                     }
@@ -42,6 +44,11 @@ struct PairingResetSection: View {
                 } message: {
                     Text("pairing.remove.all.warning")
                 }
+            if !resetFailures.isEmpty {
+                Text(verbatim: resetFailures.joined(separator: "\n\n"))
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("pairing.remove.all.error")
+            }
         }
     }
 }
@@ -49,24 +56,36 @@ struct PairingResetSection: View {
 @MainActor
 struct RegisteredConnectionSettings: View {
     @ObservedObject var model: SessionModel
-    @AppStorage(HotspotDirectConnectionPreference.key) private var connectOverHotspot = true
+    private func enabled(_ route: ConnectionRoute) -> Binding<Bool> {
+        Binding(get: { route.isEnabled(in: model.cloudPreferences) },
+                set: { route.setEnabled($0, in: model.cloudPreferences) })
+    }
 
     var body: some View {
-        Section {
-            Toggle("connection.hotspot.enabled", isOn: $connectOverHotspot)
+        LANConnectionSettings {
+            Toggle(isOn: enabled(.icloud)) { Text(verbatim: "iCloud") }
+                .accessibilityIdentifier("settings.connection.icloud")
+            Toggle("connection.method.push", isOn: enabled(.apns))
+                .accessibilityIdentifier("settings.connection.apns")
+            Toggle("guest.connection.title", isOn: enabled(.guest))
+                .accessibilityIdentifier("settings.connection.guest")
+            Toggle("connection.hotspot.enabled", isOn: enabled(.hotspot))
                 .accessibilityIdentifier("settings.connection.hotspotDirect")
-            Picker("connection.method.preferred", selection: $model.prefersAPNsOverICloud) {
-                Text(verbatim: "iCloud").tag(false)
-                Text("connection.method.push").tag(true)
-            }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("settings.connection.preferredSignaling")
-        } header: {
-            Text("connection.paired.macs.title")
-        } footer: {
-            Text("connection.method.fallback.hint")
         }
-        LANConnectionSettings()
+        if enabled(.icloud).wrappedValue && enabled(.apns).wrappedValue {
+            Section {
+                Picker("connection.method.preferred", selection: $model.prefersAPNsOverICloud) {
+                    Text(verbatim: "iCloud").tag(false)
+                    Text("connection.method.push").tag(true)
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("settings.connection.preferredSignaling")
+            } header: {
+                Text("connection.paired.macs.title")
+            } footer: {
+                Text("connection.method.fallback.hint")
+            }
+        }
     }
 }
 
@@ -162,6 +181,7 @@ struct DeviceConnectionDiagram: View {
     let peerName: String
     var peerSymbol = "desktopcomputer"
     let state: State
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     #if os(macOS)
     static let localDeviceLabel = L("device.this.mac")
@@ -194,6 +214,7 @@ struct DeviceConnectionDiagram: View {
                 connector
             }
             .frame(height: 44)
+            .frame(maxWidth: typeSize.isAccessibilitySize ? 44 : .infinity)
             .accessibilityHidden(true)
             device(peerName, peerSymbol)
         }
@@ -211,7 +232,7 @@ struct DeviceConnectionDiagram: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        .frame(minWidth: 52, idealWidth: 88, maxWidth: 88)
+        .frame(minWidth: 52, idealWidth: 88, maxWidth: typeSize.isAccessibilitySize ? .infinity : 88)
     }
 
     private var lineColor: Color { state == .connected ? JIKAStyle.accent : color }
@@ -361,7 +382,7 @@ struct OwnFingerprintRow: View {
     }
 }
 
-private struct Fingerprint: View {
+struct Fingerprint: View {
     let label: String
     let value: String
 

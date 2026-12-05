@@ -9,12 +9,161 @@ import XCTest
 
 @MainActor
 final class GuestViewerTests: XCTestCase {
-    func testFourFingerSwipePreferenceUsesViewerIdiomAndHostCapability() {
+    func testGuestRouteToggleClosesViewerWithoutEndingRegisteredScreen() async throws {
+        let suite = "JIKA.PhoneGuestRoute." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let guests = OutgoingGuests(preferences: prefs)
+        let qr = try guests.open(.qr) { nil }
+        let manual = try guests.open(.manual) { nil }
+        let session = SessionModel(role: .phone, identityProvider: { throw CocoaError(.featureUnsupported) }, cloudPreferences: prefs)
+        var registeredEnded = false
+        let screen = GuestConnectionModel(registeredSession: session, id: UUID(), isHost: false,
+                                          preference: .init(), qualityPreferences: prefs) { registeredEnded = true }
+        defer { screen.stop() }
+
+        ConnectionRoute.apns.setEnabled(false, in: prefs)
+        XCTAssertEqual(qr.phase, .ended)
+        XCTAssertEqual(manual.phase, .idle)
+        XCTAssertThrowsError(try guests.open(.code) { nil })
+        ConnectionRoute.guest.setEnabled(false, in: prefs)
+        XCTAssertEqual(manual.phase, .ended)
+        XCTAssertThrowsError(try guests.open(.manual) { nil })
+        XCTAssertEqual(screen.phase, .connected)
+        XCTAssertFalse(registeredEnded)
+        ConnectionRoute.guest.setEnabled(true, in: prefs)
+        XCTAssertNotEqual(try guests.open(.manual) { nil }.id, manual.id)
+        XCTAssertThrowsError(try guests.open(.qr) { nil })
+    }
+
+    func testSwipeModeUsesViewerIdiomAndHostCapability() {
         XCTAssertEqual(ScreenSwipeMode.defaultMode(for: .phone), .shortcut)
         XCTAssertEqual(ScreenSwipeMode.defaultMode(for: .pad), .direct)
         XCTAssertEqual(ScreenSwipeMode.shortcut.effective(supportsDirect: true), .shortcut)
         XCTAssertEqual(ScreenSwipeMode.direct.effective(supportsDirect: false), .shortcut)
         XCTAssertEqual(ScreenSwipeMode.direct.effective(supportsDirect: true), .direct)
+    }
+
+    func testLegacySwipePreferencesMigrateOnce() throws {
+        let suite = "JIKA.SwipeMigration." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for threeFingerShortcuts in [false, true] {
+            defaults.removePersistentDomain(forName: suite)
+            defaults.set(threeFingerShortcuts, forKey: "screen.threeFingerSwipe.shortcuts")
+            defaults.set(ScreenSwipeMode.direct.rawValue, forKey: "screen.fourFingerSwipe.mode")
+            ScreenSwipeMode.migratePreferences(in: defaults)
+            XCTAssertEqual(defaults.integer(forKey: ScreenSwipeFingerCount.preferenceKey), threeFingerShortcuts ? 3 : 4)
+            XCTAssertEqual(defaults.string(forKey: ScreenSwipeMode.preferenceKey),
+                           (threeFingerShortcuts ? ScreenSwipeMode.shortcut : .direct).rawValue)
+            defaults.set(3, forKey: ScreenSwipeFingerCount.preferenceKey)
+            defaults.set(ScreenSwipeMode.direct.rawValue, forKey: ScreenSwipeMode.preferenceKey)
+            ScreenSwipeMode.migratePreferences(in: defaults)
+            XCTAssertEqual(defaults.integer(forKey: ScreenSwipeFingerCount.preferenceKey), 3)
+            XCTAssertEqual(defaults.string(forKey: ScreenSwipeMode.preferenceKey), ScreenSwipeMode.direct.rawValue)
+        }
+    }
+
+    func testSwipeFingerSelectionPersistsAcrossSettingsAndPreservesSendMode() async throws {
+        let suite = "JIKA.SwipePreferences." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(ScreenSwipeMode.direct.rawValue, forKey: ScreenSwipeMode.preferenceKey)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        defer { window.isHidden = true }
+
+        func show(_ view: some View) async throws -> UISegmentedControl {
+            let host = UIHostingController(rootView: view.defaultAppStorage(defaults))
+            window.rootViewController = host
+            window.isHidden = false
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                host.view.layoutIfNeeded()
+                if let control = findView(UISegmentedControl.self, in: host.view) { return control }
+                try await Task.sleep(for: .milliseconds(20))
+            } while ContinuousClock.now < deadline
+            return try XCTUnwrap(findView(UISegmentedControl.self, in: host.view))
+        }
+        let inViewer = try await show(ScreenViewerSettings(receivedSize: nil, directSwipeFingerCounts: [4]))
+        XCTAssertEqual(inViewer.selectedSegmentIndex, 1)
+        inViewer.selectedSegmentIndex = 0
+        inViewer.sendActions(for: .valueChanged)
+        XCTAssertEqual(defaults.integer(forKey: ScreenSwipeFingerCount.preferenceKey), 3)
+        XCTAssertEqual(defaults.string(forKey: ScreenSwipeMode.preferenceKey), ScreenSwipeMode.direct.rawValue)
+
+        let inSettings = try await show(Form { ScreenQualitySettings() })
+        XCTAssertEqual(inSettings.selectedSegmentIndex, 0)
+        inSettings.selectedSegmentIndex = 1
+        inSettings.sendActions(for: .valueChanged)
+        XCTAssertEqual(defaults.integer(forKey: ScreenSwipeFingerCount.preferenceKey), 4)
+        XCTAssertEqual(defaults.string(forKey: ScreenSwipeMode.preferenceKey), ScreenSwipeMode.direct.rawValue)
+    }
+
+    func testSwipePreferencesUpdateTheConnectedViewer() async throws {
+        let suite = "GuestViewerSwipes." + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let viewer = GuestConnectionModel(qualityPreferences: preferences)
+        let host = Transport()
+        let stun = try LoopbackSTUN()
+        let window = try makeViewerWindow(viewer, host: host)
+        defer {
+            viewer.stop()
+            window.isHidden = true
+            Task { await host.close() }
+            stun.stop()
+        }
+        var controlReady = false
+        host.onGuestControlAvailable = { controlReady = $0 }
+        try await connectGuestViewer(viewer, host: host, stun: stun)
+        try await waitFor("Screen control channel is ready") { viewer.phase == .connected && controlReady }
+        try await host.setGuestScreenAvailable(true)
+        try await waitFor("The host has announced its screen") { viewer.remoteScreenAvailable }
+        let packets = try await GuestVideoTestSource.packets(width: 160, height: 96, count: 2)
+        _ = try await host.sendGuestVideoPacket(packets[0])
+        let grant = UUID()
+        try await host.setGuestControlGrant(grant, directTrackpad: true)
+        try await waitFor("The screen is visible and controllable") { viewer.screenInputTarget != nil }
+
+        let settings = UserDefaults.standard
+        let countKey = ScreenSwipeFingerCount.preferenceKey, modeKey = ScreenSwipeMode.preferenceKey
+        let previousCount = settings.object(forKey: countKey), previousMode = settings.object(forKey: modeKey)
+        defer {
+            settings.set(previousCount, forKey: countKey)
+            settings.set(previousMode, forKey: modeKey)
+        }
+        settings.set(ScreenSwipeFingerCount.four.rawValue, forKey: countKey)
+        settings.set(ScreenSwipeMode.shortcut.rawValue, forKey: modeKey)
+        try await withScreenViewer(viewer, window: window) { controller in
+            try await waitFor("The screen keyboard is ready") {
+                self.findView(ScreenKeyboardResponder.self, in: controller.view)?.isFirstResponder == true
+            }
+            let surface = try XCTUnwrap(findView(GuestRemoteTouchSurface.TouchView.self, in: controller.view))
+            let gesture = try XCTUnwrap(surface.gestureRecognizers?.compactMap { $0 as? ScreenMultiFingerGesture }.first)
+            let keyboard = try XCTUnwrap(findView(ScreenKeyboardResponder.self, in: controller.view))
+            let systemEditing = keyboard.editingInteractionConfiguration
+            XCTAssertEqual(gesture.fingerCount, .four)
+            XCTAssertFalse(gesture.directEnabled)
+            for count in [ScreenSwipeFingerCount.three, .four] {
+                settings.set(count.rawValue, forKey: countKey)
+                for mode in [ScreenSwipeMode.shortcut, .direct] {
+                    settings.set(mode.rawValue, forKey: modeKey)
+                    try await waitFor("The viewer recognizes \(count.rawValue) fingers") { gesture.fingerCount == count }
+                    try await waitFor("The selected fingers use \(mode.rawValue) with host support \(viewer.directSwipeFingerCounts)") {
+                        gesture.directEnabled == (mode == .direct)
+                    }
+                    XCTAssertTrue(keyboard.isFirstResponder)
+                    XCTAssertFalse(keyboard.wakeOnInput)
+                    XCTAssertEqual(keyboard.editingInteractionConfiguration, count == .three ? .none : systemEditing)
+                }
+            }
+            try await host.setGuestControlGrant(grant, directTrackpad: false)
+            try await waitFor("Losing direct support switches to shortcuts for the selected finger count") {
+                gesture.fingerCount == .four && !gesture.directEnabled
+            }
+            XCTAssertEqual(settings.string(forKey: modeKey), ScreenSwipeMode.direct.rawValue)
+        }
     }
 
     func testMountedScreenReportsItsPixelViewportBeforeTheFirstFrameAndAfterResize() async throws {
@@ -965,11 +1114,7 @@ final class GuestViewerTests: XCTestCase {
         try await waitFor("The closed screen row presents its microphone", timeout: .seconds(4)) {
             element("screen.closed.dictation", in: host.view) is UIButton
         }
-        func findVideoSurface(in view: UIView) -> GuestRemoteTouchSurface.TouchView? {
-            if let surface = view as? GuestRemoteTouchSurface.TouchView { return surface }
-            return view.subviews.lazy.compactMap { findVideoSurface(in: $0) }.first
-        }
-        let surface = try XCTUnwrap(findVideoSurface(in: host.view))
+        let surface = try XCTUnwrap(findView(GuestRemoteTouchSurface.TouchView.self, in: host.view))
         func videoBounds() -> CGRect {
             host.view.layoutIfNeeded()
             return surface.convert(surface.bounds, to: window)
@@ -1068,6 +1213,11 @@ final class GuestViewerTests: XCTestCase {
             host.removeFromParent()
         }
         try await perform(host)
+    }
+
+    private func findView<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+        if let match = view as? T { return match }
+        return view.subviews.lazy.compactMap { self.findView(type, in: $0) }.first
     }
 
     func element(_ identifier: String, in view: UIView) -> UIView? {

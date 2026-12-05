@@ -4,9 +4,11 @@ struct RegistrationMethodPicker: View {
     var qrTitle = "QR"
     var selected: KeyRegistrationMethod?
     let select: (KeyRegistrationMethod) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
-        HStack(spacing: 3) {
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 3)) : AnyLayout(HStackLayout(spacing: 3))
+        layout {
             choice(qrTitle, image: "qrcode.viewfinder", method: .qr)
             choice(L("invitation.code.title"), image: "doc.on.clipboard", method: .code)
         }

@@ -5,6 +5,49 @@ import XCTest
 
 @MainActor
 final class UnifiedTerminalPaneTests: XCTestCase {
+    func testRemoteShellSwitchShowsProgressOnlyWhileTheSameOpeningIsSlow() async throws {
+        let model = SessionModel(role: .mac, identityProvider: { throw PairingError.missingPeer })
+        let stream = RemoteTerminalAttachment(session: model) { _ in }
+        let pane = NSHostingView(rootView: RemoteTerminalPane(model: model, attachment: stream, showsTabBar: false))
+        let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 540, height: 320),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let content = try XCTUnwrap(window.contentView)
+        pane.frame = content.bounds
+        pane.autoresizingMask = [.width, .height]
+        content.addSubview(pane)
+        window.orderFront(nil)
+        defer { stream.clear(sendClose: false); window.close() }
+
+        // An invisible status must also leave the full terminal viewport available.
+        @MainActor func headerHeight() -> CGFloat? {
+            pane.layoutSubtreeIfNeeded()
+            guard let web = stream.display.desktopWebView, web.window === window else { return nil }
+            return pane.bounds.height - web.bounds.height
+        }
+        try await wait { headerHeight() == 0 }
+        stream.open(UUID())
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(try XCTUnwrap(headerHeight()), 0)
+        XCTAssertTrue(stream.receive(.opened(id: try XCTUnwrap(stream.id))))
+        try await Task.sleep(for: .milliseconds(550))
+        XCTAssertEqual(try XCTUnwrap(headerHeight()), 0)
+
+        stream.open(UUID())
+        try await Task.sleep(for: .milliseconds(250))
+        let started = ContinuousClock.now
+        stream.open(UUID())
+        try await wait { (headerHeight() ?? 0) > 0 }
+        XCTAssertGreaterThanOrEqual(started.duration(to: .now), .milliseconds(500))
+
+        // Both requests are in .opening. The next tab must get its own delay.
+        stream.open(UUID())
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(try XCTUnwrap(headerHeight()), 0)
+        XCTAssertTrue(stream.receive(.ended(id: try XCTUnwrap(stream.id), reason: "Shell closed")))
+        try await wait { (headerHeight() ?? 0) > 0 }
+    }
+
     func testScreenKeyboardTypesIntoTheFocusedLocalTerminalOnTheSharedDisplay() async throws {
         let suite = "JIKA.ScreenTerminalTest." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

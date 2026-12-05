@@ -1,13 +1,17 @@
 import SwiftUI
 
 enum MacDestination: Hashable {
-    case permissions, inviteGuest, connectGuest, device(String), guest(UUID), incomingPush(String)
+    case permissions, permissionDevice(String), incomingPush(String)
+    case macConnections, pairedMacs, device(String)
+    case inviteGuest, guestInvitation(GuestExchangeMethod), connectGuest, guest(UUID)
 }
 
 @MainActor
 final class MacWorkspaceNavigation: ObservableObject {
     @Published var page: MacWorkspacePage = .home
-    @Published var preferences: MacPreferencesSection = .terminal
+    @Published var commandPairing: UUID?
+    @Published var joiningGuest: OutgoingGuest?
+    @Published var preferences: MacPreferencesSection = .connection
     @Published fileprivate(set) var destination: MacDestination = .permissions
 
     private var beforePreferences: MacWorkspacePage = .home
@@ -42,36 +46,52 @@ struct MacUnifiedView: View {
 
     init(model: SessionModel, connections: MacConnections,
          guestReception: MacGuestReception, navigation: MacWorkspaceNavigation,
-         terminalProfiles: TerminalProfileStore? = nil, openTerminal: @escaping (SessionModel, String) -> Void) {
+         workspace: TerminalWorkspace? = nil, terminalProfiles: TerminalProfileStore? = nil, openTerminal: @escaping (SessionModel, String) -> Void) {
         self.model = model
         self.connections = connections
         self.guestReception = guestReception
         self.navigation = navigation
-        self.terminalWorkspace = connections.terminalWorkspace
+        self.terminalWorkspace = workspace ?? connections.terminalWorkspace
         self.terminalProfiles = terminalProfiles
         self.openTerminal = openTerminal
     }
+
+    private var hostsTransports: Bool { terminalWorkspace === connections.terminalWorkspace }
 
     private var destination: MacDestination {
         get { navigation.destination }
         nonmutating set { navigation.destination = newValue }
     }
 
+    @State private var deviceList: MacDestination = .macConnections
     @State private var expanded: String?
-    @State private var addingMac = false
+    @State private var registration: MacRegistrationSheet?
+    private var joiningGuest: OutgoingGuest? {
+        get { navigation.joiningGuest }
+        nonmutating set { navigation.joiningGuest = newValue }
+    }
+    @State private var guestError: String?
 
     private var targets: [OutgoingConnections.Target] {
-        connections.registered.visibleTargets
+        connections.registered.targets
     }
 
     private var connectedGuests: [OutgoingGuest] { connections.guests.sessions.filter { $0.phase == .connected } }
+    private var guestEnabled: Bool { ConnectionRoute.guest.isEnabled(in: model.cloudPreferences) }
+    private var remotePeers: [TerminalWorkspace.RemotePeer] {
+        connections.registered.links.map { .init(session: $0.model, name: $0.name) } +
+            connectedGuests.compactMap { guest in
+                guest.model.terminalSession.map { .init(session: $0, name: guest.name, guest: guest.model) }
+            }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             MacWorkspaceBar(workspace: terminalWorkspace, page: navigation.page,
                             openHome: { navigation.page = .home },
                             openSettings: { navigation.showPreferences(navigation.preferences) },
-                            openTab: { id in
+                            openTab: { [weak terminalWorkspace, weak navigation] id in
+                                guard let terminalWorkspace, let navigation else { return }
                                 terminalWorkspace.selectTab(id)
                                 navigation.page = .terminal
                             }, newTab: {
@@ -99,20 +119,22 @@ struct MacUnifiedView: View {
         .ignoresSafeArea(.container, edges: .top)
         .tint(JIKAStyle.accent)
         .background(alignment: .bottomTrailing) {
-            ZStack {
-                TransportView(transport: model.transport)
-                ForEach(model.incomingRegisteredSessions, id: \.transport) { session in
-                    TransportView(transport: session.transport).id(ObjectIdentifier(session.transport))
+            if hostsTransports {
+                ZStack {
+                    TransportView(transport: model.transport)
+                    ForEach(model.incomingRegisteredSessions, id: \.transport) { session in
+                        TransportView(transport: session.transport).id(ObjectIdentifier(session.transport))
+                    }
+                    MacConnectionTransports(connections: connections)
+                    MacReceivingGuestTransports(reception: guestReception)
                 }
-                MacConnectionTransports(connections: connections)
-                MacReceivingGuestTransports(reception: guestReception)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
-            .frame(width: 1, height: 1)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
         }
-        .sheet(isPresented: Binding(get: { model.personalPairing != nil }, set: { presented in
-            if !presented, model.personalPairing != nil { model.cancelPersonalPairing() }
+        .sheet(isPresented: Binding(get: { hostsTransports && model.personalPairing != nil }, set: { presented in
+            if !presented, hostsTransports, model.personalPairing != nil { model.cancelPersonalPairing() }
         })) {
             if let prompt = model.personalPairing {
                 VStack(alignment: .leading, spacing: 16) {
@@ -123,195 +145,154 @@ struct MacUnifiedView: View {
                 .padding(20).frame(width: 440).background(JIKAStyle.surface)
             }
         }
-        .sheet(isPresented: $addingMac) { MacOutgoingRegistrationSheet(model: model) { addingMac = false } }
+        .sheet(item: $registration, onDismiss: model.cancelKeyRegistration) { sheet in
+            switch sheet {
+            case .share(let method):
+                MacDeviceRegistrationSheet(model: model, initialMethod: method)
+            case .connect(let method):
+                MacOutgoingRegistrationSheet(model: model, initialMethod: method) { registration = nil }
+            }
+        }
+        .sheet(isPresented: Binding(get: {
+            hostsTransports && navigation.commandPairing == model.registrationGeneration && model.registrationFingerprintCheck != nil
+        }, set: { presented in
+            if !presented, navigation.commandPairing == model.registrationGeneration, model.registrationFingerprintCheck != nil {
+                model.cancelKeyRegistration()
+            }
+        })) {
+            RegistrationFingerprintConfirmation(model: model, onCancel: { navigation.commandPairing = nil })
+                .padding(20).frame(width: 440)
+        }
+        .sheet(item: $navigation.joiningGuest, onDismiss: connections.guests.releaseUnused) { guest in
+            GuestConnectionView(hosting: false, stunURL: guest.stunURL, method: guest.method, retainedModel: guest.model)
+                .onReceive(guest.model.$phase.removeDuplicates()) { phase in
+                    if phase == .connected {
+                        joiningGuest = nil
+                        destination = .guest(guest.id)
+                    } else if phase == .ended && !guest.method.isEnabled(in: model.cloudPreferences) {
+                        joiningGuest = nil
+                    }
+                }
+        }
+        .alert("guest.connection.start.failed", isPresented: Binding(get: { guestError != nil }, set: { if !$0 { guestError = nil } })) {
+            Button("action.close", role: .cancel) {}
+        } message: { Text(verbatim: guestError ?? "") }
+        .task(id: remotePeers) { terminalWorkspace.setRemotePeers(remotePeers) }
+        .alert("terminal.tab.action.failed", isPresented: Binding(
+            get: { terminalWorkspace.tabCreationError != nil },
+            set: { if !$0 { terminalWorkspace.tabCreationError = nil } }
+        ), presenting: terminalWorkspace.tabCreationError) { _ in
+            Button("action.close", role: .cancel) {}
+        } message: { message in
+            Text(verbatim: message)
+        }
         .onChange(of: terminalWorkspace.hasTabs) { _, hasTabs in
             if !hasTabs && navigation.page == .terminal { navigation.page = .home }
         }
+        .onChange(of: model.deviceListPeople.flatMap { $0.devices.map(\.id) } + guestReception.connected.map(\.rowID)) { _, ids in
+            if case let .permissionDevice(id) = destination, !ids.contains(id) { destination = .permissions }
+        }
         .onChange(of: targets.map(\.id)) { _, ids in
-            if case let .device(id) = destination, !ids.contains(id) { destination = .permissions }
+            if case let .device(id) = destination, !ids.contains(id) { destination = deviceList }
         }
         .onChange(of: connectedGuests.map(\.id)) { _, ids in
-            if case let .guest(id) = destination, !ids.contains(id) { destination = .connectGuest }
+            if case let .guest(id) = destination, !ids.contains(id) { destination = .macConnections }
+        }
+        .onChange(of: guestEnabled) { _, enabled in
+            guard !enabled else { return }
+            joiningGuest = nil
+            switch destination {
+            case .inviteGuest, .guestInvitation: destination = .permissions
+            case .connectGuest, .guest: destination = .macConnections
+            default: break
+            }
+        }
+        .onChange(of: ConnectionRoute.apns.isEnabled(in: model.cloudPreferences)) { _, enabled in
+            if !enabled {
+                registration = nil
+                if case let .guestInvitation(method) = destination, method != .manual { destination = .inviteGuest }
+                if let joiningGuest, joiningGuest.method != .manual { self.joiningGuest = nil }
+                if case .incomingPush = destination { destination = .permissions }
+            }
         }
     }
 
     private var home: some View {
         GeometryReader { area in
-            if area.size.width >= 600 {
-                HStack(spacing: 0) {
-                    sidebar.frame(width: min(236, max(180, area.size.width * 0.24)))
-                    Divider()
-                    workspace.frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else {
-                VStack(spacing: 0) {
-                    HStack {
-                        Menu {
-                            sidebarItems
-                        } label: { Label("keyboard.navigation", systemImage: "sidebar.left") }
-                        .menuStyle(.borderlessButton)
-                        .fixedSize()
-                        Spacer()
-                        identity
-                    }
-                    .padding(.leading, 14)
-                    .padding(.trailing, 12)
-                    .frame(minHeight: 46)
-                    .background(JIKAStyle.sidebar)
-                    Divider()
-                    workspace
-                }
+            let wide = area.size.width >= 600
+            let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
+                MacHomeSidebar(compact: !wide, devices: connections.permissionDevices,
+                               pairedMacs: connections.pairedMacs, incomingGuests: guestReception.connected,
+                               outgoingGuests: connectedGuests,
+                               guestMethods: GuestExchangeMethod.allCases.filter { $0.isEnabled(in: model.cloudPreferences) },
+                               canRegister: model.canSetUpPush, destination: Binding(get: { destination }, set: { route in
+                                   if case .device = route { deviceList = .pairedMacs }
+                                   destination = route
+                               }),
+                               register: { registration = $0 }, joinGuest: joinGuest)
+                    .frame(width: wide ? min(258, max(198, area.size.width * 0.26)) : nil)
+                Divider()
+                workspace.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(JIKAStyle.canvas)
     }
 
-    private var sidebar: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    sidebarHeading(L("screen.share.this.mac"))
-                    sidebarRow(L("permissions.title"), icon: "checkmark.shield", route: .permissions,
-                               count: model.deviceListPeople.reduce(0) { $0 + $1.devices.count } + guestReception.connected.count)
-                    sidebarRow(L("guest.invite.action"), icon: "person.badge.plus", route: .inviteGuest)
-                    HStack {
-                        sidebarHeading(L("connection.connect.other.mac"))
-                        Spacer()
-                        Button { connections.registered.refresh() } label: { Image(systemName: "arrow.clockwise") }
-                            .buttonStyle(.plain).foregroundStyle(JIKAStyle.muted)
-                            .accessibilityLabel("device.refresh").accessibilityIdentifier("pair.personal.refresh")
-                    }
-                    .padding(.top, 12)
-                    ForEach(targets) { target in
-                        let state = OutgoingDeviceState(model: connections.registered.link(for: target.id)?.model,
-                                                            registered: target.registered)
-                        sidebarRow(target.name, icon: "laptopcomputer", route: .device(target.id),
-                                   indicator: state == .connected ? JIKAStyle.accent :
-                                       state == .working ? JIKAStyle.warning : JIKAStyle.muted.opacity(0.45))
-                            .accessibilityValue(state.title)
-                            .accessibilityIdentifier("mac.connect.device")
-                    }
-                    ForEach(connectedGuests) { guest in
-                        sidebarRow(guest.name, icon: guest.method.symbol, route: .guest(guest.id), indicator: JIKAStyle.accent)
-                            .accessibilityIdentifier(guest.method.connectedID)
-                    }
-                    addMacButton
-                    sidebarRow(L("guest.connect.action"), icon: "person", route: .connectGuest, secondary: true)
-                }
-                .padding(.horizontal, 10)
-                .padding(.top, 8)
-                .padding(.bottom, 12)
-            }
-            Divider()
-            identity
-                .help(DeviceDisplayName.current)
-                .padding(.horizontal, 16).padding(.vertical, 12)
+    private func joinGuest(_ method: GuestExchangeMethod) {
+        do {
+            joiningGuest = try connections.guests.open(method, stunURL: model.configuredSTUN)
+            destination = .connectGuest
+        } catch {
+            guestError = error.localizedDescription
         }
-        .background(JIKAStyle.sidebar)
-    }
-
-    private var identity: some View {
-        HStack(spacing: 8) {
-            JIKABrandBadge(size: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: DeviceDisplayName.current)
-                    .font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.middle)
-                    .foregroundStyle(JIKAStyle.ink)
-                #if DEBUG
-                Text(verbatim: JIKABrand.name).font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
-                #else
-                Text("device.this.mac").font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
-                #endif
-            }
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    @ViewBuilder private var sidebarItems: some View {
-        Section("screen.share.this.mac") {
-            Button("permissions.title") { destination = .permissions }
-            Button("guest.invite.action") { destination = .inviteGuest }
-        }
-        Section("connection.connect.other.mac") {
-            ForEach(targets) { target in
-                Button(target.name) { destination = .device(target.id) }
-            }
-            ForEach(connectedGuests) { guest in Button(guest.name) { destination = .guest(guest.id) } }
-            Button("pairing.add.mac") { addingMac = true }.disabled(!model.canSetUpPush)
-            Button("device.refresh") { connections.registered.refresh() }
-            Button("guest.connect.action") { destination = .connectGuest }
-        }
-    }
-
-    private var addMacButton: some View {
-        Button { addingMac = true } label: { sidebarLabel(L("pairing.add.mac"), icon: "plus", secondary: true) }
-            .buttonStyle(.plain).disabled(!model.canSetUpPush)
-            .accessibilityIdentifier("mac.connect.device.add")
-    }
-
-    private func sidebarHeading(_ title: String) -> some View {
-        Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(JIKAStyle.muted)
-            .padding(.leading, 10).padding(.vertical, 6)
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    private func sidebarRow(_ title: String, icon: String, route: MacDestination,
-                            indicator: Color? = nil, count: Int? = nil, secondary: Bool = false) -> some View {
-        Button { destination = route } label: {
-            sidebarLabel(title, icon: icon, indicator: indicator, count: count,
-                         selected: destination == route, secondary: secondary)
-                .background(destination == route ? JIKAStyle.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 7))
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(destination == route ? .isSelected : [])
-    }
-
-    private func sidebarLabel(_ title: String, icon: String, indicator: Color? = nil, count: Int? = nil,
-                              selected: Bool = false, secondary: Bool = false) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 15)).frame(width: 17)
-                .foregroundStyle(selected ? JIKAStyle.accentText : JIKAStyle.muted)
-            Text(verbatim: title).fontWeight(selected ? .semibold : .regular).lineLimit(2)
-                .foregroundStyle(selected ? JIKAStyle.accentText : (secondary ? JIKAStyle.muted : JIKAStyle.ink))
-            Spacer(minLength: 0)
-            if let indicator { Circle().fill(indicator).frame(width: 6, height: 6) }
-            if let count { Text(verbatim: String(count)).font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted) }
-        }
-        .font(.system(size: 13))
-        .padding(.horizontal, 10).frame(minHeight: 30).contentShape(Rectangle())
     }
 
     @ViewBuilder private var workspace: some View {
         switch destination {
         case .permissions:
-            MacReceiveTab(model: model, connections: connections, guests: guestReception,
-                          openTerminal: openTerminal, expanded: $expanded)
+            permissions()
+        case .permissionDevice(let id):
+            detail(returnTo: .permissions) { permissions(focusedID: id).id(id) }
         case .incomingPush(let signal):
             MacConnectionRequestReview(model: model, signal: signal, openPermissions: navigation.showPermissions)
         case .inviteGuest:
-            MacGuestReceptionSection(reception: guestReception, setup: model) { entry in
-                expanded = entry.rowID
-                destination = .permissions
+            invitation()
+        case .guestInvitation(let method):
+            invitation(method: method).id(method)
+        case .macConnections:
+            MacOutgoingDeviceList(connections: connections, open: { deviceList = .macConnections; destination = $0 },
+                                  addMac: { registration = .connect(nil) })
+        case .pairedMacs:
+            MacPairedDeviceList(connections: connections.registered) { id in
+                deviceList = .pairedMacs
+                destination = .device(id)
             }
         case .connectGuest:
-            MacConnectTab(connections: connections) { destination = .guest($0.id) }
+            detail(returnTo: .macConnections) { MacConnectTab(connections: connections, open: joinGuest) }
         case .guest(let id):
             if let guest = connections.guests.sessions.first(where: { $0.id == id }) {
-                MacGuestDetail(guest: guest, workspace: terminalWorkspace, peerWindows: connections.peerWindows, close: { destination = .connectGuest },
-                               openTerminal: openTerminal)
-                    .id(guest.id)
+                detail(returnTo: .macConnections) {
+                    MacGuestDetail(guest: guest, workspace: terminalWorkspace, showWorkspace: { navigation.page = .terminal },
+                                   close: { destination = .macConnections }, openTerminal: openTerminal)
+                }
+                .id(guest.id)
             }
         case .device(let id):
             if let target = targets.first(where: { $0.id == id }) {
-                Group {
+                let controls = MCPPeer.pairedMacs(in: connections.registered).first { $0.id == id }.map {
+                    MCPDeviceControls(peer: $0, connections: connections.registered)
+                }
+                detail(returnTo: deviceList) {
                     if let link = connections.registered.link(for: id),
-                       link.model.phase != .ended && (link.model.phase != .idle || link.model.cloudBusy || link.model.pushBusy || link.model.error != nil || connections.registered.startingLocalRoute(id) != nil) {
-                        MacRegisteredDetail(link: link, model: link.model, workspace: terminalWorkspace,
-                                            peerWindows: connections.peerWindows, startingLocalRoute: connections.registered.startingLocalRoute(id),
-                                            close: { destination = .permissions }, openTerminal: openTerminal,
+                       connections.registered.isStartingConnection(to: id) ||
+                       (link.model.phase != .ended && (link.model.phase != .idle || link.model.cloudBusy || link.model.pushBusy || link.model.error != nil)) {
+                        MacRegisteredDetail(link: link, model: link.model, mcpControls: controls, workspace: terminalWorkspace,
+                                            showWorkspace: { navigation.page = .terminal }, startingLocalRoute: connections.registered.startingLocalRoute(id),
+                                            openTerminal: openTerminal,
                                             disconnect: { await connections.registered.disconnect(id) })
                     } else {
-                        connectionPrompt(target)
+                        connectionPrompt(target, mcpControls: controls)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -320,17 +301,50 @@ struct MacUnifiedView: View {
         }
     }
 
-    private func connectionPrompt(_ target: OutgoingConnections.Target) -> some View {
+    private func permissions(focusedID: String? = nil) -> some View {
+        MacReceiveTab(model: model, connections: connections, guests: guestReception,
+                      focusedID: focusedID, openDevice: { destination = .permissionDevice($0) }, expanded: $expanded)
+    }
+
+    private func invitation(method: GuestExchangeMethod? = nil) -> some View {
+        MacGuestReceptionSection(reception: guestReception, setup: model, initialMethod: method) { entry in
+            destination = .permissionDevice(entry.rowID)
+        }
+    }
+
+    private func detail<Content: View>(returnTo list: MacDestination, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { destination = list } label: {
+                Label(list == .permissions ? L("permissions.title") : list == .pairedMacs ? L("pairing.paired") : L("connection.connect.other.mac"), systemImage: "chevron.left")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(JIKAStyle.muted)
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.cancelAction)
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            content()
+        }
+    }
+
+    private func connectionPrompt(_ target: OutgoingConnections.Target, mcpControls: MCPDeviceControls?) -> some View {
         let hasPush = model.canConnectUsingPush(to: target.id)
-        return VStack(alignment: .leading, spacing: 16) {
-            Label(target.name, systemImage: "laptopcomputer").font(.title2.bold()).foregroundStyle(JIKAStyle.ink)
+        let canConnect = connections.registered.canConnect(to: target.id)
+        return MacPeerDetailPage(name: target.name, status: target.registered ? "connection.state.disconnected" : "connection.state.unregistered",
+                                 showsConnectionCard: true) {
             if target.registered {
-                Text("connection.state.disconnected").font(.callout).foregroundStyle(JIKAStyle.muted)
-                Button("connection.connect") {
+                Button {
                     connections.registered.connect(to: target.id)
+                } label: {
+                    Label("connection.connect.mac", systemImage: "link")
+                        .frame(maxWidth: .infinity, minHeight: 38)
                 }
                 .buttonStyle(JIKAPrimaryButtonStyle())
-                .disabled(!hasPush && !target.canConnectUsingCloud && connections.registered.availableLocalRoutes.isEmpty)
+                .disabled(!canConnect)
+                .accessibilityIdentifier("peer.connect")
+
                 if target.canConnectUsingCloud && hasPush {
                     if model.preferredOutgoingSignaling(for: target.id) == .push {
                         Button("cloud.connect.action") { connections.registered.connectUsingCloud(to: target.id) }
@@ -339,16 +353,22 @@ struct MacUnifiedView: View {
                     }
                 }
             } else {
-                Button("pairing.confirm.action") {
+                Button {
                     Task { await connections.registered.register(target) }
+                } label: {
+                    Label("pairing.confirm.action", systemImage: "plus")
+                        .frame(maxWidth: .infinity, minHeight: 38)
                 }
                 .buttonStyle(JIKAPrimaryButtonStyle()).disabled(!connections.registered.canRegister)
             }
             if let reason = connections.registered.link(for: target.id)?.model.error ?? model.error {
-                Text(reason).font(.callout).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
+                Label(reason, systemImage: "exclamationmark.circle")
+                    .font(.callout).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
+            } else if target.registered && !canConnect {
+                Text("connection.route.none").font(.callout).foregroundStyle(JIKAStyle.muted)
             }
+        } content: {
+            mcpControls
         }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

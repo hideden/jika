@@ -17,11 +17,16 @@ enum JIKAApp {
 
 @MainActor
 final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private let peerPresenter = MacPeerPresenter()
+    private var peerPresentationObservation: AnyCancellable?
+    private var mcpListener: MCPListener?
     private var statusItem: NSStatusItem?
     private var statusConnectionObservation: AnyCancellable?
     private let hotspotAdvertiser = HotspotSignaling.Advertiser()
     private var hotspotObservation: AnyCancellable?
+    private var pushRouteObservation: AnyCancellable?
     private var mainWindow: UnifiedWorkspaceWindow?
+    private var nextWindowNumber = 2
     private let navigation = MacWorkspaceNavigation()
     // Minimized or hidden windows still belong in the Dock until the user closes them.
     private var openWindows: Set<NSWindow> = []
@@ -29,15 +34,17 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var model: SessionModel?
     private let windowAutosaveName: String
     private let preferences: UserDefaults
+    let terminalPasteboard: NSPasteboard
     private let guestReception = MacGuestReception()
     private lazy var connections = MacConnections(setup: sessionModel(), terminalWorkspace: workspace())
     private var recentVisibleDeliveries: [(digest: SHA256.Digest, received: ContinuousClock.Instant)] = []
 
     init(model: SessionModel? = nil, windowAutosaveName: String = "JIKA.MainWindow",
-         preferences: UserDefaults = .standard) {
+         preferences: UserDefaults = .standard, terminalPasteboard: NSPasteboard = .general) {
         self.model = model
         self.windowAutosaveName = windowAutosaveName
         self.preferences = preferences
+        self.terminalPasteboard = terminalPasteboard
         super.init()
     }
 
@@ -70,31 +77,61 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .removeDuplicates()
             .sink { [weak self] connected in self?.statusItem?.button?.image = MenuBarIcon.makeImage(connected: connected) }
         let model = sessionModel()
-        GuestDiagnostics.record("push.receiver.started")
-        model.pushProgress.recordRegistration(.requestingToken)
-        MacConnectionNotice.registerForPush(from: .startup)
-        if MacConnectionNotice.enabled {
-            Task {
-                do {
-                    let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
-                    GuestDiagnostics.record(allowed ? "push.alert.authorized" : "push.alert.denied")
-                } catch {
-                    GuestDiagnostics.record("push.alert.authorization-failed")
-                }
-            }
-        }
+        pushRouteObservation = NotificationCenter.default.publisher(for: .connectionRoutesChanged, object: preferences)
+            .map { [preferences] _ in ConnectionRoute.apns.isEnabled(in: preferences) }
+            .prepend(ConnectionRoute.apns.isEnabled(in: preferences))
+            .removeDuplicates()
+            .sink { [weak self] enabled in self?.configurePush(enabled) }
         model.onIncomingPersonalPairing = { [weak self] in self?.presentPairingWindow() }
         model.onPrepareLocalTerminal = { [weak self] in self?.workspace().ensureLocalTerminalForPeer() }
         model.onCreateLocalTerminal = { [weak self] in self?.workspace().createLocalTerminalForPeer() }
-        model.onCloseLocalTerminal = { [weak self] id in self?.workspace().closeTab(id) }
+        model.onCloseLocalTerminal = { [weak self] id in self?.workspace().closeHostedTab(id) }
+        peerPresentationObservation = NotificationCenter.default.publisher(for: PeerPresentationRequest.received)
+            .sink { [weak self] notice in
+                if let request = notice.object as? PeerPresentationRequest, !request.claimed { self?.peerPresenter.present(request) }
+            }
+        let local = MCPCommonOperations(setup: model, workspace: workspace(), reception: guestReception,
+                                        guests: connections.guests) { [weak self] action in
+            guard let self else { return }
+            let window = unifiedWindow()
+            switch action {
+            case .pairing(let id): window.navigation.commandPairing = id
+            case .host(let method): window.navigation.show(.guestInvitation(method))
+            case .join(let guest): window.navigation.joiningGuest = guest
+            }
+            present(window)
+        }
+        let mcp = MCPListener(service: MacMCPService(connections: connections.registered, local: local))
+        do { try mcp.start(); mcpListener = mcp }
+        catch { NSLog("JIKA MCP listener: %@", error.localizedDescription) }
         model.enableConcurrentRegisteredReception()
         observeHotspotReception(model)
         model.enableAutomaticCloudListening()
         model.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
     }
 
+    private func configurePush(_ enabled: Bool) {
+        guard enabled else {
+            KeyExchangeBridge.localRegistration = nil
+            NSApp.unregisterForRemoteNotifications()
+            return
+        }
+        sessionModel().pushProgress.recordRegistration(.requestingToken)
+        MacConnectionNotice.registerForPush(from: .startup)
+        guard MacConnectionNotice.enabled else { return }
+        Task {
+            guard ConnectionRoute.apns.isEnabled(in: preferences) else { return }
+            do {
+                let allowed = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert])
+                GuestDiagnostics.record(allowed ? "push.alert.authorized" : "push.alert.denied")
+            } catch {
+                GuestDiagnostics.record("push.alert.authorization-failed")
+            }
+        }
+    }
+
     private func observeHotspotReception(_ model: SessionModel) {
-        let preferenceChanges = NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification, object: preferences)
+        let preferenceChanges = NotificationCenter.default.publisher(for: .connectionRoutesChanged, object: preferences)
             .map { _ in () }
             .prepend(())
         hotspotObservation = model.$ownFingerprint.combineLatest(preferenceChanges)
@@ -105,7 +142,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func updateLocalReception(fingerprint: String, model: SessionModel) {
-        guard !fingerprint.isEmpty else {
+        guard !fingerprint.isEmpty, ConnectionRoute.hotspot.isEnabled(in: preferences) || ConnectionRoute.lan.isEnabled(in: preferences) else {
             hotspotAdvertiser.stop()
             return
         }
@@ -127,7 +164,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func makeStatusMenu(hasLid: Bool = MacDisplayAwakeController.hasLid) -> NSMenu {
         let menu = NSMenu()
-        let open = NSMenuItem(title: L(.menuOpenApp(JIKABrand.name)), action: #selector(openMainWindow), keyEquivalent: "")
+        let open = NSMenuItem(title: L(.menuOpenApp(JIKABrand.name)), action: #selector(openHomePage), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
         let terminal = NSMenuItem(title: L("terminal.open"), action: #selector(openTerminalWindow), keyEquivalent: "")
@@ -205,38 +242,107 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func unifiedWindow() -> UnifiedWorkspaceWindow {
         if let mainWindow { return mainWindow }
-        let content = MacUnifiedView(model: sessionModel(),
-                                     connections: connections, guestReception: guestReception, navigation: navigation,
-                                     openTerminal: { [weak self] peer, name in
-            guard let self, self.workspace().openRemote(peer, name: name) else { return }
-            self.navigation.page = .terminal
-        })
-        let window = UnifiedWorkspaceWindow(workspace: workspace(), navigation: navigation, autosaveName: windowAutosaveName,
-                                            appearancePreferences: preferences) { content }
-        window.delegate = self
+        let window = makeWindow(workspace: workspace(), navigation: navigation, name: windowAutosaveName)
         mainWindow = window
         return window
     }
 
+    private var currentWorkspaceWindow: UnifiedWorkspaceWindow? {
+        guard let window = commandWindow as? UnifiedWorkspaceWindow, window.delegate === self else { return nil }
+        return window
+    }
+
+    private func makeWindow(workspace: TerminalWorkspace, navigation: MacWorkspaceNavigation, name: String) -> UnifiedWorkspaceWindow {
+        let content = MacUnifiedView(model: sessionModel(), connections: connections, guestReception: guestReception,
+                                     navigation: navigation, workspace: workspace) { [weak workspace, weak navigation] peer, name in
+            if let workspace, workspace.openRemote(peer, name: name), workspace.selectedTab?.remote?.peer.session === peer {
+                navigation?.page = .terminal
+            }
+        }
+        let window = UnifiedWorkspaceWindow(workspace: workspace, navigation: navigation, autosaveName: name,
+                                            appearancePreferences: preferences) { content }
+        window.delegate = self
+        workspace.onActivate = { [weak self, weak window] in
+            guard let window else { return }
+            window.navigation.page = .terminal
+            self?.present(window)
+        }
+        workspace.finishExternalDrag = { [weak self, weak window] id, point in
+            guard let self, let window else { return false }
+            return finishDrag(id, from: window, at: point)
+        }
+        return window
+    }
+
+    private func siblingWindow(of source: UnifiedWorkspaceWindow, topLeft: NSPoint) -> UnifiedWorkspaceWindow {
+        let window = makeWindow(workspace: source.workspace.makeSibling(), navigation: MacWorkspaceNavigation(),
+                                name: windowAutosaveName + "." + String(nextWindowNumber))
+        nextWindowNumber += 1
+        window.setFrameTopLeftPoint(topLeft)
+        if let screen = NSScreen.screens.first(where: { $0.frame.contains(topLeft) }) {
+            window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)
+        }
+        return window
+    }
+
+    @objc func newWorkspaceWindow() {
+        if mainWindow == nil { openTerminalWindow(); return }
+        let source = currentWorkspaceWindow ?? unifiedWindow()
+        let window = siblingWindow(of: source, topLeft: NSPoint(x: source.frame.minX + 24, y: source.frame.maxY - 24))
+        if window.workspace.canAddTab {
+            window.workspace.openLocal()
+            window.navigation.page = .terminal
+        }
+        present(window)
+    }
+
+    /// AppKit screen coordinates also cover displays to the left of or above the main screen.
+    func finishDrag(_ id: UUID, from source: UnifiedWorkspaceWindow, at point: NSPoint) -> Bool {
+        guard source.workspace.tabs.contains(where: { $0.id == id }), source.attachedSheet == nil else { return false }
+        let target: UnifiedWorkspaceWindow
+        let index: Int
+        let drop = source.tabDrop(at: point)
+        switch drop {
+        case .source: return false
+        case .unavailable: return true
+        case let .insert(window, offset):
+            target = window
+            index = offset
+        case .desktop:
+            target = siblingWindow(of: source, topLeft: NSPoint(x: point.x - 90, y: point.y + 16))
+            index = 0
+        }
+        if source.workspace.transferTab(id, to: target.workspace, at: index) {
+            target.navigation.page = .terminal
+            if !source.workspace.hasTabs { source.performClose(nil) }
+            present(target)
+        } else if case .desktop = drop { target.close() }
+        return true
+    }
+
     @objc func openHomePage() {
-        let window = unifiedWindow()
-        if window.attachedSheet == nil { navigation.page = .home }
+        let window = currentWorkspaceWindow ?? unifiedWindow()
+        if window.attachedSheet == nil { window.navigation.page = .home }
         present(window)
     }
 
     @objc func openTerminalWindow() {
-        let window = unifiedWindow()
+        let window = currentWorkspaceWindow ?? unifiedWindow()
         if window.attachedSheet == nil {
-            if !window.workspace.hasTabs { window.workspace.openLocal() }
-            navigation.page = .terminal
+            if window.workspace.selectedDisplay == nil {
+                if let shell = window.workspace.tabs.first(where: { $0.tool == nil }) {
+                    window.workspace.selectTab(shell.id)
+                } else { window.workspace.openLocal() }
+            }
+            window.navigation.page = .terminal
         }
         present(window)
     }
 
     @objc func openPreferences() {
-        let window = unifiedWindow()
-        if window.attachedSheet == nil, navigation.page != .settings {
-            navigation.showPreferences(navigation.page == .terminal ? .terminal : .connection)
+        let window = currentWorkspaceWindow ?? unifiedWindow()
+        if window.attachedSheet == nil, window.navigation.page != .settings {
+            window.navigation.showPreferences(window.navigation.page == .terminal && window.workspace.selectedDisplay != nil ? .terminal : .connection)
         }
         present(window)
     }
@@ -249,27 +355,26 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     var activeTerminalWorkspace: TerminalWorkspace? {
-        guard let window = commandWindow as? UnifiedWorkspaceWindow, window === mainWindow,
-              window.attachedSheet == nil, navigation.page == .terminal else { return nil }
+        guard let window = commandWindow as? UnifiedWorkspaceWindow, window.delegate === self,
+              window.attachedSheet == nil, window.navigation.page == .terminal else { return nil }
         return window.workspace
     }
 
-    var canOpenNewTerminalTab: Bool { mainWindow?.attachedSheet == nil && (terminalWorkspace?.canAddTab ?? true) }
+    var canOpenNewTerminalTab: Bool {
+        guard let window = currentWorkspaceWindow ?? mainWindow else { return true }
+        return window.attachedSheet == nil && window.workspace.canRequestNewTab
+    }
 
     @objc func newTerminalTab() {
-        let active = commandWindow
-        if let browser = active as? MacBrowserWindow ?? active?.sheetParent as? MacBrowserWindow {
-            if browser.attachedSheet == nil { browser.browserTabs.addTab() }
+        if let tabs = (commandWindow as? UnifiedWorkspaceWindow)?.selectedBrowser {
+            tabs.addTab()
             return
         }
         guard canOpenNewTerminalTab else { return }
-        let window = unifiedWindow()
-        window.newShellTab()
+        let window = currentWorkspaceWindow ?? unifiedWindow()
         present(window)
+        window.newShellTab()
     }
-
-    func presentPeerWindow(_ window: NSWindow) { present(window) }
-    func peerWindowDidClose(_ window: NSWindow) { removeOpenWindow(window) }
 
     private func present(_ window: NSWindow) {
         openWindows.insert(window)
@@ -304,6 +409,9 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow else { return }
+        if let source = window as? UnifiedWorkspaceWindow, let mainWindow, source !== mainWindow {
+            source.workspace.returnTabsOnWindowClose(to: mainWindow.workspace)
+        }
         removeOpenWindow(window)
     }
 
@@ -315,7 +423,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if mainWindow?.isVisible != true || mainWindow?.isMiniaturized == true {
+        if !openWindows.contains(where: { $0.isVisible && !$0.isMiniaturized }) {
             openMainWindow()
             return false
         }
@@ -333,11 +441,13 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken token: Data) {
+        guard ConnectionRoute.apns.isEnabled(in: preferences) else { return }
         KeyExchangeBridge.localRegistration = (APNSGateway.hexToken(token), PushEnvironment.current, APNSGateway.macTopic)
         sessionModel().updatePushDeviceToken(token, environment: PushEnvironment.current)
     }
 
     func application(_ application: NSApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+        guard ConnectionRoute.apns.isEnabled(in: preferences) else { return }
         KeyExchangeBridge.localRegistration = nil
         sessionModel().reportPushRegistrationFailure(error)
     }
@@ -347,12 +457,14 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func presentationOptions(for info: [AnyHashable: Any]) -> UNNotificationPresentationOptions {
-        guard MacConnectionNotice(info: info) != nil else { return [] }
+        guard let notice = MacConnectionNotice(info: info), notice.isEnabled(in: preferences) else { return [] }
         receivePush(info)
         return [.banner, .list]
     }
 
     private func receivePush(_ info: [AnyHashable: Any]) {
+        guard ConnectionRoute.apns.isEnabled(in: preferences) else { return }
+        if KeyExchangeNotice(userInfo: info)?.mode == .guest, !ConnectionRoute.guest.isEnabled(in: preferences) { return }
         // A foreground alert can arrive through both AppKit and UserNotifications.
         // Match its encrypted payload briefly so a later, legitimate retry can still run.
         if let aps = info["aps"] as? [String: Any], aps["category"] != nil,
@@ -401,6 +513,7 @@ extension JIKAAppDelegate: UNUserNotificationCenterDelegate {
     }
 
     func handleConnectionAction(_ action: String, notice: MacConnectionNotice) async {
+        guard notice.isEnabled(in: preferences) else { return }
         switch action {
         case UNNotificationDefaultActionIdentifier, MacConnectionNotice.reviewID:
             GuestDiagnostics.record("push.alert.reviewed")
@@ -436,6 +549,21 @@ final class UnifiedWorkspaceWindow: NSWindow, TerminalGridWindow {
     let workspace: TerminalWorkspace
     let navigation: MacWorkspaceNavigation
 
+    enum TabDrop {
+        case source, desktop, unavailable
+        case insert(UnifiedWorkspaceWindow, Int)
+    }
+
+    func tabDrop(at point: NSPoint) -> TabDrop {
+        guard let hit = NSApp.orderedWindows.first(where: {
+            !$0.ignoresMouseEvents && $0.isVisible && !$0.isMiniaturized && $0.frame.contains(point)
+        }) else { return .desktop }
+        if hit === self { return .source }
+        guard let target = hit as? UnifiedWorkspaceWindow, target.delegate === delegate, target.attachedSheet == nil,
+              point.y >= target.frame.maxY - 32 else { return .unavailable }
+        return .insert(target, target.workspace.insertionIndex(at: point))
+    }
+
     init<Content: View>(workspace: TerminalWorkspace, navigation: MacWorkspaceNavigation,
                         autosaveName: String = "JIKA.MainWindow", appearancePreferences: UserDefaults = .standard,
                         @ViewBuilder content: () -> Content) {
@@ -458,7 +586,16 @@ final class UnifiedWorkspaceWindow: NSWindow, TerminalGridWindow {
         isReleasedWhenClosed = false
     }
 
+    var selectedBrowser: RemoteBrowserTabs? {
+        guard attachedSheet == nil, navigation.page == .terminal else { return nil }
+        return workspace.selectedTab?.tool?.browserTabs
+    }
+
     func newShellTab() {
+        if workspace.hasRemoteTabChoices {
+            workspace.showingNewTabDestinations = true
+            return
+        }
         guard workspace.canAddTab else { return }
         workspace.openLocal()
         navigation.page = .terminal
@@ -468,7 +605,8 @@ final class UnifiedWorkspaceWindow: NSWindow, TerminalGridWindow {
         guard attachedSheet == nil else { return }
         switch navigation.page {
         case .terminal:
-            if let id = workspace.selectedTabID { requestCloseTab(id) }
+            if let browser = selectedBrowser, browser.tabs.count > 1 { browser.close(browser.selectedTab) }
+            else if let id = workspace.selectedTabID { requestCloseTab(id) }
             else { navigation.page = .home }
         case .settings:
             navigation.closePreferences(hasShells: workspace.hasTabs)
@@ -481,11 +619,15 @@ final class UnifiedWorkspaceWindow: NSWindow, TerminalGridWindow {
         guard attachedSheet == nil, let tab = workspace.tabs.first(where: { $0.id == id }) else { return }
         let alert = NSAlert()
         switch tab {
+        case .tool:
+            workspace.closeTab(id)
+            if !workspace.hasTabs && navigation.page == .terminal { navigation.page = .home }
+            return
         case .local(let terminal):
             alert.messageText = L(.terminalTabCloseConfirm(terminal.number, terminal.title))
             alert.informativeText = L("terminal.tab.close.shell.hint")
-        case .remote(_, _, let name):
-            alert.messageText = L(.terminalTabConfirmCloseNamed(name))
+        case .remote(let tab):
+            alert.messageText = L(.terminalTabConfirmCloseNamed(workspace.remoteTitle(tab)))
             alert.informativeText = L("terminal.control.disconnect.hint")
         }
         let cancel = alert.addButton(withTitle: L("action.cancel"))
@@ -515,7 +657,10 @@ final class UnifiedWorkspaceWindow: NSWindow, TerminalGridWindow {
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         switch key {
         case "t":
-            if !event.isARepeat { newShellTab() }
+            if !event.isARepeat {
+                if let browser = selectedBrowser { browser.addTab() }
+                else { newShellTab() }
+            }
         case "w":
             if !event.isARepeat { closePage() }
         default:
@@ -559,6 +704,8 @@ extension NSWindow {
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
         titlebarSeparatorStyle = .none
+        // The full-size title bar contains tab controls. Only its explicit drag view moves the window.
+        isMovable = false
     }
 
     @MainActor

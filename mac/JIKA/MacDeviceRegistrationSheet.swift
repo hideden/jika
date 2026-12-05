@@ -8,6 +8,12 @@ struct MacDeviceRegistrationSheet: View {
     @State private var method: KeyRegistrationMethod?
     @State private var needsInvitation = false
 
+    init(model: SessionModel, initialMethod: KeyRegistrationMethod? = nil) {
+        self.model = model
+        _method = State(initialValue: initialMethod)
+        _needsInvitation = State(initialValue: initialMethod != nil)
+    }
+
     private var canIssue: Bool {
         method != nil && needsInvitation && model.canSetUpPush &&
             model.pushDeviceTokenAvailable && model.identityError == nil

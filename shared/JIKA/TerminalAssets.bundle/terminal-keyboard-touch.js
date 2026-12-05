@@ -37,13 +37,14 @@ function terminalKeyboardTouches(root, {enabled, send, modifiersChanged, repeatD
             window.TerminalKeyboardLayout.clearFlickPreview(touch.button);
         }
     }
-    function release(id) {
+    function release(id, tappedKey) {
         const touch = contacts.get(id);
         if (!touch) return;
         clearTimeout(touch.timer);
         preview(touch);
         contacts.delete(id);
-        if (modifiers.has(touch.key)) modifiersChanged();
+        // A tap hands the held modifier straight to send(), which updates its latched state.
+        if (modifiers.has(touch.key) && tappedKey !== touch.key) modifiersChanged();
     }
     function cancel() {
         for (const id of contacts.keys()) release(id);
@@ -141,15 +142,19 @@ function terminalKeyboardTouches(root, {enabled, send, modifiersChanged, repeatD
             selectDirection(touch, flickDirection(touch, event));
         }
     });
-    root.addEventListener("pointerup", event => {
-        const touch = contacts.get(event.pointerId);
-        if (!touch) return;
-        release(touch.id);
+    function releasedKey(touch, event) {
         if (touch.heldAction || touch.cancelTap || touch.chorded || !usable(touch.button)) return;
         const direction = flickDirection(touch, event);
         if (direction && direction === touch.repeatedDirection) return;
         if (!direction && (touch.didRepeat || touch.key === "CursorPad" || touch.key === "PagePad")) return;
-        const key = direction ? flickValue(touch, direction) : touch.key;
+        return direction ? flickValue(touch, direction) : touch.key;
+    }
+    root.addEventListener("pointerup", event => {
+        const touch = contacts.get(event.pointerId);
+        if (!touch) return;
+        const key = releasedKey(touch, event);
+        release(touch.id, key);
+        if (!key) return;
         if (modifiers.has(key)) send(key);
         else stroke(touch, key);
     });

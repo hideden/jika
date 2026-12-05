@@ -26,7 +26,7 @@
     };
     accessibilityLabels.OpenSystem = accessibilityLabels.System;
     const iconTemplates = {
-        Dictation: "dictation-mic-icon", Hide: "hide-keyboard-icon", OpenCustom: "custom-keyboard-icon",
+        Paste: "paste-key-icon", Dictation: "dictation-mic-icon", Hide: "hide-keyboard-icon", OpenCustom: "custom-keyboard-icon",
         System: "system-keyboard-globe", OpenSystem: "system-keyboard-globe",
         Shift: "shift-key-icon", Enter: "return-key-icon", Backspace: "backspace-key-icon",
         CursorPad: "cursor-pad-icon", PagePad: "page-pad-icon", Shortcuts: "keyboard-shortcuts-icon"
@@ -72,6 +72,14 @@
         <path d="m6.1 10.65-3.6 2.4L12 19.3l9.5-6.25-3.6-2.4"/>
     </svg>
 </template>
+<template id="paste-key-icon">
+    <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24"
+         fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M8.5 4.5h-3a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-13a2 2 0 0 0-2-2h-3"/>
+        <rect x="8.5" y="2" width="7" height="5" rx="1.5"/>
+        <path d="M8 12h8m-8 4h5"/>
+    </svg>
+</template>
 <template id="dictation-mic-icon">
     <svg aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24"
          fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
@@ -106,9 +114,13 @@
     function appendIcon(element, key) {
         element.append(icons.content.getElementById(iconTemplates[key]).content.cloneNode(true));
     }
-    document.querySelectorAll("#keys [data-icon]").forEach(button => appendIcon(button, button.dataset.icon));
+    function installAccessoryIcons(row) {
+        for (const button of row.querySelectorAll("button[data-icon]")) {
+            if (!button.querySelector(":scope > svg")) appendIcon(button, button.dataset.icon);
+        }
+    }
     const modifiers = new Set(["Shift", "Ctrl", "Alt", "Command"]);
-    const keyboardSwitches = new Set(["Hide", "System", "OpenSystem", "OpenCustom", "Dictation"]);
+    const keyboardSwitches = new Set(["Hide", "System", "OpenSystem", "OpenCustom", "Dictation", "Paste"]);
     const normalize = key => typeof key === "string" ? {k: key} : key;
     const blockCounts = Object.fromEntries(Object.entries(spec.families).map(([id, family]) => [
         id, Math.max(...family.rows.map(row => row.keys.filter(key => key.gap).length))
@@ -187,10 +199,9 @@
         button.tabIndex = -1;
         button.dataset.key = key.k;
         if (key.k === "Paste") {
-            // The system paste control occupies this slot and owns accessibility.
+            // The native key handles taps, holds and accessibility at this position.
             button.setAttribute("aria-hidden", "true");
             button.inert = true;
-            return button;
         }
         if (keyboardSwitches.has(key.k)) button.classList.add("keyboard-switch");
         else button.classList.add(key.k.length === 1 ? "character-key" : "function-key");
@@ -406,5 +417,5 @@
         }};
     }
 
-    window.TerminalKeyboardLayout = {render, showFlickPreview, clearFlickPreview, paintShiftLabels, shiftedValue};
+    window.TerminalKeyboardLayout = {render, installAccessoryIcons, showFlickPreview, clearFlickPreview, paintShiftLabels, shiftedValue};
 })();

@@ -27,6 +27,10 @@ struct DebugLogView: View {
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("debugLog.save")
+                Label("debug.log.save.warning", systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(JIKAStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(16)
             Divider()

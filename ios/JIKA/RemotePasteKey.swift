@@ -1,11 +1,80 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+
+typealias RemotePasteImageHandler = @MainActor (Result<Data, Error>) -> Void
+
+extension UIView {
+    func acceptsRemotePasteImages(_ enabled: Bool) {
+        if let configuration = pasteConfiguration,
+           configuration.acceptableTypeIdentifiers.contains(UTType.image.identifier) == enabled { return }
+        let configuration = UIPasteConfiguration(forAccepting: NSString.self)
+        if enabled { configuration.addAcceptableTypeIdentifiers([UTType.image.identifier]) }
+        pasteConfiguration = configuration
+    }
+
+    /// Preserve the destination from the original tap while UIKit loads the clipboard.
+    func receiveRemotePaste(_ providers: [NSItemProvider], onPasteImage: RemotePasteImageHandler?,
+                            onPasteText: @escaping @MainActor (String) -> Void) {
+        guard window != nil, isUserInteractionEnabled else { return }
+        let imageHandler: RemotePasteImageHandler? = onPasteImage.map { handle in
+            { [weak self] result in
+                guard let self, self.window != nil, self.isUserInteractionEnabled,
+                      self.pasteConfiguration?.acceptableTypeIdentifiers.contains(UTType.image.identifier) == true else { return }
+                handle(result)
+            }
+        }
+        loadRemotePaste(from: providers, onPasteImage: imageHandler) { [weak self] text in
+            guard let self, self.window != nil, self.isUserInteractionEnabled else { return }
+            onPasteText(text)
+        }
+    }
+}
+
+@MainActor
+func loadRemotePaste(from providers: [NSItemProvider], onPasteImage: RemotePasteImageHandler?,
+                     onPasteText: @escaping @MainActor (String) -> Void) {
+    if let onPasteImage {
+        for provider in providers {
+            let types = provider.registeredTypeIdentifiers.compactMap { UTType($0) }.filter { $0.conforms(to: .image) }
+            guard let type = types.first(where: { $0 == .png }) ?? types.first else { continue }
+            loadRemotePasteImage(provider, type: type, receive: onPasteImage)
+            return
+        }
+    }
+    loadRemotePasteText(from: providers, receive: onPasteText)
+}
+
+private func loadRemotePasteImage(_ provider: NSItemProvider, type: UTType, receive: @escaping RemotePasteImageHandler) {
+    // Clipboard providers may vend data or a UIImage without a file representation.
+    provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+        Task.detached(priority: .userInitiated) {
+            if let data {
+                do { await receive(.success(try TerminalClipboardImage.png(from: data))); return }
+                catch TerminalClipboardImage.ReadError.unreadable { /* Try UIKit's object representation. */ }
+                catch { await receive(.failure(error)); return }
+            }
+            provider.loadObject(ofClass: UIImage.self) { value, _ in
+                let result = Result {
+                    guard let image = value as? UIImage else { throw TerminalClipboardImage.ReadError.unreadable }
+                    let pixels = image.size.width * image.scale * image.size.height * image.scale
+                    guard pixels <= CGFloat(TerminalClipboardImage.maximumPixels) else {
+                        throw TerminalClipboardImage.ReadError.dimensionsTooLarge
+                    }
+                    guard let data = image.pngData() else { throw TerminalClipboardImage.ReadError.unreadable }
+                    return try TerminalClipboardImage.png(from: data)
+                }
+                Task { @MainActor in receive(result) }
+            }
+        }
+    }
+}
 
 @MainActor
 func loadRemotePasteText(from providers: [NSItemProvider], receive: @escaping @MainActor (String) -> Void) {
     guard let provider = providers.first(where: { $0.canLoadObject(ofClass: NSString.self) }) else { return }
     provider.loadObject(ofClass: NSString.self) { value, _ in
-        guard let text = value as? String, !text.isEmpty else { return }
+        guard let text = value as? String else { return }
         Task { @MainActor in receive(text) }
     }
 }
@@ -14,29 +83,48 @@ struct RemotePasteKey: View {
     let width: CGFloat
     var height: CGFloat = 44
     let id: String
+    let webDrawsKeyFace: Bool
     @ObservedObject var history: RemotePasteHistory
+    let onPasteImage: RemotePasteImageHandler?
     let send: (String) -> Bool
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var colorScheme
     @State private var showsHistory = false
 
-    init(width: CGFloat, height: CGFloat = 44, id: String, history: RemotePasteHistory? = nil,
+    init(width: CGFloat, height: CGFloat = 44, id: String, webDrawsKeyFace: Bool = false,
+         history: RemotePasteHistory? = nil, onPasteImage: RemotePasteImageHandler? = nil,
          send: @escaping (String) -> Bool) {
         self.width = width
         self.height = height
         self.id = id
+        self.webDrawsKeyFace = webDrawsKeyFace
         self.history = history ?? .shared
+        self.onPasteImage = onPasteImage
         self.send = send
     }
 
     var body: some View {
-        PasteKeyControl(id: id, paste: { text in
+        PasteKeyControl(id: id, onPasteImage: onPasteImage.map { handle in
+            { result in
+                guard isEnabled, !showsHistory else { return }
+                handle(result)
+            }
+        }, paste: { text in
             guard isEnabled, !showsHistory else { return }
             history.send(text, recording: true, using: send)
         }, openHistory: {
             if isEnabled { showsHistory = true }
         })
         .id(colorScheme)
+        .background {
+            // UIKit draws its paste face above the SVG when available.
+            if !webDrawsKeyFace {
+                ScreenKeyStyle(isKeyboardControl: true, height: height).surface(
+                    ScreenKeyStyle.accessoryIcon(Image(.pasteKeyIcon), width: width), pressed: false
+                )
+                .accessibilityHidden(true)
+            }
+        }
         .frame(width: width, height: height)
         .popover(isPresented: $showsHistory, arrowEdge: .bottom) {
             ViewerMenuPanel(layout: .pasteHistory, closeID: "paste.history.close",
@@ -104,100 +192,125 @@ struct RemotePasteHistoryList: View {
 
 private struct PasteKeyControl: UIViewRepresentable {
     let id: String
+    let onPasteImage: RemotePasteImageHandler?
     let paste: (String) -> Void
     let openHistory: () -> Void
 
-    final class Target: UIView {
-        let control: UIPasteControl
-        private let historyIcon = UIImageView(image: UIImage(systemName: "clock.arrow.circlepath"))
-        var pasteText: ((String) -> Void)?
-        var openHistory: (() -> Void)?
-        private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
-
-        init(colorScheme: ColorScheme) {
-            // The system renders its paste glyph out of process, where dynamic
-            // colors can otherwise resolve against the device's appearance.
-            let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
-            let fill = UIColor(JIKAStyle.keyboardControlFill).resolvedColor(with: traits)
-            let ink = UIColor(JIKAStyle.keyboardControlInk).resolvedColor(with: traits)
-            let config = UIPasteControl.Configuration()
-            config.displayMode = .iconOnly
-            config.cornerStyle = .fixed
-            config.cornerRadius = 10
-            config.baseBackgroundColor = fill
-            config.baseForegroundColor = ink
-            control = UIPasteControl(configuration: config)
-            super.init(frame: .zero)
-            pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
-            // History remains available even while UIKit dims an empty pasteboard.
-            backgroundColor = fill
-            layer.cornerRadius = 10
-            layer.cornerCurve = .continuous
-            addSubview(control)
-            historyIcon.tintColor = ink
-            historyIcon.contentMode = .scaleAspectFit
-            historyIcon.isAccessibilityElement = false
-            historyIcon.isUserInteractionEnabled = false
-            addSubview(historyIcon)
-            // Receive holds on the containing key even when the system disables
-            // the paste control because the clipboard has no text.
-            hold.minimumPressDuration = 0.45
-            addGestureRecognizer(hold)
-        }
-
-        required init?(coder: NSCoder) { nil }
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            // On compact rows UIKit drops the glyph when asked to lay the paste
-            // control out below its icon width. Fit a full-size control to the key.
-            if bounds.width > 0, bounds.height > 0 {
-                let layoutWidth = max(44, bounds.width)
-                let scale = bounds.width / layoutWidth
-                control.bounds = CGRect(x: 0, y: 0, width: layoutWidth, height: bounds.height / scale)
-                control.center = CGPoint(x: bounds.midX, y: bounds.midY)
-                control.transform = CGAffineTransform(scaleX: scale, y: scale)
-            } else {
-                control.bounds = .zero
-            }
-            let side = min(11, bounds.width * 0.28, bounds.height * 0.24)
-            historyIcon.frame = CGRect(x: 3, y: bounds.maxY - side - 3, width: side, height: side)
-        }
-
-        @objc private func held(_ gesture: UILongPressGestureRecognizer) {
-            if gesture.state == .began { openHistory?() }
-        }
-
-        func update(enabled: Bool) {
-            isUserInteractionEnabled = enabled
-            if enabled != (control.target != nil) { control.target = enabled ? self : nil }
-            hold.isEnabled = enabled
-            control.accessibilityHint = L("paste.history.hold")
-            control.accessibilityCustomActions = enabled ? [
-                UIAccessibilityCustomAction(name: L("paste.history.title")) { [weak self] _ in
-                    self?.openHistory?()
-                    return true
-                }
-            ] : nil
-        }
-
-        override func paste(itemProviders: [NSItemProvider]) {
-            guard let pasteText, isUserInteractionEnabled, window != nil else { return }
-            // Keep the callback for the terminal tab or screen-control grant
-            // that the user actually tapped while the provider loads its text.
-            loadRemotePasteText(from: itemProviders) { [weak self] text in
-                guard let self, self.window != nil, self.isUserInteractionEnabled else { return }
-                pasteText(text)
-            }
-        }
+    func makeUIView(context: Context) -> RemotePasteKeyView {
+        RemotePasteKeyView(colorScheme: context.environment.colorScheme)
     }
 
-    func makeUIView(context: Context) -> Target { Target(colorScheme: context.environment.colorScheme) }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: RemotePasteKeyView, context: Context) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height else { return nil }
+        return CGSize(width: width, height: height)
+    }
 
-    func updateUIView(_ target: Target, context: Context) {
-        target.control.accessibilityIdentifier = id
-        target.openHistory = openHistory
-        target.pasteText = paste
-        target.update(enabled: context.environment.isEnabled)
+    func updateUIView(_ view: RemotePasteKeyView, context: Context) {
+        view.control.accessibilityIdentifier = id
+        view.pasteText = paste
+        view.onPasteImage = onPasteImage
+        view.openHistory = openHistory
+        view.acceptsRemotePasteImages(onPasteImage != nil)
+        view.setEnabled(context.environment.isEnabled)
+    }
+}
+
+final class RemotePasteKeyView: UIView {
+    let control: UIPasteControl
+    var pasteText: ((String) -> Void)?
+    var onPasteImage: RemotePasteImageHandler?
+    var openHistory: (() -> Void)?
+    private let historyIcon = UIImageView(image: UIImage(systemName: "clock.arrow.circlepath"))
+    private lazy var hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
+
+    init(colorScheme: ColorScheme) {
+        let traits = UITraitCollection(userInterfaceStyle: colorScheme == .dark ? .dark : .light)
+        let ink = UIColor(JIKAStyle.keyboardControlInk).resolvedColor(with: traits)
+        let configuration = UIPasteControl.Configuration()
+        configuration.displayMode = .iconOnly
+        configuration.cornerStyle = .fixed
+        configuration.cornerRadius = 10
+        configuration.baseBackgroundColor = UIColor(JIKAStyle.keyboardControlFill).resolvedColor(with: traits)
+        configuration.baseForegroundColor = ink
+        control = UIPasteControl(configuration: configuration)
+        super.init(frame: .zero)
+        addSubview(control)
+        control.isHidden = true
+        control.accessibilityHint = L("paste.history.hold")
+        accessibilityLabel = L("paste.history.title")
+        accessibilityTraits = .button
+        historyIcon.tintColor = ink
+        historyIcon.contentMode = .scaleAspectFit
+        historyIcon.isAccessibilityElement = false
+        addSubview(historyIcon)
+        hold.minimumPressDuration = 0.45
+        addGestureRecognizer(hold)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateClipboardAvailability),
+                                               name: UIPasteboard.changedNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateClipboardAvailability),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateClipboardAvailability()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard bounds.width > 0, bounds.height > 0 else { return }
+        // Keep the protected button large enough for UIKit to draw before fitting it to the key.
+        let intrinsic = control.intrinsicContentSize
+        let scale = min(1, bounds.width / max(44, intrinsic.width), bounds.height / max(44, intrinsic.height))
+        control.bounds = CGRect(x: 0, y: 0, width: bounds.width / scale, height: bounds.height / scale)
+        control.center = CGPoint(x: bounds.midX, y: bounds.midY)
+        control.transform = CGAffineTransform(scaleX: scale, y: scale)
+        let side = min(11, bounds.width * 0.28, bounds.height * 0.24)
+        historyIcon.frame = CGRect(x: 3, y: bounds.maxY - side - 3, width: side, height: side)
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        isUserInteractionEnabled = enabled
+        hold.isEnabled = enabled
+        if enabled != (control.target != nil) { control.target = enabled ? self : nil }
+        control.accessibilityCustomActions = enabled ? [
+            UIAccessibilityCustomAction(name: L("paste.history.title")) { [weak self] _ in
+                self?.showHistory() == true
+            }
+        ] : nil
+        updateClipboardAvailability()
+    }
+
+    @objc private func updateClipboardAvailability() {
+        guard window != nil else { return }
+        // Only inspect available types. UIKit supplies the content after a tap.
+        let clipboard = UIPasteboard.general
+        let acceptedTypes = pasteConfiguration?.acceptableTypeIdentifiers ?? []
+        let hasSupportedContent = clipboard.hasStrings || (onPasteImage != nil && clipboard.hasImages) ||
+            clipboard.contains(pasteboardTypes: acceptedTypes)
+        let canPaste = isUserInteractionEnabled && hasSupportedContent
+        control.isHidden = !canPaste
+        isAccessibilityElement = isUserInteractionEnabled && !canPaste
+    }
+
+    override func accessibilityActivate() -> Bool {
+        return isAccessibilityElement && showHistory()
+    }
+
+    override func paste(itemProviders: [NSItemProvider]) {
+        guard let pasteText else { return }
+        receiveRemotePaste(itemProviders, onPasteImage: onPasteImage, onPasteText: pasteText)
+    }
+
+    @objc private func held(_ gesture: UILongPressGestureRecognizer) {
+        if gesture.state == .began { showHistory() }
+    }
+
+    @discardableResult private func showHistory() -> Bool {
+        guard isUserInteractionEnabled, let openHistory else { return false }
+        openHistory()
+        return true
     }
 }

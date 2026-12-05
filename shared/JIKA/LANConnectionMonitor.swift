@@ -23,12 +23,16 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
     }
     @Published private(set) var allowedInterfaces: [NWInterface] = []
     @Published private(set) var currentSSIDs: [String] = []
-    @Published private(set) var currentGateways: [String] = []
+    #if os(macOS)
+    @Published private(set) var currentGateways: [LANGateway] = []
+    #endif
 
     private struct Membership {
         let interface: NWInterface
         let ssid: String?
-        let routers: [String]
+        #if os(macOS)
+        let routers: [LANGateway]
+        #endif
     }
 
     private let location = CLLocationManager()
@@ -77,7 +81,7 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
     }
 
     private var canReadSSID: Bool {
-        guard rules.isEnabled, rules.mode == .ssid else { return false }
+        guard rules.isEnabled else { return false }
         #if os(macOS)
         return location.authorizationStatus == .authorizedAlways
         #else
@@ -109,7 +113,13 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
         #endif
         // NWPath need not change when the access point switches to a different SSID.
         // This also covers systems where CoreWLAN does not deliver roam events.
+        #if os(macOS)
+        // A router at the same IP can change without an NWPath event, and
+        // a newly joined interface may not have a resolved neighbor yet.
+        guard canReadSSID || rules.canReadGateways else { return }
+        #else
         guard canReadSSID else { return }
+        #endif
         roaming = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(3)) } catch { return }
@@ -124,7 +134,9 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
         sampling = nil
         if !allowedInterfaces.isEmpty { allowedInterfaces = [] }
         if !currentSSIDs.isEmpty { currentSSIDs = [] }
+        #if os(macOS)
         if !currentGateways.isEmpty { currentGateways = [] }
+        #endif
         guard rules.isEnabled else { return }
         Task { await refresh() }
     }
@@ -154,12 +166,16 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
             for ssid in memberships.compactMap(\.ssid) where !ssids.contains(where: { $0.utf8.elementsEqual(ssid.utf8) }) {
                 ssids.append(ssid)
             }
-            let gateways = Set(memberships.flatMap(\.routers)).sorted()
+            #if os(macOS)
+            let gateways = Set(memberships.flatMap(\.routers)).sorted { ($0.ip, $0.mac) < ($1.ip, $1.mac) }
             let allowed = memberships.filter {
                 rules.matches(type: $0.interface.type, ssid: $0.ssid, routers: $0.routers)
             }.map(\.interface)
-            if !ssids.elementsEqual(currentSSIDs, by: { $0.utf8.elementsEqual($1.utf8) }) { currentSSIDs = ssids }
             if currentGateways != gateways { currentGateways = gateways }
+            #else
+            let allowed = memberships.filter { rules.matchesSSID(type: $0.interface.type, ssid: $0.ssid) }.map(\.interface)
+            #endif
+            if !ssids.elementsEqual(currentSSIDs, by: { $0.utf8.elementsEqual($1.utf8) }) { currentSSIDs = ssids }
             if allowedInterfaces != allowed { allowedInterfaces = allowed }
             sampling = nil
         }
@@ -177,26 +193,26 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
 
     private func memberships() async -> [Membership] {
         #if os(macOS)
-        guard let store,
-              let states = SCDynamicStoreCopyMultiple(store, nil, Self.serviceIP as CFArray) as? [String: [String: Any]] else { return [] }
         var routers: [String: Set<String>] = [:]
-        for state in states.values {
-            guard let name = state[kSCPropInterfaceName as String] as? String,
-                  let addresses = state[kSCPropNetIPv4Addresses as String] as? [String], !addresses.isEmpty else { continue }
-            // The two IP entities both use Addresses and Router; their interface
-            // names identify which physical link actually uses this default gateway.
-            if routers[name] == nil { routers[name] = [] }
-            if let literal = state[kSCPropNetIPv4Router as String] as? String,
-               let ip = LANInterfaceAddresses.canonicalIP(literal) {
+        if rules.canReadGateways, let store,
+           let states = SCDynamicStoreCopyMultiple(store, nil, Self.serviceIP as CFArray) as? [String: [String: Any]] {
+            for state in states.values {
+                guard let name = state[kSCPropInterfaceName as String] as? String,
+                      let addresses = state[kSCPropNetIPv4Addresses as String] as? [String], !addresses.isEmpty,
+                      let literal = state[kSCPropNetIPv4Router as String] as? String,
+                      let ip = LANInterfaceAddresses.canonicalIP(literal) else { continue }
+                // IPv4 and IPv6 service state both use InterfaceName, Addresses and Router.
                 routers[name, default: []].insert(ip)
             }
         }
-        return routers.keys.sorted().compactMap { name in
+        let wifiNames = canReadSSID ? wifi.interfaceNames() ?? [] : []
+        return Set(routers.keys).union(wifiNames).sorted().compactMap { name in
             guard let interface = IPv6Address("ff02::1%\(name)")?.interface,
                   interface.name == name, interface.type == .wifi || interface.type == .wiredEthernet else { return nil }
             let ssidBytes = canReadSSID && interface.type == .wifi ? wifi.interface(withName: name)?.ssidData() : nil
             let ssid = ssidBytes.flatMap { String(data: $0, encoding: .utf8) }
-            return Membership(interface: interface, ssid: ssid, routers: routers[name, default: []].sorted())
+            let gateways = LANGatewayNeighbors.resolve(ips: routers[name, default: []], on: interface.index)
+            return Membership(interface: interface, ssid: ssid, routers: gateways)
         }
         #else
         let path = wifiPath.currentPath
@@ -204,23 +220,8 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
         let interfaces = path.availableInterfaces.filter { $0.type == .wifi }
         guard let interface = interfaces.first, interfaces.allSatisfy({ $0.index == interface.index }) else { return [] }
         let ssid = canReadSSID ? await NEHotspotNetwork.fetchCurrent()?.ssid : nil
-        guard path == wifiPath.currentPath else { return [] }
-        let routers: [String] = path.gateways.compactMap { endpoint in
-            guard case let .hostPort(host, _) = endpoint,
-                  host.interface == nil || host.interface?.index == interface.index else { return nil }
-            let bytes: Data
-            let family: Int32
-            switch host {
-            case .ipv4(let address): (bytes, family) = (address.rawValue, AF_INET)
-            case .ipv6(let address): (bytes, family) = (address.rawValue, AF_INET6)
-            default: return nil
-            }
-            var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
-            guard bytes.withUnsafeBytes({ inet_ntop(family, $0.baseAddress, &buffer, socklen_t(buffer.count)) != nil })
-            else { return nil }
-            return LANInterfaceAddresses.canonicalIP(String(cString: buffer))
-        }
-        return [Membership(interface: interface, ssid: ssid, routers: routers)]
+        guard path == wifiPath.currentPath, !Task.isCancelled else { return [] }
+        return [Membership(interface: interface, ssid: ssid)]
         #endif
     }
 }

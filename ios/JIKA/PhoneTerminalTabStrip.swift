@@ -1,10 +1,16 @@
 import SwiftUI
 
 @MainActor
-struct PhoneTerminalTabStrip: View {
+struct PhoneTerminalTabStrip<SplitControl: View>: View {
     @ObservedObject var model: SessionModel
+    let selectedTab: UUID?
+    let leftPaneTab: UUID?
+    let rightPaneTab: UUID?
+    let select: (UUID) -> Void
+    let add: () -> Void
+    let splitControl: SplitControl?
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.terminalCameraEdge) private var cameraEdge
+    @Environment(\.viewerCameraEdge) private var cameraEdge
 
     @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 32
     @ScaledMetric(relativeTo: .subheadline) private var tabWidth: CGFloat = 152
@@ -14,9 +20,10 @@ struct PhoneTerminalTabStrip: View {
         let tabs = model.remoteTerminalTabs
         let showAdd = model.canCreateRemoteTerminalTab ||
             (model.creatingRemoteTerminalTab && model.remoteTerminalInputAllowed)
-        if !tabs.isEmpty || showAdd {
+        if !tabs.isEmpty || showAdd || splitControl != nil {
             GeometryReader { area in
-                let availableWidth = max(0, area.size.width - (showAdd ? actionWidth : 0))
+                let controlsWidth = (showAdd ? actionWidth : 0) + (splitControl == nil ? 0 : actionWidth)
+                let availableWidth = max(0, area.size.width - controlsWidth)
                 HStack(spacing: 0) {
                     if !tabs.isEmpty {
                         ScrollViewReader { proxy in
@@ -32,20 +39,21 @@ struct PhoneTerminalTabStrip: View {
                             .scrollIndicators(.hidden)
                             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
                             .frame(width: availableWidth)
-                            .onChange(of: model.selectedRemoteTerminalTabID, initial: true) { _, id in
+                            .onChange(of: selectedTab, initial: true) { _, id in
                                 if let id { proxy.scrollTo(id) }
                             }
                             .onChange(of: availableWidth) { _, _ in
-                                if let id = model.selectedRemoteTerminalTabID { proxy.scrollTo(id) }
+                                if let id = selectedTab { proxy.scrollTo(id) }
                             }
                             .onChange(of: tabs.map(\.id)) { _, _ in
-                                if let id = model.selectedRemoteTerminalTabID { proxy.scrollTo(id) }
+                                if let id = selectedTab { proxy.scrollTo(id) }
                             }
                         }
                     } else {
                         Spacer(minLength: 0)
                     }
                     if showAdd { addButton }
+                    splitControl
                 }
             }
             .frame(height: rowHeight)
@@ -61,10 +69,15 @@ struct PhoneTerminalTabStrip: View {
     }
 
     private func tabItem(_ tab: TerminalTabInfo) -> some View {
-        let selected = model.selectedRemoteTerminalTabID == tab.id
+        let selected = selectedTab == tab.id
         return HStack(spacing: 0) {
-            Button { model.selectRemoteTerminalTab(tab.id) } label: {
+            Button { select(tab.id) } label: {
                 HStack(spacing: 6) {
+                    if tab.id == leftPaneTab || tab.id == rightPaneTab {
+                        Image(systemName: tab.id == leftPaneTab ? "rectangle.lefthalf.inset.filled" : "rectangle.righthalf.inset.filled")
+                            .font(.caption)
+                            .accessibilityHidden(true)
+                    }
                     Text(verbatim: String(tab.number))
                         .font(.footnote.monospacedDigit())
                         .foregroundStyle(JIKAStyle.muted)
@@ -98,7 +111,7 @@ struct PhoneTerminalTabStrip: View {
     }
 
     private var addButton: some View {
-        Button { model.createRemoteTerminalTab() } label: {
+        Button(action: add) {
             Group {
                 if model.creatingRemoteTerminalTab {
                     ProgressView().controlSize(.small)
@@ -114,12 +127,5 @@ struct PhoneTerminalTabStrip: View {
         .disabled(!model.canCreateRemoteTerminalTab)
         .accessibilityLabel(Text(verbatim: model.creatingRemoteTerminalTab ? L("terminal.tab.creating") : L("terminal.tab.new")))
         .accessibilityIdentifier("terminal.tabs.add")
-    }
-}
-
-extension EnvironmentValues {
-    var terminalCameraEdge: Edge.Set {
-        guard #available(iOS 27.1, *), let edge = toolbarVerticalEdge else { return [] }
-        return edge == .trailing ? .trailing : .leading
     }
 }

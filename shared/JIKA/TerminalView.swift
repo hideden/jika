@@ -3,12 +3,13 @@ import SwiftUI
 import WebKit
 #if os(macOS)
 import AppKit
+import UniformTypeIdentifiers
 #else
 import GameController
 #endif
 
 #if os(iOS)
-private enum TerminalPhoneKeyboardMode: String { case closed, custom, system }
+enum TerminalPhoneKeyboardMode: String { case closed, custom, system }
 
 private struct TerminalDraftRequest: Identifiable {
     let id = UUID()
@@ -30,9 +31,17 @@ final class TerminalDisplay: ObservableObject {
     fileprivate let isHost: Bool
     @Published fileprivate(set) var revision = UUID()
     @Published fileprivate(set) var renderError: String?
+    @Published var imagePasteError: String?
+    @Published private(set) var uploadingTerminalImage = false
+    private(set) var imagePastePresentation = UUID()
+    private var imageUpload: Task<Void, Never>?
+    #if os(iOS)
+    fileprivate weak var imagePasteSession: SessionModel?
+    #endif
     fileprivate var columns = 80
     fileprivate var rows = 24
     private(set) var measuredStableGrid: (columns: Int, rows: Int)?
+    private(set) var measuredCellSize: CGSize?
     fileprivate enum Update {
         case output(Data)
         case grid(Int?, Int?, sharedViewport: Bool)
@@ -41,6 +50,55 @@ final class TerminalDisplay: ObservableObject {
 
     init(isHost: Bool = false) {
         self.isHost = isHost
+    }
+
+    var canInsertImagePath: Bool {
+        guard renderError == nil, let surface = storedSurface, surface.acceptsPaste,
+              surface.webView.window != nil else { return false }
+        #if os(iOS)
+        return inputDraft == nil
+        #else
+        return true
+        #endif
+    }
+
+    func beginImageUpload(_ upload: @escaping @MainActor () async -> Void) {
+        let presentation = imagePastePresentation
+        uploadingTerminalImage = true
+        imageUpload = Task {
+            if !Task.isCancelled { await upload() }
+            if imagePastePresentation == presentation {
+                imageUpload = nil
+                uploadingTerminalImage = false
+            }
+        }
+    }
+
+    func cancelImagePaste() {
+        imagePastePresentation = UUID()
+        imageUpload?.cancel()
+        imageUpload = nil
+        if uploadingTerminalImage { uploadingTerminalImage = false }
+        if imagePasteError != nil { imagePasteError = nil }
+        // The representable may be hiding during a SwiftUI update. Refresh the
+        // paste controls on the next turn so they capture the new presentation.
+        Task { @MainActor [weak self] in self?.objectWillChange.send() }
+    }
+
+    @discardableResult
+    func pasteImageFilePath(_ path: String, into revision: UUID, isCurrent: () -> Bool = { true }) async -> Bool {
+        let presentation = imagePastePresentation
+        guard self.revision == revision, canInsertImagePath, !Task.isCancelled, isCurrent(),
+              let argument = TerminalImagePath.shellArgument(path), let surface = storedSurface else { return false }
+        // Query the live renderer. Submit from Swift so the original attachment can be checked
+        // again after WebKit replies, before any bytes enter the shell.
+        let mode = try? await surface.webView.callAsyncJavaScript("return peerTerminal.imagePasteBracketed()",
+                                                                  arguments: [:], in: nil, contentWorld: .page)
+        guard let bracketed = mode as? Bool, presentation == imagePastePresentation, self.revision == revision,
+              canInsertImagePath, !Task.isCancelled, isCurrent(), let onInput else { return false }
+        let input = bracketed ? "\u{1b}[200~" + argument + "\u{1b}[201~" : argument
+        onInput(Data(input.utf8))
+        return true
     }
 
     func setGrid(columns: Int, rows: Int, sharedViewport: Bool = false) {
@@ -111,10 +169,12 @@ final class TerminalDisplay: ObservableObject {
     var onInput: ((Data) -> Void)?
     var onResize: ((Int, Int) -> Void)?
     var onRemoteResize: ((Int, Int, Int, Int) -> Void)?
-    fileprivate func reportViewport(columns: Int, rows: Int, stableColumns: Int, stableRows: Int, enabled: Bool) {
+    fileprivate func reportViewport(columns: Int, rows: Int, stableColumns: Int, stableRows: Int,
+                                    cellSize: CGSize?, enabled: Bool) {
         self.columns = columns
         self.rows = rows
         measuredStableGrid = (stableColumns, stableRows)
+        measuredCellSize = cellSize
         if enabled { notifyViewport() }
     }
 
@@ -130,7 +190,7 @@ final class TerminalDisplay: ObservableObject {
     #if os(iOS)
     var onSwitchTab: ((Bool) -> Void)?
     fileprivate var phoneKeyboardMode: TerminalPhoneKeyboardMode = .closed
-    private var keyboardPresentationID: UUID?
+    fileprivate private(set) var keyboardPresentationID: UUID?
     fileprivate func beginKeyboardPresentation(_ id: UUID) {
         guard keyboardPresentationID != id else { return }
         keyboardPresentationID = id
@@ -146,6 +206,60 @@ final class TerminalDisplay: ObservableObject {
         storedSurface?.webView.evaluateJavaScript("window.peerTerminal?.dismissShortcuts()")
     }
     @Published fileprivate var inputDraft: TerminalDraftRequest?
+
+    var hasInputDraft: Bool { inputDraft != nil }
+
+    @Published fileprivate(set) var accessoryModifiers: [String: String] = [:]
+
+    func acceptsSharedAccessory(target: UUID) -> Bool {
+        revision == target && storedSurface?.acceptsSharedAccessoryInput == true
+    }
+
+    func pasteFromSharedAccessory(_ text: String, target: UUID) -> Bool {
+        acceptsSharedAccessory(target: target) && paste(text, into: target)
+    }
+
+    func sharedAccessoryImagePaste(target: UUID) -> RemotePasteImageHandler? {
+        guard acceptsSharedAccessory(target: target), let session = imagePasteSession,
+              let attachment = session.terminalImagePasteTarget(for: self) else { return nil }
+        return { [weak self, weak session] result in
+            guard let self, let session, acceptsSharedAccessory(target: target),
+                  session.terminalImagePasteTarget(for: self) == attachment else { return }
+            session.pasteTerminalImage(result, into: attachment)
+        }
+    }
+
+    func performSharedAccessoryKey(_ key: String, target: UUID) {
+        guard acceptsSharedAccessory(target: target) else { return }
+        storedSurface?.webView.callAsyncJavaScript("peerTerminal.performSharedAccessoryKey(key)",
+            arguments: ["key": key], in: nil, in: .page, completionHandler: nil)
+    }
+
+    func sendKeyboardInput(_ frame: GuestInputFrame) {
+        guard let surface = storedSurface, surface.acceptsSharedKeyboardInput else { return }
+        let name: String
+        let literal: String?
+        let modifiers: [GuestInputFrame.Modifier]
+        switch frame {
+        case let .text(text):
+            name = ""
+            literal = text
+            modifiers = []
+        case let .key(key, flags):
+            name = key.rawValue
+            literal = key.printableText(shifted: flags.contains(.shift))
+            modifiers = flags
+        default: return
+        }
+        surface.webView.callAsyncJavaScript("peerTerminal.sendSharedKeyboardKey(name, literal, flags)",
+            arguments: ["name": name, "literal": literal as Any? ?? NSNull(), "flags": modifiers.map(\.rawValue)],
+            in: nil, in: .page, completionHandler: nil)
+    }
+
+    func showKeyboardShortcuts() {
+        guard let surface = storedSurface, surface.acceptsSharedKeyboardInput else { return }
+        surface.webView.evaluateJavaScript("peerTerminal.toggleSharedKeyboardShortcuts()")
+    }
 
     func dismissInputDraft() {
         inputDraft = nil
@@ -169,10 +283,16 @@ final class TerminalDisplay: ObservableObject {
     }
 
     func pasteFromDoubleTap(using pasteboard: UIPasteboard, history: RemotePasteHistory) {
-        guard let surface = storedSurface, surface.acceptsDoubleTapPaste,
-              pasteboard.hasStrings else { return }
+        guard let surface = storedSurface, surface.acceptsDoubleTapPaste else { return }
+        let imageTarget = imagePasteSession?.terminalImagePasteTarget(for: self)
+        guard pasteboard.hasStrings || (imageTarget != nil && pasteboard.hasImages) else { return }
         let targetRevision = revision
-        loadRemotePasteText(from: pasteboard.itemProviders) { [weak self, weak surface] text in
+        loadRemotePaste(from: pasteboard.itemProviders, onPasteImage: imageTarget.map { target in
+            { [weak self, weak surface] result in
+                guard surface?.acceptsDoubleTapPaste == true else { return }
+                self?.imagePasteSession?.pasteTerminalImage(result, into: target)
+            }
+        }) { [weak self, weak surface] text in
             guard let self, surface?.acceptsDoubleTapPaste == true else { return }
             history.send(text, recording: true) { self.paste($0, into: targetRevision) }
         }
@@ -263,6 +383,7 @@ final class TerminalDisplay: ObservableObject {
     }
 
     func reset() {
+        cancelImagePaste()
         #if os(iOS)
         cancelDictationDraft()
         pasteKeyFrame = nil
@@ -278,6 +399,7 @@ final class TerminalDisplay: ObservableObject {
         columns = 80
         rows = 24
         measuredStableGrid = nil
+        measuredCellSize = nil
         revision = UUID()
     }
 
@@ -315,7 +437,51 @@ private final class DesktopTerminalWebView: WKWebView {
     var supportsClearPage: Bool { responds(to: NSSelectorFromString("_setDrawsBackground:")) }
     override var isOpaque: Bool { !supportsClearPage }
     var onWindowChange: (() -> Void)?
+    var canDropImageFile: (() -> Bool)?
+    var onImageFileDrop: ((URL) -> Bool)?
     private weak var observedWindow: NSWindow?
+    private var isFileDrag = false
+    private var draggedImageFile: URL?
+
+    override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        let pasteboard = sender.draggingPasteboard
+        isFileDrag = pasteboard.availableType(from: [.fileURL]) != nil
+        guard isFileDrag else { return super.draggingEntered(sender) }
+        draggedImageFile = Self.imageFile(from: pasteboard)
+        return draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        guard isFileDrag else { return super.draggingUpdated(sender) }
+        guard draggedImageFile != nil, canDropImageFile?() == true, sender.draggingSourceOperationMask.contains(.copy) else { return [] }
+        return .copy
+    }
+
+    override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+        if !isFileDrag { super.draggingExited(sender) }
+        isFileDrag = false
+        draggedImageFile = nil
+    }
+
+    override func prepareForDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        isFileDrag ? draggingUpdated(sender) == .copy : super.prepareForDragOperation(sender)
+    }
+
+    override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        guard isFileDrag else { return super.performDragOperation(sender) }
+        defer { draggedImageFile = nil; isFileDrag = false }
+        guard draggingUpdated(sender) == .copy, let file = Self.imageFile(from: sender.draggingPasteboard) else { return false }
+        return onImageFileDrop?(file) == true
+    }
+
+    private static func imageFile(from pasteboard: NSPasteboard) -> URL? {
+        guard let files = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL],
+              files.count == 1, let file = files.first, file.isFileURL,
+              TerminalImagePath.shellArgument(file.path) != nil,
+              let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .contentTypeKey]),
+              values.isRegularFile == true, values.contentType?.conforms(to: .image) == true else { return nil }
+        return file
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -362,19 +528,79 @@ enum TerminalKeyboardLocalization {
 }
 
 @MainActor
+private struct TerminalFileLinks {
+    let roots: [String]
+    let home: String?
+    let open: (String) -> Void
+
+    init?(files: FileTransferSession, onOpen: @escaping (SharedFolderLocation) -> Void) {
+        guard !files.terminalPathRoots.isEmpty, let grant = files.grant else { return nil }
+        roots = files.terminalPathRoots
+        home = files.terminalHome
+        open = { [weak files] path in
+            if files?.grant == grant, let location = files?.terminalLocation(for: path) { onOpen(location) }
+        }
+    }
+}
+
+@MainActor
+private final class TerminalLinkHandler {
+    var openURL: ((URL) -> Void)?
+    var fileLinks: TerminalFileLinks?
+    #if os(iOS)
+    var keyboardModeChanged: ((TerminalPhoneKeyboardMode) -> Void)?
+    #endif
+}
+
+@MainActor
 private final class TerminalSurface: NSObject, WKNavigationDelegate {
     let webView: WKWebView
     private weak var display: TerminalDisplay?
     private let isHost: Bool
     private let page: URL?
     private var ready = false
+    private var inlineImagesEnabled = false
+    private var inlineImagesObservation: AnyCancellable?
+    private weak var linkHandler: TerminalLinkHandler?
+    private var linksEnabled = false
+    private var sharedPathRoots: [String] = []
+    private var sharedPathHome: String?
+    func setURLHandler(_ handler: TerminalLinkHandler) {
+        let roots = handler.fileLinks?.roots ?? []
+        let home = handler.fileLinks?.home
+        let changed = linksEnabled != (handler.openURL != nil) || sharedPathRoots != roots || sharedPathHome != home
+        linksEnabled = handler.openURL != nil
+        sharedPathRoots = roots
+        sharedPathHome = home
+        linkHandler = handler
+        if ready && changed { applyURLHandler() }
+    }
+
+    private func applyURLHandler() {
+        #if os(iOS)
+        let visible = pageVisible
+        #else
+        let visible = viewportVisible
+        #endif
+        webView.callAsyncJavaScript("peerTerminal.setWebLinksEnabled(web); peerTerminal.setSharedPathRoots(roots, home)",
+                                    arguments: ["web": linksEnabled && visible, "roots": visible ? sharedPathRoots : [],
+                                                "home": visible ? sharedPathHome ?? "" : ""],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
     private var writing = false
     private var enabled = false
     private var backgroundReplies = false
     private var appearance = TerminalAppearance.standard
     #if os(iOS)
     private var pageVisible = false
+    private var paneFocused = true
+    private var reportsInactiveViewport = false
     private var keyboardVisible = false
+    private var keyboardRequest = 0
+    private var systemKeyboardDismissal: Int?
+    private var systemKeyboardPresented = false
+    private var sharedKeyboardMode: TerminalPhoneKeyboardMode?
+    private var usesSharedKeyboard = false
     private var portraitFull = TerminalKeyboardPreferences.portraitFull
     private var landscapeFull = TerminalKeyboardPreferences.landscapeFull
     private var repeatDelayMilliseconds = TerminalKeyboardPreferences.repeatDelayMilliseconds(for: .terminal)
@@ -387,6 +613,7 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     private var running = false
     private var viewportVisible = false
     private var pendingHostViewport: CGSize?
+    private weak var imagePasteSession: SessionModel?
     #endif
     private var valid = true
     var acceptsPaste: Bool {
@@ -398,6 +625,14 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     }
 
     #if os(iOS)
+    var acceptsSharedAccessoryInput: Bool {
+        acceptsPaste && paneFocused && usesSharedKeyboard && display?.phoneKeyboardMode != .custom && display?.inputDraft == nil
+    }
+
+    var acceptsSharedKeyboardInput: Bool {
+        acceptsPaste && paneFocused && usesSharedKeyboard && display?.phoneKeyboardMode == .custom && display?.inputDraft == nil
+    }
+
     var acceptsDoubleTapPaste: Bool {
         guard acceptsPaste, let display, display.inputDraft == nil,
               let state = webView.window?.windowScene?.activationState else { return false }
@@ -431,6 +666,11 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         webView = MobileTerminalWebView(frame: .zero, configuration: configuration)
         #endif
         super.init()
+        inlineImagesObservation = TerminalProfileStore.shared.$inlineImagesEnabled.sink { [weak self] enabled in
+            guard let self else { return }
+            inlineImagesEnabled = enabled
+            if ready { applyInlineImages() }
+        }
         #if os(macOS)
         if desktopView.supportsClearPage {
             desktopView.setValue(false, forKey: "drawsBackground")
@@ -438,6 +678,11 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         }
         profileObservation = TerminalProfileStore.shared.$profile.sink { [weak self] in self?.setAppearance($0) }
         desktopView.onWindowChange = { [weak self] in self?.updateDesktopPresentation() }
+        if !desktopView.registeredDraggedTypes.contains(.fileURL) {
+            desktopView.registerForDraggedTypes(desktopView.registeredDraggedTypes + [.fileURL])
+        }
+        desktopView.canDropImageFile = { [weak self] in self?.canDropImageFile == true }
+        desktopView.onImageFileDrop = { [weak self] file in self?.dropImageFile(file) == true }
         updateDesktopPresentation()
         #endif
         receiver.surface = self
@@ -489,10 +734,12 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             #endif
             webView.evaluateJavaScript("peerTerminal.setHost(\(isHost), \(touchControls))")
             applyAppearance()
+            applyURLHandler()
+            applyInlineImages()
             #if os(macOS)
             updateViewport()
             #else
-            webView.evaluateJavaScript("peerTerminal.setKeyboardVisible(\(keyboardVisible))")
+            webView.evaluateJavaScript("peerTerminal.setPaneFocused(\(paneFocused), \(usesSharedKeyboard)); peerTerminal.setKeyboardVisible(\(keyboardVisible))")
             applyAccessoryLayout(TerminalAccessoryPreferences.shared.layout)
             applyCustomKeyboardPreferences()
             applyUnobscuredViewport()
@@ -508,6 +755,19 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
                   let base64 = message["value"] as? String, base64.utf8.count <= 1368,
                   let bytes = Data(base64Encoded: base64), !bytes.isEmpty, bytes.count <= 1024 else { return }
             display?.onInput?(bytes)
+        case "openURL", "openSharedPath":
+            guard ready, !isHost, webView.window != nil else { return }
+            #if os(iOS)
+            guard pageVisible, paneFocused, display?.inputDraft == nil else { return }
+            #else
+            guard selected, webView.window?.isVisible == true else { return }
+            #endif
+            if type == "openSharedPath" {
+                if let path = message["path"] as? String { linkHandler?.fileLinks?.open(path) }
+            } else if let text = message["url"] as? String, text.utf8.count <= 32_768,
+                      let url = URL(string: text), BrowserAddress.isWebURL(url) {
+                linkHandler?.openURL?(url)
+            }
         case "copySelection":
             guard ready, webView.window != nil, let text = message["text"] as? String else { return }
             #if os(iOS)
@@ -517,6 +777,11 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             #endif
             _ = CopyButton.copyToClipboard(text)
         #if os(iOS)
+        case "accessoryModifiers":
+            guard paneFocused, usesSharedKeyboard, let display, let ctrl = message["ctrl"] as? String,
+                  let alt = message["alt"] as? String else { return }
+            let states = ["ctrl": ctrl, "alt": alt].filter { !$0.value.isEmpty }
+            if display.accessoryModifiers != states { display.accessoryModifiers = states }
         case "closedRowLayout":
             guard ready, !isHost, let values = message["layout"] as? [String: CGFloat],
                   let layout = TerminalClosedRowLayout(values), let display, display.closedRowLayout != layout else { return }
@@ -541,7 +806,10 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         case "keyboardPreference":
             guard enabled, pageVisible, display?.inputDraft == nil, let name = message["mode"] as? String,
                   let mode = TerminalPhoneKeyboardMode(rawValue: name) else { return }
+            keyboardRequest += 1
             display?.phoneKeyboardMode = mode
+            systemKeyboardPresented = mode == .system && keyboardVisible
+            linkHandler?.keyboardModeChanged?(mode)
             // Focusing an HTML textarea can leave DOM focus in place while UIKit's
             // input session still belongs to the previous editor or keyboard.
             if mode == .system, webView.window != nil, !keyboardVisible {
@@ -571,8 +839,20 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             let stableCols = message["stableCols"] as? Int ?? cols
             let stableRows = message["stableRows"] as? Int ?? rows
             guard (2...500).contains(stableCols), (1...250).contains(stableRows) else { return }
+            #if os(iOS)
+            let reportSize = enabled || reportsInactiveViewport
+            #else
+            let reportSize = enabled
+            #endif
+            let cellSize: CGSize?
+            if isHost, let width = message["cellWidth"] as? Double, (1...128).contains(width),
+               let height = message["cellHeight"] as? Double, (1...128).contains(height) {
+                cellSize = CGSize(width: width, height: height)
+            } else {
+                cellSize = nil
+            }
             display?.reportViewport(columns: cols, rows: rows, stableColumns: stableCols, stableRows: stableRows,
-                                    enabled: enabled)
+                                    cellSize: cellSize, enabled: reportSize)
         #if os(macOS)
         case "hostGridSize":
             guard isHost, selected, let width = message["width"] as? Double,
@@ -587,10 +867,15 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         }
     }
 
+    private func applyInlineImages() {
+        webView.evaluateJavaScript("peerTerminal.setInlineImages(\(inlineImagesEnabled))")
+    }
+
     func setActive(_ value: Bool, backgroundReplies: Bool = false) {
         let changed = enabled != value
         guard changed || self.backgroundReplies != backgroundReplies else { return }
         enabled = value
+        if changed, !value { display?.cancelImagePaste() }
         self.backgroundReplies = backgroundReplies
         #if os(macOS)
         if changed, !value, let window = webView.window, let responder = window.firstResponder as? NSView,
@@ -620,11 +905,37 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     }
 
     #if os(macOS)
-    func setPresentation(running: Bool, selected: Bool) {
+    func setPresentation(running: Bool, selected: Bool, imagePasteSession: SessionModel?) {
         self.running = running
         self.selected = selected
+        self.imagePasteSession = imagePasteSession
         webView.isHidden = !selected
         updateDesktopPresentation()
+    }
+
+    private var canDropImageFile: Bool {
+        guard let display, display.canInsertImagePath, !display.uploadingTerminalImage,
+              let window = webView.window, window.isVisible, !window.isMiniaturized, window.attachedSheet == nil else { return false }
+        return isHost || imagePasteSession?.terminalImagePasteTarget(for: display) != nil
+    }
+
+    private func dropImageFile(_ file: URL) -> Bool {
+        guard canDropImageFile, let display else { return false }
+        if isHost {
+            let revision = display.revision
+            let presentation = display.imagePastePresentation
+            Task { [weak self, weak display] in
+                guard let self, let display else { return }
+                await display.pasteImageFilePath(file.path, into: revision) {
+                    self.canDropImageFile && display.imagePastePresentation == presentation
+                }
+            }
+        } else {
+            guard let session = imagePasteSession, let target = session.terminalImagePasteTarget(for: display) else { return false }
+            session.pasteTerminalImageFile(file, into: target)
+        }
+        focusSelectedPane()
+        return true
     }
 
     fileprivate func updateDesktopPresentation() {
@@ -633,7 +944,10 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         if visible { growSelectedHostWindow() } else { pendingHostViewport = nil }
         if viewportVisible != visible {
             viewportVisible = visible
-            if ready { updateViewport() }
+            if ready {
+                updateViewport()
+                applyURLHandler()
+            }
         }
         let sessionRunning = isHost ? display?.isHostRunning == true : running
         setActive(visible && sessionRunning, backgroundReplies: isHost && sessionRunning)
@@ -729,13 +1043,41 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
                                     in: nil, in: .page, completionHandler: nil)
     }
 
+    func setPanePresentation(focused: Bool, sharedMode: TerminalPhoneKeyboardMode?, usesSharedKeyboard: Bool,
+                             reportsViewport: Bool) {
+        if reportsInactiveViewport != reportsViewport {
+            reportsInactiveViewport = reportsViewport
+            if reportsViewport { display?.notifyViewport() }
+        }
+        guard paneFocused != focused || self.usesSharedKeyboard != usesSharedKeyboard || sharedKeyboardMode != sharedMode else { return }
+        let next = focused ? sharedMode ?? display?.phoneKeyboardMode ?? .closed : .closed
+        let changeMode = next != display?.phoneKeyboardMode
+        if paneFocused != focused || changeMode {
+            keyboardRequest += 1
+            systemKeyboardPresented = false
+        }
+        paneFocused = focused
+        self.usesSharedKeyboard = usesSharedKeyboard
+        sharedKeyboardMode = sharedMode
+        display?.phoneKeyboardMode = next
+        guard ready else { return }
+        var script = "peerTerminal.setPaneFocused(\(focused), \(usesSharedKeyboard))"
+        if changeMode, focused, enabled, pageVisible, display?.inputDraft == nil {
+            script += "; " + phoneKeyboardPresentationScript()
+        }
+        webView.evaluateJavaScript(script)
+    }
+
     func updateKeyboardGeometry() {
         guard valid, ready, let window = webView.window, !webView.bounds.isEmpty else { return }
         let bounds = webView.bounds
         let height = min(bounds.height, display?.keyboardControlsHeight ?? 57)
         let keyboard = CGRect(x: bounds.minX, y: bounds.maxY - height, width: bounds.width, height: height)
         let safe = TerminalKeyboardInsets.inWindow(window, keyboard: webView.convert(keyboard, to: window))
-        let values = [window.bounds.width, window.bounds.height, safe.left, safe.right, safe.bottom]
+        // A full-width renderer can stop at the safe area. A pane narrower than
+        // that selects a keyboard layout that actually fits its own viewport.
+        let width = bounds.width < window.safeAreaLayoutGuide.layoutFrame.width - 1 ? bounds.width : window.bounds.width
+        let values = [width, window.bounds.height, safe.left, safe.right, safe.bottom]
         let isPad = window.traitCollection.userInterfaceIdiom == .pad
         if let geometry = keyboardGeometry, geometry.dimensions == values, geometry.isPad == isPad { return }
         keyboardGeometry = (values, isPad)
@@ -747,7 +1089,28 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     func setKeyboardVisible(_ visible: Bool) {
         guard valid else { return }
         keyboardVisible = visible
+        if visible, paneFocused, display?.phoneKeyboardMode == .system, display?.inputDraft == nil {
+            systemKeyboardPresented = true
+            systemKeyboardDismissal = nil
+        }
         if ready { webView.evaluateJavaScript("peerTerminal.setKeyboardVisible(\(visible))") }
+    }
+
+    func systemKeyboardWillHide() {
+        // The offscreen frame can arrive before the hide notification.
+        systemKeyboardDismissal = systemKeyboardPresented && acceptsPaste && paneFocused && display?.inputDraft == nil &&
+            display?.phoneKeyboardMode == .system ? keyboardRequest : nil
+        setKeyboardVisible(false)
+    }
+
+    func systemKeyboardDidHide() {
+        defer { systemKeyboardDismissal = nil }
+        guard systemKeyboardDismissal == keyboardRequest, !keyboardVisible, acceptsPaste, paneFocused,
+              display?.inputDraft == nil, display?.phoneKeyboardMode == .system else { return }
+        systemKeyboardPresented = false
+        display?.phoneKeyboardMode = .closed
+        linkHandler?.keyboardModeChanged?(.closed)
+        webView.evaluateJavaScript(phoneKeyboardPresentationScript())
     }
 
     private func phoneKeyboardPresentationScript(resuming: Bool = false) -> String {
@@ -767,6 +1130,8 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     func setPageVisible(_ visible: Bool) {
         guard valid, pageVisible != visible else { return }
         pageVisible = visible
+        if !visible { display?.cancelImagePaste() }
+        if ready { applyURLHandler() }
         guard ready && enabled else { return }
         if visible {
             // Let UIKit finish presenting the terminal before activating WebKit's editor.
@@ -778,22 +1143,36 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
 
     func restoreVisiblePhoneKeyboard() {
         guard valid, ready, enabled, pageVisible, display?.inputDraft == nil, webView.window != nil else { return }
-        webView.evaluateJavaScript(phoneKeyboardPresentationScript(resuming: true))
+        // The split can acquire a mode before its WKWebView appears. Apply that mode
+        // even if this local renderer has not presented its keyboard yet.
+        webView.evaluateJavaScript(phoneKeyboardPresentationScript(resuming: display?.phoneKeyboardMode == .closed))
     }
 
     private func openInputDraft(_ kind: TerminalDraftRequest.Kind, systemKeyboard: Bool) {
         guard valid, ready, enabled, pageVisible, !isHost, webView.window != nil,
               let display, display.inputDraft == nil else { return }
-        if !systemKeyboard && display.phoneKeyboardMode == .system { display.phoneKeyboardMode = .closed }
+        // UIKit may finish hiding xterm's keyboard after the draft takes focus.
+        // Only a keyboard shown for this editor can later dismiss its mode.
+        systemKeyboardPresented = false
+        keyboardRequest += 1
+        if !systemKeyboard && display.phoneKeyboardMode == .system {
+            display.phoneKeyboardMode = .closed
+            linkHandler?.keyboardModeChanged?(.closed)
+        }
+        display.cancelImagePaste()
         display.inputDraft = TerminalDraftRequest(revision: display.revision, kind: kind)
         webView.evaluateJavaScript("peerTerminal.setDraftOpen(true)")
     }
 
     func closeDraftEditor() {
         guard valid, ready, display?.inputDraft == nil else { return }
-        var script = "peerTerminal.setDraftOpen(false)"
-        if enabled, pageVisible, webView.window != nil { script += "; " + phoneKeyboardPresentationScript(resuming: true) }
-        webView.evaluateJavaScript(script)
+        let request = keyboardRequest
+        webView.evaluateJavaScript("peerTerminal.setDraftOpen(false)") { [weak self] _, _ in
+            // SwiftUI can still be dismantling the draft's first responder when its binding clears.
+            guard let self, valid, ready, enabled, pageVisible, paneFocused, keyboardRequest == request,
+                  display?.inputDraft == nil, webView.window != nil else { return }
+            webView.evaluateJavaScript(phoneKeyboardPresentationScript(resuming: true))
+        }
     }
 
     func prepareDraftPaste(_ text: String) async -> Data? {
@@ -846,6 +1225,7 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
 
     func invalidate() {
         valid = false
+        inlineImagesObservation = nil
         webView.stopLoading()
         webView.navigationDelegate = nil
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "terminalEvents")
@@ -867,16 +1247,32 @@ private struct TerminalWebView: NSViewRepresentable {
     var onInput: ((Data) -> Void)? = nil
     var onRemoteResize: ((Int, Int, Int, Int) -> Void)? = nil
     var onFailure: (() -> Void)? = nil
+    var onOpenURL: ((URL) -> Void)? = nil
+    var fileLinks: TerminalFileLinks? = nil
+    var imagePasteSession: SessionModel? = nil
 
-    func makeNSView(context: Context) -> WKWebView {
+    func makeCoordinator() -> TerminalLinkHandler { TerminalLinkHandler() }
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        let renderer = display.surface.webView
+        renderer.removeFromSuperview()
+        renderer.frame = container.bounds
+        renderer.autoresizingMask = [.width, .height]
+        container.addSubview(renderer)
         if let onInput { display.onInput = onInput }
         if let onRemoteResize { display.onRemoteResize = onRemoteResize }
         if let onFailure { display.onFailure = onFailure }
-        return display.surface.webView
+        return container
     }
 
-    func updateNSView(_ nsView: WKWebView, context: Context) {
-        display.surface.setPresentation(running: running, selected: isSelected)
+    func updateNSView(_ container: NSView, context: Context) {
+        // A retiring SwiftUI tree may still update after the renderer moved to another window.
+        guard display.surface.webView.superview === container else { return }
+        context.coordinator.openURL = onOpenURL
+        context.coordinator.fileLinks = fileLinks
+        display.surface.setURLHandler(context.coordinator)
+        display.surface.setPresentation(running: running, selected: isSelected, imagePasteSession: imagePasteSession)
     }
 }
 
@@ -901,6 +1297,7 @@ struct ShellTerminalPane: View {
             }
             TerminalWebView(display: display, isSelected: isSelected)
                 .id(display.revision)
+                .modifier(TerminalImagePasteFeedback(display: display))
         }
     }
 }
@@ -908,36 +1305,60 @@ struct ShellTerminalPane: View {
 @MainActor
 struct RemoteTerminalPane: View {
     @ObservedObject private var model: SessionModel
+    @ObservedObject private var attachment: RemoteTerminalAttachment
     @ObservedObject private var display: TerminalDisplay
     private let isSelected: Bool
 
     let showsTabBar: Bool
+    @ObservedObject private var browser: BrowserTunnelSession
+    @ObservedObject private var files: FileTransferSession
+    @State private var fileLocation: SharedFolderLocation?
+    let onOpenFile: ((SharedFolderLocation) -> Void)?
+    let onOpenURL: ((URL) -> Void)?
 
-    init(model: SessionModel, isSelected: Bool = true, showsTabBar: Bool = true) {
+    init(model: SessionModel, attachment: RemoteTerminalAttachment? = nil, isSelected: Bool = true, showsTabBar: Bool = true, onOpenURL: ((URL) -> Void)? = nil,
+         onOpenFile: ((SharedFolderLocation) -> Void)? = nil) {
+        self.onOpenFile = onOpenFile
+        self.browser = model.browser
+        self.files = model.files
+        self.onOpenURL = onOpenURL
         self.model = model
-        display = model.terminalDisplay
+        let stream = attachment ?? model.primaryTerminal
+        self.attachment = stream
+        display = stream.display
         self.isSelected = isSelected
         self.showsTabBar = showsTabBar
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            RemoteTerminalHeader(model: model, renderError: display.renderError, showsTabBar: showsTabBar)
+            RemoteTerminalHeader(model: model, state: attachment.state, visibleRevision: isSelected ? display.revision : nil,
+                                 renderError: display.renderError, showsTabBar: showsTabBar)
             TerminalWebView(
                 display: display,
                 isSelected: isSelected,
-                running: model.terminalState == .active && model.remoteTerminalInputAllowed,
-                onInput: { [weak model] bytes in model?.sendTerminalInput(bytes) },
-                onRemoteResize: { [weak model] columns, rows, stableColumns, stableRows in
-                    model?.resizeTerminal(columns: columns, rows: rows, stableColumns: stableColumns, stableRows: stableRows)
+                running: attachment.state == .active && model.remoteTerminalInputAllowed,
+                onInput: { [weak model, weak attachment] bytes in
+                    if let attachment { model?.sendTerminalInput(bytes, to: attachment) }
                 },
-                onFailure: { [weak model] in model?.closeTerminal() }
+                onRemoteResize: { [weak attachment] columns, rows, stableColumns, stableRows in
+                    attachment?.resize(columns: columns, rows: rows, stableColumns: stableColumns, stableRows: stableRows)
+                },
+                onFailure: { [weak attachment] in
+                    guard let attachment else { return }
+                    attachment.detach()
+                    attachment.state = .closed(attachment.display.renderError ?? L("control.remote.ended"))
+                },
+                onOpenURL: browser.allowed ? onOpenURL : nil,
+                fileLinks: TerminalFileLinks(files: files, onOpen: onOpenFile ?? { fileLocation = $0 }),
+                imagePasteSession: model
             )
             .id(display.revision)
+            .modifier(TerminalImagePasteFeedback(display: display))
             .overlay(alignment: .topTrailing) {
-                if model.canFitTerminalToThisDevice {
+                if attachment.canFitToThisDevice {
                     Button("terminal.fit.to.device", systemImage: "arrow.up.left.and.arrow.down.right") {
-                        model.fitTerminalToThisDevice()
+                        attachment.fitToThisDevice()
                     }
                     .controlSize(.small)
                     .padding(8)
@@ -945,6 +1366,7 @@ struct RemoteTerminalPane: View {
                 }
             }
         }
+        .sheet(item: $fileLocation) { RemoteFileBrowser(model: model, opening: $0) }
     }
 }
 #else
@@ -955,12 +1377,24 @@ private struct TerminalWebView: UIViewControllerRepresentable {
     let inputEnabled: Bool
     let appearance: TerminalAppearance
     let keyboardPresentationID: UUID
+    var onOpenURL: ((URL) -> Void)?
+    var fileLinks: TerminalFileLinks?
+    var paneFocused = true
+    var sharedKeyboardMode: TerminalPhoneKeyboardMode?
+    var usesSharedKeyboard = false
+    var onKeyboardModeChange: ((TerminalPhoneKeyboardMode) -> Void)?
+    @Environment(\.splitKeyboardHeight) private var splitKeyboardHeight
     @AppStorage(TerminalKeyboardPreferences.portraitFullKey) private var portraitFull = false
     @AppStorage(TerminalKeyboardPreferences.landscapeFullKey) private var landscapeFull = false
     @AppStorage(TerminalKeyboardPreferences.Scope.terminal.repeatDelayTenthsKey)
     private var repeatDelayTenths = TerminalKeyboardPreferences.defaultRepeatDelayTenths
     final class Controller: UIViewController {
         let surface: TerminalSurface
+        var splitKeyboardHeight: CGFloat = 0 {
+            didSet {
+                if splitKeyboardHeight != oldValue { updateViewport() }
+            }
+        }
 
         init(surface: TerminalSurface) {
             self.surface = surface
@@ -992,10 +1426,15 @@ private struct TerminalWebView: UIViewControllerRepresentable {
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
+            updateViewport()
+        }
+
+        private func updateViewport() {
             if hostsRenderer, let window = view.window {
-                let bottom = view.convert(view.bounds, to: window).maxY
+                let bottom = view.convert(view.bounds, to: window).maxY + splitKeyboardHeight
                 let safeBottom = window.safeAreaLayoutGuide.layoutFrame.maxY
-                surface.updateUnobscuredViewport(height: view.bounds.height, bottomInset: max(0, bottom - safeBottom))
+                surface.updateUnobscuredViewport(height: view.bounds.height + splitKeyboardHeight,
+                                                 bottomInset: max(0, bottom - safeBottom))
                 surface.updateKeyboardGeometry()
             }
         }
@@ -1003,7 +1442,8 @@ private struct TerminalWebView: UIViewControllerRepresentable {
         override func viewDidLoad() {
             super.viewDidLoad()
             let center = NotificationCenter.default
-            for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification] {
+            for name in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardWillHideNotification,
+                         UIResponder.keyboardDidHideNotification] {
                 center.addObserver(self, selector: #selector(keyboardChanged(_:)), name: name, object: nil)
             }
         }
@@ -1011,11 +1451,16 @@ private struct TerminalWebView: UIViewControllerRepresentable {
         @objc private func keyboardChanged(_ notification: Notification) {
             guard hostsRenderer, let window = viewIfLoaded?.window, let screen = window.windowScene?.screen else { return }
             if let sourceScreen = notification.object as? UIScreen, sourceScreen !== screen { return }
-            if notification.name == UIResponder.keyboardWillHideNotification {
+            let frame = notification.keyboardEndFrame(in: window)
+            // Undocking an iPad keyboard sends hide notifications with its visible floating frame.
+            if let frame, !window.bounds.intersection(frame).isEmpty {
+                surface.setKeyboardVisible(true)
+            } else if notification.name == UIResponder.keyboardWillHideNotification {
+                surface.systemKeyboardWillHide()
+            } else if notification.name == UIResponder.keyboardDidHideNotification {
+                surface.systemKeyboardDidHide()
+            } else if frame != nil {
                 surface.setKeyboardVisible(false)
-            } else if let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
-                let localFrame = window.convert(frame, from: screen.coordinateSpace)
-                surface.setKeyboardVisible(!window.bounds.intersection(localFrame).isEmpty)
             }
         }
 
@@ -1030,19 +1475,47 @@ private struct TerminalWebView: UIViewControllerRepresentable {
         }
     }
 
+    func makeCoordinator() -> TerminalLinkHandler { TerminalLinkHandler() }
+
     func makeUIViewController(context: Context) -> Controller {
         display.beginKeyboardPresentation(keyboardPresentationID)
-        display.onInput = { [weak model] bytes in model?.sendTerminalInput(bytes) }
-        display.onSwitchTab = { [weak model] forward in model?.selectAdjacentRemoteTerminalTab(forward: forward) }
-        display.onRemoteResize = { [weak model] columns, rows, stableColumns, stableRows in
-            model?.resizeTerminal(columns: columns, rows: rows, stableColumns: stableColumns, stableRows: stableRows)
+        display.imagePasteSession = model
+        let attachment = model.terminalAttachment(for: display)
+        display.onInput = { [weak model, weak attachment] bytes in
+            if let attachment { model?.sendTerminalInput(bytes, to: attachment) }
         }
-        display.onFailure = { [weak model] in model?.closeTerminal() }
+        display.onSwitchTab = { [weak model, weak attachment] forward in
+            if let attachment { model?.selectAdjacentRemoteTerminalTab(forward: forward, in: attachment) }
+        }
+        display.onRemoteResize = { [weak attachment] columns, rows, stableColumns, stableRows in
+            attachment?.resize(columns: columns, rows: rows, stableColumns: stableColumns, stableRows: stableRows)
+        }
+        display.onFailure = { [weak model, weak attachment] in
+            guard let model, let attachment else { return }
+            if model.secondaryTerminal != nil {
+                // A renderer can fail independently while the other shell is still live.
+                attachment.detach()
+                attachment.state = .closed(attachment.display.renderError ?? L("control.remote.ended"))
+            } else if attachment === model.primaryTerminal {
+                model.closeTerminal()
+            }
+        }
         return Controller(surface: display.surface)
     }
 
     func updateUIViewController(_ controller: Controller, context: Context) {
+        // A previous SwiftUI page may still observe the same live shell after
+        // the renderer moves. Only its current presenter owns focus and mode.
+        guard display.keyboardPresentationID == keyboardPresentationID else { return }
+        context.coordinator.openURL = onOpenURL
+        context.coordinator.fileLinks = fileLinks
+        context.coordinator.keyboardModeChanged = onKeyboardModeChange
+        controller.splitKeyboardHeight = splitKeyboardHeight
+        controller.surface.setURLHandler(context.coordinator)
         controller.surface.setAppearance(appearance)
+        controller.surface.setPanePresentation(focused: paneFocused, sharedMode: sharedKeyboardMode,
+                                               usesSharedKeyboard: usesSharedKeyboard, reportsViewport:
+            !paneFocused && model.remoteTerminalInputAllowed && model.terminalAttachment(for: display)?.state == .active)
         controller.surface.setActive(inputEnabled)
         controller.surface.setCustomKeyboardPreferences(
             portraitFull: portraitFull, landscapeFull: landscapeFull,
@@ -1056,6 +1529,8 @@ private struct TerminalWebView: UIViewControllerRepresentable {
 @MainActor
 private struct RemoteTerminalHeader: View {
     @ObservedObject var model: SessionModel
+    let state: TerminalState
+    let visibleRevision: UUID?
     let renderError: String?
     let showsTabBar: Bool
 
@@ -1097,14 +1572,31 @@ private struct RemoteTerminalHeader: View {
         if let renderError {
             Text(renderError).font(.callout).padding(8)
         } else {
-            switch model.terminalState {
-            case .opening: ProgressView("terminal.shell.connecting").padding(8)
+            switch state {
+            case .opening:
+                if let visibleRevision {
+                    ShellConnectionProgress().id(visibleRevision)
+                }
             case .closed(let reason): Text(reason).font(.callout).padding(8)
             case .idle, .active:
                 if hasCatalog && model.remoteTerminalTabs.isEmpty {
                     Text("terminal.remote.sessions.empty").font(.callout).padding(8)
                 }
             }
+        }
+    }
+}
+
+private struct ShellConnectionProgress: View {
+    @State private var isVisible = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if isVisible { ProgressView("terminal.shell.connecting").padding(8) }
+        }
+        .task {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            isVisible = true
         }
     }
 }
@@ -1137,31 +1629,54 @@ struct TerminalLaunchButton: View {
 
 #if os(iOS)
 @MainActor
-struct TerminalPage: View {
+struct PhoneTerminalPane: View {
     private enum MenuPage: Equatable {
         case main, settings, pasteHistory(UUID)
     }
 
     @ObservedObject var model: SessionModel
     @ObservedObject var display: TerminalDisplay
+    @ObservedObject var attachment: RemoteTerminalAttachment
+    let paneFocused: Bool
+    @ObservedObject private var files: FileTransferSession
     var peerName: String? = nil
     var onReturn: (() -> Void)? = nil
-    @AppStorage(JIKAStyle.appearancePreferenceKey) private var appAppearance = JIKAAppearance.system
+    var onOpenURL: ((URL) -> Void)? = nil
+    var sharedKeyboardMode: TerminalPhoneKeyboardMode?
+    var usesSharedKeyboard: Bool
+    var onKeyboardModeChange: ((TerminalPhoneKeyboardMode) -> Void)?
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.terminalCameraEdge) private var cameraEdge
+    @Environment(\.viewerCameraEdge) private var cameraEdge
     @State private var showsMenu = false
     @State private var menuPresentationID = UUID()
     @State private var keyboardPresentationID = UUID()
     @State private var showsAccessorySettings = false
+    @State private var fileLocation: SharedFolderLocation?
     @State private var menuPage: MenuPage = .main
-    @State private var tabError: String?
     @ObservedObject private var profiles = TerminalProfileStore.shared
     @AppStorage("terminal.appearance.followHostColors") private var followHostColors = true
     @AppStorage("terminal.appearance.overrideFontSize") private var overrideFontSize =
         UserDefaults.standard.object(forKey: "terminal.appearance.fontSize") != nil
 
+    init(model: SessionModel, attachment: RemoteTerminalAttachment, paneFocused: Bool, peerName: String? = nil,
+         onReturn: (() -> Void)? = nil, onOpenURL: ((URL) -> Void)? = nil,
+         sharedKeyboardMode: TerminalPhoneKeyboardMode? = nil, usesSharedKeyboard: Bool = false,
+         onKeyboardModeChange: ((TerminalPhoneKeyboardMode) -> Void)? = nil) {
+        self.model = model
+        self.attachment = attachment
+        self.display = attachment.display
+        self.paneFocused = paneFocused
+        self.files = model.files
+        self.peerName = peerName
+        self.onReturn = onReturn
+        self.onOpenURL = onOpenURL
+        self.sharedKeyboardMode = sharedKeyboardMode
+        self.usesSharedKeyboard = usesSharedKeyboard
+        self.onKeyboardModeChange = onKeyboardModeChange
+    }
+
     private var appearance: TerminalAppearance {
-        guard var host = model.remoteTerminalAppearance else { return profiles.profile }
+        guard var host = attachment.appearance else { return profiles.profile }
         if overrideFontSize { host.fontSize = profiles.profile.fontSize }
         if !followHostColors { host.copyColors(from: profiles.profile) }
         return host
@@ -1169,16 +1684,19 @@ struct TerminalPage: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PhoneTerminalTabStrip(model: model)
-                .environment(\.colorScheme, .dark)
             TerminalWebView(model: model, display: display,
-                            inputEnabled: model.terminalState == .active && model.remoteTerminalInputAllowed,
-                            appearance: appearance, keyboardPresentationID: keyboardPresentationID)
+                            inputEnabled: paneFocused && attachment.state == .active && model.remoteTerminalInputAllowed,
+                            appearance: appearance, keyboardPresentationID: keyboardPresentationID,
+                            onOpenURL: onOpenURL, fileLinks: TerminalFileLinks(files: files) { fileLocation = $0 },
+                            paneFocused: paneFocused,
+                            sharedKeyboardMode: sharedKeyboardMode, usesSharedKeyboard: usesSharedKeyboard,
+                            onKeyboardModeChange: onKeyboardModeChange)
                 .id(display.revision)
                 .allowsHitTesting(display.inputDraft == nil)
                 .overlay(alignment: .topLeading) {
-                    if canPaste, let frame = display.pasteKeyFrame {
-                        RemotePasteKey(width: frame.width, height: frame.height, id: "terminal.accessory.paste") {
+                    if !usesSharedKeyboard, canPaste, let frame = display.pasteKeyFrame {
+                        RemotePasteKey(width: frame.width, height: frame.height, id: "terminal.accessory.paste", webDrawsKeyFace: true,
+                                       onPasteImage: imagePasteHandler(inMenu: false)) {
                             [revision = display.revision] text in
                             guard canPaste, !showsMenu else { return false }
                             return display.paste(text, into: revision)
@@ -1188,23 +1706,23 @@ struct TerminalPage: View {
                     }
                 }
                 .overlay { terminalStatus.environment(\.colorScheme, .dark) }
+                .modifier(TerminalImagePasteFeedback(display: display))
                 .overlay {
-                    MovableViewerMenuButton(label: "keyboard.menu", identifier: "terminal.tabs.menu",
-                                            avoidsDisplayOcclusions: !cameraEdge.isEmpty, open: openMenu) { button in
-                        button.popover(isPresented: $showsMenu) { menu }
+                    if paneFocused {
+                        MovableViewerMenuButton(label: "keyboard.menu", identifier: "terminal.tabs.menu",
+                                                avoidsDisplayOcclusions: !cameraEdge.isEmpty, open: openMenu) { button in
+                            button.popover(isPresented: $showsMenu) { menu }
+                        }
+                        .padding(.bottom, display.keyboardControlsHeight)
+                        .environment(\.colorScheme, .dark)
                     }
-                    .padding(.bottom, display.keyboardControlsHeight)
-                    .environment(\.colorScheme, .dark)
                 }
-                .ignoresSafeArea(.container, edges: cameraEdge)
         }
         .ignoresSafeArea(.container, edges: .bottom)
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .environment(\.layoutDirection, .leftToRight)
         .background(Color(terminalHex: appearance.background).ignoresSafeArea())
-        .preferredColorScheme(appAppearance.colorScheme)
-        .immersiveScreenPresentation()
-        .onAppear { GuestDiagnostics.record("viewer.terminal.visible") }
+        .sheet(item: $fileLocation) { RemoteFileBrowser(model: model, opening: $0) }
         .accessibilityHidden(display.inputDraft != nil)
         .overlay {
             if let request = display.inputDraft {
@@ -1214,31 +1732,26 @@ struct TerminalPage: View {
         .onChange(of: display.inputDraft?.id) { _, id in
             if id == nil { display.resumeKeyboardAfterDraft() }
         }
+        .onChange(of: paneFocused) { _, focused in
+            if !focused {
+                showsMenu = false
+                display.dismissInputDraft()
+            }
+        }
         .onDisappear {
             showsMenu = false
             display.dismissInputDraft()
         }
         .onChange(of: display.revision) { _, _ in showsMenu = false }
-        .onChange(of: model.selectedRemoteTerminalTabID) { _, _ in display.cancelDictationDraft() }
-        .onChange(of: model.terminalState == .active && model.remoteTerminalInputAllowed) { _, allowed in
+        .onChange(of: attachment.tabID) { _, _ in display.cancelDictationDraft() }
+        .onChange(of: attachment.state == .active && model.remoteTerminalInputAllowed) { _, allowed in
             if !allowed {
                 display.cancelDictationDraft()
                 if case .pasteHistory = menuPage { showsMenu = false }
             }
         }
-        .onChange(of: display.menuRequests) { _, _ in openMenu() }
-        .onChange(of: model.remoteTabCreationError) { _, error in
-            if let error { tabError = error }
-        }
-        .onChange(of: model.remoteTabClosureError) { _, error in
-            if let error { tabError = error }
-        }
-        .alert("terminal.tab.action.failed", isPresented: Binding(
-            get: { tabError != nil }, set: { if !$0 { tabError = nil } }
-        ), presenting: tabError) { _ in
-            Button("action.close", role: .cancel) {}
-        } message: { message in
-            Text(verbatim: message)
+        .onChange(of: display.menuRequests) { _, _ in
+            if paneFocused { openMenu() }
         }
     }
 
@@ -1253,15 +1766,15 @@ struct TerminalPage: View {
                              },
                              onCancel: display.dismissInputDraft,
                              onInsert: { text in
-                                 guard let bytes = await display.prepareDictationInput(text, request: request),
-                                       model.terminalState == .active, model.remoteTerminalInputAllowed,
+                                 guard paneFocused, let bytes = await display.prepareDictationInput(text, request: request),
+                                       attachment.state == .active, model.remoteTerminalInputAllowed,
                                        model.terminalChannelReady, let send = display.onInput else { return false }
                                  send(bytes)
-                                 return model.terminalState == .active && model.terminalChannelReady
+                                 return attachment.state == .active && model.terminalChannelReady
                              })
         case .password:
             PasswordInputEditor(onCancel: display.dismissInputDraft) { text in
-                guard display.inputDraft?.id == request.id,
+                guard paneFocused, display.inputDraft?.id == request.id,
                       model.sendTerminalCredential(text, into: request.revision) else { return false }
                 display.dismissInputDraft()
                 return true
@@ -1281,13 +1794,26 @@ struct TerminalPage: View {
     }
 
     private var canPaste: Bool {
-        model.terminalState == .active && model.remoteTerminalInputAllowed &&
+        paneFocused && attachment.state == .active && model.remoteTerminalInputAllowed &&
             model.terminalChannelReady && display.inputDraft == nil
+    }
+
+    private func imagePasteHandler(inMenu: Bool) -> ((Result<Data, Error>) -> Void)? {
+        guard canPaste, files.supportsTerminalImages, let target = model.terminalImagePasteTarget(for: display) else { return nil }
+        let presentation = menuPresentationID
+        return { result in
+            guard showsMenu == inMenu, canPaste, model.terminalImagePasteTarget(for: display) == target else { return }
+            if inMenu {
+                guard menuPresentationID == presentation, menuPage == .main else { return }
+                showsMenu = false
+            }
+            model.pasteTerminalImage(result, into: target)
+        }
     }
 
     var menu: some View {
         let layout: ViewerMenuLayout = switch menuPage {
-        case .main: .menu(title: "terminal.title", height: 224 + (model.canFitTerminalToThisDevice ? 44 : 0) + (canPaste ? 88 : 0))
+        case .main: .menu(title: "terminal.title", height: 224 + (attachment.canFitToThisDevice ? 44 : 0) + (canPaste ? 88 : 0))
         case .settings: .menu(title: "terminal.settings.title", height: 460)
         case .pasteHistory: .pasteHistory
         }
@@ -1313,6 +1839,15 @@ struct TerminalPage: View {
                 }
                 .sheet(isPresented: $showsAccessorySettings) { TerminalAccessorySettings() }
                 Divider()
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("terminal.inline.images", isOn: Binding(get: { profiles.inlineImagesEnabled },
+                                                                  set: profiles.setInlineImagesEnabled))
+                        .accessibilityIdentifier("terminal.settings.inlineImages")
+                    Text("terminal.inline.images.ios.hint").font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                Divider()
                 Text("appearance.title").font(.headline).accessibilityAddTraits(.isHeader)
                     .padding(.horizontal, 16).padding(.vertical, 10)
                 appearanceSettings()
@@ -1321,7 +1856,8 @@ struct TerminalPage: View {
                     menuPage = .settings
                 }
                 if canPaste {
-                    ViewerMenuPasteButton(identifier: "terminal.menu.paste") { [presentation = menuPresentationID, revision = display.revision] text in
+                    ViewerMenuPasteButton(identifier: "terminal.menu.paste",
+                                          onPasteImage: imagePasteHandler(inMenu: true)) { [presentation = menuPresentationID, revision = display.revision] text in
                         guard showsMenu, menuPresentationID == presentation, menuPage == .main,
                               canPaste, display.paste(text, into: revision) else { return }
                         RemotePasteHistory.shared.record(text)
@@ -1331,10 +1867,10 @@ struct TerminalPage: View {
                         menuPage = .pasteHistory(display.revision)
                     }
                 }
-                if model.canFitTerminalToThisDevice {
+                if attachment.canFitToThisDevice {
                     ViewerMenuAction("terminal.fit.to.device", icon: "arrow.up.left.and.arrow.down.right",
                                      id: "terminal.fitToDevice") {
-                        model.fitTerminalToThisDevice()
+                        attachment.fitToThisDevice()
                         showsMenu = false
                     }
                 }
@@ -1355,7 +1891,7 @@ struct TerminalPage: View {
         if let error = display.renderError {
             statusMessage(error)
         } else {
-            switch model.terminalState {
+            switch attachment.state {
             case .opening:
                 ProgressView("terminal.shell.connecting")
                     .padding(12)
@@ -1393,7 +1929,7 @@ struct TerminalPage: View {
                 profiles.save(profile)
                 followHostColors = false
             }),
-            hostAvailable: model.remoteTerminalAppearance != nil,
+            hostAvailable: attachment.appearance != nil,
             followHostColors: $followHostColors,
             followHostFontSize: Binding(get: { !overrideFontSize }, set: { overrideFontSize = !$0 }),
             reset: {

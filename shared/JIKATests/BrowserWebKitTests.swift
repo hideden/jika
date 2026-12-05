@@ -6,6 +6,44 @@ import XCTest
 
 @MainActor
 final class BrowserWebKitTests: XCTestCase {
+    func testFindOnPageSearchesVisibleTextAndClearsOnTabChange() async throws {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 500), configuration: config)
+        view.loadHTMLString("<title>Find fixture</title><p>北海道</p><p>北海道</p>", baseURL: nil)
+        let deadline = ContinuousClock.now + .seconds(8)
+        while await contentTitle(view) != "Find fixture" {
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let search = BrowserPageFind()
+        func checkResult(_ expected: Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while search.matchFound == nil {
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(search.matchFound, expected)
+        }
+        search.present(in: view)
+        search.query = "北海道"
+        try await checkResult(true)
+        search.find(backwards: true)
+        try await checkResult(true)
+        search.find()
+        try await checkResult(true)
+        search.query = "九州"
+        try await checkResult(false)
+        search.query = "北海道"
+        let nextTab = WKWebView(frame: .zero, configuration: config)
+        search.present(in: nextTab)
+        XCTAssertTrue(search.isPresented)
+        XCTAssertTrue(search.query.isEmpty)
+        XCTAssertNil(search.matchFound)
+        search.close()
+        XCTAssertFalse(search.isPresented)
+    }
+
     func testAddressBarPreservesWebAndLocalAddresses() throws {
         let cases = [
             (" https://example.com:8443/wiki?q=jika ", "https://example.com:8443/wiki?q=jika"),
@@ -44,6 +82,97 @@ final class BrowserWebKitTests: XCTestCase {
                       "file:///private/path", "data:text/plain,private text", "javascript:alert(1)", "ftp://example.com"] {
             XCTAssertNil(BrowserAddress.destination(for: input), input)
         }
+    }
+
+    func testClearCacheAndWebsiteDataOnlyAffectTheSelectedMac() async throws {
+        let first = UUID(), second = UUID()
+        let cleanup = try XCTUnwrap(UserDefaults(suiteName: "JIKA.BrowserWebKitTests.Cleanup"))
+        BrowserWebsiteStore.resumeRemoval(in: cleanup)
+        addTeardownBlock { @MainActor in
+            for id in [first, second] {
+                // WebKit can retain an empty profile until its network process exits.
+                // Wipe the test data now and use the app's durable retry for profile removal.
+                await BrowserWebsiteData.all.clear(from: BrowserWebsiteStore.dataStore(for: id))
+                BrowserWebsiteStore.retire(id, defaults: cleanup)
+            }
+        }
+        let server = try BrowserPageTestServer()
+        defer { server.stop() }
+        try await server.start()
+        let origin = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)/"))
+        let ruleID = "jika-test-" + UUID().uuidString
+        let ruleStore = try XCTUnwrap(WKContentRuleListStore.default())
+        defer { ruleStore.removeContentRuleList(forIdentifier: ruleID) { _ in } }
+        let encoded = try BrowserContentRules.encoded(allow: BrowserLoopbackOrigin(origin))
+        let compiled = try await ruleStore.compileContentRuleList(forIdentifier: ruleID, encodedContentRuleList: encoded)
+        let rules = try XCTUnwrap(compiled)
+
+        func openPage(for id: UUID) async throws -> WKWebView {
+            let configuration = RemoteBrowserTab.configuration(store: BrowserWebsiteStore.dataStore(for: id), rules: rules)
+            let view = WKWebView(frame: .zero, configuration: configuration)
+            view.load(URLRequest(url: origin))
+            let deadline = ContinuousClock.now + .seconds(8)
+            while await contentTitle(view) != "Test Page" {
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+            return view
+        }
+
+        func saveSiteData(for id: UUID, value: String) async throws -> WKWebView {
+            let view = try await openPage(for: id)
+            let cookie = try XCTUnwrap(HTTPCookie.cookies(withResponseHeaderFields: [
+                "Set-Cookie": "login=\(value); Max-Age=3600; Path=/; HttpOnly"
+            ], for: origin).first)
+            let store = view.configuration.websiteDataStore
+            XCTAssertTrue(store.isPersistent)
+            XCTAssertTrue(cookie.isHTTPOnly)
+            await store.httpCookieStore.setCookie(cookie)
+            server.cachedAsset = value
+            let asset = try await view.callAsyncJavaScript("""
+                localStorage.setItem('account', value);
+                return await (await fetch('/cached-asset')).text();
+                """, arguments: ["value": value], in: nil, contentWorld: .page)
+            XCTAssertEqual(asset as? String, value)
+            // A completed fetch can still be in WebKit's pending disk write queue.
+            // Only /cached-asset is cacheable in this fresh, isolated data store.
+            let deadline = ContinuousClock.now + .seconds(10)
+            while await store.dataRecords(ofTypes: [WKWebsiteDataTypeDiskCache]).isEmpty {
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            return view
+        }
+
+        func readSiteData(in view: WKWebView) async throws -> [String] {
+            defer { withExtendedLifetime(view) {} }
+            let cookies = await view.configuration.websiteDataStore.httpCookieStore.allCookies()
+            let data = try await view.callAsyncJavaScript("""
+                const asset = await (await fetch('/cached-asset', {cache: 'force-cache'})).text();
+                return [localStorage.getItem('account') || '', asset];
+                """, arguments: [:], in: nil, contentWorld: .page)
+            let storage = try XCTUnwrap(data as? [String])
+            return [cookies.first { $0.name == "login" }?.value ?? ""] + storage
+        }
+
+        let firstPage = try await saveSiteData(for: first, value: "first")
+        let secondPage = try await saveSiteData(for: second, value: "second")
+        server.cachedAsset = "updated"
+        let beforeClear = try await readSiteData(in: firstPage)
+        XCTAssertEqual(beforeClear, ["first", "first", "first"])
+
+        await BrowserWebsiteData.cache.clear(from: firstPage.configuration.websiteDataStore)
+        let afterCacheClear = try await readSiteData(in: openPage(for: first))
+        XCTAssertEqual(afterCacheClear, ["first", "first", "updated"])
+        let otherMac = try await readSiteData(in: secondPage)
+        XCTAssertEqual(otherMac, ["second", "second", "second"])
+
+        server.cachedAsset = "updated again"
+        await BrowserWebsiteData.all.clear(from: secondPage.configuration.websiteDataStore)
+        let afterDataClear = try await readSiteData(in: openPage(for: second))
+        XCTAssertEqual(afterDataClear, ["", "", "updated again"])
+        let stillSignedIn = try await firstPage.evaluateJavaScript("localStorage.getItem('account')")
+        XCTAssertEqual(stillSignedIn as? String, "first")
     }
 
     func testPageCanFetchOnlyItsForwardedLoopbackOrigin() async throws {
@@ -108,6 +237,13 @@ final class BrowserPageTestServer {
     var paths: [String] = []
     var receivedForwardingCredential = false
     var redirect: URL?
+    var cachedAsset = ""
+    var beforeResponse: ((String) async -> Void)?
+    var corsOrigin: String?
+    var corsMethods: [String] = []
+    var corsBodies: [String] = []
+    var receivedPortTicket = false
+    var html = "<!doctype html><title>Test Page</title>"
 
     init(host: NWEndpoint.Host = .ipv4(.loopback)) throws {
         let parameters = NWParameters.tcp
@@ -155,16 +291,34 @@ final class BrowserPageTestServer {
             guard parts.count >= 2 else { return }
             let path = String(parts[1])
             paths.append(path)
+            await beforeResponse?(path)
+            receivedPortTicket = receivedPortTicket || path.contains(BrowserPortTicket.queryKey)
             if path == "/live" {
                 try await sendLiveMessage(headers: headers, socket: socket)
                 return
             }
-            let html = "<!doctype html><title>Test Page</title>"
             let reply: String
             if path == "/redirect", let redirect {
                 reply = "HTTP/1.1 302 Found\r\nLocation: \(redirect.absoluteString)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            } else if path.hasPrefix("/cors"), let corsOrigin {
+                corsMethods.append(String(parts[0]))
+                if parts[0] == "POST" {
+                    let lengthField = headers.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }
+                    guard let lengthField, let size = Int(lengthField.dropFirst("content-length:".count)
+                        .trimmingCharacters(in: .whitespaces)), (0...4096).contains(size) else { throw URLError(.badServerResponse) }
+                    var body = reader.pending
+                    while body.count < size {
+                        guard let next = try await socket.read(maximum: size - body.count) else { throw URLError(.networkConnectionLost) }
+                        body.append(next)
+                    }
+                    corsBodies.append(String(decoding: body.prefix(size), as: UTF8.self))
+                }
+                let content = parts[0] == "OPTIONS" ? "" : "remote API"
+                reply = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: \(corsOrigin)\r\nAccess-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: \(content.utf8.count)\r\nConnection: close\r\n\r\n\(content)"
+            } else if path == "/cached-asset" {
+                reply = "HTTP/1.1 200 OK\r\nCache-Control: public, max-age=3600, immutable\r\nContent-Type: text/plain\r\nContent-Length: \(cachedAsset.utf8.count)\r\nConnection: close\r\n\r\n\(cachedAsset)"
             } else {
-                reply = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
+                reply = "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: text/html\r\nContent-Length: \(html.utf8.count)\r\nConnection: close\r\n\r\n\(html)"
             }
             try await socket.write(Data(reply.utf8))
             try await socket.finishWriting()

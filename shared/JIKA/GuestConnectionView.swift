@@ -27,7 +27,7 @@ struct GuestConnectionView: View {
         self.method = method
         self.onReturn = onReturn
         retained = retainedModel != nil
-        _model = StateObject(wrappedValue: retainedModel ?? GuestConnectionModel())
+        _model = StateObject(wrappedValue: retainedModel ?? GuestConnectionModel(method: method))
     }
 
     var body: some View {
@@ -150,12 +150,20 @@ struct GuestConnectionView: View {
                             guestError(message)
                         }
                     }
-                    .padding(20)
+                    .padding([.horizontal, .bottom], 20)
+                    .padding(.top, exchangeTopPadding)
                     .frame(maxWidth: 600)
                     .frame(maxWidth: .infinity)
                 }
             }
         }
+    }
+
+    private var exchangeTopPadding: CGFloat {
+        #if os(macOS)
+        if hosting && method == .qr && model.phase == .hostInvitation { return 8 }
+        #endif
+        return 20
     }
 
     private var presentationTitle: String {
@@ -200,6 +208,11 @@ struct GuestConnectionView: View {
                                            identifier: "guest.code.host.remaining")
                 } else {
                     SignalQRDisplay(token: invite.qr, kind: .keyGuest)
+                        #if os(macOS)
+                        .containerRelativeFrame(.vertical) { height, _ in
+                            min(SignalQRDisplay.maximumSide, max(1, height - exchangeTopPadding))
+                        }
+                        #endif
                     CopyButton(title: L("qr.contents.copy"), value: invite.qr)
                     Text("guest.scan.on.device.hint")
                         .font(.callout).foregroundStyle(JIKAStyle.muted)

@@ -48,7 +48,7 @@ button[data-hold="PasswordInput"]::after {
 #keys [hidden] { display: none; }
 #keys[inert], #terminal-keyboard[inert] { visibility: hidden; }
 #keys button[aria-expanded="true"], #keys button[aria-pressed="true"]:not([data-icon]) { color: var(--kb-on-accent); background: var(--kb-accent); }
-#keys button[data-icon="Hide"], #keys button[data-icon="OpenCustom"], #keys button[data-icon="Dictation"] {
+#keys button[data-icon="Hide"], #keys button[data-icon="OpenCustom"], #keys button[data-icon="Dictation"], #keys button[data-key="Paste"] {
     --key-fill: var(--kb-switch);
     color: var(--kb-switch-ink);
 }
@@ -57,7 +57,6 @@ button[data-hold="PasswordInput"]::after {
     border-radius: 2px; background: currentColor; pointer-events: none;
 }
 #keys button:disabled { opacity: .5; }
-#keys [data-key="Paste"], #terminal-closed-keys [data-key="Paste"] { visibility: hidden; }
 #shortcut-overlay { position: fixed; inset-inline: 0; z-index: 4; color-scheme: light dark; color: var(--kb-ink); }
 #shortcut-backdrop { position: absolute; inset: 0; }
 #shortcut-list { position: absolute; bottom: 4px; left: min(51px, 8vw);
@@ -78,7 +77,12 @@ button[data-hold="PasswordInput"]::after {
 #terminal.shared-viewport .xterm { min-width: max(100%, var(--terminal-grid-width, 0px)); }
 #terminal.phone-input .terminal-viewport { touch-action: none; }
 #terminal.phone-input .xterm-screen { -webkit-touch-callout: none; }
+#terminal .composition-view { font-kerning: none; white-space: pre; }
+#terminal .composition-view > span { display: inline-block; }
 
+.terminal-web-links { position: absolute; inset: 0; z-index: 5; pointer-events: none; overflow: hidden; }
+.terminal-web-links span { position: absolute; border-bottom: 1px dotted #409ce7; }
+.xterm .xterm-screen.web-link-hover { cursor: pointer; }
 .terminal-selection-handles { pointer-events: none; }
 .terminal-selection-handles [data-selection-handle] {
     position: fixed; z-index: 3; width: 26px; height: 24px; transform: translateX(-50%);
@@ -100,6 +104,11 @@ button[data-hold="PasswordInput"]::after {
 #terminal.phone-input .xterm-helper-textarea {
     left: 0; min-width: 1px; min-height: 1em; font-size: 16px;
     white-space: pre-wrap;
+}
+/* Keep the 16px focus target outside composition so opening the keyboard doesn't zoom the page. */
+#terminal.phone-input .xterm-helpers:has(.composition-view.active) .xterm-helper-textarea {
+    font-family: var(--ime-font-family);
+    font-size: var(--ime-font-size);
 }
 
 #terminal.visual-bell::after { content: ""; position: absolute; inset: 0; pointer-events: none;

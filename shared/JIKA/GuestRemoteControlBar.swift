@@ -14,7 +14,7 @@ struct GuestRemoteControlBar: View {
     var openPassword: () -> Bool = { false }
 
     @Environment(\.scenePhase) private var scenePhase
-    @State private var keyboardRequest: UUID?
+    @State private(set) var keyboardRequest: UUID?
     @State private var systemKeyboardIsPresented = false
     @State private var inlineBridge = ScreenInlineKeyboardBridge()
     @State private var inlineHeight = ScreenRepeatKeyboard.initialHeight
@@ -296,8 +296,7 @@ private struct ScreenDictationKey: View {
 
     var body: some View {
         ScreenKeyStyle(isKeyboardControl: true, height: height).surface(
-            Image("DictationDraftIcon").renderingMode(.template).resizable().scaledToFit()
-                .frame(width: min(width, 21), height: 20).frame(width: width),
+            ScreenKeyStyle.accessoryIcon(Image(.dictationDraftIcon), width: width),
             pressed: pressed
         )
         .overlay(alignment: .bottomLeading) {
@@ -409,11 +408,16 @@ private struct ScreenKeyHitTarget: UIViewRepresentable {
         view.accessibilityIdentifier = id
         view.accessibilityValue = value
     }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: Control, context: Context) -> CGSize? {
+        guard let width = proposal.width, let height = proposal.height else { return nil }
+        return CGSize(width: width, height: height)
+    }
 }
 
 struct ScreenViewerSettings: View {
     let receivedSize: CGSize?
-    var supportsDirectSwipes: Bool?
+    var directSwipeFingerCounts: Set<Int>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -425,7 +429,7 @@ struct ScreenViewerSettings: View {
             }
             Divider()
             ScreenCursorPicker()
-            ScreenSwipeModePicker(supportsDirect: supportsDirectSwipes)
+            ScreenSwipeModePicker(directSwipeFingerCounts: directSwipeFingerCounts)
         }
         .padding(16)
     }
@@ -448,7 +452,12 @@ struct ScreenKeyStyle: ButtonStyle {
         surface(configuration.label, pressed: configuration.isPressed)
     }
 
-    fileprivate func surface<Label: View>(_ label: Label, pressed: Bool) -> some View {
+    static func accessoryIcon(_ image: Image, width: CGFloat) -> some View {
+        image.renderingMode(.template).resizable().scaledToFit()
+            .frame(width: min(width, 21), height: 20).frame(width: width)
+    }
+
+    func surface<Label: View>(_ label: Label, pressed: Bool) -> some View {
         let ink = isKeyboardControl ? JIKAStyle.keyboardControlInk : JIKAStyle.ink
         let fill = isKeyboardControl ? JIKAStyle.keyboardControlFill : JIKAStyle.specialKeyFill
         return label
@@ -475,7 +484,7 @@ struct GuestRemoteControlBar: View {
     @ObservedObject var screen: GuestConnectionModel
     var onReturn: (() -> Void)? = nil
     private var allowsInput: Bool {
-        screen.canSendRemoteControl && !screen.isRemoteDisplayAsleep && screen.receivedImage != nil
+        screen.draftInputGrant != nil
     }
     @State private var isEnteringText = false
     @State private var draft = ""
@@ -485,38 +494,33 @@ struct GuestRemoteControlBar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if let onReturn {
-                    Button(action: onReturn) { Image(systemName: "chevron.backward") }
-                        .accessibilityLabel("terminal.connection.back").keyboardShortcut(.cancelAction)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    connectionInfo
+                    Spacer(minLength: 0)
+                    if let grant = screen.draftInputGrant { inputControls(grant: grant) }
+                    qualityButton
+                    ScreenAudioToggle(screen: screen)
                 }
-                Text(verbatim: screen.peerDisplayName ?? L("screen.sharing.title"))
-                    .font(.headline).lineLimit(1)
-                HStack(spacing: 5) {
-                    Circle().fill(screen.canSendRemoteControl ? JIKAStyle.accent : JIKAStyle.muted)
-                        .frame(width: 6, height: 6)
-                    Text(screen.canSendRemoteControl ? L("control.allow") : L("control.view.only"))
-                }
-                .font(.caption.weight(.medium)).foregroundStyle(JIKAStyle.muted)
-                Spacer(minLength: 0)
-                ScreenQualityPicker(compact: true, screen: screen)
-                if allowsInput {
-                    Button(isEnteringText ? L("control.text.close") : L("control.text.enter"), systemImage: "keyboard") {
-                        isEnteringText.toggle()
-                        if !isEnteringText { textFocused = false }
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        connectionInfo
+                        Spacer(minLength: 0)
+                        qualityButton
+                        ScreenAudioToggle(screen: screen)
                     }
-                    .accessibilityIdentifier("guest.control.text")
-                    Menu {
-                        keys
-                    } label: {
-                        Label("keyboard.keys", systemImage: "command")
+                    if let grant = screen.draftInputGrant {
+                        HStack { inputControls(grant: grant) }
                     }
-                    .accessibilityLabel("control.send.key")
-                    .accessibilityIdentifier("guest.control.keys")
                 }
             }
             .font(.callout)
             .buttonStyle(.bordered)
+            if let message = screen.screenAudioMessage {
+                Text(verbatim: message)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
             if isEnteringText && allowsInput {
                 HStack {
                     TextField("control.text.to.send", text: $draft)
@@ -545,24 +549,73 @@ struct GuestRemoteControlBar: View {
     }
 
     @ViewBuilder
-    private var keys: some View {
-        key("Return", .returnKey)
-        key("Tab", .tab)
-        key("Esc", .escape)
-        key("Backspace", .backspace)
-        key("Delete", .delete)
-        key(L("keyboard.space"), .space)
-        Divider()
-        key(L("keyboard.left"), .leftArrow)
-        key(L("keyboard.right"), .rightArrow)
-        key(L("keyboard.up"), .upArrow)
-        key(L("keyboard.down"), .downArrow)
-        key("Page Up", .pageUp)
-        key("Page Down", .pageDown)
+    private var connectionInfo: some View {
+        if let onReturn {
+            Button(action: onReturn) { Image(systemName: "chevron.backward") }
+                .accessibilityLabel("terminal.connection.back").keyboardShortcut(.cancelAction)
+        }
+        Text(verbatim: screen.peerDisplayName ?? L("screen.sharing.title"))
+            .font(.headline).lineLimit(1)
+        HStack(spacing: 5) {
+            Circle().fill(screen.canSendRemoteControl ? JIKAStyle.accent : JIKAStyle.muted)
+                .frame(width: 6, height: 6)
+            Text(screen.canSendRemoteControl ? L("control.allow") : L("control.view.only"))
+        }
+        .fixedSize()
+        .font(.caption.weight(.medium)).foregroundStyle(JIKAStyle.muted)
     }
 
-    private func key(_ title: String, _ key: GuestInputFrame.Key) -> some View {
-        Button(title) { screen.enqueueRemoteControl(.key(key, modifiers: [])) }
+    private var qualityButton: some View {
+        ScreenQualityPicker(compact: true, screen: screen)
+            .labelStyle(.iconOnly)
+            .help("screen.quality.receive")
+    }
+
+    @ViewBuilder
+    private func inputControls(grant: UUID) -> some View {
+        Button(ScreenSystemAction.missionControl.title) {
+            send(.systemAction(.missionControl), grant: grant)
+        }
+        .accessibilityIdentifier("screen.controls.command.missionControl")
+        shortcutMenu(grant: grant)
+        Button(isEnteringText ? L("control.text.close") : L("control.text.enter"), systemImage: "keyboard") {
+            isEnteringText.toggle()
+            if !isEnteringText { textFocused = false }
+        }
+        .labelStyle(.iconOnly)
+        .help(isEnteringText ? L("control.text.close") : L("control.text.enter"))
+        .accessibilityIdentifier("guest.control.text")
+    }
+
+    private func shortcutMenu(grant: UUID) -> some View {
+        Menu("keyboard.shortcuts") {
+            ForEach([ScreenSystemAction.previousDesktop, .nextDesktop], id: \.self) { action in
+                Button(action.title) { send(.systemAction(action), grant: grant) }
+            }
+            shortcutButtons(ScreenCommand.navigation, grant: grant)
+            Divider()
+            shortcutButtons(ScreenCommand.editing, grant: grant)
+            Divider()
+            shortcutButtons(ScreenCommand.windowAndApp, grant: grant)
+        }
+        .fixedSize()
+        .accessibilityLabel("control.mac.shortcuts")
+        .accessibilityIdentifier("screen.controls.shortcuts")
+    }
+
+    private func shortcutButtons(_ commands: [ScreenCommand], grant: UUID) -> some View {
+        ForEach(commands) { command in
+            Button {
+                send(command.frame, grant: grant)
+            } label: {
+                Text(verbatim: command.chord.map { "\(command.title)  \($0)" } ?? command.title)
+            }
+        }
+    }
+
+    private func send(_ frame: GuestInputFrame, grant: UUID) {
+        guard screen.draftInputGrant == grant else { return }
+        screen.enqueueRemoteControl(frame)
     }
 
     private func sendText() {

@@ -66,6 +66,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     private let host = ShellHost()
     private(set) var localGrid = (columns: 80, rows: 24)
     private var terminalGrid = Grid(columns: 80, rows: 24)
+    private var terminalPixels: CGSize?
     private var remoteAttachments: [UUID: RemoteAttachment] = [:]
     private var resizeOwner: UUID?
     private var remoteGridLocked = false
@@ -104,9 +105,13 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         updateTitle(ShellHost.defaultTitle(environment: environment))
         display.reset()
         do {
-            try host.launch(in: directory, environment: environment)
-            try host.open(columns: localGrid.columns, rows: localGrid.rows)
-            terminalGrid = Grid(columns: localGrid.columns, rows: localGrid.rows)
+            try host.launch(in: directory, environment: environment,
+                            enableSixel: TerminalProfileStore.shared.inlineImagesEnabled)
+            let grid = Grid(columns: localGrid.columns, rows: localGrid.rows)
+            let pixels = pixelSize(for: grid)
+            try host.open(columns: grid.columns, rows: grid.rows, pixels: pixels)
+            terminalGrid = grid
+            terminalPixels = pixels
             state = .active
         } catch { finish(reason: (error as? ShellHostError)?.key ?? error.localizedDescription) }
     }
@@ -121,12 +126,14 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         let grid = Grid(columns: columns, rows: rows)
         guard grid.isValid else { return }
         localGrid = (columns, rows)
-        guard !remoteGridLocked, terminalGrid != grid, updatePTYGrid(grid) else { return }
+        let target = remoteGridLocked ? terminalGrid : grid
+        let gridChanged = target != terminalGrid
+        guard updatePTYGrid(target), gridChanged else { return }
         // The native viewport fits xterm before reporting its grid to Swift. A
         // pending snapshot will be recaptured after a natural resize so the
         // snapshot and the grid sent with it agree.
         bootstrap?.invalidated = true
-        relay(grid.update)
+        relay(target.update)
     }
 
     func close() {
@@ -218,15 +225,25 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
 
     private func updatePTYGrid(_ grid: Grid) -> Bool {
         guard state == .active else { return false }
-        if terminalGrid == grid { return true }
+        let pixels = pixelSize(for: grid)
+        if terminalGrid == grid && terminalPixels == pixels { return true }
         do {
-            try host.resize(columns: grid.columns, rows: grid.rows)
+            try host.resize(columns: grid.columns, rows: grid.rows, pixels: pixels)
             terminalGrid = grid
+            terminalPixels = pixels
             return true
         } catch {
             finish(reason: (error as? ShellHostError)?.key ?? error.localizedDescription)
             return false
         }
+    }
+
+    private func pixelSize(for grid: Grid) -> CGSize? {
+        guard host.sixelEnabled else { return nil }
+        // A headless shell has a grid before WebKit reports its first font measurement.
+        let cell = display.measuredCellSize ?? CGSize(width: 8, height: 16)
+        return CGSize(width: ceil(cell.width * CGFloat(grid.columns)),
+                      height: ceil(cell.height * CGFloat(grid.rows)))
     }
 
     private func updateMacViewport() {

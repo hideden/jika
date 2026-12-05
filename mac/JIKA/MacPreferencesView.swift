@@ -4,6 +4,8 @@ import SwiftUI
 
 enum MacLaunchPreferences {
     static let skipShellOnLaunchKey = "mac.launch.skipShell"
+    static let addCommandToPathKey = "mac.terminal.addCommandToPath"
+    static let addCommandToPathByDefault = true
 }
 
 enum MacDisplayAwakeMode: String, Codable, CaseIterable, Sendable {
@@ -49,24 +51,26 @@ enum MacScreenSharingPreferences {
 }
 
 enum MacPreferencesSection: String, CaseIterable {
-    case terminal, screen, connection, appearance, debugLog
+    case connection, terminal, screen, mcp, general, debugLog
 
     var title: String {
         switch self {
+        case .mcp: L("mcp.title")
         case .terminal: L("terminal.title")
         case .screen: L("screen.sharing.title")
         case .connection: L("connection.list.title")
-        case .appearance: L("appearance.title")
+        case .general: L("settings.general")
         case .debugLog: L("debug.log.title")
         }
     }
 
     var symbol: String {
         switch self {
+        case .mcp: "switch.2"
         case .terminal: "terminal"
         case .screen: "display"
         case .connection: "network"
-        case .appearance: "circle.lefthalf.filled"
+        case .general: "gearshape"
         case .debugLog: "list.bullet.rectangle"
         }
     }
@@ -150,28 +154,17 @@ struct MacPreferencesView: View {
 
     @ViewBuilder private var form: some View {
         switch section {
+        case .mcp:
+            settingsForm { MCPSettingsView() }
         case .debugLog:
             DebugLogView()
-        case .appearance:
-            settingsForm {
-                Section("appearance.app.title") { JIKAAppearancePicker() }
-            }
         case .terminal:
             settingsForm { MacTerminalSettings() }
-        case .screen:
+        case .general:
             settingsForm {
+                Section("appearance.app.title") { JIKAAppearancePicker() }
+                Section("startup.title") { MacLoginItemSettings() }
                 Section {
-                    Toggle(isOn: $blockScreenControlOfJIKA) {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("control.block.app")
-                            Text("control.block.app.hint")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .accessibilityIdentifier("mac.settings.screen.blockScreenControlOfJIKA")
-                    .onChange(of: blockScreenControlOfJIKA) { _, blocked in
-                        if blocked { GuestScreenInput.releaseHeldInput() }
-                    }
                     Toggle("screen.lock.prevent", isOn: Binding(
                         get: { displayAwakeEnabled },
                         set: { MacScreenSharingPreferences.setDisplayAwakeEnabled($0) }
@@ -232,6 +225,22 @@ struct MacPreferencesView: View {
                         }
                     }
                 }
+            }
+        case .screen:
+            settingsForm {
+                Section {
+                    Toggle(isOn: $blockScreenControlOfJIKA) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("control.block.app")
+                            Text("control.block.app.hint")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("mac.settings.screen.blockScreenControlOfJIKA")
+                    .onChange(of: blockScreenControlOfJIKA) { _, blocked in
+                        if blocked { GuestScreenInput.releaseHeldInput() }
+                    }
+                } header: { Text("device.this.mac") }
                 MacScreenShortcutSettings()
                 ScreenQualitySettings()
             }
@@ -263,9 +272,42 @@ struct MacPreferencesView: View {
 }
 
 @MainActor
+private struct MacLoginItemSettings: View {
+    @State private var status = SMAppService.mainApp.status
+    @State private var error: String?
+
+    var body: some View {
+        Toggle("startup.at.login", isOn: Binding(
+            get: { status == .enabled || status == .requiresApproval },
+            set: { setEnabled($0) }
+        ))
+        .onAppear { status = SMAppService.mainApp.status }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            status = SMAppService.mainApp.status
+        }
+        if status == .requiresApproval {
+            Text("startup.at.login.approval").font(.caption).foregroundStyle(.secondary)
+            Button("settings.system.open") { SMAppService.openSystemSettingsLoginItems() }
+        }
+        if let error { Text(verbatim: error).foregroundStyle(JIKAStyle.danger) }
+    }
+
+    private func setEnabled(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if enabled { try service.register() }
+            else { try service.unregister() }
+            error = nil
+        } catch { self.error = error.localizedDescription }
+        status = service.status
+    }
+}
+
+@MainActor
 private struct MacTerminalSettings: View {
     @ObservedObject private var store = TerminalProfileStore.shared
     @AppStorage(MacLaunchPreferences.skipShellOnLaunchKey) private var skipShellOnLaunch = false
+    @AppStorage(MacLaunchPreferences.addCommandToPathKey) private var addCommandToPath = MacLaunchPreferences.addCommandToPathByDefault
 
     var body: some View {
         Section("startup.title") {
@@ -273,6 +315,14 @@ private struct MacTerminalSettings: View {
                 .accessibilityIdentifier("terminal.settings.skipShellOnLaunch")
             Text("startup.show.home.hint")
                 .font(.caption).foregroundStyle(.secondary)
+            Toggle("terminal.command.path", isOn: $addCommandToPath)
+                .accessibilityIdentifier("terminal.settings.addCommandToPath")
+        }
+        Section {
+            Toggle("terminal.inline.images", isOn: Binding(get: { store.inlineImagesEnabled },
+                                                          set: store.setInlineImagesEnabled))
+                .accessibilityIdentifier("terminal.settings.inlineImages")
+            Text("terminal.inline.images.mac.hint").font(.caption).foregroundStyle(.secondary)
         }
         Section("appearance.title") {
             Picker("terminal.theme", selection: Binding(get: { store.profile.theme }, set: { theme in
@@ -357,9 +407,10 @@ private struct MacTerminalSettings: View {
         Section {
             Button("terminal.settings.reset") {
                 skipShellOnLaunch = false
+                addCommandToPath = MacLaunchPreferences.addCommandToPathByDefault
                 store.save(.standard)
             }
-            .disabled(store.profile == .standard && !skipShellOnLaunch)
+            .disabled(store.profile == .standard && !skipShellOnLaunch && addCommandToPath == MacLaunchPreferences.addCommandToPathByDefault)
         }
     }
 

@@ -5,7 +5,18 @@ import WebKit
 struct BrowserLoopbackOrigin: Hashable {
     let host: String
     let port: UInt16
-    var authority: String { (host == "::1" ? "[::1]" : host) + ":" + String(port) }
+    private var urlHost: String { host == "::1" ? "[::1]" : host }
+    var authority: String { urlHost + ":" + String(port) }
+    var webOrigin: String { "http://" + (port == 80 ? urlHost : authority) }
+
+    func replacingPort(with port: UInt16) -> BrowserLoopbackOrigin {
+        BrowserLoopbackOrigin(host: host, port: port)
+    }
+
+    private init(host: String, port: UInt16) {
+        self.host = host
+        self.port = port
+    }
 
     /// nil is a regular proxied origin. Reject alternate WebKit loopback
     /// spellings rather than accidentally resolving them on the viewer.
@@ -49,6 +60,19 @@ final class BrowserLoopbackGrant {
     private var store: WKHTTPCookieStore?
     private var cookie: HTTPCookie?
     private var retired = false
+    private var tickets: [UUID: BrowserPortTicket] = [:]
+
+    func hasTicket(_ id: UUID) -> Bool { tickets[id] != nil }
+
+    func register(_ ticket: BrowserPortTicket) {
+        tickets = tickets.filter { $0.value.expires > .now }
+        guard !retired, tickets.count < 1024, tickets[ticket.id] == nil else { return }
+        tickets[ticket.id] = ticket
+    }
+
+    func revokeTickets(for holder: UUID) {
+        tickets = tickets.filter { $0.value.holder != holder }
+    }
 
     init(origin: BrowserLoopbackOrigin) {
         self.origin = origin
@@ -62,11 +86,14 @@ final class BrowserLoopbackGrant {
         guard let cookie = cookies.first, cookie.isHTTPOnly else { throw URLError(.cannotCreateFile) }
         self.store = store
         self.cookie = cookie
+        await restoreCookie()
+        if retired { throw CancellationError() }
+    }
+
+    func restoreCookie() async {
+        guard !retired, let store, let cookie else { return }
         await store.setCookie(cookie)
-        if retired {
-            await store.deleteCookie(cookie)
-            throw CancellationError()
-        }
+        if retired { await store.deleteCookie(cookie) }
     }
 
     func retire() {
@@ -76,6 +103,20 @@ final class BrowserLoopbackGrant {
 
     func authenticatedRequest(_ header: Data, reader: BrowserHTTPReader) -> BrowserForwardedRequest? {
         guard !retired else { return nil }
+        if let route = BrowserPortTicket.route(in: header) {
+            // An expired or revoked ticket must never reach the peer, even with cookies.
+            guard var ticket = tickets[route.id], ticket.expires > .now, ticket.path == route.path,
+                  let request = try? BrowserForwardedRequest(header, reader: reader, origin: origin, cookieName: name,
+                                                             token: token, ticket: ticket) else { return nil }
+            if request.isPreflight {
+                guard !ticket.usedPreflight else { return nil }
+                ticket.usedPreflight = true
+                tickets[route.id] = ticket
+            } else {
+                tickets.removeValue(forKey: route.id)
+            }
+            return request
+        }
         return try? BrowserForwardedRequest(header, reader: reader, origin: origin, cookieName: name, token: token)
     }
 }
@@ -119,11 +160,13 @@ final class BrowserHTTPReader {
 struct BrowserForwardedRequest {
     enum Body { case length(Int), chunked, webSocket }
     let headers: Data
+    private(set) var isPreflight = false
     private let body: Body
     private let reader: BrowserHTTPReader
     var isWebSocket: Bool { if case .webSocket = body { return true }; return false }
 
-    init(_ header: Data, reader: BrowserHTTPReader, origin: BrowserLoopbackOrigin, cookieName: String, token: String) throws {
+    init(_ header: Data, reader: BrowserHTTPReader, origin: BrowserLoopbackOrigin, cookieName: String, token: String,
+         ticket: BrowserPortTicket? = nil) throws {
         self.reader = reader
         guard let raw = String(data: header, encoding: .isoLatin1), raw.hasSuffix("\r\n\r\n") else { throw URLError(.badURL) }
         let lines = raw.components(separatedBy: "\r\n").dropLast(2)
@@ -131,7 +174,12 @@ struct BrowserForwardedRequest {
         let words = line.split(separator: " ")
         guard words.count == 3, words[0] != "CONNECT", words[1].hasPrefix("/"),
               words[2] == "HTTP/1.1" || words[2] == "HTTP/1.0" else { throw URLError(.badURL) }
-        var result = [line], hosts: [String] = [], lengths: [String] = [], transfers: [String] = []
+        var requestLine = line
+        var sourceOrigins: [String] = [], preflightMethods: [String] = []
+        if let ticket {
+            requestLine = String(words[0]) + " " + ticket.path + " " + String(words[2])
+        }
+        var result = [requestLine], hosts: [String] = [], lengths: [String] = [], transfers: [String] = []
         var authenticated = false, webSocket = false, upgrade = false
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":"), colon != line.startIndex else { throw URLError(.badURL) }
@@ -149,12 +197,21 @@ struct BrowserForwardedRequest {
             case "connection":
                 upgrade = value.lowercased().split(separator: ",").contains { $0.trimmingCharacters(in: .whitespaces) == "upgrade" }
             default:
+                if key == "origin" { sourceOrigins.append(value) }
+                if key == "access-control-request-method" { preflightMethods.append(value) }
                 if key == "host" { hosts.append(value.lowercased()) }
                 if key == "content-length" { lengths.append(value) }
                 if key == "transfer-encoding" { transfers.append(value.lowercased()) }
                 if key == "upgrade" { webSocket = value.lowercased() == "websocket" }
                 result.append(line)
             }
+        }
+        if let ticket {
+            let originMatches = sourceOrigins.isEmpty || sourceOrigins == [ticket.source]
+            let methodMatches = String(words[0]) == ticket.method && preflightMethods.isEmpty
+            isPreflight = words[0] == "OPTIONS" && preflightMethods == [ticket.method] && sourceOrigins == [ticket.source]
+            guard originMatches && (methodMatches || isPreflight) else { throw URLError(.userAuthenticationRequired) }
+            authenticated = true
         }
         let defaultHost = origin.host == "::1" ? "[::1]" : origin.host
         guard authenticated, hosts == [origin.authority] || (origin.port == 80 && hosts == [defaultHost]) else {

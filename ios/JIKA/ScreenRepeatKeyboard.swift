@@ -3,6 +3,13 @@ import SwiftUI
 import UIKit
 import WebKit
 
+/// This web view renders keys. Its touch and accessibility actions must leave the input target focused.
+@MainActor
+private final class KeyboardPanelWebView: WKWebView {
+    override var canBecomeFirstResponder: Bool { false }
+    override func becomeFirstResponder() -> Bool { false }
+}
+
 @MainActor
 private final class ScreenKeyboardReceiver: NSObject, WKScriptMessageHandler {
     weak var keyboard: ScreenRepeatKeyboard?
@@ -100,7 +107,8 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         foreground && !suspended && window != nil && !isHidden && isUserInteractionEnabled && acceptsInput()
     }
 
-    init(scope: TerminalKeyboardPreferences.Scope = .screen, send: @escaping (GuestInputFrame) -> Void) {
+    init(scope: TerminalKeyboardPreferences.Scope = .screen, preservesEditorFocus: Bool = false,
+         send: @escaping (GuestInputFrame) -> Void) {
         self.scope = scope
         fallbackInput = ScreenAccessoryInput(send: send)
         let receiver = ScreenKeyboardReceiver()
@@ -110,7 +118,11 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         configuration.dataDetectorTypes = []
         configuration.userContentController.addUserScript(TerminalKeyboardLocalization.script)
         configuration.userContentController.add(receiver, name: "screenKeyboard")
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        if preservesEditorFocus {
+            webView = KeyboardPanelWebView(frame: .zero, configuration: configuration)
+        } else {
+            webView = WKWebView(frame: .zero, configuration: configuration)
+        }
         super.init(frame: CGRect(x: 0, y: 0, width: 0, height: height))
         translatesAutoresizingMaskIntoConstraints = false
         backgroundColor = UIColor(JIKAStyle.canvas)
@@ -269,12 +281,14 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         })
     }
 
-    private func refreshModes() {
+    private func refreshModes(acknowledging tapID: Int? = nil) {
         guard documentReady, lastConfiguration != nil else { return }
         let modes = self.modes
-        guard modes != lastModes else { return }
+        guard modes != lastModes || tapID != nil else { return }
         lastModes = modes
-        webView.callAsyncJavaScript("window.screenKeyboard.setModifiers(modes)", arguments: ["modes": modes],
+        var update: [String: Any] = ["modes": modes, "session": session]
+        update["tapID"] = tapID
+        webView.callAsyncJavaScript("window.screenKeyboard.setModifiers(update)", arguments: ["update": update],
                                     in: nil, in: .page, completionHandler: nil)
     }
 
@@ -340,7 +354,7 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
             heightChanged(requested)
             return
         }
-        guard canAct else { return }
+        guard canAct else { configurePage(); return }
         if type == "action" {
             switch payload["action"] as? String {
             case "Hide":
@@ -357,7 +371,8 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         }
         let sourceSession = session
         afterPendingPaste { [weak self] in
-            guard let self, self.session == sourceSession, self.canAct else { return }
+            guard let self, self.session == sourceSession else { return }
+            guard self.canAct else { self.configurePage(); return }
             self.receiveInput(type, payload)
         }
     }
@@ -373,7 +388,7 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
             // A click on the remote surface may already have consumed the first tap.
             let tapCount = input.state(of: modifier) == .off ? 1 : count
             input.tap(modifier, count: tapCount, showCommands: false)
-            refreshModes()
+            refreshModes(acknowledging: payload["tapID"] as? Int)
         case "held":
             input.setPressedModifiers(modifiers(payload["modifiers"]))
         default: break

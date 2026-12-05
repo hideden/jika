@@ -1,5 +1,7 @@
 import Darwin
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// A grant belongs to a particular registered device. A replacement at the old path
 /// must be explicitly selected before it can be shared.
@@ -7,17 +9,34 @@ struct MacSharedFolderGrant: Codable, Equatable {
     var access: FileTransferAccess
     let bookmark: Data
     let name: String
+    let selectedPath: String?
     let device: dev_t
     let inode: ino_t
 
     init(url: URL, access: FileTransferAccess) throws {
-        let root = try SharedFileDescriptor(open(url.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+        // Resolve aliases such as /tmp only at explicit selection. Requests still walk from the pinned directory descriptor.
+        guard url.isFileURL, let resolved = realpath(url.path, nil) else { throw FolderFailure.unavailable }
+        defer { free(resolved) }
+        let canonical = URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
+        let root = try SharedFileDescriptor(open(resolved, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
         let info = try root.info()
         self.access = access
-        bookmark = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        bookmark = try canonical.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
         name = url.lastPathComponent.isEmpty ? "/" : url.lastPathComponent
+        selectedPath = try? root.path()
         device = info.st_dev
         inode = info.st_ino
+    }
+
+    func openExportFile(_ components: [String]) throws -> FileHandle {
+        guard let name = components.last, components.count <= 128,
+              components.allSatisfy(MacSharedFolderWorker.validName) else { throw FolderFailure.invalidRequest }
+        let parent = try components.dropLast().reduce(openRoot()) { try $0.directory($1) }
+        let fd = openat(parent.fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw FolderFailure.io }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { close(fd); throw FolderFailure.io }
+        return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     }
 
     fileprivate func openRoot() throws -> SharedFileDescriptor {
@@ -33,29 +52,56 @@ struct MacSharedFolderGrant: Codable, Equatable {
 
 @MainActor
 extension SessionModel {
+    func sharedFolders(for peer: String) -> [MacSharedFolderGrant] {
+        terminalPerson(for: peer)?.devices.first(where: { $0.id == peer })?.sharedFolders ?? []
+    }
+
     func sharedFolder(for peer: String) -> MacSharedFolderGrant? {
-        terminalPerson(for: peer)?.devices.first(where: { $0.id == peer })?.fileShare
+        sharedFolders(for: peer).first
     }
 
     func setSharedFolder(_ url: URL, access: FileTransferAccess, for peer: String) throws {
-        guard access != .off else { clearSharedFolder(for: peer); return }
-        guard registeredPeerFingerprints.contains(peer) else { throw FolderFailure.unavailable }
-        let grant = try MacSharedFolderGrant(url: url, access: access)
-        updateReceiverDevice(peer) { $0.fileShare = grant }
+        if access == .off {
+            guard clearSharedFolder(for: peer) else { throw FolderFailure.unavailable }
+            return
+        }
+        try setSharedFolders([MacSharedFolderGrant(url: url, access: access)], for: peer)
+    }
+
+    func setSharedFolders(_ folders: [MacSharedFolderGrant], for peer: String,
+                          replacing previous: [MacSharedFolderGrant]? = nil) throws {
+        var unique: [MacSharedFolderGrant] = []
+        for folder in folders where !unique.contains(where: { $0.device == folder.device && $0.inode == folder.inode }) {
+            unique.append(folder)
+        }
+        guard unique.count <= FileTransferFrame.maximumSharedFolders else { throw FolderFailure.tooManyFolders }
+        if let access = unique.first?.access {
+            guard access != .off, unique.allSatisfy({ $0.access == access }) else { throw FolderFailure.invalidRequest }
+        }
+        var matched = false
+        guard registeredPeerFingerprints.contains(peer), updateReceiverDevice(peer, change: { device in
+            guard previous == nil || device.sharedFolders == previous else { return }
+            matched = true
+            device.sharedFolders = unique
+        }), matched else { throw FolderFailure.unavailable }
         NotificationCenter.default.post(name: .fileTransferPermissionChanged, object: peer)
     }
 
     func changeSharedFolderAccess(_ access: FileTransferAccess, for peer: String) {
         guard access != .off else { clearSharedFolder(for: peer); return }
-        guard var grant = sharedFolder(for: peer), grant.access != access else { return }
-        grant.access = access
-        updateReceiverDevice(peer) { $0.fileShare = grant }
+        guard updateReceiverDevice(peer, change: { device in
+            device.sharedFolders = device.sharedFolders.map { original in
+                var folder = original
+                folder.access = access
+                return folder
+            }
+        }) else { return }
         NotificationCenter.default.post(name: .fileTransferPermissionChanged, object: peer)
     }
 
-    func clearSharedFolder(for peer: String) {
-        updateReceiverDevice(peer) { $0.fileShare = nil }
-        NotificationCenter.default.post(name: .fileTransferPermissionChanged, object: peer)
+    @discardableResult
+    func clearSharedFolder(for peer: String) -> Bool {
+        (try? setSharedFolders([], for: peer)) != nil
     }
 }
 
@@ -66,17 +112,37 @@ final class MacFileTransferHost {
 
     init(session: SessionModel) { self.session = session }
 
-    func permission(for peer: String) -> (access: FileTransferAccess, rootName: String) {
-        guard let session, session.registeredScreenPeer == peer, let grant = session.sharedFolder(for: peer) else {
-            return (.off, "")
-        }
-        return (grant.access, grant.name)
+    func sharedFolders(for peer: String) -> [MacSharedFolderGrant] {
+        guard let session, session.registeredScreenPeer == peer else { return [] }
+        return session.sharedFolders(for: peer).filter { $0.access != .off }
     }
 
-    func handle(_ request: FileTransferRequest, peer: String) async throws -> FileTransferResponse {
-        guard let session, session.registeredScreenPeer == peer, let grant = session.sharedFolder(for: peer),
-              grant.access != .off else { cancel(); throw FolderFailure.unavailable }
-        if worker?.grant != grant { cancel(); worker = MacSharedFolderWorker(grant: grant) }
+    func terminalPaths(for grant: MacSharedFolderGrant) -> [String] {
+        guard let path = try? grant.openRoot().path() else { return [] }
+        // macOS exposes paths such as /var and /tmp both with and without /private.
+        guard path.hasPrefix("/private/") else { return [path] }
+        let alias = String(path.dropFirst("/private".count))
+        guard let descriptor = try? SharedFileDescriptor(open(alias, O_RDONLY | O_DIRECTORY | O_CLOEXEC)),
+              let info = try? descriptor.info(), info.st_dev == grant.device, info.st_ino == grant.inode else { return [path] }
+        return [path, alias]
+    }
+
+    var terminalImageAllowed: Bool {
+        guard let session, let peer = session.registeredScreenPeer else { return false }
+        return session.allowRemoteTerminalInput && session.receiverServices(for: peer).terminalImagePasteAllowed
+    }
+
+    func handle(_ request: FileTransferRequest, peer: String, folder: MacSharedFolderGrant?) async throws -> FileTransferResponse {
+        guard let session, session.registeredScreenPeer == peer else { throw FolderFailure.unavailable }
+        if let folder {
+            guard sharedFolders(for: peer).contains(folder) else { cancel(); throw FolderFailure.unavailable }
+            if worker?.grant != folder { cancel(); worker = MacSharedFolderWorker(grant: folder) }
+        } else {
+            guard terminalImageAllowed else { cancel(); throw FolderFailure.unavailable }
+            if worker == nil {
+                worker = try MacSharedFolderWorker(terminalImageDirectory: MacTerminalClipboard.imageDirectory())
+            }
+        }
         guard let worker else { throw FolderFailure.unavailable }
         return try await worker.handle(request)
     }
@@ -90,7 +156,7 @@ final class MacFileTransferHost {
 }
 
 private enum FolderFailure: LocalizedError {
-    case unavailable, invalidRequest, changed, exists, io
+    case unavailable, invalidRequest, changed, exists, io, tooManyFolders
     var errorDescription: String? {
         switch self {
         case .unavailable: L("files.folder.open.failed")
@@ -98,6 +164,7 @@ private enum FolderFailure: LocalizedError {
         case .changed: L("files.transfer.size.changed")
         case .exists: L("files.name.exists")
         case .io: L("files.io.failed")
+        case .tooManyFolders: L("files.folder.share.limit")
         }
     }
 }
@@ -118,6 +185,15 @@ private final class SharedFileDescriptor {
 
     func directory(_ name: String) throws -> SharedFileDescriptor {
         try SharedFileDescriptor(openat(fd, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+    }
+
+    func path() throws -> String {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        return try buffer.withUnsafeMutableBufferPointer { output in
+            guard let start = output.baseAddress, fcntl(fd, F_GETPATH, start) == 0,
+                  let path = String(validatingUTF8: start) else { throw FolderFailure.unavailable }
+            return path
+        }
     }
 }
 
@@ -171,17 +247,56 @@ private final class UploadFile {
     let temporary = MacSharedFolderWorker.temporaryPrefix + UUID().uuidString
     let file: SharedFileDescriptor
     let size: Int64
+    let isTerminalImage: Bool
     var written: Int64 = 0
     var committed = false
 
-    init(parent: SharedFileDescriptor, name: String, size: Int64) throws {
+    init(parent: SharedFileDescriptor, name: String, size: Int64, isTerminalImage: Bool = false) throws {
         self.parent = parent
         target = name
         self.size = size
+        self.isTerminalImage = isTerminalImage
         var info = stat()
         if fstatat(parent.fd, name, &info, AT_SYMLINK_NOFOLLOW) == 0 { throw FolderFailure.exists }
         guard errno == ENOENT else { throw FolderFailure.io }
-        file = try SharedFileDescriptor(openat(parent.fd, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600))
+        let mode = isTerminalImage ? O_RDWR : O_WRONLY
+        file = try SharedFileDescriptor(openat(parent.fd, temporary, mode | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600))
+    }
+
+    func validateTerminalPNG() throws {
+        // Decode from the already-open temporary file before publishing its name.
+        let handle = FileHandle(fileDescriptor: file.fd, closeOnDealloc: false)
+        try handle.seek(toOffset: 0)
+        guard let data = try handle.readToEnd(), data.count == size, Self.hasCompletePNGContainer(data),
+              let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+              CGImageSourceGetType(source) == UTType.png.identifier as CFString, CGImageSourceGetCount(source) == 1,
+              CGImageSourceGetStatus(source) == .statusComplete,
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, width > 0,
+              let height = properties[kCGImagePropertyPixelHeight] as? Int, height > 0,
+              width <= TerminalClipboardImage.maximumPixels / height else { throw FolderFailure.invalidRequest }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 32, kCGImageSourceShouldCacheImmediately: true]
+        guard CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) != nil,
+              CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete else { throw FolderFailure.invalidRequest }
+    }
+
+    // ImageIO can decode the first image even if another payload follows its IEND chunk.
+    private static func hasCompletePNGContainer(_ data: Data) -> Bool {
+        guard data.starts(with: FileTransferSession.pngSignature) else { return false }
+        return data.withUnsafeBytes { bytes in
+            var offset = FileTransferSession.pngSignature.count
+            while bytes.count - offset >= 12 {
+                let length = Int(UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: offset, as: UInt32.self)))
+                guard length <= bytes.count - offset - 12 else { return false }
+                let type = UInt32(bigEndian: bytes.loadUnaligned(fromByteOffset: offset + 4, as: UInt32.self))
+                offset += 12 + length
+                if type == 0x49454E44 { // IEND
+                    return length == 0 && offset == bytes.count
+                }
+            }
+            return false
+        }
     }
 
     deinit { if !committed { unlinkat(parent.fd, temporary, 0) } }
@@ -189,7 +304,7 @@ private final class UploadFile {
 
 final class MacSharedFolderWorker: @unchecked Sendable {
     static let temporaryPrefix = ".jika-upload-"
-    let grant: MacSharedFolderGrant
+    let grant: MacSharedFolderGrant?
     private let queue = DispatchQueue(label: "JIKA.FileTransfer.Folder", qos: .utility)
     // Serialize revocation with the single atomic publish of a completed upload.
     private let lock = NSLock()
@@ -203,6 +318,11 @@ final class MacSharedFolderWorker: @unchecked Sendable {
 
     init(grant: MacSharedFolderGrant) { self.grant = grant }
 
+    init(terminalImageDirectory: URL) throws {
+        grant = nil
+        root = try SharedFileDescriptor(open(terminalImageDirectory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC))
+    }
+
     func invalidate() {
         lock.withLock { invalidated = true }
         queue.async { self.reset(); self.root = nil }
@@ -214,7 +334,7 @@ final class MacSharedFolderWorker: @unchecked Sendable {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
-                    guard !self.lock.withLock({ self.invalidated }), self.grant.access != .off else { throw FolderFailure.unavailable }
+                    guard !self.lock.withLock({ self.invalidated }), self.grant?.access != .off else { throw FolderFailure.unavailable }
                     let response = try self.process(request)
                     guard !self.lock.withLock({ self.invalidated }) else { throw FolderFailure.unavailable }
                     continuation.resume(returning: response)
@@ -226,13 +346,12 @@ final class MacSharedFolderWorker: @unchecked Sendable {
         }
     }
 
-    fileprivate static func validName(_ name: String) -> Bool {
-        !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.utf8.contains(0) &&
-            name.utf8.count <= 1024 && !name.lowercased().hasPrefix(temporaryPrefix)
+    static func validName(_ name: String) -> Bool {
+        FileTransferSession.validComponent(name) && !name.lowercased().utf8.starts(with: temporaryPrefix.utf8)
     }
 
     private func directory(_ path: [String]) throws -> SharedFileDescriptor {
-        guard path.count <= 128, path.allSatisfy(Self.validName) else { throw FolderFailure.invalidRequest }
+        guard let grant, path.count <= 128, path.allSatisfy(Self.validName) else { throw FolderFailure.invalidRequest }
         if root == nil { root = try grant.openRoot() }
         guard let root else { throw FolderFailure.unavailable }
         return try path.reduce(root) { try $0.directory($1) }
@@ -280,14 +399,25 @@ final class MacSharedFolderWorker: @unchecked Sendable {
             data.count = count
             return .chunk(data)
         case let .openWrite(path, size):
-            guard grant.access == .readWrite, size >= 0, download == nil, upload == nil else { throw FolderFailure.invalidRequest }
+            guard grant?.access == .readWrite, size >= 0, download == nil, upload == nil else { throw FolderFailure.invalidRequest }
             listing = nil
             let (parent, name) = try parent(path)
             upload = try UploadFile(parent: parent, name: name, size: size)
             return .ok
+        case let .openTerminalImage(size):
+            guard grant == nil, let root, (Int64(FileTransferSession.pngSignature.count)...Int64(FileTransferSession.maximumTerminalImageBytes)).contains(size),
+                  download == nil, upload == nil else { throw FolderFailure.invalidRequest }
+            listing = nil
+            let name = "JIKA-\(UUID().uuidString).png"
+            upload = try UploadFile(parent: root, name: name, size: size, isTerminalImage: true)
+            return .ok
         case let .write(data):
             guard let upload, !data.isEmpty, data.count <= FileTransferSession.chunkSize,
                   Int64(data.count) <= upload.size - upload.written else { throw FolderFailure.invalidRequest }
+            if upload.isTerminalImage, upload.written < Int64(FileTransferSession.pngSignature.count) {
+                let expected = FileTransferSession.pngSignature.dropFirst(Int(upload.written)).prefix(data.count)
+                guard data.starts(with: expected) else { throw FolderFailure.invalidRequest }
+            }
             try data.withUnsafeBytes { buffer in
                 guard let start = buffer.baseAddress else { throw FolderFailure.invalidRequest }
                 var offset = 0
@@ -304,11 +434,19 @@ final class MacSharedFolderWorker: @unchecked Sendable {
             defer { reset() }
             if let upload {
                 guard upload.written == upload.size else { throw FolderFailure.changed }
-                try lock.withLock {
+                if upload.isTerminalImage { try upload.validateTerminalPNG() }
+                return try lock.withLock {
                     guard !invalidated else { throw FolderFailure.unavailable }
+                    var response = FileTransferResponse.ok
+                    if upload.isTerminalImage {
+                        let path = (try upload.parent.path() as NSString).appendingPathComponent(upload.target)
+                        guard FileTransferSession.validTerminalImagePath(path) else { throw FolderFailure.invalidRequest }
+                        response = .savedTerminalImage(path: path)
+                    }
                     guard renameatx_np(upload.parent.fd, upload.temporary, upload.parent.fd, upload.target, UInt32(RENAME_EXCL)) == 0
                     else { throw errno == EEXIST ? FolderFailure.exists : FolderFailure.io }
                     upload.committed = true
+                    return response
                 }
             } else {
                 guard let download, bytesRemaining == 0 else { throw FolderFailure.invalidRequest }

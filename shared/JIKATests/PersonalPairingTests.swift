@@ -145,8 +145,13 @@ final class PersonalPairingTests: XCTestCase {
         let person = try XCTUnwrap(mac.terminalPeople.first)
         XCTAssertEqual(mac.terminalPeople.count, 1)
         XCTAssertEqual(person.name, L("person.me"))
-        XCTAssertTrue(person.terminalAllowed)
+        XCTAssertFalse(person.terminalAllowed)
         XCTAssertEqual(Set(person.devices.map(\.id)), Set(mac.registeredPeerFingerprints))
+        for peer in mac.registeredPeerFingerprints {
+            XCTAssertEqual(mac.receiverServices(for: peer), ReceiverServices())
+            XCTAssertFalse(mac.browserAllowed(for: peer))
+            XCTAssertNil(mac.sharedFolder(for: peer))
+        }
         #endif
     }
 
@@ -202,7 +207,7 @@ final class PersonalPairingTests: XCTestCase {
         try await waitFor("renewed Mac approval") { mac.registeredPeerFingerprints.contains(phone.ownFingerprint) }
         await phone.applyPersonalRevocation(revoked, from: mac.ownFingerprint)
         XCTAssertEqual(phone.registeredPeerFingerprints, [mac.ownFingerprint])
-        XCTAssertNil(mac.personalPairingRevocations[phone.ownFingerprint])
+        XCTAssertNil(try mac.personalPairingRevocations[phone.ownFingerprint])
     }
 
     func testResetPairingsForgetsEachRegisteredKeyAndPreservesOwnIdentity() async throws {
@@ -215,10 +220,31 @@ final class PersonalPairingTests: XCTestCase {
         let connections = OutgoingConnections(setup: mac)
         await connections.resetPairings()
         XCTAssertTrue(mac.registeredPeerFingerprints.isEmpty)
-        XCTAssertEqual(Set(mac.personalPairingRevocations.keys), Set(phones.map(\.ownFingerprint)))
+        XCTAssertEqual(try Set(mac.personalPairingRevocations.keys), Set(phones.map(\.ownFingerprint)))
         XCTAssertEqual(mac.ownCode, originalCode)
         await connections.resetPairings()
         XCTAssertTrue(mac.registeredPeerFingerprints.isEmpty)
+    }
+
+    func testResetPairingsReportsUnreadableRegistryAndCanRetry() async throws {
+        let directory = InMemoryPersonalDirectory(), preferences = InMemoryPersonalPreferences()
+        let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+        let identity = try PairingIdentity(keyMaterial: keys, defaults: preferences, now: Date.init)
+        let model = SessionModel(role: .mac, identityProvider: { identity }, cloudStore: PairingTestSignalStore(),
+                                 cloudPreferences: preferences, personalDirectoryFactory: { directory })
+        let (_, phone) = try makePeers(directory: directory)
+        try model.savePairingCode(phone.ownCode)
+        let connections = OutgoingConnections(setup: model, localDiscovery: nil)
+        let stored = try identity.trustStore.read(account: "registeredPeers", initial: { Data() })
+        _ = try identity.trustStore.update(account: "registeredPeers", initial: { Data() }) { _ in Data([0xff]) }
+        XCTAssertTrue(model.registeredPeerFingerprints.isEmpty)
+        let failures = await connections.resetPairings()
+        XCTAssertFalse(failures.isEmpty)
+        _ = try identity.trustStore.update(account: "registeredPeers", initial: { Data() }) { _ in stored }
+        XCTAssertEqual(try model.registeredPeersForRemoval(), [phone.ownFingerprint])
+        let retryFailures = await connections.resetPairings()
+        XCTAssertTrue(retryFailures.isEmpty)
+        XCTAssertTrue(try model.registeredPeersForRemoval().isEmpty)
     }
 
     func testAKeyForADifferentDeviceCannotBeApproved() async throws {
@@ -242,6 +268,23 @@ final class PersonalPairingTests: XCTestCase {
         XCTAssertNil(mac.peerFingerprint)
     }
 
+    func testUnreadableLocalTrustPreservesPublishedRevocations() async throws {
+        let directory = InMemoryPersonalDirectory(), preferences = InMemoryPersonalPreferences()
+        let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+        let identity = try PairingIdentity(keyMaterial: keys, defaults: preferences, now: Date.init)
+        let model = SessionModel(role: .mac, identityProvider: { identity }, cloudStore: PairingTestSignalStore(),
+                                 cloudPreferences: preferences, personalDirectoryFactory: { directory })
+        defer { model.stopPersonalDiscovery() }
+        let device = PersonalDevice(id: identity.fingerprint, name: "Old name", kind: .mac,
+                                    revokedPairings: [String(repeating: "A", count: 32): UUID()])
+        _ = try await directory.register(device)
+        _ = try identity.trustStore.update(account: "registeredPeers", initial: { Data() }) { _ in Data([0xff]) }
+        model.startPersonalDiscovery(deviceName: "New name")
+        try await waitFor("a protected registry read error") { model.personalDeviceStatus != nil }
+        let roster = try await directory.devices()
+        XCTAssertEqual(roster, [device])
+    }
+
     private func makePeers(directory: InMemoryPersonalDirectory) throws -> (SessionModel, SessionModel) {
         func makePeer(_ role: SessionModel.Role) throws -> SessionModel {
             let preferences = InMemoryPersonalPreferences()
@@ -253,6 +296,28 @@ final class PersonalPairingTests: XCTestCase {
                                 cloudPreferences: preferences, personalDirectoryFactory: { directory })
         }
         return (try makePeer(.mac), try makePeer(.phone))
+    }
+
+    func testDisabledCloudDiscoveryWaitsUntilEnabledAndClosesAPendingPairing() async throws {
+        let directory = InMemoryPersonalDirectory()
+        let (mac, phone) = try makePeers(directory: directory)
+        defer { stop(mac, phone) }
+        ConnectionRoute.icloud.setEnabled(false, in: phone.cloudPreferences)
+        phone.startPersonalDiscovery(deviceName: "iPhone")
+        XCTAssertNil(phone.personalDiscovery.store)
+        XCTAssertFalse(directory.isRegistered(phone.ownFingerprint))
+        ConnectionRoute.icloud.setEnabled(true, in: phone.cloudPreferences)
+        phone.connectionRoutesDidChange()
+        try await waitFor("iPhone discovery resumed") { directory.isRegistered(phone.ownFingerprint) }
+        let target = try await discoverMac(mac, from: phone, named: "Mac", in: directory)
+        try await beginPairing(phone: phone, mac: mac, selected: target)
+        ConnectionRoute.icloud.setEnabled(false, in: phone.cloudPreferences)
+        phone.connectionRoutesDidChange()
+        XCTAssertNil(phone.personalPairing)
+        XCTAssertNil(phone.personalDiscovery.store)
+        XCTAssertTrue(phone.personalDevices.isEmpty)
+        phone.confirmPersonalPairing()
+        XCTAssertTrue(phone.registeredPeerFingerprints.isEmpty)
     }
 
     private func stop(_ mac: SessionModel, _ phone: SessionModel) {

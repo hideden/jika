@@ -2,17 +2,18 @@ import Foundation
 import Network
 import WebKit
 
-/// Tabs in this browser share an ephemeral store and an authenticated proxy.
+/// Browser views on the same connection share the data store's authenticated proxy.
 /// A forwarded localhost listener survives until its last tab releases it.
 @MainActor
 final class BrowserLocalGateway {
-    let store = WKWebsiteDataStore.nonPersistent()
+    let store: WKWebsiteDataStore
+    private static let openGateways = NSMapTable<NSUUID, BrowserLocalGateway>.strongToWeakObjects()
     private let tunnel: BrowserTunnelSession
     private let username = UUID().uuidString
     private let password = UUID().uuidString
     private var proxyListener: BrowserLoopbackListener?
     private var proxyStartup: Task<Void, Error>?
-    var onFailure: ((Error) -> Void)?
+    private var browsers: [UUID: (Error) -> Void] = [:]
 
     @MainActor
     private final class Forward {
@@ -66,8 +67,46 @@ final class BrowserLocalGateway {
     private var active: [UUID: Client] = [:]
     private var stopped = false
 
-    init(tunnel: BrowserTunnelSession) {
+    private init(tunnel: BrowserTunnelSession, identifier: UUID?) {
         self.tunnel = tunnel
+        store = BrowserWebsiteStore.dataStore(for: identifier)
+    }
+
+    static func shared(for tunnel: BrowserTunnelSession) -> BrowserLocalGateway {
+        guard let identifier = tunnel.browserDataStoreIdentifier else {
+            return BrowserLocalGateway(tunnel: tunnel, identifier: nil)
+        }
+        let key = identifier as NSUUID
+        if let gateway = openGateways.object(forKey: key) {
+            if gateway.tunnel === tunnel { return gateway }
+            // A reconnect can replace a session before its browser window finishes closing.
+            // Retire its views before pointing this store's proxy at the new connection.
+            gateway.stop(error: URLError(.networkConnectionLost))
+        }
+        let gateway = BrowserLocalGateway(tunnel: tunnel, identifier: identifier)
+        openGateways.setObject(gateway, forKey: key)
+        return gateway
+    }
+
+    static func retire(_ identifier: UUID) {
+        openGateways.object(forKey: identifier as NSUUID)?.stop(error: URLError(.userCancelledAuthentication))
+    }
+
+    func attach(_ browser: UUID, onFailure: @escaping (Error) -> Void) {
+        browsers[browser] = onFailure
+    }
+
+    func detach(_ browser: UUID) {
+        browsers.removeValue(forKey: browser)
+        if browsers.isEmpty { stop() }
+    }
+
+    func clearWebsiteData(_ data: BrowserWebsiteData) async {
+        await data.clear(from: store)
+        guard case .all = data else { return }
+        // A reconnect may have installed a new gateway for this store during the erase.
+        let current = store.identifier.flatMap { Self.openGateways.object(forKey: $0 as NSUUID) } ?? self
+        for grant in current.forwards.values.map(\.grant) { await grant.restoreCookie() }
     }
 
     func startProxy() async throws {
@@ -158,14 +197,14 @@ final class BrowserLocalGateway {
     private func watch(_ listener: BrowserLoopbackListener) {
         listener.onFailure = { [weak self] error in
             guard let self, !stopped else { return }
-            stop()
-            onFailure?(error)
+            stop(error: error)
         }
     }
 
-    func stop() {
+    private func stop(error: Error? = nil) {
         guard !stopped else { return }
         stopped = true
+        if let identifier = store.identifier { Self.openGateways.removeObject(forKey: identifier as NSUUID) }
         for forward in Array(forwards.values) { closeForward(forward) }
         proxyStartup?.cancel()
         proxyStartup = nil
@@ -173,10 +212,21 @@ final class BrowserLocalGateway {
         proxyListener = nil
         active.values.forEach { $0.stop() }
         active.removeAll()
+        if let error {
+            let notify = Array(browsers.values)
+            browsers.removeAll()
+            for browser in notify { browser(error) }
+        }
+    }
+
+    func register(_ ticket: BrowserPortTicket, for origin: BrowserLoopbackOrigin) {
+        guard origins[ticket.holder] == origin else { return }
+        forwards[origin]?.grant.register(ticket)
     }
 
     func releaseLoopback(for tab: UUID) {
         guard let origin = origins.removeValue(forKey: tab), let forward = forwards[origin] else { return }
+        forward.grant.revokeTickets(for: tab)
         forward.tabs.remove(tab)
         if forward.tabs.isEmpty { closeForward(forward) }
     }
@@ -224,6 +274,14 @@ final class BrowserLocalGateway {
                     let reader = BrowserHTTPReader()
                     let header = try await reader.through(Data("\r\n\r\n".utf8), maximum: 64 * 1024, from: socket)
                     try Task.checkCancellation()
+                    // Script messages and network requests travel through different WebKit
+                    // processes. A synchronous XHR can reach the listener just before its ticket.
+                    if let route = BrowserPortTicket.route(in: header) {
+                        let deadline = ContinuousClock.now + .seconds(1)
+                        while !binding.grants.values.contains(where: { $0.hasTicket(route.id) }), ContinuousClock.now < deadline {
+                            try await Task.sleep(for: .milliseconds(10))
+                        }
+                    }
                     let (grant, request) = try binding.authorize(header, reader: reader)
                     client.grant = grant
                     timeout.cancel()

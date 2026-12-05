@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'">
+<link rel="stylesheet" href="terminal.css">
+<link rel="stylesheet" href="terminal-keyboard-layout.css">
+<style>:root { background: transparent; } body { justify-content: flex-end; }</style>
+</head>
+<body>
+<div id="terminal-keyboard" hidden>
+    <div id="terminal-custom-keys" role="group" hidden></div>
+    <div id="terminal-closed-keys" role="group"></div>
+</div>
+<div id="keys" style="display:none" aria-label="keyboard.terminal.keys"></div>
+<script src="keyboard-spec.js"></script>
+<script src="terminal-keyboard-layout.js"></script>
+<script src="terminal-keyboard-touch.js"></script>
+<script src="terminal-accessory.js"></script>
+<script src="split-accessory.js"></script>
+</body>
+</html>

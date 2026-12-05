@@ -5,7 +5,7 @@ import Foundation
 /// Checks whether WebKit's advertised UDP port actually accepts this peer
 /// connection's ICE credentials on an IP of this device. Packets are bound to lo0.
 enum LocalICEPortProof {
-    static func verifiedPort(in sdp: String, address: String) async -> UInt16? {
+    static func verifiedPort(in sdp: String, address: String, includeRelatedPorts: Bool = false) async -> UInt16? {
         guard !Task.isCancelled, sdp.utf8.count <= JIKAProtocolSDP.maximumSDPBytes,
               LANInterfaceAddresses.canonicalIP(address) == address else { return nil }
         let interface = LANInterfaceAddresses.interfaceCategory(address)
@@ -17,8 +17,17 @@ enum LocalICEPortProof {
         let ports = Set(lines.compactMap { line -> UInt16? in
             guard line.hasPrefix("a=candidate:") else { return nil }
             let fields = line.split(whereSeparator: { $0 == " " || $0 == "\t" })
-            guard fields.count >= 8, fields[1] == "1", fields[2].lowercased() == "udp",
-                  fields[6] == "typ", fields[7] == "host", let port = UInt16(fields[5]), port >= 1024 else { return nil }
+            guard fields.count >= 8, fields[1] == "1", fields[2].lowercased() == "udp", fields[6] == "typ" else { return nil }
+            let number: Substring
+            if fields[7] == "host" {
+                number = fields[5]
+            } else if includeRelatedPorts, fields[7] == "srflx",
+                      let related = fields.firstIndex(of: "rport"), related + 1 < fields.count {
+                number = fields[related + 1]
+            } else {
+                return nil
+            }
+            guard let port = UInt16(number), port >= 1024 else { return nil }
             return port
         })
         guard !ports.isEmpty, ports.count <= 16 else { return nil }

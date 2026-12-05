@@ -38,7 +38,7 @@ struct VoiceDraftEditor: View {
     @Environment(\.voiceDraftAutoStartsRecording) private var autoStart
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
-    @Environment(\.terminalCameraEdge) private var cameraEdge
+    @Environment(\.viewerCameraEdge) private var cameraEdge
 
     private struct ControlsLayout: Equatable {
         let mode: VoiceDraftKeyboardMode
@@ -658,6 +658,7 @@ private final class VoiceDraftSpeech: ObservableObject {
         }
         try? audio.setCategory(category, mode: mode, options: options)
         previousAudioSettings = nil
+        ScreenAudioPlaybackSession.dictationDidRestoreSession()
     }
 
     private enum AudioError: Error { case unavailable }

@@ -40,7 +40,7 @@ enum ScreenClosedRowAction {
         case .modifier(let modifier): input.tap(modifier, count: tapCount)
         case .shortcuts: input.toggleCommands()
         case .dictation: openDictation()
-        case .paste: break // The system paste control supplies the user's chosen text.
+        case .paste: break // The system paste control delivers the clipboard contents.
         }
     }
 }

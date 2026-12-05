@@ -5,6 +5,147 @@ import XCTest
 
 @MainActor
 final class MacTerminalMenuTests: XCTestCase {
+    func testCommandVPastesCopiedImageIntoLocalShellAsOnePathWithoutReturn() async throws {
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32))
+        let tiff = try XCTUnwrap(bitmap.tiffRepresentation)
+        pasteboard.setData(tiff, forType: .tiff)
+        let originalChange = pasteboard.changeCount
+        let delegate = try isolatedDelegate(terminalPasteboard: pasteboard)
+        let previousMenu = NSApp.mainMenu, previousWindows = NSApp.windowsMenu, previousServices = NSApp.servicesMenu
+        let previousPolicy = NSApp.activationPolicy()
+        defer {
+            NSApp.windowsMenu = previousWindows
+            NSApp.servicesMenu = previousServices
+            NSApp.mainMenu = previousMenu
+            NSApp.setActivationPolicy(previousPolicy)
+        }
+        delegate.installMainMenu()
+        delegate.openTerminalWindow()
+        let window = try workspaceWindow(of: delegate)
+        defer { window.workspace.closeAll(); window.close() }
+        let display = try XCTUnwrap(window.workspace.selectedDisplay)
+        let deadline = ContinuousClock.now + .seconds(12)
+        while !display.canPaste, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(30)) }
+        let web = try XCTUnwrap(display.desktopWebView)
+        window.makeFirstResponder(web)
+        let bar = try XCTUnwrap(NSApp.mainMenu)
+        let paste = try XCTUnwrap(bar.item(withTitle: L("action.edit"))?.submenu?.item(withTitle: L("action.paste")))
+        XCTAssertTrue(delegate.validateMenuItem(paste))
+        var input = Data()
+        display.onInput = { input.append($0) }
+        let shortcut = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "v",
+            charactersIgnoringModifiers: "v", isARepeat: false, keyCode: 9))
+        NSApp.sendEvent(shortcut)
+        let pasted = ContinuousClock.now + .seconds(8)
+        while input.isEmpty, display.imagePasteError == nil, ContinuousClock.now < pasted {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertNil(display.imagePasteError)
+        let argument = String(decoding: input, as: UTF8.self)
+            .replacingOccurrences(of: "\u{1b}[200~", with: "").replacingOccurrences(of: "\u{1b}[201~", with: "")
+        let path = argument.trimmingCharacters(in: CharacterSet(charactersIn: "'"))
+        XCTAssertTrue(path.hasPrefix("/"))
+        XCTAssertFalse(path.contains("\n") || path.contains("\r"))
+        let saved = URL(fileURLWithPath: path)
+        XCTAssertEqual(saved.pathExtension, "png")
+        XCTAssertTrue(saved.lastPathComponent.hasPrefix("JIKA-"))
+        XCTAssertEqual(saved.deletingLastPathComponent(), try MacTerminalClipboard.imageDirectory())
+        let image = try XCTUnwrap(NSBitmapImageRep(data: Data(contentsOf: saved)))
+        defer { try? FileManager.default.removeItem(at: saved) }
+        XCTAssertEqual(image.pixelsWide, 3)
+        XCTAssertEqual(image.pixelsHigh, 2)
+        XCTAssertEqual(pasteboard.changeCount, originalChange)
+        XCTAssertEqual(pasteboard.data(forType: .tiff), tiff)
+    }
+
+    func testFinderImageDropInsertsTheOriginalQuotedPathIntoTheSelectedShell() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let image = folder.appendingPathComponent("It's $5.png")
+        let text = folder.appendingPathComponent("notes.txt")
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 3, pixelsHigh: 2,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 32))
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try png.write(to: image)
+        try Data().write(to: text)
+        let previousPolicy = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(previousPolicy) }
+        let delegate = try isolatedDelegate()
+        delegate.openTerminalWindow()
+        let window = try workspaceWindow(of: delegate)
+        defer { window.workspace.closeAll(); window.close() }
+        let display = try XCTUnwrap(window.workspace.selectedDisplay)
+        let ready = ContinuousClock.now + .seconds(12)
+        while !display.canInsertImagePath, ContinuousClock.now < ready { try await Task.sleep(for: .milliseconds(30)) }
+        XCTAssertTrue(display.canInsertImagePath)
+        let web = try XCTUnwrap(display.desktopWebView)
+        XCTAssertTrue(web.registeredDraggedTypes.contains(.fileURL))
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        let drag = TerminalTestDrag(pasteboard: pasteboard)
+        for files in [[text], [image, text]] {
+            pasteboard.clearContents()
+            XCTAssertTrue(pasteboard.writeObjects(files.map { $0 as NSURL }))
+            XCTAssertTrue(web.draggingEntered(drag).isEmpty)
+            XCTAssertFalse(web.prepareForDragOperation(drag))
+            web.draggingExited(drag)
+        }
+
+        var input = Data()
+        display.onInput = { input.append($0) }
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.writeObjects([image as NSURL]))
+        XCTAssertEqual(web.draggingEntered(drag), .copy)
+        XCTAssertTrue(web.prepareForDragOperation(drag))
+        XCTAssertTrue(web.performDragOperation(drag))
+        let pasted = ContinuousClock.now + .seconds(8)
+        while input.isEmpty, ContinuousClock.now < pasted { try await Task.sleep(for: .milliseconds(30)) }
+        let argument = String(decoding: input, as: UTF8.self)
+            .replacingOccurrences(of: "\u{1b}[200~", with: "").replacingOccurrences(of: "\u{1b}[201~", with: "")
+        XCTAssertEqual(argument, "'\(folder.path)/It'\\''s $5.png'")
+        XCTAssertEqual(try Data(contentsOf: image), png)
+
+        delegate.openHomePage()
+        let hidden = ContinuousClock.now + .seconds(3)
+        while display.canInsertImagePath, ContinuousClock.now < hidden { try await Task.sleep(for: .milliseconds(30)) }
+        XCTAssertTrue(web.draggingEntered(drag).isEmpty)
+    }
+
+    func testStatusMenuOpensHomeAndKeepsTheExistingShell() throws {
+        let oldPolicy = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(oldPolicy) }
+        let delegate = try isolatedDelegate()
+        let menu = delegate.makeStatusMenu()
+        let open = try XCTUnwrap(menu.item(withTitle: L(.menuOpenApp(JIKABrand.name))))
+        let action = try XCTUnwrap(open.action)
+
+        XCTAssertTrue(NSApp.sendAction(action, to: open.target, from: open))
+        let window = try workspaceWindow(of: delegate)
+        defer { window.workspace.closeAll(); window.close() }
+        XCTAssertEqual(window.navigation.page, .home)
+        XCTAssertFalse(window.workspace.hasTabs)
+
+        delegate.openTerminalWindow()
+        let shell = try XCTUnwrap(window.workspace.localTerminals.first)
+        XCTAssertEqual(window.navigation.page, .terminal)
+        window.performClose(nil)
+        XCTAssertFalse(window.isVisible)
+
+        XCTAssertTrue(NSApp.sendAction(action, to: open.target, from: open))
+        XCTAssertTrue(try workspaceWindow(of: delegate) === window)
+        XCTAssertEqual(window.navigation.page, .home)
+        XCTAssertEqual(window.workspace.tabs.map(\.id), [shell.id])
+        XCTAssertEqual(shell.state, .active)
+    }
+
     func testStatusMenuTogglesSavedDisplayAwakeModeAndReflectsSettings() throws {
         let suite = "JIKA.AwakeMenu." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -236,39 +377,117 @@ final class MacTerminalMenuTests: XCTestCase {
         XCTAssertEqual(workspace.localTerminals.first?.state, .active)
     }
 
-    func testBrowserTabCommandsApplyToTheKeyWindow() throws {
+    func testCommandNAndDraggingLiveTabBetweenWindowsAndOntoDesktop() async throws {
+        let oldMenu = NSApp.mainMenu, oldWindows = NSApp.windowsMenu, oldServices = NSApp.servicesMenu
+        let oldPolicy = NSApp.activationPolicy()
         let delegate = try isolatedDelegate()
-        let policy = NSApp.activationPolicy()
-        defer { NSApp.setActivationPolicy(policy) }
-        delegate.openHomePage()
-        let home = try workspaceWindow(of: delegate)
-        defer { home.close() }
-        let window = MacBrowserWindow(session: home.workspace.model.browser)
-        window.isReleasedWhenClosed = false
-        window.setContentSize(NSSize(width: 500, height: 320))
-        delegate.presentPeerWindow(window)
-        defer {
-            if window.isVisible { window.close() }
-            delegate.peerWindowDidClose(window)
+        func windows() -> [UnifiedWorkspaceWindow] {
+            NSApp.orderedWindows.compactMap { $0 as? UnifiedWorkspaceWindow }.filter { $0.delegate === delegate && $0.isVisible }
         }
-        let newTab = NSMenuItem(title: "", action: #selector(delegate.newTerminalTab), keyEquivalent: "t")
-        let close = NSMenuItem(title: "", action: NSSelectorFromString("closeTabOrWindow"), keyEquivalent: "w")
-        func send(_ item: NSMenuItem) throws {
-            XCTAssertTrue(delegate.validateMenuItem(item))
-            XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(item.action), to: delegate, from: item))
+        defer {
+            delegate.applicationWillTerminate(Notification(name: NSApplication.willTerminateNotification))
+            windows().forEach { $0.close() }
+            NSApp.windowsMenu = oldWindows
+            NSApp.servicesMenu = oldServices
+            NSApp.mainMenu = oldMenu
+            NSApp.setActivationPolicy(oldPolicy)
+        }
+        func wait(_ predicate: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !predicate() {
+                guard ContinuousClock.now < deadline else { throw CocoaError(.coderValueNotFound) }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        delegate.installMainMenu()
+        delegate.openTerminalWindow()
+        let main = try XCTUnwrap(windows().first)
+        delegate.newTerminalTab()
+        let shell = try XCTUnwrap(main.workspace.localTerminals.last)
+        let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
+            timestamp: 0, windowNumber: main.windowNumber, context: nil, characters: "n",
+            charactersIgnoringModifiers: "n", isARepeat: false, keyCode: 45))
+        NSApp.sendEvent(key)
+        try await wait { windows().count == 2 }
+        let sibling = try XCTUnwrap(windows().first { $0 !== main })
+        XCTAssertTrue(delegate.activeTerminalWorkspace === sibling.workspace)
+        XCTAssertEqual(sibling.workspace.localTerminals.count, 1)
+        let area = try XCTUnwrap(main.screen).visibleFrame
+        main.setFrame(NSRect(x: area.minX, y: area.maxY - 420, width: 560, height: 400), display: true)
+        sibling.setFrame(NSRect(x: area.maxX - 560, y: area.minY + 10, width: 560, height: 400), display: true)
+
+        func drag(_ tabID: UUID, from window: UnifiedWorkspaceWindow, to screen: NSPoint,
+                  destination: UnifiedWorkspaceWindow? = nil, cancel: Bool = false) async throws {
+            window.makeKeyAndOrderFront(nil)
+            try await wait { window.workspace.stripAnchor?.window === window }
+            window.contentView?.layoutSubtreeIfNeeded()
+            let anchor = try XCTUnwrap(window.workspace.stripAnchor)
+            let index = try XCTUnwrap(window.workspace.tabs.firstIndex { $0.id == tabID })
+            let width = window.workspace.tabSlotWidth
+            let start = anchor.convert(NSPoint(x: (CGFloat(index) + 0.35) * width, y: 16), to: nil)
+            let end = window.convertPoint(fromScreen: screen)
+            func event(_ type: NSEvent.EventType, _ p: NSPoint) throws -> NSEvent {
+                try XCTUnwrap(NSEvent.mouseEvent(with: type, location: p, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                    context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            for step in 1...8 {
+                let f = CGFloat(step) / 8
+                NSApp.postEvent(try event(.leftMouseDragged, .init(x: start.x + f * (end.x - start.x),
+                                                                    y: start.y + f * (end.y - start.y))), atStart: false)
+            }
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: end, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+                isARepeat: false, keyCode: 53))
+            let up = try event(.leftMouseUp, end)
+            // Keep the mouse down over the destination for a frame before inspecting the actual windows.
+            var inspected = false
+            let inspectAndRelease: @MainActor () -> Void = {
+                if let panel = NSApp.windows.compactMap({ $0 as? MacWorkspaceTabDragPanel })
+                    .first(where: { $0.isVisible && $0.tabID == tabID }) {
+                    XCTAssertTrue(panel.ignoresMouseEvents)
+                    XCTAssertFalse(panel.isKeyWindow)
+                    XCTAssertEqual(panel.frame.minX, screen.x - (0.35 * width - 4), accuracy: 2)
+                    XCTAssertEqual(panel.frame.maxY, screen.y + 18, accuracy: 2)
+                } else { XCTFail("The dragged tab must float under the pointer until release") }
+                XCTAssertTrue(window.workspace.tabs.contains { $0.id == tabID })
+                if let destination {
+                    XCTAssertEqual(destination.workspace.incomingTabInsertion, destination.workspace.insertionIndex(at: screen))
+                }
+                inspected = true
+                if cancel { NSApp.postEvent(escape, atStart: false) }
+                NSApp.postEvent(up, atStart: false)
+            }
+            let release = Timer(timeInterval: 0.15, repeats: false) { _ in
+                MainActor.assumeIsolated { inspectAndRelease() }
+            }
+            RunLoop.main.add(release, forMode: .common)
+            window.sendEvent(try event(.leftMouseDown, start))
+            try await wait { inspected }
+            try await wait { !NSApp.windows.contains { $0 is MacWorkspaceTabDragPanel && $0.isVisible } }
+            XCTAssertNil(destination?.workspace.incomingTabInsertion)
         }
 
-        let first = window.browserTabs.selectedTab
-        try send(newTab)
-        XCTAssertEqual(newTab.title, L("browser.tab.new"))
-        XCTAssertEqual(window.browserTabs.tabs.count, 2)
-        try send(close)
-        XCTAssertEqual(close.title, L("browser.tab.close"))
-        XCTAssertTrue(window.browserTabs.selectedTab === first)
-        XCTAssertTrue(window.isVisible)
-        try send(close)
-        XCTAssertFalse(window.isVisible)
-        XCTAssertFalse(home.workspace.hasTabs)
+        let drop = NSPoint(x: sibling.frame.maxX - 70, y: sibling.frame.maxY - 16)
+        try await drag(shell.id, from: main, to: drop, destination: sibling, cancel: true)
+        XCTAssertTrue(main.workspace.localTerminals.last === shell)
+        XCTAssertEqual(sibling.workspace.tabs.count, 1)
+        try await drag(shell.id, from: main, to: drop, destination: sibling)
+        try await wait { sibling.workspace.selectedTabID == shell.id && shell.display.desktopWebView?.window === sibling }
+        XCTAssertEqual(main.workspace.tabs.count, 1)
+        XCTAssertEqual(sibling.workspace.tabs.count, 2)
+        let desktop = NSPoint(x: area.minX + 4, y: area.minY + 3)
+        try await drag(shell.id, from: sibling, to: desktop)
+        try await wait { windows().count == 3 }
+        let detached = try XCTUnwrap(windows().first { $0 !== sibling && $0 !== main })
+        try await wait { shell.display.desktopWebView?.window === detached }
+        XCTAssertTrue(detached.workspace.localTerminals.first === shell)
+        XCTAssertEqual(sibling.workspace.tabs.count, 1)
+        detached.performClose(nil)
+        try await wait { windows().count == 2 && shell.display.desktopWebView?.window === main }
+        XCTAssertTrue(main.workspace.localTerminals.last === shell)
+        XCTAssertEqual(shell.state, .active)
     }
 
     func testUserLaunchOpensOneLocalShellRegardlessOfPairingAndWindowCloseKeepsShells() async throws {
@@ -430,7 +649,8 @@ final class MacTerminalMenuTests: XCTestCase {
         return try XCTUnwrap(windows.first)
     }
 
-    private func isolatedDelegate(paired: Bool = false, skipShellOnLaunch: Bool = false) throws -> JIKAAppDelegate {
+    private func isolatedDelegate(paired: Bool = false, skipShellOnLaunch: Bool = false,
+                                  terminalPasteboard: NSPasteboard = .general) throws -> JIKAAppDelegate {
         let suite = "JIKA.WorkspaceMenuTest." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         if skipShellOnLaunch { defaults.set(true, forKey: MacLaunchPreferences.skipShellOnLaunchKey) }
@@ -445,6 +665,31 @@ final class MacTerminalMenuTests: XCTestCase {
             defaults.removePersistentDomain(forName: suite)
             NSWindow.removeFrame(usingName: suite + ".v2")
         }
-        return JIKAAppDelegate(model: model, windowAutosaveName: suite, preferences: defaults)
+        return JIKAAppDelegate(model: model, windowAutosaveName: suite, preferences: defaults,
+                               terminalPasteboard: terminalPasteboard)
     }
+}
+
+@MainActor
+final class TerminalTestDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard
+    let draggingDestinationWindow: NSWindow? = nil
+    let draggingSourceOperationMask: NSDragOperation = .copy
+    let draggingLocation = NSPoint.zero
+    let draggedImageLocation = NSPoint.zero
+    nonisolated var draggedImage: NSImage? { nil }
+    let draggingSource: Any? = nil
+    let draggingSequenceNumber = 1
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 0
+    let springLoadingHighlight: NSSpringLoadingHighlight = .none
+
+    init(pasteboard: NSPasteboard) { draggingPasteboard = pasteboard }
+
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass],
+                                searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+                                using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }

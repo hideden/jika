@@ -6,17 +6,15 @@ struct MacReceiveTab: View {
     @ObservedObject var model: SessionModel
     @ObservedObject var connections: MacConnections
     @ObservedObject var guests: MacGuestReception
-    let openTerminal: (SessionModel, String) -> Void
-    @State private var outgoingGuest: OutgoingGuest?
+    var focusedID: String? = nil
+    var openDevice: ((String) -> Void)? = nil
     @Binding var expanded: String?
     @State private var detail: IncomingDetail?
-    @State private var removing: TerminalPerson.Device?
+    @State private var removing: MacConnections.PermissionDevice?
     @State private var renaming: TerminalPerson?
     @State private var name = ""
 
     @State private var search = ""
-    @State private var rowsHeight: CGFloat?
-    @State private var showingRegistration = false
     @State private var alertsDisabled = false
 
     private func refreshAlertSetting() async {
@@ -52,43 +50,36 @@ struct MacReceiveTab: View {
         var id: ObjectIdentifier { ObjectIdentifier(model) }
     }
 
-    private struct ListedDevice: Identifiable {
-        let device: TerminalPerson.Device
-        let person: TerminalPerson
-        let name: String
-        var id: String { device.id }
-
-        func matches(_ query: String) -> Bool {
-            query.isEmpty || name.localizedStandardContains(query) ||
-                person.name.localizedStandardContains(query) || id.localizedStandardContains(query)
-        }
-    }
-
     var body: some View {
         let people = model.deviceListPeople
-        let devices = people.flatMap { person in
-            person.devices.map { ListedDevice(device: $0, person: person, name: displayName(for: $0)) }
-        }.sorted {
-            let order = $0.name.localizedStandardCompare($1.name)
-            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
-        }
-        let guestIDs = guests.connected.map(\.rowID) + connectedOutgoingGuests.map { $0.id.uuidString }
+        let devices = connections.permissionDevices
+        let guestIDs = guests.connected.map(\.rowID)
         VStack(alignment: .leading, spacing: 10) {
             GeometryReader { geometry in
-                deviceList(devices, people: people, width: geometry.size.width)
+                if let focusedID {
+                    if let row = devices.first(where: { $0.id == focusedID }) {
+                        deviceDetail(row)
+                    } else if let entry = guests.connected.first(where: { $0.rowID == focusedID }) {
+                        guestDetail(entry)
+                    }
+                } else {
+                    deviceList(devices, people: people, width: geometry.size.width)
+                }
             }
             if let reason = model.identityError {
                 HStack {
                     Text(reason).font(.callout).foregroundStyle(JIKAStyle.danger)
                     Button("pairing.device.keys.reload") { model.loadIdentity() }
                 }
+            } else if let reason = model.error {
+                Text(reason).font(.callout).foregroundStyle(JIKAStyle.danger)
             }
             if let reason = model.cloudListenerIssue {
                 Text(reason).font(.callout).foregroundStyle(JIKAStyle.muted)
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if alertsDisabled {
+            if alertsDisabled && ConnectionRoute.apns.isEnabled(in: model.cloudPreferences) {
                 Text("push.notifications.permission.hint")
                     .font(.caption).foregroundStyle(JIKAStyle.muted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -104,16 +95,9 @@ struct MacReceiveTab: View {
             if let expanded, !visibleIDs.contains(expanded) { self.expanded = nil }
             if expanded == nil, devices.count == 1 { expanded = devices.first?.id }
         }
-        .sheet(isPresented: $showingRegistration, onDismiss: model.cancelKeyRegistration) {
-            MacDeviceRegistrationSheet(model: model)
-        }
         .sheet(item: $detail) { ConnectionDetailsView(model: $0.model, peerName: $0.name) }
-        .sheet(item: $outgoingGuest) { guest in
-            MacGuestDetail(guest: guest, workspace: connections.terminalWorkspace, peerWindows: connections.peerWindows,
-                           close: { outgoingGuest = nil }, openTerminal: openTerminal)
-        }
         .confirmationDialog(
-            L(.pairingUnpairNamedPrompt(removing?.displayName ?? "")),
+            L(.pairingUnpairNamedPrompt(removing?.name ?? "")),
             isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
             titleVisibility: .visible, presenting: removing
         ) { device in
@@ -143,45 +127,16 @@ struct MacReceiveTab: View {
         }
     }
 
-    private var connectedOutgoingGuests: [OutgoingGuest] {
-        connections.guests.sessions.filter { $0.phase == .connected }
-    }
-
-    private func deviceList(_ devices: [ListedDevice], people: [TerminalPerson], width: CGFloat) -> some View {
+    private func deviceList(_ devices: [MacConnections.PermissionDevice], people: [TerminalPerson], width: CGFloat) -> some View {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         let matches = devices.filter { $0.matches(query) }
-        let guestCount = guests.connected.count + connectedOutgoingGuests.count
-        let total = devices.count + guestCount
+        let total = devices.count + guests.connected.count
         let matching = matches.count + guests.connected.filter { query.isEmpty || $0.name.localizedStandardContains(query) }.count
-            + connectedOutgoingGuests.filter { query.isEmpty || $0.name.localizedStandardContains(query) }.count
         let columns = Columns(contentWidth: width)
-        let showSearch = total > 0 || !search.isEmpty
-        let inlineSearch = width >= 540
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text("permissions.title").font(.system(size: 15, weight: .semibold)).foregroundStyle(JIKAStyle.ink)
-                    .fixedSize()
-                Text(query.isEmpty ? L(.deviceCount(total)) : L(.deviceCountLimit(matching, total)))
-                    .font(.system(size: 12)).monospacedDigit().foregroundStyle(JIKAStyle.muted)
-                    .fixedSize()
-                Spacer(minLength: 0)
-                if showSearch && inlineSearch { searchField.frame(width: min(190, width * 0.30)) }
-                Button {
-                    showingRegistration = true
-                } label: {
-                    Label("device.add", systemImage: "plus")
-                }
-                .buttonStyle(JIKAPrimaryButtonStyle(toolbar: true))
-                .help("pairing.qr.show")
-                .accessibilityLabel("device.add")
-                .accessibilityIdentifier("receive.device.add")
-            }
-            .padding(.horizontal, 18).frame(height: 52)
-            Divider()
-            if showSearch && !inlineSearch {
-                searchField.padding(.horizontal, columns.bodyPadding).padding(.top, 14)
-            }
-            VStack(alignment: .leading, spacing: 0) {
+            MacDeviceListHeader(title: "permissions.title", total: total, matching: matching, width: width,
+                                searchID: "receive.device.search", search: $search)
+            MacDeviceTable {
                 HStack(spacing: 0) {
                     Text("device.title").frame(maxWidth: .infinity, alignment: .leading)
                     if columns.inline {
@@ -192,76 +147,31 @@ struct MacReceiveTab: View {
                         Color.clear.frame(width: Columns.more, height: 1)
                     }
                 }
-                .font(.system(size: 11, weight: .semibold)).foregroundStyle(JIKAStyle.muted)
-                .padding(.horizontal, Columns.rowInset).frame(height: 34)
-                .background(JIKAStyle.raised, in: UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
-                Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        activeGuestRows(query)
-                        ForEach(matches) { row in
-                            deviceRow(row, people: people, hasNamesake: devices.contains { $0.id != row.id && $0.name == row.name },
-                                      columns: columns)
-                            if row.id != matches.last?.id { Divider() }
-                        }
-                        if matching == 0 {
-                            Text(query.isEmpty ? L("device.list.empty") : L("device.search.no.matches"))
-                                .foregroundStyle(JIKAStyle.muted)
-                                .padding(.vertical, 10)
-                        }
-                    }
-                    .padding(.horizontal, Columns.rowInset)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowsHeight = $0 }
+            } rows: {
+                activeGuestRows(query)
+                ForEach(matches) { row in
+                    deviceRow(row, people: people, hasNamesake: devices.contains { $0.id != row.id && $0.name == row.name },
+                              columns: columns)
+                    if row.id != matches.last?.id { Divider() }
                 }
-                .frame(maxHeight: rowsHeight)
-                .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
+                if matching == 0 {
+                    Text(query.isEmpty ? L("device.list.empty") : L("device.search.no.matches"))
+                        .foregroundStyle(JIKAStyle.muted)
+                        .padding(.vertical, 10)
+                }
             }
-            .dashboardSurface()
             .padding(.horizontal, columns.bodyPadding).padding(.top, 24).padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").accessibilityHidden(true)
-            TextField("device.search", text: $search)
-                .textFieldStyle(.plain).foregroundStyle(JIKAStyle.ink)
-                .accessibilityIdentifier("receive.device.search")
-            if !search.isEmpty {
-                Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).accessibilityLabel("search.clear")
-            }
-        }
-        .font(.system(size: 13)).foregroundStyle(JIKAStyle.muted)
-        .padding(.horizontal, 8).frame(height: 28)
-        .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: 7))
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(JIKAStyle.separator).allowsHitTesting(false) }
-    }
-
     @ViewBuilder private func activeGuestRows(_ query: String) -> some View {
         let incoming = guests.connected.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
-        let outgoing = connectedOutgoingGuests.filter { query.isEmpty || $0.name.localizedStandardContains(query) }
-        if !incoming.isEmpty || !outgoing.isEmpty {
+        if !incoming.isEmpty {
             Text("guest.connected.devices").font(.subheadline.weight(.semibold)).foregroundStyle(JIKAStyle.muted)
-            ForEach(incoming) { entry in
-                guestRow(id: entry.rowID, name: entry.name, method: entry.method, model: entry.model, invitation: entry.services) { guests.remove(entry) }
-            }
-            ForEach(outgoing) { guest in
-                guestRow(id: guest.id.uuidString, name: guest.name, method: guest.method, model: guest.model,
-                         showTools: { outgoingGuest = guest }) { guest.model.stop() }
-            }
+            ForEach(incoming) { entry in guestRow(entry) }
             Divider()
         }
-    }
-
-    private func displayName(for device: TerminalPerson.Device) -> String {
-        if let session = incomingSession(for: device.id), session.registeredScreenPeer == device.id,
-           let name = session.peerDisplayName { return name }
-        if let outgoing = connections.registered.link(for: device.id)?.model,
-           outgoing.phase == .connected, let name = outgoing.peerDisplayName { return name }
-        return model.personalDevices.first { $0.id == device.id }?.name ?? device.displayName
     }
 
     private func incomingSession(for fingerprint: String) -> SessionModel? {
@@ -269,7 +179,58 @@ struct MacReceiveTab: View {
             (model.registeredScreenPeer == fingerprint ? model : nil)
     }
 
-    private func deviceRow(_ row: ListedDevice, people: [TerminalPerson], hasNamesake: Bool, columns: Columns) -> some View {
+    private func deviceDetail(_ row: MacConnections.PermissionDevice) -> some View {
+        let incoming = incomingSession(for: row.id)
+        let session = incoming?.registeredScreenPeer == row.id ? incoming : nil
+        return MacPeerDetailPage(name: row.name, symbol: row.symbol,
+                                 status: session == nil ? "connection.state.disconnected" : "connection.active",
+                                 transport: session?.transport, contentWidth: 632) {
+            if let session {
+                HStack(spacing: 8) {
+                    ConnectionDetailsButton(title: L("connection.details.title")) {
+                        ConnectionDetailsView(model: session, peerName: row.name)
+                    }
+                    Button("connection.disconnect", role: .destructive) {
+                        Task { await model.disconnectRegisteredDevice(row.id) }
+                    }
+                }
+                .buttonStyle(MacDashboardToolbarButton())
+            }
+        } content: {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("permissions.title")
+                    .font(.headline)
+                    .foregroundStyle(JIKAStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
+                MacReceiverServices(model: model, fingerprint: row.id, layout: .detail)
+            }
+            if let session {
+                ConnectionStatusSections(model: session, peerName: row.name, showsDetailsLink: false)
+                    .id(ObjectIdentifier(session.transport))
+            }
+            Fingerprint(label: L("pairing.fingerprint.title"), value: row.id)
+            Button("pairing.unpair", role: .destructive) { removing = row }
+                .buttonStyle(MacDashboardToolbarButton())
+                .accessibilityIdentifier("receive.device.unregister")
+        }
+    }
+
+    private func guestDetail(_ entry: MacGuestReception.Entry) -> some View {
+        MacPeerDetailPage(name: entry.name, symbol: "person", status: "connection.active", transport: entry.model.transport) {
+            HStack(spacing: 8) {
+                ConnectionDetailsButton(title: L("connection.details.title")) {
+                    ConnectionDetailsView(guest: entry.model, peerName: entry.name)
+                }
+                Button("connection.disconnect", role: .destructive) { guests.remove(entry) }
+            }
+            .buttonStyle(MacDashboardToolbarButton())
+        } content: {
+            MacGuestServices(guest: entry.model, invitation: entry.services).padding(16).dashboardSurface()
+            ConnectionStatusSections(guest: entry.model, peerName: entry.name, showsDetailsLink: false)
+        }
+    }
+
+    private func deviceRow(_ row: MacConnections.PermissionDevice, people: [TerminalPerson], hasNamesake: Bool, columns: Columns) -> some View {
         let device = row.device
         let person = row.person
         let displayName = row.name
@@ -277,7 +238,6 @@ struct MacReceiveTab: View {
         let incoming = incomingSession?.registeredScreenPeer == device.id
         let outgoingModel = connections.registered.link(for: device.id)?.model
         let outgoing = outgoingModel?.phase == .connected
-        let known = model.personalDevices.first { $0.id == device.id }
         let fingerprint = String(device.id.prefix(8))
         let fallbackName = L(.deviceGeneratedName(fingerprint))
         let subtitle: String?
@@ -288,7 +248,7 @@ struct MacReceiveTab: View {
         } else {
             subtitle = nil
         }
-        let icon = known.map { $0.kind == .mac ? "laptopcomputer" : "iphone" } ?? "display.2"
+        let icon = row.symbol
         let reception = incomingSession ?? model
         let hotspotStage: ConnectionProgress.Stage? = if incomingSession?.usesLocalSignaling == true {
             switch incomingSession?.phase {
@@ -301,7 +261,7 @@ struct MacReceiveTab: View {
             reception.incomingPushExchange?.peerFingerprint == device.id
             ? reception.incomingPushExchange?.answer.failureMessage : nil
         let issue = reception.incomingProtocolIssue?.peer == device.id ? reception.incomingProtocolIssue?.message : pushIssue
-        let identity = HStack(spacing: 10) {
+        let identityLabel = HStack(spacing: 10) {
             ConnectionGlyph(systemName: icon, connected: incoming || outgoing, size: 32)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: displayName).font(.system(size: 13, weight: .semibold)).lineLimit(2)
@@ -318,6 +278,11 @@ struct MacReceiveTab: View {
             }
         }
         .accessibilityElement(children: .combine)
+        let identity = Group {
+            if let openDevice {
+                Button { openDevice(device.id) } label: { identityLabel.contentShape(Rectangle()) }.buttonStyle(.plain)
+            } else { identityLabel }
+        }
         .accessibilityIdentifier("receive.device.row")
 
         let controls = MacReceiverServices(model: model, fingerprint: device.id, columnWidth: columns.service,
@@ -354,7 +319,7 @@ struct MacReceiveTab: View {
                 }
                 .accessibilityIdentifier("receive.device.disconnect")
             }
-            Button("pairing.unpair", role: .destructive) { removing = device }
+            Button("pairing.unpair", role: .destructive) { removing = row }
                 .accessibilityIdentifier("receive.device.unregister")
         } label: { Image(systemName: "ellipsis").frame(width: Columns.more, height: 24) }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel(L(.deviceManageNamed(displayName)))
@@ -385,21 +350,13 @@ struct MacReceiveTab: View {
         .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
     }
 
-    private func guestRow(id: String, name: String, method: GuestExchangeMethod, model: GuestConnectionModel,
-                          invitation: MacGuestReception.InvitationServices? = nil,
-                          showTools: (() -> Void)? = nil, disconnect: @escaping () -> Void) -> some View {
-        ReceiveDeviceRow(id: id, name: name, subtitle: L(.guestNamed(method.sourceTitle)),
-                         icon: method.symbol, incoming: model.isHost,
-                         outgoing: !model.isHost, expanded: $expanded) {
-            if model.isHost {
-                MacGuestServices(guest: model, invitation: invitation)
-            }
-            if let showTools {
-                Button("connection.open", systemImage: "laptopcomputer", action: showTools)
-            }
-            ConnectionDetailsButton { ConnectionDetailsView(guest: model, peerName: name) }
+    private func guestRow(_ entry: MacGuestReception.Entry) -> some View {
+        ReceiveDeviceRow(id: entry.rowID, name: entry.name, subtitle: L(.guestNamed(entry.method.sourceTitle)),
+                         icon: entry.method.symbol, open: openDevice, expanded: $expanded) {
+            MacGuestServices(guest: entry.model, invitation: entry.services)
+            ConnectionDetailsButton { ConnectionDetailsView(guest: entry.model, peerName: entry.name) }
             Divider()
-            Button("connection.force.disconnect", systemImage: "bolt.slash", role: .destructive, action: disconnect)
+            Button("connection.force.disconnect", systemImage: "bolt.slash", role: .destructive) { guests.remove(entry) }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .accessibilityIdentifier("receive.guest.disconnect")
@@ -422,9 +379,7 @@ private struct ReceiveDeviceRow<Controls: View>: View {
     let name: String
     let subtitle: String?
     let icon: String
-    let incoming: Bool
-    let outgoing: Bool
-    var issue: String? = nil
+    let open: ((String) -> Void)?
     @Binding var expanded: String?
     @ViewBuilder let controls: () -> Controls
 
@@ -438,34 +393,22 @@ private struct ReceiveDeviceRow<Controls: View>: View {
                 .padding(.bottom, 4)
         } label: {
             HStack(spacing: 10) {
-                ConnectionGlyph(systemName: icon, tint: incoming || outgoing ? JIKAStyle.accent : JIKAStyle.muted)
+                ConnectionGlyph(systemName: icon, tint: JIKAStyle.accent)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: name)
-                        .font(.headline)
-                        .foregroundStyle(JIKAStyle.ink)
-                        .lineLimit(2)
-                        .truncationMode(.middle)
+                    Group {
+                        if let open {
+                            Button { open(id) } label: { Text(verbatim: name) }.buttonStyle(.plain)
+                        } else { Text(verbatim: name) }
+                    }
+                    .font(.headline).foregroundStyle(JIKAStyle.ink).lineLimit(2).truncationMode(.middle)
                     if let subtitle { Text(verbatim: subtitle).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 6)
-                if incoming || outgoing {
-                    HStack(spacing: 5) {
-                        Image(systemName: incoming && outgoing ? "arrow.left.arrow.right" : incoming ? "arrow.down.left" : "arrow.up.right")
-                            .foregroundStyle(JIKAStyle.accent)
-                            .accessibilityHidden(true)
-                        Text(incoming && outgoing ? L("connection.bidirectional") : incoming ? L("connection.incoming.mac.badge") : L("connection.outgoing.mac.badge"))
-                    }
+                Label("connection.incoming.mac.badge", systemImage: "arrow.down.left")
                     .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
                     .foregroundStyle(JIKAStyle.accentText)
-                    .background(JIKAStyle.accentSoft, in: Capsule())
-                    .fixedSize()
-                } else if issue != nil {
-                    Text("connection.failed.status").font(.caption).foregroundStyle(JIKAStyle.danger)
-                } else {
-                    Text("connection.state.disconnected").font(.caption).foregroundStyle(.secondary)
-                }
+                    .background(JIKAStyle.accentSoft, in: Capsule()).fixedSize()
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
@@ -473,3 +416,4 @@ private struct ReceiveDeviceRow<Controls: View>: View {
         }
     }
 }
+

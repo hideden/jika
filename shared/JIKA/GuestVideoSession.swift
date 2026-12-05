@@ -46,9 +46,9 @@ final class GuestVideoSession {
     #if os(iOS)
     var onRemoteVideoReset: (() -> Void)?
     private var viewerLifecycle = Set<AnyCancellable>()
+    #endif
     private var foregroundRefresh: Task<Void, Never>?
     private var viewerActivityUpdate: Task<Void, Never>?
-    #endif
 
     init(transport: Transport, isHost: Bool, screenID: UUID? = nil,
          viewerCanReceiveScreen: @escaping () -> Bool = { true },
@@ -93,8 +93,9 @@ final class GuestVideoSession {
             .sink { [weak self] _ in self?.resumeViewer() }
             .store(in: &viewerLifecycle)
     }
+    #endif
 
-    private func suspendViewer() {
+    func suspendViewer() {
         guard active, !decoderSuspended else { return }
         decoderSuspended = true
         reportViewerActivity()
@@ -104,7 +105,7 @@ final class GuestVideoSession {
         onDecodedCodec?(nil)
     }
 
-    private func resumeViewer() {
+    func resumeViewer() {
         guard active, decoderSuspended else { return }
         decoderSuspended = false
         startDecoder()
@@ -139,7 +140,6 @@ final class GuestVideoSession {
             }
         }
     }
-    #endif
 
     private func setViewerPaused(_ paused: Bool) {
         guard active, viewerPaused != paused else { return }
@@ -299,10 +299,8 @@ final class GuestVideoSession {
             for await (image, cursorMode, codec) in images {
                 guard let self, self.active, self.generation == attempt, !Task.isCancelled else { return }
                 guard self.viewerCanReceiveScreen() else { continue }
-                #if os(iOS)
                 self.foregroundRefresh?.cancel()
                 self.foregroundRefresh = nil
-                #endif
                 self.receiveCounters.presentedFrames += 1
                 self.onImage(image, cursorMode)
                 self.onDecodedCodec?(codec)
@@ -322,18 +320,16 @@ final class GuestVideoSession {
         pendingKeyframeRequest?.cancel()
         pendingKeyframeRequest = nil
         lastKeyframeRequest = nil
-        #if os(iOS)
         foregroundRefresh?.cancel()
         foregroundRefresh = nil
-        #endif
     }
 
     func stop() {
         active = false
         latestSource = nil
-        #if os(iOS)
         viewerActivityUpdate?.cancel()
         viewerActivityUpdate = nil
+        #if os(iOS)
         viewerLifecycle.removeAll()
         #endif
         invalidateCodec()

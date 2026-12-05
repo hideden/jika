@@ -34,7 +34,7 @@ struct TrackpadContactFrame: Codable, Equatable, Sendable {
     var isValid: Bool {
         switch phase {
         case .began, .moved:
-            return contacts.count == 4 && Set(contacts.map(\.id)) == Set<UInt8>(0..<4) &&
+            return (3...4).contains(contacts.count) && Set(contacts.map(\.id)) == Set(0..<UInt8(contacts.count)) &&
                 contacts.allSatisfy { (0...1).contains($0.x) && (0...1).contains($0.y) }
         case .ended, .cancelled:
             return contacts.isEmpty
@@ -44,7 +44,7 @@ struct TrackpadContactFrame: Codable, Equatable, Sendable {
 
 /// Input sent by the viewer during an explicitly enabled guest control session.
 enum GuestInputFrame: Codable, Equatable, Sendable {
-    enum Key: String, Codable, Sendable {
+    enum Key: String, Codable, CaseIterable, Sendable {
         case returnKey, tab, escape, backspace, delete, space
         case leftArrow, rightArrow, upArrow, downArrow
         case home, end, pageUp, pageDown
@@ -53,6 +53,12 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
         case six = "6", seven = "7", eight = "8", nine = "9"
         case minus = "-", equal = "=", leftBracket = "[", rightBracket = "]", backslash = "\\"
         case semicolon = ";", quote = "'", comma = ",", period = ".", slash = "/", grave = "\u{60}"
+        case isoSection, jisYen, jisUnderscore, jisEisu, jisKana, jisKeypadComma
+        case keypadDecimal, keypadMultiply, keypadPlus, keypadClear, keypadDivide, keypadEnter, keypadMinus, keypadEquals
+        case keypad0, keypad1, keypad2, keypad3, keypad4, keypad5, keypad6, keypad7, keypad8, keypad9
+        case f1 = "F1", f2 = "F2", f3 = "F3", f4 = "F4", f5 = "F5", f6 = "F6", f7 = "F7", f8 = "F8"
+        case f9 = "F9", f10 = "F10", f11 = "F11", f12 = "F12", f13 = "F13", f14 = "F14", f15 = "F15"
+        case f16 = "F16", f17 = "F17", f18 = "F18", f19 = "F19", f20 = "F20"
 
         private static let shiftedKeys = Dictionary(uniqueKeysWithValues: zip(
             "!@#$%^&*()_+{}|:\"<>?~",
@@ -133,7 +139,8 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
     func coalesced(after previous: Self) -> Self? {
         switch (self, previous) {
         case (.movePointer, .movePointer), (.moveDrag, .moveDrag): return self
-        case let (.trackpad(sample), .trackpad(older)) where sample.phase == .moved && older.phase == .moved:
+        case let (.trackpad(sample), .trackpad(older))
+            where sample.phase == .moved && older.phase == .moved && sample.contacts.count == older.contacts.count:
             return self
         case let (.scroll(x, y, dx, dy), .scroll(px, py, pdx, pdy)):
             guard x == px, y == py, dx * pdx >= 0, dy * pdy >= 0 else { return nil }

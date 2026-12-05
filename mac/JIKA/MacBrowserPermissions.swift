@@ -8,8 +8,7 @@ extension SessionModel {
     }
 
     func setBrowserAllowed(_ allowed: Bool, for peer: String) {
-        guard registeredPeerFingerprints.contains(peer), browserAllowed(for: peer) != allowed else { return }
-        updateReceiverDevice(peer) { $0.browserAllowed = allowed }
+        guard updateReceiverDevice(peer, change: { $0.browserAllowed = allowed }) else { return }
         NotificationCenter.default.post(name: .browserPermissionChanged, object: peer)
     }
 }

@@ -5,36 +5,36 @@ import SwiftUI
 struct PhoneExchangeContent<Content: View>: View {
     let connections: OutgoingConnections
     @ObservedObject var guests: OutgoingGuests
-    @ViewBuilder let content: (@escaping (GuestExchangeMethod) -> Void, @escaping () -> Void) -> Content
+    @ViewBuilder let content: (@escaping (GuestExchangeMethod) -> Void, @escaping (KeyRegistrationMethod) -> Void) -> Content
     @State private var presentation: PhoneExchangeRequest?
+    @AppStorage(ConnectionRoute.guest.preferenceKey) private var guestEnabled = true
 
     var body: some View {
-        content(openGuest) {
-            presentation = PhoneExchangeRequest(destination: .registration)
+        content(openGuest) { method in
+            guard presentation == nil, connections.setup.canSetUpPush else { return }
+            presentation = PhoneExchangeRequest(destination: .registration(method))
         }
-            .background(alignment: .bottomTrailing) {
-                ZStack {
-                    ForEach(guests.sessions) { session in
-                        TransportView(transport: session.model.transport)
-                    }
-                }
-                .frame(width: 1, height: 1)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
             .sheet(item: $presentation, onDismiss: guests.releaseUnused) { request in
                 exchange(request) { presentation = nil }
             }
             .onChange(of: presentation?.isRegistration == true) { wasRegistering, isRegistering in
                 if wasRegistering && !isRegistering { connections.setup.cancelKeyRegistration() }
             }
+            .onChange(of: guestEnabled) { _, enabled in
+                if !enabled, presentation?.isRegistration == false { presentation = nil }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .connectionRoutesChanged, object: connections.setup.cloudPreferences)) { _ in
+                if !ConnectionRoute.apns.isEnabled(in: connections.setup.cloudPreferences), presentation?.isRegistration == true {
+                    presentation = nil
+                }
+            }
     }
 
     @ViewBuilder
     private func exchange(_ request: PhoneExchangeRequest, close: @escaping () -> Void) -> some View {
         switch request.destination {
-        case .registration:
-            PhonePushRegistration(model: connections.setup)
+        case .registration(let method):
+            PhonePushRegistration(model: connections.setup, initialMethod: method)
         case .exchange(let session):
             PhoneGuestSheet(session: session, connections: connections, guests: guests, close: close)
         case .configurationError(let message):
@@ -43,7 +43,7 @@ struct PhoneExchangeContent<Content: View>: View {
     }
 
     private func openGuest(_ method: GuestExchangeMethod) {
-        guard presentation == nil else { return }
+        guard presentation == nil, method.isEnabled(in: connections.setup.cloudPreferences) else { return }
         let destination: PhoneExchangeRequest.Destination
         do {
             let session = try guests.open(method, stunURL: connections.setup.configuredSTUN)
@@ -58,7 +58,7 @@ struct PhoneExchangeContent<Content: View>: View {
 
 private struct PhoneExchangeRequest: Identifiable {
     enum Destination {
-        case registration
+        case registration(KeyRegistrationMethod)
         case exchange(OutgoingGuest)
         case configurationError(String)
     }
@@ -96,7 +96,7 @@ private struct PhoneGuestSheet: View {
             } catch { failure = error.localizedDescription }
         }))
         .onReceive(session.model.$phase.removeDuplicates()) { phase in
-            if phase == .connected { close() }
+            if phase == .connected || (phase == .ended && !session.method.isEnabled(in: connections.setup.cloudPreferences)) { close() }
         }
         .alert("guest.connection.start.failed", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("action.close", role: .cancel) { failure = nil }
@@ -105,67 +105,58 @@ private struct PhoneGuestSheet: View {
 }
 
 @MainActor
-struct PhoneExchangeSections: View {
+struct PhoneGuestConnectionMethods: View {
+    let methods: [GuestExchangeMethod]
     let guests: [OutgoingGuest]
     let open: (GuestExchangeMethod) -> Void
-    let showGuest: (UUID, PhonePeerTool?) -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var expanded = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("guest.connection.title").phoneSectionHeading().padding(.leading, 4)
-            ForEach(guests.filter { $0.phase == .connected }) { guest in
-                PhoneGuestHomeCard(guest: guest) { showGuest(guest.id, $0) }
-            }
-            let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 10)) : AnyLayout(HStackLayout(alignment: .top, spacing: 10))
-            layout {
-                tile(.qr, title: "qr.scan.action", hint: "qr.scan.other.screen", symbol: "qrcode.viewfinder")
-                tile(.code, title: "invitation.code.title", hint: "exchange.code.placeholder", symbol: "doc.on.clipboard")
-            }
-            Button { open(.manual) } label: {
-                HStack {
-                    Text("connection.manual.connect")
-                    if let pending = pending(.manual), let deadline = pending.deadline {
-                        GuestExchangeCountdown(deadline: deadline, accessibilityName: "guest.connection.time.remaining",
-                                               identifier: GuestExchangeMethod.manual.remainingID)
-                    }
-                    Image(systemName: "chevron.right").font(.caption2)
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(spacing: 0) {
+                ForEach(methods, id: \.self) { method in
+                    if method != methods.first { Divider().padding(.leading, 56) }
+                    methodRow(method)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
             }
-            .buttonStyle(.plain)
-            .font(.footnote)
-            .foregroundStyle(JIKAStyle.muted)
-            .accessibilityIdentifier(GuestExchangeMethod.manual.buttonID)
+            .padding(.top, 8)
+        } label: {
+            Text("guest.connect.action")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(JIKAStyle.ink)
+                .frame(minHeight: 44)
         }
+        .padding(.horizontal, 14)
+        .phoneCard()
     }
 
-    private func pending(_ method: GuestExchangeMethod) -> OutgoingGuest? {
-        guests.first { $0.method == method && $0.phase != .ended && $0.phase != .connected }
-    }
-
-    private func tile(_ method: GuestExchangeMethod, title: LocalizedStringKey, hint: LocalizedStringKey, symbol: String) -> some View {
-        Button { open(method) } label: {
-            VStack(alignment: .leading, spacing: 3) {
-                Image(systemName: symbol)
-                    .symbolVariant(.none)
-                    .font(.title3.weight(.medium))
-                    .foregroundStyle(JIKAStyle.ink)
-                    .frame(width: 38, height: 38)
-                    .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: 11))
-                    .padding(.bottom, 7)
+    private func methodRow(_ method: GuestExchangeMethod) -> some View {
+        let pending = guests.first { $0.method == method && $0.phase != .ended && $0.phase != .connected }
+        let title = switch method {
+        case .qr: L("qr.code.title")
+        case .code: L("invitation.code.enter")
+        case .manual: L("exchange.manual.issue")
+        }
+        return Button { open(method) } label: {
+            HStack(spacing: 12) {
+                ConnectionGlyph(systemName: method.symbol, tint: JIKAStyle.accentText, size: 32)
                     .accessibilityHidden(true)
-                Text(title).fixedSize(horizontal: false, vertical: true).font(.subheadline.weight(.semibold)).foregroundStyle(JIKAStyle.ink)
-                if let deadline = pending(method)?.deadline {
-                    GuestExchangeCountdown(deadline: deadline, accessibilityName: "guest.connection.time.remaining",
-                                           identifier: method.remainingID)
-                } else {
-                    Text(hint).fixedSize(horizontal: false, vertical: true).font(.caption).foregroundStyle(JIKAStyle.muted)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: pending == nil ? title : method.continueTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JIKAStyle.ink)
+                    if let deadline = pending?.deadline {
+                        GuestExchangeCountdown(deadline: deadline, accessibilityName: "guest.connection.time.remaining",
+                                               identifier: method.remainingID)
+                    }
                 }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.forward").font(.caption.weight(.semibold))
+                    .foregroundStyle(JIKAStyle.muted).accessibilityHidden(true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
-            .phoneCard(radius: 20)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(method.buttonID)
@@ -210,7 +201,7 @@ struct PhoneGuestPeerDetail: View {
                 ScreenStreamPage(screen: session.model)
             case .terminal:
                 if let terminal = session.model.terminalSession {
-                    TerminalPage(model: terminal, display: terminal.terminalDisplay, peerName: displayName)
+                    TerminalPage(model: terminal, peerName: displayName)
                         .onReceive(terminal.$remoteTerminalAllowed.removeDuplicates()) { allowed in
                             if !allowed { tool = nil }
                         }
@@ -282,7 +273,7 @@ struct PhonePeerActions: View {
             .buttonStyle(.plain)
             .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
             .fullScreenCover(isPresented: $showingBrowser) {
-                RemoteBrowserView(session: browser, peerName: model.peerDisplayName ?? L("connection.remote.mac"))
+                RemoteBrowserView(session: browser)
             }
         } else {
             Label("guest.mac.permission.pending", systemImage: "clock")

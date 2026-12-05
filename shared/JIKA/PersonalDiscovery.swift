@@ -68,8 +68,31 @@ extension SessionModel {
         if state.deviceName != deviceName { state.published = false }
         state.deviceName = deviceName
         state.isActive = true
+        guard isConnectionRouteEnabled(.icloud) else { return }
         if state.store == nil { state.store = state.factory() }
         refreshPersonalDevices()
+    }
+
+    func updatePersonalDiscoveryRoute() {
+        let state = personalDiscovery
+        if isConnectionRouteEnabled(.icloud) {
+            if state.isActive, state.store == nil, let name = state.deviceName { startPersonalDiscovery(deviceName: name) }
+            return
+        }
+        state.poll?.cancel()
+        state.poll = nil
+        state.cancelRetirement(accountChanged: false)
+        state.action?.cancel()
+        state.action = nil
+        state.actionPeer = nil
+        if let exchange = state.exchange { state.dismissedExchangeID = exchange.id }
+        clearPersonalPrompt()
+        state.store = nil
+        state.published = false
+        state.lastRosterRead = .distantPast
+        personalDevices = []
+        personalDiscoveryBusy = false
+        personalDeviceStatus = nil
     }
 
     func stopPersonalDiscovery() {
@@ -115,7 +138,7 @@ extension SessionModel {
         state.actionPeer = nil
         personalDiscoveryBusy = false
         clearPersonalPrompt()
-        if let exchange, let store = state.store {
+        if isConnectionRouteEnabled(.icloud), let exchange, let store = state.store {
             state.dismissedExchangeID = exchange.id
             Task { try? await store.cancel(exchange, by: ownFingerprint) }
         }
@@ -125,7 +148,7 @@ extension SessionModel {
     private func schedulePersonalPoll() {
         let state = personalDiscovery
         state.poll?.cancel()
-        guard state.isActive, state.action == nil, state.store != nil else { return }
+        guard isConnectionRouteEnabled(.icloud), state.isActive, state.action == nil, state.store != nil else { return }
         state.poll = Task { [weak self] in
             while !Task.isCancelled {
                 guard let delay = await self?.pollPersonalDevices() else { return }
@@ -136,6 +159,7 @@ extension SessionModel {
 
     private func pollPersonalDevices() async -> Duration {
         let state = personalDiscovery
+        guard isConnectionRouteEnabled(.icloud) else { return state.pollInterval ?? .seconds(15) }
         state.retireSharesIfNeeded()
         guard let store = state.store, let name = state.deviceName, !ownFingerprint.isEmpty else {
             return state.pollInterval ?? .seconds(15)
@@ -146,7 +170,7 @@ extension SessionModel {
                 if state.published {
                     roster = try await store.devices()
                 } else {
-                    let withdrawals = personalPairingRevocations
+                    let withdrawals = try personalPairingRevocations
                     let device = PersonalDevice(id: ownFingerprint, name: name, kind: role == .mac ? .mac : .phone,
                                                 revokedPairings: withdrawals.isEmpty ? nil : withdrawals,
                                                 supportedProtocolVersions: JIKAProtocolVersion.supported)
@@ -170,7 +194,7 @@ extension SessionModel {
     }
 
     private var canExchangePersonalKeys: Bool {
-        (phase == .idle || phase == .ended) && !cloudBusy
+        isConnectionRouteEnabled(.icloud) && (phase == .idle || phase == .ended) && !cloudBusy
     }
 
     private func updatePersonalDevices(_ roster: [PersonalDevice]) async {
@@ -326,7 +350,7 @@ extension SessionModel {
 
     private func performPersonalAction(for fingerprint: String, _ action: @escaping @MainActor (any PersonalDeviceDirectoryStore) async throws -> Void) {
         let state = personalDiscovery
-        guard state.action == nil, let store = state.store else { return }
+        guard isConnectionRouteEnabled(.icloud), state.action == nil, let store = state.store else { return }
         state.poll?.cancel()
         personalDiscoveryBusy = true
         state.actionPeer = fingerprint

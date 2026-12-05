@@ -1,5 +1,6 @@
 import CryptoKit
 import Security
+import WebKit
 import XCTest
 @testable import JIKA
 
@@ -7,12 +8,68 @@ final class PairingTests: XCTestCase {
     @MainActor
     func testDeviceIdentitySurvivesReload() throws {
         let service = "JIKA.test." + UUID().uuidString
+        let defaults = try isolatedDefaults()
+        var trustService: String?
         defer {
             SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+            if let trustService {
+                SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: trustService,
+                               kSecUseDataProtectionKeychain: true] as CFDictionary)
+            }
         }
-        let identity = try PairingIdentity(keychainService: service)
+        let formerPeer = try self.identity()
+        let oldKeys = try XCTUnwrap(Data(base64Encoded: String(formerPeer.pairingCode.dropFirst(5))))
+        defaults.set(oldKeys, forKey: "pairedPublicKeys.v1")
+        let identity = try PairingIdentity(keychainService: service, defaults: defaults)
+        trustService = service + ".trust." + identity.fingerprint
+        XCTAssertTrue(identity.registeredPeerFingerprints.isEmpty)
         XCTAssertTrue(identity.pairingCode.hasPrefix("PLK1."))
-        XCTAssertEqual(try PairingIdentity(keychainService: service).pairingCode, identity.pairingCode)
+        try identity.pair(with: formerPeer.pairingCode)
+        let reopened = try PairingIdentity(keychainService: service, defaults: defaults)
+        XCTAssertEqual(reopened.pairingCode, identity.pairingCode)
+        XCTAssertEqual(reopened.peerFingerprint, formerPeer.fingerprint)
+    }
+
+    @MainActor
+    func testOnlyMarkedDeviceKeysRetainPreviouslyProtectedRegistrations() throws {
+        let protectedMarker = Data("JIKA.protectedTrust.v1".utf8)
+        for marker in [nil, Data("unknown".utf8), protectedMarker] {
+            let service = "JIKA.test." + UUID().uuidString
+            let material = makeKeyMaterial(), defaults = try isolatedDefaults()
+            let device = try PairingIdentity(keyMaterial: material, defaults: isolatedDefaults(), now: Date.init)
+            let previousService = service + ".trust." + device.fingerprint
+            let cleanService = service + ".trust.v2." + device.fingerprint
+            let previousStore = ProtectedTrustStore(service: previousService)
+            let keyQuery: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                           kSecAttrService as String: service, kSecAttrAccount as String: "device"]
+            var item = keyQuery
+            item[kSecValueData as String] = material
+            item[kSecAttrGeneric as String] = marker
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            XCTAssertEqual(SecItemAdd(item as CFDictionary, nil), errSecSuccess)
+            defer {
+                SecItemDelete(keyQuery as CFDictionary)
+                for name in [previousService, cleanService] {
+                    SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: name,
+                                   kSecUseDataProtectionKeychain: true] as CFDictionary)
+                }
+            }
+            let previous = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init, trustStore: previousStore)
+            let formerPeer = try identity(), addedPeer = try identity()
+            try previous.pair(with: formerPeer.pairingCode)
+            let previousRegistrations = try previous.registeredPeerDataStoreIdentifiers()
+            defaults.set(Data(base64Encoded: String(formerPeer.pairingCode.dropFirst(5))), forKey: "pairedPublicKeys.v1")
+            let upgraded = try PairingIdentity(keychainService: service, defaults: defaults)
+            XCTAssertEqual(upgraded.pairingCode, device.pairingCode)
+            XCTAssertNil(defaults.object(forKey: "pairedPublicKeys.v1"))
+            XCTAssertEqual(try upgraded.registeredPeerDataStoreIdentifiers(), marker == protectedMarker ? previousRegistrations : [:])
+
+            try upgraded.pair(with: addedPeer.pairingCode)
+            let registrations = try upgraded.registeredPeerDataStoreIdentifiers()
+            let reopened = try PairingIdentity(keychainService: service, defaults: defaults)
+            XCTAssertEqual(try reopened.registeredPeerDataStoreIdentifiers(), registrations)
+            XCTAssertEqual(reopened.peerFingerprint, addedPeer.fingerprint)
+        }
     }
 
     @MainActor
@@ -50,35 +107,106 @@ final class PairingTests: XCTestCase {
         let expired = try mobile.makeOffer(sdp: "older session")
         date = date.addingTimeInterval(301)
         XCTAssertThrowsError(try desktop.readOffer(expired.token))
-        desktop.forgetPeer()
+        try desktop.forgetPeer()
         XCTAssertNil(desktop.peerFingerprint)
     }
 
     @MainActor
-    func testLegacyPeerMigratesAndMultiplePeersRetainTheirSelection() throws {
+    func testLegacyPreferencesAreDiscardedAndNewPeersRetainTheirSelection() throws {
         let material = makeKeyMaterial(), defaults = try isolatedDefaults()
-        let local = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init)
+        let initial = try PairingIdentity(keyMaterial: material, defaults: isolatedDefaults(), now: Date.init)
         let first = try identity(), second = try identity()
-        try first.pair(with: local.pairingCode)
+        try first.pair(with: initial.pairingCode)
         let previouslyUsed = try first.makeOffer(sdp: "legacy offer")
         let keys = try XCTUnwrap(Data(base64Encoded: String(first.pairingCode.dropFirst(5))))
         defaults.set(keys, forKey: "pairedPublicKeys.v1")
         defaults.set([previouslyUsed.id.uuidString: Date().addingTimeInterval(60).timeIntervalSince1970],
                      forKey: "usedOffers.v1")
 
-        XCTAssertEqual(local.registeredPeerFingerprints, [first.fingerprint])
-        XCTAssertEqual(local.peerFingerprint, first.fingerprint)
-        XCTAssertNil(defaults.data(forKey: "pairedPublicKeys.v1"))
+        let local = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init)
+        XCTAssertTrue(local.registeredPeerFingerprints.isEmpty)
+        XCTAssertNil(local.peerFingerprint)
+        XCTAssertNil(defaults.object(forKey: "pairedPublicKeys.v1"))
+        XCTAssertNil(defaults.object(forKey: "usedOffers.v1"))
         XCTAssertThrowsError(try local.readOffer(previouslyUsed.token))
         XCTAssertThrowsError(try local.makeAnswer(sdp: "unknown legacy signer", for: previouslyUsed.id))
 
-        try local.pair(with: second.pairingCode)
         try local.pair(with: first.pairingCode)
+        XCTAssertNoThrow(try local.readOffer(previouslyUsed.token))
+        try local.pair(with: second.pairingCode)
+        try local.selectPeer(fingerprint: first.fingerprint)
         let reloaded = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init)
         XCTAssertEqual(reloaded.registeredPeerFingerprints, [first.fingerprint, second.fingerprint])
         XCTAssertEqual(reloaded.peerFingerprint, first.fingerprint)
         try reloaded.selectPeer(fingerprint: second.fingerprint)
         XCTAssertEqual(local.peerFingerprint, second.fingerprint)
+    }
+
+    @MainActor
+    func testProtectedRegistryPreservesPairingAndOfferMetadataAndIgnoresRestoredDefaults() throws {
+        let material = makeKeyMaterial(), defaults = try isolatedDefaults()
+        let first = try identity(), second = try identity()
+        let firstID = UUID(), secondID = UUID(), revision = UUID(), offerID = UUID()
+        func record(_ peer: PairingIdentity, id: UUID) throws -> [String: Any] {
+            ["id": id.uuidString, "pairingRevision": revision.uuidString,
+             "keys": try XCTUnwrap(Data(base64Encoded: String(peer.pairingCode.dropFirst(5))))]
+        }
+        let firstRecord = try record(first, id: firstID), secondRecord = try record(second, id: secondID)
+        let oldRegistry: [String: Any] = ["peers": [firstRecord, secondRecord], "selected": first.fingerprint]
+        defaults.set(oldRegistry, forKey: "pairedPublicKeys.v2")
+        defaults.set([offerID.uuidString: ["deadline": Date().addingTimeInterval(120).timeIntervalSince1970,
+                                            "peer": firstRecord, "protocolVersion": 1]], forKey: "usedOffers.v2")
+        let local = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init)
+        XCTAssertNil(local.peerFingerprint)
+        XCTAssertTrue(try local.registeredPeerDataStoreIdentifiers().isEmpty)
+        XCTAssertThrowsError(try local.makeAnswer(sdp: "untrusted offer", for: offerID))
+        XCTAssertNil(defaults.object(forKey: "pairedPublicKeys.v2"))
+        XCTAssertNil(defaults.object(forKey: "usedOffers.v2"))
+
+        try local.pair(with: first.pairingCode, pairingRevision: revision)
+        try local.pair(with: second.pairingCode)
+        try first.pair(with: local.pairingCode)
+        let verified = try first.makeOffer(sdp: "verified offer")
+        _ = try local.readOffer(verified.token)
+        let confirmed = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init)
+        XCTAssertEqual(try confirmed.registeredPeerDataStoreIdentifiers(), try local.registeredPeerDataStoreIdentifiers())
+        XCTAssertNoThrow(try confirmed.makeAnswer(sdp: "verified answer", for: verified.id))
+        XCTAssertThrowsError(try confirmed.makeAnswer(sdp: "untrusted offer", for: offerID))
+
+        try local.forgetPeer(first.fingerprint, announceToAccount: true)
+        defaults.set(oldRegistry, forKey: "pairedPublicKeys.v2")
+        let forgedID = UUID()
+        defaults.set([forgedID.uuidString: ["deadline": Date().addingTimeInterval(120).timeIntervalSince1970,
+                                             "peer": secondRecord]], forKey: "usedOffers.v2")
+        let reloaded = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init)
+        XCTAssertEqual(reloaded.registeredPeerFingerprints, [second.fingerprint])
+        XCTAssertEqual(reloaded.peerFingerprint, second.fingerprint)
+        XCTAssertEqual(try reloaded.personalRevocations[first.fingerprint], revision)
+        XCTAssertThrowsError(try reloaded.pair(with: first.pairingCode, pairingRevision: revision))
+        XCTAssertThrowsError(try reloaded.makeAnswer(sdp: "removed registration", for: verified.id))
+        XCTAssertThrowsError(try reloaded.makeAnswer(sdp: "unknown offer", for: forgedID))
+        try reloaded.forgetPeer()
+        defaults.set(oldRegistry, forKey: "pairedPublicKeys.v2")
+        let empty = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init)
+        XCTAssertTrue(empty.registeredPeerFingerprints.isEmpty)
+    }
+
+    @MainActor
+    func testUnreadableProtectedRegistryDoesNotRestoreOrOverwriteTrust() throws {
+        let material = makeKeyMaterial(), defaults = try isolatedDefaults()
+        let store = ProtectedTrustStore.testing(defaults: defaults, namespace: "unreadable-registry")
+        let existing = try identity()
+        let local = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init, trustStore: store)
+        try local.pair(with: existing.pairingCode)
+        defaults.set(Data(base64Encoded: String(existing.pairingCode.dropFirst(5))), forKey: "pairedPublicKeys.v1")
+        let unreadable = Data([0xff])
+        _ = try store.update(account: "registeredPeers", initial: { Data() }) { _ in unreadable }
+        XCTAssertEqual(local.registeredPeerFingerprints, [])
+        XCTAssertThrowsError(try local.pair(with: existing.pairingCode))
+        XCTAssertThrowsError(try local.forgetPeer(existing.fingerprint, announceToAccount: false))
+        XCTAssertThrowsError(try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init, trustStore: store))
+        XCTAssertEqual(try store.read(account: "registeredPeers") { Data() }, unreadable)
+        XCTAssertNil(defaults.object(forKey: "pairedPublicKeys.v1"))
     }
 
     @MainActor
@@ -105,12 +233,80 @@ final class PairingTests: XCTestCase {
         reloadedBookmarks.remove(firstItem)
         XCTAssertTrue(firstBookmarks.items.isEmpty)
         firstBookmarks.add(url: url, title: "First Mac")
-        reloaded.forgetPeer(first.fingerprint, announceToAccount: false)
+        try reloaded.forgetPeer(first.fingerprint, announceToAccount: false)
         XCTAssertTrue(firstBookmarks.items.isEmpty)
         XCTAssertEqual(secondBookmarks.items, [secondItem])
         try local.pair(with: first.pairingCode)
         firstBookmarks.add(url: url, title: "Expired browser")
         XCTAssertTrue(local.browserBookmarks(for: first.fingerprint).items.isEmpty)
+    }
+
+    @MainActor
+    func testSavedBrowserTabsBelongToEachRegistrationAndAreErasedWhenForgotten() throws {
+        let keys = makeKeyMaterial(), defaults = try isolatedDefaults()
+        let local = try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init)
+        let first = try identity(), second = try identity()
+        XCTAssertNil(local.browserTabStore(for: first.fingerprint))
+        try local.pair(with: first.pairingCode)
+        try local.pair(with: second.pairingCode)
+        let firstStore = try XCTUnwrap(local.browserTabStore(for: first.fingerprint))
+        let secondStore = try XCTUnwrap(local.browserTabStore(for: second.fingerprint))
+        let page = BrowserTabSession.Page(url: URL(string: "http://localhost:80/status?view=all#ready"), title: "Status")
+        let blank = BrowserTabSession.Page(url: nil, title: nil)
+        let firstSession = BrowserTabSession(pages: [page, blank], selectedIndex: 0)
+        let secondSession = BrowserTabSession(pages: [blank, page, blank], selectedIndex: 2)
+        firstStore.save(firstSession)
+        secondStore.save(secondSession)
+        let reloaded = try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init)
+        XCTAssertEqual(reloaded.browserTabStore(for: first.fingerprint)?.read(), firstSession)
+        XCTAssertEqual(reloaded.browserTabStore(for: second.fingerprint)?.read(), secondSession)
+        try reloaded.forgetPeer(first.fingerprint, announceToAccount: false)
+        XCTAssertNil(firstStore.read())
+        try reloaded.pair(with: first.pairingCode)
+        XCTAssertNil(reloaded.browserTabStore(for: first.fingerprint)?.read())
+        XCTAssertEqual(secondStore.read(), secondSession)
+    }
+
+    @MainActor
+    func testBrowserDataStoreFollowsTheRegistrationAcrossReloadAndRemoval() async throws {
+        let keys = makeKeyMaterial(), defaults = try isolatedDefaults()
+        let local = try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init)
+        let first = try identity(), second = try identity()
+        let unknown = local.browserDataStoreIdentifier(for: first.fingerprint)
+        XCTAssertNil(unknown)
+        XCTAssertFalse(BrowserWebsiteStore.dataStore(for: unknown).isPersistent)
+
+        try local.pair(with: first.pairingCode)
+        try local.pair(with: second.pairingCode)
+        let firstID = try XCTUnwrap(local.browserDataStoreIdentifier(for: first.fingerprint))
+        let secondID = try XCTUnwrap(local.browserDataStoreIdentifier(for: second.fingerprint))
+        XCTAssertNotEqual(firstID, secondID)
+        let reloaded = try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init)
+        XCTAssertEqual(reloaded.browserDataStoreIdentifier(for: first.fingerprint), firstID)
+        XCTAssertEqual(reloaded.browserDataStoreIdentifier(for: second.fingerprint), secondID)
+
+        // Materialize the old profile in WebKit so removal checks the data on disk as well as the registry.
+        let cookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: "example.invalid", .path: "/", .name: "login", .value: "old registration",
+            .expires: Date().addingTimeInterval(3600)
+        ]))
+        do {
+            let store = BrowserWebsiteStore.dataStore(for: firstID)
+            await store.httpCookieStore.setCookie(cookie)
+            let identifiers = await WKWebsiteDataStore.allDataStoreIdentifiers
+            XCTAssertTrue(identifiers.contains(firstID))
+        }
+        try reloaded.forgetPeer(first.fingerprint, announceToAccount: false)
+        XCTAssertNil(local.browserDataStoreIdentifier(for: first.fingerprint))
+        try local.pair(with: first.pairingCode)
+        let newID = try XCTUnwrap(local.browserDataStoreIdentifier(for: first.fingerprint))
+        XCTAssertNotEqual(firstID, newID)
+        XCTAssertEqual(local.browserDataStoreIdentifier(for: second.fingerprint), secondID)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while await WKWebsiteDataStore.allDataStoreIdentifiers.contains(firstID) {
+            guard ContinuousClock.now < deadline else { return XCTFail("Removed Mac still has a WebKit profile") }
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
 
     @MainActor
@@ -163,7 +359,7 @@ final class PairingTests: XCTestCase {
         let pendingAnswer = try middle.makeAnswer(sdp: "answer from middle", for: pending.id)
         // A second reader may revoke the key while the first holds an Answer in flight.
         let reloaded = try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init)
-        reloaded.forgetPeer()
+        try reloaded.forgetPeer()
         XCTAssertEqual(local.registeredPeerFingerprints, [first.fingerprint, last.fingerprint])
         XCTAssertEqual(local.peerFingerprint, last.fingerprint)
         XCTAssertThrowsError(try local.readAnswer(pendingAnswer, for: pending.id))

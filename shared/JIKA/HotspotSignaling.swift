@@ -18,6 +18,38 @@ enum HotspotSignaling {
         "jika-" + fingerprint.lowercased()
     }
 
+    private static let routeChallenge = "JIKA-LOCAL/1?"
+
+    static func routeHeader(_ route: LocalDirectRoute) -> String {
+        "JIKA-LOCAL/1 " + route.rawValue
+    }
+
+    static func declaredRoute(_ header: String) -> LocalDirectRoute? {
+        [.hotspot, .sameNetwork].first { header == routeHeader($0) }
+    }
+
+    // Old peers send an offer as their first frame. The iPhone hotspot gateway
+    // is recognizable on IPv4. Other peers on a tether can be LAN clients, so
+    // require explicit agreement for other tether addresses and for IPv6.
+    static func legacyRoute(initiator: String, receiver: String) -> LocalDirectRoute? {
+        if initiator == "172.20.10.1" { return .hotspot }
+        guard !initiator.contains(":"), !initiator.hasPrefix("172.20.10."), !receiver.hasPrefix("172.20.10.") else { return nil }
+        return .sameNetwork
+    }
+
+    static func incomingRoute(requested: LocalDirectRoute?, addresses: HotspotICEAddresses,
+                              onHotspot: Bool) -> LocalDirectRoute? {
+        if let requested {
+            // The IPv4 gateway owns the tether; other IPv4 peers on that interface are LAN clients.
+            if onHotspot, !addresses.peer.contains(":"),
+               (requested == .hotspot) != (addresses.peer == "172.20.10.1") { return nil }
+            return requested
+        }
+        let route = legacyRoute(initiator: addresses.peer, receiver: addresses.local)
+        if onHotspot && route != .hotspot { return nil }
+        return route
+    }
+
     private static func diagnosticError(_ error: Error) -> String {
         if let network = error as? NWError {
             switch network {
@@ -57,15 +89,17 @@ enum HotspotSignaling {
     @MainActor
     final class Connection {
         private let socket: BrowserSocket
+        private let outgoingRoute: LocalDirectRoute?
         fileprivate let interface: NWInterface
         private let permitted: @MainActor () async -> Bool
         fileprivate var eligibilityObservation: AnyCancellable?
         private static let maximumFrame = 192 * 1024
 
-        fileprivate init(_ connection: NWConnection, on interface: NWInterface,
+        fileprivate init(_ connection: NWConnection, on interface: NWInterface, outgoingRoute: LocalDirectRoute? = nil,
                          permitted: @escaping @MainActor () async -> Bool) {
             socket = BrowserSocket(connection)
             self.interface = interface
+            self.outgoingRoute = outgoingRoute
             self.permitted = permitted
         }
 
@@ -153,11 +187,22 @@ enum HotspotSignaling {
 
         func exchange(_ offer: String, onOfferSent: @MainActor () -> Void) async throws -> String {
             defer { cancel() }
+            guard let outgoingRoute else { throw URLError(.badServerResponse) }
             return try await withTimeout(.seconds(20)) {
                 try await self.checkPermission()
                 try await self.write(offer)
                 onOfferSent()
-                let response = try await self.read()
+                var response = try await self.read()
+                if response == routeChallenge {
+                    try await self.checkPermission()
+                    try await self.write(routeHeader(outgoingRoute))
+                    response = try await self.read()
+                } else {
+                    let addresses = try self.iceAddresses()
+                    guard legacyRoute(initiator: addresses.local, receiver: addresses.peer) == outgoingRoute else {
+                        throw URLError(.badServerResponse)
+                    }
+                }
                 try await self.checkPermission()
                 try await self.socket.write(Data([1]))
                 return response
@@ -235,7 +280,7 @@ enum HotspotSignaling {
             // whenever this bridge has one so WebRTC need not use link-local IPv6.
             let ip = parameters.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options
             ip?.version = version
-            let connection = Connection(NWConnection(to: endpoint, using: parameters), on: interface) {
+            let connection = Connection(NWConnection(to: endpoint, using: parameters), on: interface, outgoingRoute: route) {
                 switch route {
                 case .hotspot:
                     #if os(iOS)
@@ -417,10 +462,10 @@ enum HotspotSignaling {
             startPendingListeners()
         }
 
-        private func permits(_ binding: Binding) async -> Bool {
+        private func permits(_ binding: Binding, route: LocalDirectRoute? = nil) async -> Bool {
             let index = binding.interface.index
             guard bindings[index] === binding else { return false }
-            switch binding.route {
+            switch route ?? binding.route {
             case .hotspot:
                 guard hotspotEnabled(), let path = monitor?.currentPath else { return false }
                 return hotspotWiFi(on: path)?.index == index
@@ -428,6 +473,11 @@ enum HotspotSignaling {
                 let allowed = await LANConnectionMonitor.shared.permits(binding.interface)
                 return allowed && bindings[index] === binding
             }
+        }
+
+        private func isHotspotInterface(_ binding: Binding) -> Bool {
+            guard let path = monitor?.currentPath else { return false }
+            return hotspotWiFi(on: path)?.index == binding.interface.index
         }
 
         private func hotspotWiFi(on path: NWPath) -> NWInterface? {
@@ -543,9 +593,10 @@ enum HotspotSignaling {
         private func accept(_ nw: NWConnection, on binding: Binding) {
             guard clients.count < 8, let answer else { nw.cancel(); return }
             let id = UUID()
+            var selectedRoute: LocalDirectRoute?
             let connection = Connection(nw, on: binding.interface) { [weak self, weak binding] in
                 guard let self, let binding else { return false }
-                return await self.permits(binding)
+                return await self.permits(binding, route: selectedRoute)
             }
             let onUndelivered = undelivered
             let task = Task { [weak self] in
@@ -555,10 +606,26 @@ enum HotspotSignaling {
                     self?.clients.removeValue(forKey: id)
                 }
                 do {
-                    let offer = try await connection.withTimeout(.seconds(20)) {
+                    let (offer, addresses, route) = try await connection.withTimeout(.seconds(20)) {
                         try await connection.checkPermission()
                         try await connection.start()
-                        return try await connection.read()
+                        let offer = try await connection.read()
+                        let addresses = try connection.iceAddresses()
+                        guard let self else { throw CancellationError() }
+                        let onHotspot = self.isHotspotInterface(binding)
+                        let route: LocalDirectRoute
+                        if let inferred = incomingRoute(requested: nil, addresses: addresses, onHotspot: onHotspot) {
+                            route = inferred
+                        } else {
+                            try await connection.write(routeChallenge)
+                            guard let requested = declaredRoute(try await connection.read()),
+                                  let approved = incomingRoute(requested: requested, addresses: addresses, onHotspot: onHotspot)
+                            else { throw URLError(.badServerResponse) }
+                            route = approved
+                        }
+                        selectedRoute = route
+                        try await connection.checkPermission()
+                        return (offer, addresses, route)
                     }
                     try Task.checkCancellation()
                     GuestDiagnostics.record("direct.incoming.offer ifindex=\(binding.interface.index)")
@@ -580,10 +647,8 @@ enum HotspotSignaling {
                     }
                     defer { deadline.cancel() }
                     try await connection.checkPermission()
-                    stage = "endpoints"
-                    let addresses = try connection.iceAddresses()
                     stage = "prepare-answer"
-                    let response = try await answer(offer, addresses, binding.route)
+                    let response = try await answer(offer, addresses, route)
                     guard !Task.isCancelled else { discard(); return }
                     deadline.cancel()
                     do {

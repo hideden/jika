@@ -1,25 +1,50 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 @MainActor
 struct MacRemoteControlSurface: NSViewRepresentable {
     let image: CGImage
-    let controlEnabled: Bool
+    let inputGrant: UUID?
     let send: (GuestInputFrame) -> Void
 
     func makeNSView(context: Context) -> PointerView { PointerView() }
     func updateNSView(_ view: PointerView, context: Context) {
+        view.inputGrant = inputGrant
         view.send = send
-        view.controlEnabled = controlEnabled
         view.display(image)
     }
-    static func dismantleNSView(_ view: PointerView, coordinator: ()) { view.finishInteraction() }
+    static func dismantleNSView(_ view: PointerView, coordinator: ()) {
+        view.removeInputModeKeyMonitor()
+        view.finishInteraction()
+    }
+
+    private final class PrimaryClick: NSClickGestureRecognizer {
+        private(set) var clickCount = 0
+
+        override func mouseDown(with event: NSEvent) {
+            clickCount = event.clickCount
+            super.mouseDown(with: event)
+        }
+    }
 
     final class PointerView: NSView, NSGestureRecognizerDelegate {
         var send: (GuestInputFrame) -> Void = { _ in }
-        var controlEnabled = false {
-            didSet { if oldValue && !controlEnabled { finishInteraction() } }
+        var inputGrant: UUID? {
+            didSet {
+                guard oldValue != inputGrant else { return }
+                toolTip = controlEnabled ? L("screen.keyboard.click.to.type") : nil
+                finishInteraction()
+                // A mouse press can span a grant change. Start the new grant with fresh recognizers.
+                for recognizer in [click, secondary, drag] as [NSGestureRecognizer] {
+                    recognizer.isEnabled = false
+                    recognizer.isEnabled = controlEnabled
+                }
+                if window?.firstResponder === self { window?.makeFirstResponder(nil) }
+                updateInputModeKeyMonitor()
+            }
         }
+        private var controlEnabled: Bool { inputGrant != nil }
         private let videoLayer = CALayer()
         private var imageSize = CGSize.zero
         private var viewport = ScreenViewport(imageSize: .zero, bounds: .zero)
@@ -27,13 +52,16 @@ struct MacRemoteControlSurface: NSViewRepresentable {
         private var pinchStartZoom: CGFloat = 1
         private var updates = GuestGestureUpdates()
         private var timer: Task<Void, Never>?
-        private let click = NSClickGestureRecognizer()
-        private let doubleClick = NSClickGestureRecognizer()
+        private let click = PrimaryClick()
+        private var pendingClick: CGPoint?
+        private var clickTimer: Task<Void, Never>?
         private let secondary = NSClickGestureRecognizer()
         private let drag = NSPanGestureRecognizer()
         private var cursorTracking: NSTrackingArea?
+        private var inputModeKeyMonitor: Any?
 
         override var isFlipped: Bool { true }
+        override var acceptsFirstResponder: Bool { controlEnabled }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -46,9 +74,8 @@ struct MacRemoteControlSurface: NSViewRepresentable {
             videoLayer.contentsGravity = .resize
             videoLayer.actions = ["contents": NSNull(), "position": NSNull(), "bounds": NSNull()]
 
-            doubleClick.numberOfClicksRequired = 2
             secondary.buttonMask = 2
-            for recognizer in [click, doubleClick, secondary, drag] as [NSGestureRecognizer] {
+            for recognizer in [click, secondary, drag] as [NSGestureRecognizer] {
                 recognizer.target = self
                 recognizer.action = recognizer === drag ? #selector(dragged) : #selector(clicked)
                 recognizer.delegate = self
@@ -63,8 +90,65 @@ struct MacRemoteControlSurface: NSViewRepresentable {
 
         func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer,
                                shouldRequireFailureOf other: NSGestureRecognizer) -> Bool {
-            (gestureRecognizer === click && other === doubleClick) ||
-                ((gestureRecognizer === click || gestureRecognizer === doubleClick) && other === drag)
+            gestureRecognizer === click && other === drag
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            updateInputModeKeyMonitor()
+        }
+
+        private func updateInputModeKeyMonitor() {
+            guard controlEnabled, window != nil else {
+                removeInputModeKeyMonitor()
+                return
+            }
+            guard inputModeKeyMonitor == nil else { return }
+            // AppKit can switch input sources before it calls the view's keyDown.
+            inputModeKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                let handled = MainActor.assumeIsolated {
+                    guard let self, let window = self.window, event.window === window else { return false }
+                    let code = Int(event.keyCode)
+                    guard code == kVK_JIS_Kana || code == kVK_JIS_Eisu else { return false }
+                    return self.forwardKey(event)
+                }
+                return handled ? nil : event
+            }
+        }
+
+        func removeInputModeKeyMonitor() {
+            if let inputModeKeyMonitor { NSEvent.removeMonitor(inputModeKeyMonitor) }
+            inputModeKeyMonitor = nil
+        }
+
+        override func keyDown(with event: NSEvent) {
+            if !forwardKey(event) { super.keyDown(with: event) }
+        }
+
+        override func performKeyEquivalent(with event: NSEvent) -> Bool {
+            forwardKey(event) || super.performKeyEquivalent(with: event)
+        }
+
+        private func forwardKey(_ event: NSEvent) -> Bool {
+            guard controlEnabled, let window, window.isKeyWindow, window.firstResponder === self,
+                  window.attachedSheet == nil, event.type == .keyDown,
+                  let key = GuestInputFrame.Key(virtualCode: event.keyCode) else { return false }
+            let flags = event.modifierFlags
+            var modifiers = MacScreenShortcut.modifierKeys.filter { flags.contains($0.flag) }.map(\.modifier)
+            // Keep the viewer's standard window and application commands available.
+            if modifiers == [.command], let character = event.charactersIgnoringModifiers?.lowercased(),
+               ["w", "n", "m", "h", "q", ","].contains(character) { return false }
+
+            // A pressed pointer may still become a drag, or select a different remote field on release.
+            guard NSEvent.pressedMouseButtons == 0, !updates.isDragging, pinchAnchor == nil else { return true }
+            if flags.contains(.capsLock), flags.intersection([.command, .control, .option]).isEmpty,
+               key.rawValue.count == 1, key.rawValue.first?.isLetter == true, let letter = event.characters?.first {
+                if letter.isUppercase { modifiers = [.shift] }
+                else if letter.isLowercase { modifiers = [] }
+            }
+            flushPendingClick()
+            send(.key(key, modifiers: modifiers))
+            return true
         }
 
         func display(_ image: CGImage) {
@@ -95,7 +179,7 @@ struct MacRemoteControlSurface: NSViewRepresentable {
                   NSEvent.pressedMouseButtons == 0,
                   let location = point(convert(event.locationInWindow, from: nil)) else { return }
             updates.movePointer(to: location)
-            flushUpdates()
+            if pendingClick == nil { flushUpdates() }
         }
 
         private func updateGeometry() {
@@ -118,6 +202,7 @@ struct MacRemoteControlSurface: NSViewRepresentable {
             case .began:
                 pinchAnchor = viewport.normalized(location)
                 guard pinchAnchor != nil else { return }
+                flushPendingClick()
                 finishInteraction()
                 pinchStartZoom = viewport.zoom
                 fallthrough
@@ -135,11 +220,37 @@ struct MacRemoteControlSurface: NSViewRepresentable {
         @objc private func clicked(_ recognizer: NSClickGestureRecognizer) {
             guard controlEnabled, pinchAnchor == nil, recognizer.state == .ended,
                   let point = point(recognizer.location(in: self)) else { return }
+            window?.makeFirstResponder(self)
             updates.discardPointer()
             if let scroll = updates.finishScroll() { send(scroll) }
-            if recognizer === secondary { send(.secondaryClick(x: point.x, y: point.y)) }
-            else if recognizer === doubleClick { send(.doubleClick(x: point.x, y: point.y)) }
-            else { send(.click(x: point.x, y: point.y)) }
+            if recognizer === secondary {
+                flushPendingClick()
+                send(.secondaryClick(x: point.x, y: point.y))
+            } else if click.clickCount.isMultiple(of: 2), pendingClick != nil {
+                cancelPendingClick()
+                send(.doubleClick(x: point.x, y: point.y))
+            } else {
+                flushPendingClick()
+                pendingClick = point
+                // Typing completes the click immediately so the host selects the field before receiving its first key.
+                clickTimer = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval)) } catch { return }
+                    self?.flushPendingClick()
+                }
+            }
+        }
+
+        private func flushPendingClick() {
+            guard let point = pendingClick else { return }
+            cancelPendingClick()
+            send(.click(x: point.x, y: point.y))
+            flushUpdates()
+        }
+
+        private func cancelPendingClick() {
+            clickTimer?.cancel()
+            clickTimer = nil
+            pendingClick = nil
         }
 
         @objc private func dragged(_ recognizer: NSPanGestureRecognizer) {
@@ -150,6 +261,8 @@ struct MacRemoteControlSurface: NSViewRepresentable {
                 let delta = recognizer.translation(in: self)
                 guard let origin = point(CGPoint(x: location.x - delta.x, y: location.y - delta.y)),
                       let frame = updates.beginDrag(at: origin) else { return }
+                flushPendingClick()
+                window?.makeFirstResponder(self)
                 if let scroll = updates.finishScroll() { send(scroll) }
                 send(frame)
                 fallthrough
@@ -164,6 +277,7 @@ struct MacRemoteControlSurface: NSViewRepresentable {
 
         override func scrollWheel(with event: NSEvent) {
             guard pinchAnchor == nil else { return }
+            flushPendingClick()
             let delta = CGPoint(x: event.scrollingDeltaX, y: event.scrollingDeltaY)
             if viewport.zoom > 1 && event.hasPreciseScrollingDeltas {
                 viewport.pan(by: delta)
@@ -189,6 +303,7 @@ struct MacRemoteControlSurface: NSViewRepresentable {
         }
 
         func finishInteraction() {
+            cancelPendingClick()
             timer?.cancel()
             timer = nil
             updates.discardPointer()

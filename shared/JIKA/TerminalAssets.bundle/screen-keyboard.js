@@ -11,6 +11,8 @@
     let modifiers = {};
     let lastModifierTap;
     let previousHeld = [];
+    let nextTapID = 0;
+    const pendingModifierTaps = new Map();
 
     function post(type, details = {}) {
         window.webkit.messageHandlers.screenKeyboard.postMessage({type, session: config.session, ...details});
@@ -18,6 +20,8 @@
 
     function paintModifiers() {
         const held = touches.held();
+        // Keep the pressed appearance until native input commits the tap, even across other repaints.
+        for (const key of pendingModifierTaps.values()) held.add(key);
         window.TerminalKeyboardLayout.paintShiftLabels(rows, held.has("Shift") || modifiers.shift === "once" || modifiers.shift === "locked");
         for (const button of rows.querySelectorAll("button[aria-pressed]")) {
             const {key, down} = button.dataset;
@@ -33,22 +37,25 @@
         }
     }
 
-    function heldChanged() {
+    function postHeld() {
         const names = [...touches.held()].map(key => wireModifier[key]).sort();
         if (names.join() !== previousHeld.join()) {
             previousHeld = names;
             post("held", {modifiers: names});
         }
-        paintModifiers();
     }
 
     function send(key, shifted, held) {
         if (!config?.enabled) return;
         if (Object.hasOwn(wireModifier, key)) {
+            postHeld();
             const time = performance.now();
             const double = lastModifierTap?.key === key && time - lastModifierTap.time <= 350;
             lastModifierTap = double ? undefined : {key, time};
-            post("modifier", {modifier: wireModifier[key], count: double ? 2 : 1});
+            const tapID = ++nextTapID;
+            pendingModifierTaps.set(tapID, key);
+            post("modifier", {modifier: wireModifier[key], count: double ? 2 : 1, tapID});
+            paintModifiers();
             return;
         }
         lastModifierTap = undefined;
@@ -76,7 +83,11 @@
 
     const touches = terminalKeyboardTouches(rows, {
         enabled: () => config?.enabled, repeatDelayMs: () => config?.repeatDelayMs,
-        send, modifiersChanged: heldChanged
+        send,
+        modifiersChanged() {
+            postHeld();
+            paintModifiers();
+        }
     });
 
     function reportHeight() {
@@ -101,6 +112,7 @@
     }
 
     function cancel() {
+        pendingModifierTaps.clear();
         touches.cancel();
         lastModifierTap = undefined;
         numberRowOverride = undefined;
@@ -110,6 +122,7 @@
     function configure(options) {
         if (!options || !Number.isFinite(options.session) || !(options.width > 0 && options.height > 0)) return;
         const changedSession = !config || config.session !== options.session;
+        if (changedSession || !options.enabled) pendingModifierTaps.clear();
         const activeOrientation = options.width > options.height ? "landscapeFull" : "portraitFull";
         if (changedSession || config[activeOrientation] !== options[activeOrientation] || !options.enabled) {
             numberRowOverride = undefined;
@@ -128,7 +141,12 @@
 
     window.screenKeyboard = {
         configure, cancel,
-        setModifiers(states) { modifiers = states; paintModifiers(); },
+        setModifiers({modes, session, tapID}) {
+            if (session !== config?.session) return;
+            pendingModifierTaps.delete(tapID);
+            modifiers = modes;
+            paintModifiers();
+        },
         consumeHeld() { touches.held(true); lastModifierTap = undefined; }
     };
     new ResizeObserver(reportHeight).observe(wrapper);

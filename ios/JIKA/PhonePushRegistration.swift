@@ -3,11 +3,12 @@ import SwiftUI
 @MainActor
 struct PhonePushRegistration: View {
     @ObservedObject var model: SessionModel
+    let initialMethod: KeyRegistrationMethod
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        PhoneQRExchangeSheet(title: L("pairing.add.mac"), onClose: { dismiss() }) {
-            PushRegistrationForm(model: model, cameraHeight: 280) { dismiss() }
+        PhoneQRExchangeSheet(title: L("device.add.mac"), onClose: { dismiss() }) {
+            PushRegistrationForm(model: model, cameraHeight: 280, initialMethod: initialMethod) { dismiss() }
         }
     }
 }
@@ -18,12 +19,13 @@ struct PhoneQRExchangeSheet<Content: View>: View {
     let onClose: () -> Void
     @ViewBuilder let content: () -> Content
     @Environment(\.phoneGuestMethod) private var guestMethod
+    @AppStorage(ConnectionRoute.apns.preferenceKey) private var pushEnabled = true
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 18) {
-                    if let guestMethod {
+                    if let guestMethod, pushEnabled {
                         Picker("guest.connection.method", selection: guestMethod) {
                             Text("QR").tag(GuestExchangeMethod.qr)
                             Text("invitation.code.title").tag(GuestExchangeMethod.code)

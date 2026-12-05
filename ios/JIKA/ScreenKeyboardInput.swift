@@ -75,6 +75,14 @@ struct ScreenKeyboardInput: UIViewRepresentable {
 @MainActor
 final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
     var wakeOnInput = false
+    override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
+        // UIKit asks the first responder about its editing gestures even when the remote keyboard is hidden.
+        if inputEnabled, !wakeOnInput,
+           UserDefaults.standard.integer(forKey: ScreenSwipeFingerCount.preferenceKey) == ScreenSwipeFingerCount.three.rawValue {
+            return .none
+        }
+        return super.editingInteractionConfiguration
+    }
     static let pasteInterval = Duration.milliseconds(34)
     weak var inlineKeyboard: ScreenInlineKeyboardBridge?
     var send: (GuestInputFrame) -> Void = { _ in }
@@ -195,22 +203,31 @@ final class ScreenKeyboardResponder: UITextView, UITextViewDelegate {
         guard inputEnabled, requestedKeyboard == .system, isFirstResponder, let window,
               let screen = window.windowScene?.screen else { return }
         if let source = notification.object as? UIScreen, source !== screen { return }
-        if let frame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect,
-           window.bounds.intersection(window.convert(frame, from: screen.coordinateSpace)).isEmpty { return }
-        if notification.name == UIResponder.keyboardDidShowNotification { dismissOnKeyboardHide = false }
+        if let frame = notification.keyboardEndFrame(in: window) {
+            guard !window.bounds.intersection(frame).isEmpty else { return }
+            dismissOnKeyboardHide = false
+        } else if notification.name == UIResponder.keyboardDidShowNotification {
+            dismissOnKeyboardHide = false
+        }
         setSystemKeyboardPresented(true)
+    }
+
+    private func keyboardRemainsVisible(_ notification: Notification) -> Bool {
+        guard let window, let frame = notification.keyboardEndFrame(in: window) else { return false }
+        return !window.bounds.intersection(frame).isEmpty
     }
 
     @objc private func keyboardWillHide(_ notification: Notification) {
         if let source = notification.object as? UIScreen, let screen = window?.windowScene?.screen, source !== screen { return }
         dismissOnKeyboardHide = inputEnabled && requestedKeyboard == .system && systemKeyboardIsPresented
+            && !keyboardRemainsVisible(notification)
     }
 
     @objc private func keyboardDidHide(_ notification: Notification) {
         if let source = notification.object as? UIScreen, let screen = window?.windowScene?.screen, source !== screen { return }
         // A prior keyboard (including the draft editor) may finish hiding after
         // the user has opened this keyboard. Only close the request that began hiding.
-        let dismissed = dismissOnKeyboardHide && inputEnabled && requestedKeyboard == .system
+        let dismissed = dismissOnKeyboardHide && inputEnabled && requestedKeyboard == .system && !keyboardRemainsVisible(notification)
         dismissOnKeyboardHide = false
         guard dismissed || requestedKeyboard != .system else { return }
         setSystemKeyboardPresented(false)

@@ -1,5 +1,15 @@
 import UIKit
 
+extension Notification {
+    @MainActor
+    func keyboardEndFrame(in window: UIWindow) -> CGRect? {
+        guard let screen = window.windowScene?.screen,
+              let frame = userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return nil }
+        if let source = object as? UIScreen, source !== screen { return nil }
+        return window.convert(frame, from: screen.coordinateSpace)
+    }
+}
+
 enum TerminalKeyboardInsets {
     @MainActor
     static func inWindow(_ window: UIWindow, keyboard: CGRect) -> UIEdgeInsets {

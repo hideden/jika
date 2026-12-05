@@ -11,7 +11,7 @@ extension ViewerResumeTarget.Tool: Identifiable {
 struct PhoneDeviceHome: View {
     @ObservedObject var connections: OutgoingConnections
     @ObservedObject var guests: OutgoingGuests
-    let addMac: () -> Void
+    let addMac: (KeyRegistrationMethod) -> Void
     let openGuestExchange: (GuestExchangeMethod) -> Void
     let showPeer: (String, PhonePeerTool?) -> Void
     let showGuest: (UUID, PhonePeerTool?) -> Void
@@ -29,15 +29,12 @@ struct PhoneDeviceHome: View {
                        localRoute: target.registered ? localRoute : nil,
                        hasPush: target.registered && setup.canConnectUsingPush(to: target.id))
         }.sorted { $0.priority < $1.priority }
-        let firstLaunch = targets.isEmpty && guests.sessions.isEmpty && setup.personalPairing == nil
-        return GeometryReader { viewport in
-            ScrollView {
-                homeContent(targets: targets, firstLaunch: firstLaunch)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: 620, minHeight: viewport.size.height, alignment: .top)
-                    .frame(maxWidth: .infinity)
-            }
+        return ScrollView {
+            homeContent(targets: targets)
+                .frame(maxWidth: 620, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity)
         }
         .background(JIKAStyle.canvas)
         .refreshable {
@@ -66,116 +63,124 @@ struct PhoneDeviceHome: View {
         }
     }
 
-    private func homeContent(targets: [HomeTarget], firstLaunch: Bool) -> some View {
+    private func homeContent(targets: [HomeTarget]) -> some View {
         let setup = connections.setup
+        let guestMethods = GuestExchangeMethod.allCases.filter { $0.isEnabled(in: setup.cloudPreferences) }
         return VStack(alignment: .leading, spacing: 22) {
-            if firstLaunch {
-                welcome
-            } else {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack {
-                        Text("device.personal.macs").phoneSectionHeading()
-                        Spacer()
-                        Button(action: addMac) { Label("action.add", systemImage: "plus") }
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(JIKAStyle.accentText)
-                            .frame(minHeight: 44)
-                            .accessibilityLabel("device.add.mac")
-                            .accessibilityIdentifier("phone.push.add")
-                    }
-                    .padding(.horizontal, 4)
-                    VStack(spacing: 10) {
-                        ForEach(targets.filter { $0.state == .connected }) { target in
-                            if let link = connections.link(for: target.id) {
-                                VStack(spacing: 0) {
-                                    deviceButton(target)
-                                    PhoneQuickTools(model: link.model, files: link.model.files, browser: link.model.browser, screenAvailable: link.model.remoteScreenAvailable,
-                                                    screenID: "peer.screen.open") { showPeer(target.id, $0) }
-                                }
-                                .phoneCard()
-                            }
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Text("connection.connect.mac").phoneSectionHeading()
+                    Spacer(minLength: 0)
+                    if setup.isConnectionRouteEnabled(.icloud) {
+                        Button { connections.refresh() } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        let otherTargets = targets.filter { $0.state != .connected }
-                        if !otherTargets.isEmpty {
-                            VStack(spacing: 0) {
-                                ForEach(Array(otherTargets.enumerated()), id: \.element.id) { index, target in
-                                    if index > 0 { Rectangle().fill(JIKAStyle.separator).frame(height: 1) }
-                                    deviceButton(target)
-                                }
-                            }
-                            .phoneCard()
-                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(JIKAStyle.accentText)
+                        .accessibilityLabel("device.refresh")
+                        .accessibilityIdentifier("pair.personal.refresh")
                     }
                 }
-                PhoneExchangeSections(guests: guests.sessions, open: openGuestExchange, showGuest: showGuest)
-            }
-            if let reason = setup.identityError {
-                VStack(alignment: .leading, spacing: 8) {
-                    Label(reason, systemImage: "exclamationmark.circle")
-                    Button("pairing.device.keys.reload") { setup.loadIdentity() }
+                deviceList(targets)
+                registrationDisclosure
+                if let reason = setup.identityError {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(reason, systemImage: "exclamationmark.circle")
+                        Button("pairing.device.keys.reload") { setup.loadIdentity() }
+                    }
+                    .font(.callout)
                 }
-                .font(.callout)
-            }
-            if let message = setup.error {
-                Label(message, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(JIKAStyle.danger)
-            } else if let message = setup.personalDeviceStatus {
-                Label(message, systemImage: "icloud").font(.footnote).foregroundStyle(JIKAStyle.muted)
-            }
-            if !firstLaunch {
-                Spacer(minLength: 0)
-                Button { connections.refresh() } label: {
-                    Text("device.refresh.pull")
-                        .font(.caption)
-                        .foregroundStyle(JIKAStyle.tertiary)
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                        .contentShape(Rectangle())
+                if let message = setup.error {
+                    Label(message, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(JIKAStyle.danger)
+                } else if let message = setup.personalDeviceStatus {
+                    Label(message, systemImage: "icloud").font(.footnote).foregroundStyle(JIKAStyle.muted)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("device.refresh")
-                .accessibilityIdentifier("pair.personal.refresh")
+            }
+            if !guestMethods.isEmpty {
+                PhoneGuestConnectionMethods(methods: guestMethods, guests: guests.sessions, open: openGuestExchange)
             }
         }
     }
 
-    private var welcome: some View {
-        VStack(spacing: 12) {
-            DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: L("device.your.mac"), state: .waiting)
-                .padding(.bottom, 16)
-            Text("connection.mac.direct.hint")
-                .font(.title.bold())
-                .foregroundStyle(JIKAStyle.ink)
-                .accessibilityAddTraits(.isHeader)
-            Text("connection.direct.sharing.hint")
-                .font(.subheadline)
-                .foregroundStyle(JIKAStyle.muted)
-                .lineSpacing(3)
-                .padding(.bottom, 12)
-            Button(action: addMac) {
-                Text("pairing.add.mac").frame(maxWidth: .infinity)
+    @ViewBuilder
+    private func deviceList(_ targets: [HomeTarget]) -> some View {
+        let connectedGuests = guests.sessions.filter { $0.phase == .connected }
+        if targets.isEmpty && connectedGuests.isEmpty {
+            VStack(spacing: 8) {
+                Label("connection.mac.list.empty", systemImage: "laptopcomputer")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(JIKAStyle.ink)
+                if connections.setup.isConnectionRouteEnabled(.icloud), connections.setup.personalDeviceStatus == nil {
+                    Text("cloud.devices.sign.in.hint")
+                        .font(.footnote)
+                        .foregroundStyle(JIKAStyle.muted)
+                }
             }
-                .buttonStyle(JIKAPrimaryButtonStyle())
-                .accessibilityIdentifier("phone.push.add")
-            Button { openGuestExchange(.qr) } label: {
-                Text("guest.connect.action").frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(16)
+            .phoneCard()
+        } else {
+            ForEach(targets.filter { $0.state == .connected }) { target in
+                if let link = connections.link(for: target.id) {
+                    VStack(spacing: 0) {
+                        deviceButton(target)
+                        PhoneQuickTools(model: link.model, files: link.model.files, browser: link.model.browser, screenAvailable: link.model.remoteScreenAvailable,
+                                        screenID: "peer.screen.open") { showPeer(target.id, $0) }
+                    }
+                    .phoneCard()
+                }
             }
-                .buttonStyle(JIKASecondaryButtonStyle())
-                .accessibilityIdentifier("offer.qr.create")
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: "icloud").accessibilityHidden(true)
-                Text("cloud.devices.sign.in.hint")
-                    .fixedSize(horizontal: false, vertical: true)
+            ForEach(connectedGuests) { guest in
+                PhoneGuestHomeCard(guest: guest) { showGuest(guest.id, $0) }
             }
-            .font(.footnote)
-            .foregroundStyle(JIKAStyle.muted)
-            .multilineTextAlignment(.leading)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 14).padding(.vertical, 12)
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(JIKAStyle.separator) }
-            .padding(.top, 2)
+            let otherTargets = targets.filter { $0.state != .connected }
+            if !otherTargets.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(otherTargets) { target in
+                        if target.id != otherTargets.first?.id { Divider().padding(.leading, 16) }
+                        deviceButton(target)
+                    }
+                }
+                .phoneCard()
+            }
         }
-        .multilineTextAlignment(.center)
-        .padding(.horizontal, 7)
-        .padding(.top, 52)
+    }
+
+    private var registrationDisclosure: some View {
+        let canRegister = connections.setup.canSetUpPush
+        return DisclosureGroup {
+            VStack(spacing: 0) {
+                registrationRow("qr.code.scan", icon: "qrcode.viewfinder", method: .qr)
+                Divider()
+                registrationRow("invitation.code.enter", icon: "ticket", method: .code)
+            }
+            .padding(.bottom, 4)
+        } label: {
+            Label("connection.connect.new.mac", systemImage: "plus")
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(JIKAStyle.ink)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("phone.push.add")
+        }
+        .padding(.horizontal, 14)
+        .phoneCard(radius: JIKAStyle.buttonRadius)
+        .disabled(!canRegister)
+        .opacity(canRegister ? 1 : 0.45)
+    }
+
+    private func registrationRow(_ title: LocalizedStringKey, icon: String, method: KeyRegistrationMethod) -> some View {
+        Button { addMac(method) } label: {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(JIKAStyle.ink)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private struct HomeTarget: Identifiable {
@@ -202,6 +207,7 @@ struct PhoneDeviceHome: View {
         case .ready where item.hasPush: L("connection.push.title")
         default: nil
         }
+        let rowLabel = PhoneDeviceRow(name: target.name, state: state, source: source, offline: offline)
         let row = Button {
             switch state {
             case .connected, .working: showPeer(target.id, nil)
@@ -210,12 +216,12 @@ struct PhoneDeviceHome: View {
                 Task { await connections.register(target) }
             }
         } label: {
-            PhoneDeviceRow(name: target.name, state: state, source: source, offline: offline)
+            rowLabel
         }
         .buttonStyle(.plain)
         .disabled(offline || (state == .unregistered && !connections.canRegister))
         .accessibilityLabel(Text(verbatim: target.name))
-        .accessibilityValue(Text(verbatim: [offline ? L("connection.offline") : state.title, source].compactMap { $0 }.formatted(.list(type: .and, width: .standard))))
+        .accessibilityValue(Text(verbatim: [rowLabel.status, source].compactMap { $0 }.formatted(.list(type: .and, width: .standard))))
         .accessibilityIdentifier("phone.device.row")
         if state == .ready && target.canConnectUsingCloud && item.hasPush {
             row.contextMenu {
@@ -242,12 +248,38 @@ private struct PhoneDeviceRow: View {
     let state: OutgoingDeviceState
     let source: String?
     var offline = false
+    var symbol: String? = nil
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
+        let hasAction = state == .unregistered || (state == .ready && !offline)
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 12))
+        layout {
+            details(showsChevron: !hasAction && !offline)
+            if hasAction {
+                Text(verbatim: state == .ready ? L("connection.connect") : L("pairing.action"))
+                    .font(.subheadline.bold())
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(JIKAStyle.primaryButtonInk)
+                    .padding(.horizontal, 16).frame(minHeight: 32)
+                    .background(JIKAStyle.primaryButtonFill, in: Capsule())
+                    .overlay { Capsule().strokeBorder(JIKAStyle.accentLine).allowsHitTesting(false) }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 13)
+        .opacity(offline ? 0.55 : 1)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private func details(showsChevron: Bool) -> some View {
         HStack(spacing: 12) {
-            ConnectionGlyph(systemName: phoneMacSymbol(for: name), connected: state == .connected, size: 44)
+            ConnectionGlyph(systemName: symbol ?? phoneMacSymbol(for: name), connected: state == .connected, size: 44)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
-                    .lineLimit(2)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                     .truncationMode(.middle)
                     .font(.body.weight(.semibold))
                     .foregroundStyle(JIKAStyle.ink)
@@ -261,53 +293,42 @@ private struct PhoneDeviceRow: View {
                         .foregroundStyle(JIKAStyle.muted)
                 }
             }
-            Spacer(minLength: 3)
-            if state == .unregistered || (state == .ready && !offline) {
-                Text(verbatim: state == .ready ? L("connection.connect") : L("pairing.action"))
-                    .font(.subheadline.bold())
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(JIKAStyle.primaryButtonInk)
-                    .padding(.horizontal, 16).frame(minHeight: 32)
-                    .background(JIKAStyle.primaryButtonFill, in: Capsule())
-                    .overlay { Capsule().strokeBorder(JIKAStyle.accentLine).allowsHitTesting(false) }
-            } else if !offline {
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(JIKAStyle.muted)
                     .accessibilityHidden(true)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 13)
-        .opacity(offline ? 0.55 : 1)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .contentShape(Rectangle())
     }
-    private var status: String {
+    var status: String {
         switch state {
-        case .connected: L("connection.active")
-        case .ready: offline ? L("connection.offline") : L("pairing.state.paired")
+        case .connected: L("connection.state.connected")
+        case .ready: offline ? L("connection.offline") : L("connection.state.disconnected")
         case .working: L("connection.state.connecting")
-        case .unregistered: L("pairing.ready")
+        case .unregistered: L("connection.state.unregistered")
         }
     }
     private var statusColor: Color {
         switch state {
         case .connected: JIKAStyle.accent
-        case .working, .unregistered: JIKAStyle.warning
-        case .ready: offline ? JIKAStyle.tertiary : JIKAStyle.accent
+        case .working: JIKAStyle.warning
+        case .ready, .unregistered: JIKAStyle.tertiary
         }
     }
 }
 
 @MainActor
-struct PhoneGuestHomeCard: View {
+private struct PhoneGuestHomeCard: View {
     let guest: OutgoingGuest
     let open: (PhonePeerTool?) -> Void
     @State private var screenAvailable = false
     var body: some View {
         VStack(spacing: 0) {
             Button { open(nil) } label: {
-                PhoneDeviceRow(name: guest.name, state: .connected, source: L(.guestNamed(guest.method.sourceTitle)))
+                PhoneDeviceRow(name: guest.name, state: .connected, source: L(.guestNamed(guest.method.sourceTitle)),
+                               symbol: guest.method.symbol)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(guest.method.connectedID)
@@ -359,7 +380,7 @@ private struct PhoneQuickTools: View {
             }
             .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
             .fullScreenCover(isPresented: $showingBrowser) {
-                RemoteBrowserView(session: browser, peerName: model.peerDisplayName ?? L("connection.remote.mac"))
+                RemoteBrowserView(session: browser)
             }
             .buttonStyle(.plain)
             .padding(.horizontal, 14)
@@ -396,8 +417,8 @@ extension View {
     }
 
     func phoneSectionHeading() -> some View {
-        font(.footnote.weight(.semibold))
-            .foregroundStyle(JIKAStyle.muted)
+        font(.title2.bold())
+            .foregroundStyle(JIKAStyle.ink)
             .accessibilityAddTraits(.isHeader)
     }
 }

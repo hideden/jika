@@ -4,6 +4,9 @@ import SwiftUI
 struct RegisteredPeerScreenContent: View {
     @ObservedObject var model: SessionModel
     var onReturn: (() -> Void)? = nil
+    var keepOnDisappear: () -> Bool = { false }
+    var isVisible = true
+    @State private var didRequestScreen = false
     @State private var screen: GuestConnectionModel?
     @State private var failure: String?
     @State private var request = UUID()
@@ -18,17 +21,30 @@ struct RegisteredPeerScreenContent: View {
                     Button("action.back", systemImage: "chevron.backward", action: onReturn)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(10)
                 }
-                viewer.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if isVisible { viewer.frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
             #endif
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task(id: request) {
+        .task(id: isVisible ? request : nil) {
             guard !Task.isCancelled else { return }
+            if !isVisible {
+                guard didRequestScreen else { return }
+                // An open may already have installed its session while still awaiting the transport.
+                let hiddenScreen = screen ?? model.registeredScreen
+                do { try await Task.sleep(for: GuestConnectionModel.hiddenScreenDelay) } catch { return }
+                guard !Task.isCancelled else { return }
+                if let hiddenScreen { model.closeRegisteredScreen(hiddenScreen) }
+                screen = nil
+                failure = nil
+                didRequestScreen = false
+                return
+            }
+            didRequestScreen = true
             do {
                 let opened = try await model.openRegisteredScreen()
                 if Task.isCancelled {
-                    model.closeRegisteredScreen(opened)
+                    if !keepOnDisappear() { model.closeRegisteredScreen(opened) }
                 } else {
                     screen = opened
                 }
@@ -37,7 +53,7 @@ struct RegisteredPeerScreenContent: View {
             }
         }
         .onDisappear {
-            if let active = screen ?? model.registeredScreen { model.closeRegisteredScreen(active) }
+            if !keepOnDisappear(), let active = screen ?? model.registeredScreen { model.closeRegisteredScreen(active) }
         }
     }
 

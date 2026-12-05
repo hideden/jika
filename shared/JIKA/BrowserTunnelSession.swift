@@ -169,6 +169,7 @@ final class BrowserTunnelSession: ObservableObject {
     private static let maximumStreams = 24
     private weak var session: SessionModel?
     private var channelID: UUID?
+    private var viewerRegistration: UUID?
     private var grant: UUID?
     private var streams: [UUID: BrowserTunnelStream] = [:]
     private var opening: [UUID: Task<Void, Never>] = [:]
@@ -188,17 +189,31 @@ final class BrowserTunnelSession: ObservableObject {
 
     private var isViewer: Bool {
         guard let session, session.phase == .connected, !session.isGuestTerminal, session.isConnectingToPeer,
-              let peer = session.peerPublicKeys?.fingerprint else { return false }
-        return session.registeredPeerFingerprints.contains(peer)
+              let registration = session.browserDataStoreIdentifier else { return false }
+        return channelID == nil || registration == viewerRegistration
     }
 
     func makeBookmarks() -> BrowserBookmarks {
         session?.makeBrowserBookmarks() ?? BrowserBookmarks()
     }
 
+    var browserDataStoreIdentifier: UUID? {
+        isViewer ? viewerRegistration : nil
+    }
+
+    var tabStore: BrowserTabStore? {
+        guard let registration = browserDataStoreIdentifier,
+              let store = session?.browserTabStore, store.registration == registration else { return nil }
+        return store
+    }
+
     func channelOpened() {
         guard channelID == nil else { return }
-        if isViewer { channelID = UUID(); return }
+        if isViewer {
+            viewerRegistration = session?.browserDataStoreIdentifier
+            channelID = UUID()
+            return
+        }
         #if os(macOS)
         guard let peer = session?.registeredScreenPeer else { return }
         channelID = UUID()
@@ -213,6 +228,7 @@ final class BrowserTunnelSession: ObservableObject {
 
     func disconnected() {
         channelID = nil
+        viewerRegistration = nil
         grant = nil
         allowed = false
         #if os(macOS)

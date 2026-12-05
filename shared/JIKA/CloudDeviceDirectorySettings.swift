@@ -3,7 +3,7 @@ import SwiftUI
 
 @MainActor
 struct CloudDeviceDirectorySettings: View {
-    let model: SessionModel
+    @ObservedObject var model: SessionModel
     @State private var showingDirectory = false
 
     var body: some View {
@@ -14,9 +14,13 @@ struct CloudDeviceDirectorySettings: View {
                 Label("cloud.directory.title", systemImage: "icloud")
             }
             .accessibilityIdentifier("settings.cloudDirectory")
+            .disabled(!ConnectionRoute.icloud.isEnabled(in: model.cloudPreferences))
         }
         .sheet(isPresented: $showingDirectory) {
             CloudDeviceDirectorySheet(model: model)
+        }
+        .onChange(of: ConnectionRoute.icloud.isEnabled(in: model.cloudPreferences)) { _, enabled in
+            if !enabled { showingDirectory = false }
         }
     }
 }
@@ -118,7 +122,7 @@ private struct CloudDeviceDirectoryList: View {
     }
 
     private func update(removing fingerprint: String? = nil) async {
-        guard !busy else { return }
+        guard !busy, ConnectionRoute.icloud.isEnabled(in: model.cloudPreferences) else { return }
         busy = true
         errorMessage = nil
         defer { busy = false }

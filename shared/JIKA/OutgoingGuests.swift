@@ -4,6 +4,14 @@ import Foundation
 enum GuestExchangeMethod: String, CaseIterable {
     case qr, code, manual
 
+    struct Disabled: LocalizedError {
+        var errorDescription: String? { ConnectionRoute.disabledMessage }
+    }
+
+    func isEnabled(in preferences: UserDefaults) -> Bool {
+        ConnectionRoute.guest.isEnabled(in: preferences) && (self == .manual || ConnectionRoute.apns.isEnabled(in: preferences))
+    }
+
     var sourceTitle: String {
         switch self {
         case .qr: "QR"
@@ -85,13 +93,20 @@ final class OutgoingGuests: ObservableObject {
     @Published private(set) var sessions: [OutgoingGuest] = []
     private var sessionChanges: [UUID: AnyCancellable] = [:]
     private var nextNumber = 1
+    private let preferences: UserDefaults
+
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+    }
 
     func open(_ method: GuestExchangeMethod, stunURL: () throws -> String?) throws -> OutgoingGuest {
+        guard method.isEnabled(in: preferences) else { throw GuestExchangeMethod.Disabled() }
         if let pending = sessions.first(where: { $0.method == method && $0.phase != .connected && $0.phase != .ended }) {
             return pending
         }
         let server = method == .manual ? nil : try stunURL()
-        let guest = OutgoingGuest(number: nextNumber, method: method, model: GuestConnectionModel(), stunURL: server)
+        let model = GuestConnectionModel(qualityPreferences: preferences, method: method)
+        let guest = OutgoingGuest(number: nextNumber, method: method, model: model, stunURL: server)
         nextNumber += 1
         sessions.append(guest)
         sessionChanges[guest.id] = guest.model.$phase.removeDuplicates()

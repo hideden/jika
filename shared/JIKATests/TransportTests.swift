@@ -255,6 +255,7 @@ final class TransportTests: XCTestCase {
 
     @MainActor
     func testDirectDataChannelBothWays() async throws {
+        let previousLogID = DebugLogStore.shared.entries.last?.id ?? 0
         let stun = try LoopbackSTUN()
         defer { stun.stop() }
         let phone = Transport()
@@ -321,6 +322,13 @@ final class TransportTests: XCTestCase {
             let answer = try await mac.createAnswer(sdp: JIKAProtocolSDP.offer(offer, supported: [1]), stunURL: stun.url)
             try await phone.acceptAnswer(sdp: JIKAProtocolSDP.answer(answer, selected: 1))
             await fulfillment(of: [both, terminalReady], timeout: 20)
+            let connectionLog = DebugLogStore.shared.entries.filter { $0.id > previousLogID }.map(\.line)
+            for event in ["ice.offer.local", "ice.offer.remote", "ice.answer.local", "ice.answer.remote"] {
+                XCTAssertTrue(connectionLog.contains { $0.contains(" \(event) ") && $0.contains(" connection=") &&
+                    $0.contains("\n  a=candidate:") && $0.contains("\n  a=ice-pwd:") }, "Missing full SDP for \(event)")
+            }
+            XCTAssertTrue(connectionLog.contains { $0.contains(" ice.selected ") && $0.contains("\"selectedPair\"") &&
+                $0.contains("\"stats\"") })
             let stats = try await phone.connectionStatistics()
             XCTAssertEqual(stats.localCandidate?.protocolName?.lowercased(), "udp")
             XCTAssertEqual(stats.remoteCandidate?.protocolName?.lowercased(), "udp")
@@ -381,6 +389,7 @@ final class TransportTests: XCTestCase {
             try await phone.sendTerminal(request)
             try await mac.sendTerminal(reply)
             await fulfillment(of: [receivedRequest, receivedOutput], timeout: 5)
+            try await exerciseScreenAudio(viewer: phone, host: mac)
             await phone.closeTerminalChannel()
             try await phone.send("Olá")
             await fulfillment(of: [receivedByMac], timeout: 5)
@@ -422,6 +431,58 @@ final class TransportTests: XCTestCase {
         mac.onEvent = nil
         await phone.close()
         await mac.close()
+    }
+
+    @MainActor
+    private func exerciseScreenAudio(viewer: Transport, host: Transport) async throws {
+        let id = UUID(), grant = UUID()
+        let permission = expectation(description: "Viewer receives the screen grant")
+        let subscription = expectation(description: "Host receives the matching screen subscription")
+        let start = expectation(description: "Host receives the audio opt-in")
+        let packet = Data([0xfc, 0xff, 0xfe]) // Stereo Opus silence.
+        let decoder = try ScreenSystemAudioDecoder()
+        let received = expectation(description: "Viewer receives the host's audio frame")
+        let stop = expectation(description: "Host stops audio after viewer opts out")
+        viewer.registeredScreenID = id
+        host.registeredScreenID = id
+        defer {
+            viewer.onRegisteredScreenGrant = nil
+            host.onRegisteredScreenRequested = nil
+            viewer.onScreenAudioPacket = nil
+            host.onScreenAudioRequested = nil
+            viewer.registeredScreenID = nil
+            host.registeredScreenID = nil
+        }
+        viewer.onRegisteredScreenGrant = { if $0 == grant { permission.fulfill() } }
+        host.onRegisteredScreenRequested = { screen, permission, _ in
+            if screen == id, permission == grant { subscription.fulfill() }
+        }
+        host.onScreenAudioRequested = { enabled in
+            if enabled { start.fulfill() } else { stop.fulfill() }
+        }
+        viewer.onScreenAudioPacket = { data in
+            XCTAssertEqual(data, packet)
+            do {
+                let decoded = try decoder.decode(data)
+                XCTAssertGreaterThan(decoded?.frameLength ?? 0, 0)
+            } catch {
+                XCTFail("Screen audio decode failed: \(error)")
+            }
+            received.fulfill()
+        }
+        try await host.setRegisteredScreenGrant(grant)
+        await fulfillment(of: [permission], timeout: 5)
+        try await viewer.openRegisteredScreen(id, hosting: false, grant: grant)
+        await fulfillment(of: [subscription], timeout: 5)
+        try await host.openRegisteredScreen(id, hosting: true, grant: grant)
+        XCTAssertFalse(host.screenAudioRequested)
+        try await viewer.requestScreenAudio(true, screenID: id)
+        await fulfillment(of: [start], timeout: 5)
+        try await host.sendScreenAudioPacket(packet, screenID: id)
+        await fulfillment(of: [received], timeout: 5)
+        try await viewer.requestScreenAudio(false, screenID: id)
+        await fulfillment(of: [stop], timeout: 5)
+        await viewer.closeRegisteredScreen(id)
     }
 }
 

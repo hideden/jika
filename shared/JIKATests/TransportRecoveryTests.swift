@@ -51,7 +51,9 @@ final class TransportRecoveryTests: XCTestCase {
                 constructor() { pc = this; this.connectionState = "connected"; this.iceConnectionState = "connected"; }
                 getStats() { return typeof report === "function" ? report() : report; }
                 createDataChannel(label, options) {
-                    const item = channel(label); item.protocol = options?.protocol || ""; return item;
+                    const item = channel(label);
+                    Object.assign(item, {protocol: ""}, options);
+                    return item;
                 }
                 createOffer() { return new Promise(() => {}); }
                 setRemoteDescription() { return new Promise(() => {}); }
@@ -113,6 +115,447 @@ final class TransportRecoveryTests: XCTestCase {
             await settle(); await settle();
             check(ended && pc.iceGatheringState === "gathering", "waited for unrelated interfaces or the 8-second deadline");
             check((await offer).includes(right) && !(await offer).includes(wrong), "sent unverified candidates");
+            """)
+    }
+
+    func testICEDiagnosticsIncludeBothDescriptionsAndSelectedPair() async throws {
+        try await exercise("""
+            const mdns = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.local";
+            const sdp = ["m=application 9 UDP/DTLS/SCTP webrtc-datachannel", "a=fingerprint:sha-256 test-fingerprint",
+                "a=ice-ufrag:test-username", "a=ice-pwd:test-password",
+                "a=candidate:1 1 udp 100 " + mdns + " 49152 typ host",
+                "a=candidate:2 1 UDP 90 192.0.2.4 49153 typ srflx",
+                "a=candidate:3 1 udp 80 2001:db8::4 49154 typ prflx",
+                "a=end-of-candidates", ""].join(String.fromCharCode(13, 10));
+            Object.assign(Peer.prototype, {
+                addEventListener() {}, removeEventListener() {},
+                createOffer() { return {type:"offer", sdp}; },
+                createAnswer() { return {type:"answer", sdp}; },
+                setLocalDescription(desc) {
+                    this.localDescription = desc;
+                    this.signalingState = desc.type === "offer" ? "have-local-offer" : "stable";
+                    this.iceGatheringState = "complete";
+                    this.onicegatheringstatechange();
+                },
+                setRemoteDescription(desc) { this.remoteDescription = desc; this.signalingState = "stable"; }
+            });
+            const diagnostics = () => seen("iceDiagnostic").map(event => event.value);
+            const detail = event => seen("iceDiagnostic").find(entry => entry.value.startsWith(event + " "))?.detail;
+            const messages = event => diagnostics().filter(line => line.startsWith(event + " "));
+            const summary = event => {
+                const lines = messages(event);
+                check(lines.length === 1, "expected one log for " + event);
+                return lines[0];
+            };
+            const counts = "host=1 srflx=1 prflx=1 ipv4=1 ipv6=1 mdns=1 unknown=0 end=1";
+            await api.createOffer(++token, {});
+            check(summary("ice.offer.local").endsWith(counts + " deferred=0"), "local Offer candidates");
+            check(detail("ice.offer.local") === sdp, "lost the complete Offer SDP");
+            await api.acceptAnswer(token, {sdp});
+            check(summary("ice.answer.remote").endsWith(counts + " deferred=0"), "remote Answer candidates");
+            check(detail("ice.answer.remote") === sdp, "lost the complete Answer SDP");
+            pc.iceConnectionState = "checking";
+            pc.oniceconnectionstatechange();
+            check(summary("ice.state").includes("ice=checking"), "ICE transition");
+            check(summary("ice.gathering").includes("gathering=complete"), "gathering transition");
+            pc.onicecandidateerror({address:"192.0.2.4", port:49153, url:"stun:test.invalid", errorCode:701});
+            check(JSON.parse(detail("ice.candidate-error")).port === 49153, "lost STUN error endpoint");
+            pc.iceConnectionState = "connected";
+            local.address = mdns;
+            remote.address = "192.0.2.4";
+            remote.port = 49153;
+            pair.requestsSent = 7;
+            const textChannel = channels.get("peerlink.text.v1");
+            textChannel.readyState = "open";
+            textChannel.onopen();
+            await settle();
+            await monitor();
+            check(summary("ice.selected").endsWith("local=host remote=host localAddress=mdns remoteAddress=ipv4"),
+                "selected pair logged once with address kinds");
+            const stats = JSON.parse(detail("ice.selected"));
+            check(stats.selected.remoteCandidate.address === "192.0.2.4" && stats.selected.remoteCandidate.port === 49153 &&
+                stats.stats.find(entry => entry.id === pair.id).requestsSent === 7, "lost the selected endpoint or ICE checks");
+
+            await api.createAnswer(++token, {mode:"guestScreen", sdp, deferRemoteCandidates:"1"});
+            check(summary("ice.offer.remote").endsWith(counts + " deferred=1"), "deferred remote Offer candidates");
+            check(summary("ice.answer.local").endsWith(counts + " deferred=0"), "local Answer candidates");
+            check(!pc.remoteDescription.sdp.includes("a=candidate:"), "manual ICE was started early");
+            check(detail("ice.offer.remote") === sdp && detail("ice.offer.applied") === pc.remoteDescription.sdp,
+                "original and deferred SDP must both be available");
+            pc.iceConnectionState = "failed";
+            state("failed");
+            await settle();
+            check(detail("ice.failure") === "transport.udp.connection.failed" &&
+                seen("iceDiagnostic").some(event => event.value.includes("trigger=failure") && JSON.parse(event.detail).stats.length),
+                "failure reason or final ICE statistics missing");
+            """)
+    }
+
+    private func exerciseGateway(_ scenario: String) async throws {
+        let setup = """
+            const listeners = new Map(), calls = [], added = [];
+            const crlf = String.fromCharCode(13, 10), attr = "a=x-jika-gateway-mapping:1";
+            const hint = "a=x-jika-stun-port-varies:1", portsAttr = "a=x-jika-gateway-ports:1";
+            const wirePorts = (address, ports) => [portsAttr, ...ports.map(p => address + ":" + p)].join(" ");
+            const stunURL = "stun:test.invalid";
+            const sdp = (address, attribute = []) => ["v=0", ...attribute, "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+                "a=ice-ufrag:test", "a=fingerprint:sha-256 test", "a=candidate:1 1 udp 90 10.0.0.1 49152 typ host",
+                "a=candidate:2 1 udp 70 " + address + " 5000 typ srflx raddr 0.0.0.0 rport 0", "a=end-of-candidates", ""].join(crlf);
+            const own = "8.8.8.8", peer = "1.1.1.1", peerField = attr + " " + peer + ":5001";
+            let plan, plans, observed = false, localSDP = sdp(own);
+            fakeWindow.webkit.messageHandlers.gatewayMapping = {async postMessage(request) {
+                calls.push(request);
+                if (request.op === "prepare") {
+                    check(request.sdp === localSDP, "native received a description other than this WebKit socket's own");
+                    if (plans) return {endpoints:plans, differentPorts:observed};
+                    return observed ? {endpoint:plan, differentPorts:observed} : plan;
+                }
+                if (request.op === "open") {
+                    check(Object.keys(request).sort().join() === "count,op,token" && [1,2,3].includes(request.count),
+                        "native must only receive a bounded count of its own prospective endpoints");
+                } else {
+                    check(Object.keys(request).sort().join() === "op,token", "passed peer-supplied endpoint to router");
+                }
+                return true;
+            }};
+            Object.assign(Peer.prototype, {
+                addEventListener(name, cb) { listeners.set(name, cb); },
+                removeEventListener(name) { listeners.delete(name); },
+                createOffer() { return {type:"offer", sdp:localSDP}; },
+                createAnswer() { return {type:"answer", sdp:localSDP}; },
+                setLocalDescription(d) {
+                    this.localDescription = d;
+                    this.iceGatheringState = "complete";
+                    this.iceConnectionState = "checking";
+                    this.signalingState = d.type === "offer" ? "have-local-offer" : "stable";
+                },
+                setRemoteDescription(d) { this.remoteDescription = d; this.signalingState = "stable"; },
+                async addIceCandidate(c) { added.push(c.candidate); }
+            });
+            async function offer(fields, endpoint = own + ":5001") {
+                added.length = calls.length = 0;
+                report = new Map();
+                plan = endpoint;
+                const local = await api.createOffer(++token, {stunURL});
+                check(local.includes(attr + (endpoint ? " " + endpoint : "") + crlf), "missing prospective endpoint/capability");
+                check(local.includes(hint + crlf) === Boolean(endpoint && observed === true), "missing or fabricated port observation");
+                await api.acceptAnswer(token, {sdp:sdp(peer, fields)});
+                check(!pc.remoteDescription.sdp.includes(attr) && !pc.remoteDescription.sdp.includes("x-jika-stun-port-varies") &&
+                    !pc.remoteDescription.sdp.includes("x-jika-gateway-ports"),
+                    "handed private SDP metadata to WebKit");
+                return local;
+            }
+            async function settleGateway() { for (let i = 0; i < 4; i++) await settle(); }
+            const operations = () => calls.map(c => c.op).join();
+            const openCounts = () => calls.filter(c => c.op === "open").map(c => c.count).join();
+            const addedPorts = () => added.filter(Boolean).map(c => Number(c.split(" ")[5])).join();
+            """
+        try await exercise(setup + "\n" + scenario)
+    }
+
+    func testGatewayFallbackUsesOnlyNegotiatedCandidateAfterDirectChecks() async throws {
+        try await exerciseGateway("""
+            await offer([peerField]);
+            check(!pc.remoteDescription.sdp.includes("end-of-candidates"), "ended remote ICE before alternate");
+            advance(5999); await settleGateway();
+            check(operations() === "prepare" && !added.length, "mapped or tried alternate before direct checks");
+            advance(1); await settleGateway();
+            check(operations() === "prepare,open" && added.length === 2 && added[0].includes(peer + " 5001 typ srflx") &&
+                added[1] === "", "missed negotiated fallback or sent end-of-candidates early");
+            api.close(token);
+            check(operations() === "prepare,open,stop", "did not release mapping on close");
+
+            await offer([peerField], "");
+            advance(6000); await settleGateway();
+            check(operations() === "prepare" && added[0].includes(peer + " 5001"), "required both routers to support mapping");
+            api.close(token);
+
+            await offer([attr]);
+            report = () => new Promise(() => {});
+            advance(6000); await settleGateway();
+            advance(750); await settleGateway();
+            check(operations() === "prepare,open" && !added.some(c => c.startsWith("candidate:")),
+                "stalled statistics prevented use of the only available router");
+            api.close(token);
+
+            await offer([peerField]);
+            report = direct;
+            advance(6000); await settleGateway();
+            check(operations() === "prepare" && !added.some(c => c.startsWith("candidate:")), "mapped after ICE had a usable pair");
+            api.close(token);
+
+            await offer([peerField]);
+            pc.iceConnectionState = "failed"; state("failed"); await settleGateway();
+            check(!pc.closed && operations() === "prepare,open" && added[0].includes(peer + " 5001"),
+                "discarded the negotiated candidate when direct ICE failed early");
+            advance(12000); await settleGateway();
+            check(pc.closed && operations() === "prepare,open,stop", "failed ICE recovery was unbounded");
+
+            await offer([peerField]);
+            pc.sctp = {transport:{state:"failed"}};
+            pc.iceConnectionState = "failed"; state("failed");
+            check(pc.closed && operations() === "prepare" && !added.length, "retried a DTLS failure");
+
+            await offer([peerField]);
+            pc.iceConnectionState = "connected"; listeners.get("iceconnectionstatechange")();
+            advance(6000); await settleGateway();
+            check(operations() === "prepare" && added.join() === "", "opened mapping on an ordinary connection");
+            api.close(token);
+            for (const fields of [[], [peerField, peerField], [attr + " 10.0.0.1:5001"], [attr + " " + peer + ":7000"]]) {
+                await offer(fields);
+                advance(6000); await settleGateway();
+                check(operations() === "prepare" && !added.length && pc.remoteDescription.sdp.includes("end-of-candidates"),
+                    "legacy or malformed offer/answer activated mapping");
+                api.close(token);
+            }
+
+            calls.length = added.length = 0;
+            const answer = await api.createAnswer(++token, {mode:"guestScreen", stunURL, sdp:sdp(peer,[peerField]), deferRemoteCandidates:"1"});
+            advance(15000); await settleGateway();
+            check(answer.includes(attr) && operations() === "prepare" && !added.length, "mapped while user copied their answer");
+            await Promise.all([api.releaseManualGuestCandidates(token), api.releaseManualGuestCandidates(token)]);
+            check(added.length === 2 && !added.includes(""), "ordinary candidates or EOC out of order");
+            advance(6000); await settleGateway();
+            check(operations() === "prepare,open" && added[2].includes(peer + " 5001") && added[3] === "", "manual fallback failed");
+            advance(30000); await settleGateway();
+            check(operations() === "prepare,open,stop", "unsuccessful fallback retained mapping");
+            api.close(token);
+            check(operations() === "prepare,open,stop", "released twice");
+            """)
+    }
+
+    func testThreeGatewayPortsUseTheSameExchangeAndWaitForOrdinaryICE() async throws {
+        try await exerciseGateway("""
+            const ports = [5001,5002,5003], field = wirePorts(peer, ports);
+            plans = ports.map(p => own + ":" + p);
+            const localOffer = await offer([peerField,field]);
+            check(localOffer.includes(wirePorts(own, ports) + crlf), "offer lost some of the native plans");
+            advance(5999); await settleGateway();
+            check(operations() === "prepare" && added.length === 0, "contacted router or used a reserve during ordinary checks");
+            advance(1); await settleGateway();
+            check(openCounts() === "3" && addedPorts() === "5001,5002,5003" && added.length === 4 && added.at(-1) === "",
+                "did not deliver all peer ports before end-of-candidates or made multiple native requests");
+            api.close(token);
+
+            // A functioning ordinary route must never trigger an open even though all three were signaled.
+            await offer([peerField,field]);
+            pc.iceConnectionState = "connected"; listeners.get("iceconnectionstatechange")();
+            advance(12000); await settleGateway();
+            check(operations() === "prepare" && addedPorts() === "", "ordinary success contacted the router");
+            api.close(token);
+
+            // A single rejected WebKit candidate must not discard the rest of the list.
+            const add = Peer.prototype.addIceCandidate;
+            Peer.prototype.addIceCandidate = async function(c) {
+                if (c.candidate.includes(peer + " 5001 typ srflx")) throw Error("unusable candidate");
+                return add.call(this,c);
+            };
+            await offer([peerField,field]);
+            advance(6000); await settleGateway();
+            check(addedPorts() === "5002,5003" && added.at(-1) === "", "one rejected candidate prevented a later route");
+            api.close(token);
+            Peer.prototype.addIceCandidate = add;
+
+            // The peer can reach its third mapping even if we never ask our own router to open one.
+            observed = true;
+            await offer([peerField,field]);
+            advance(6000); await settleGateway();
+            check(addedPorts() === "5001,5002,5003" && !openCounts(), "failed to check peer ports first");
+            pc.iceConnectionState = "connected"; listeners.get("iceconnectionstatechange")();
+            advance(5000); await settleGateway();
+            check(!openCounts(), "opened local ports after the remote path connected");
+            api.close(token);
+
+            observed = false;
+            plans = [];
+            const empty = await offer([peerField,field], "");
+            check(empty.includes(portsAttr + crlf), "peer with no local mappings failed to advertise receive support");
+            advance(6000); await settleGateway();
+            check(!openCounts() && addedPorts() === ports.join(), "all three remote ports require no local mapping");
+            api.close(token);
+            """)
+    }
+
+    func testGatewayFallbackWaitsForLateICEAndStopsTryingAfterSuccess() async throws {
+        try await exerciseGateway("""
+            const ports = [5001,5002,5003], field = wirePorts(peer, ports);
+            plans = ports.map(p => own + ":" + p);
+            async function stalled() {
+                // Use the answerer so the offerer's exchange deadline cannot mask the gateway deadline.
+                calls.length = added.length = 0;
+                report = new Map();
+                await api.createAnswer(++token, {stunURL, sdp:sdp(peer,[peerField,field])});
+                advance(6000); await settleGateway();
+                check(openCounts() === "3" && addedPorts() === ports.join() && added.length === 4 && added.at(-1) === "",
+                    "fallback did not start with three prospective ports followed by EOC");
+            }
+            function failed() { pc.iceConnectionState = "failed"; state("failed"); }
+
+            await stalled();
+            advance(1000); failed(); await settleGateway();
+            advance(11999); failed(); await settleGateway();
+            check(!pc.closed && operations() === "prepare,open" && added.length === 4,
+                "late ICE failure closed the session, reopened the router, or injected candidates twice");
+            const onICE = listeners.get("iceconnectionstatechange");
+            for (const ice of ["connected", "completed", "completed"]) {
+                pc.iceConnectionState = ice; onICE();
+            }
+            advance(30000); await settleGateway();
+            check(!pc.closed && operations() === "prepare,open,iceConnected" && added.length === 4,
+                "ICE success must stop further router attempts once and retain the active lease");
+            api.close(token); onICE();
+            check(operations() === "prepare,open,iceConnected,stop", "cleanup did not stop the successful lease exactly once");
+
+            // An early failure gets 12s even with duplicate events. A late failure fits inside the total 30s.
+            for (const [delay, grace] of [[1000,12000], [25000,5000]]) {
+                await stalled();
+                advance(delay); failed(); await settleGateway();
+                advance(grace - 1); failed(); await settleGateway();
+                check(!pc.closed && operations() === "prepare,open" && added.length === 4,
+                    "late failure cut short the remaining opportunity for a router to respond");
+                advance(1); await settleGateway();
+                check(pc.closed && operations() === "prepare,open,stop" && added.length === 4,
+                    "repeated ICE failure extended the fallback deadline or restarted mapping");
+            }
+            """)
+    }
+
+    func testThreeGatewayPortsNegotiateWithSinglePortPeersAndValidateExtensions() async throws {
+        try await exerciseGateway("""
+            const ports = [5001,5002,5003], field = wirePorts(peer, ports);
+            plans = ports.map(p => own + ":" + p);
+
+            // An updated offerer can use only its first port with an old answer.
+            await offer([peerField]);
+            advance(6000); await settleGateway();
+            check(openCounts() === "1" && addedPorts() === "5001", "legacy answer enabled unannounced ports");
+            api.close(token);
+
+            // An updated answerer only advertises the capability negotiated by the offerer.
+            for (const extended of [false,true]) {
+                calls.length = added.length = 0; report = new Map();
+                const answer = await api.createAnswer(++token, {stunURL, sdp:sdp(peer, extended ? [peerField,field] : [peerField])});
+                check(answer.includes(attr + " " + own + ":5001" + crlf) &&
+                    answer.includes(portsAttr) === extended, "answer did not negotiate its capabilities with the offer");
+                check(operations() === "prepare" && !added.length, "answer generation mutated gateway");
+                advance(6000); await settleGateway();
+                check(openCounts() === (extended ? "3" : "1") && addedPorts() === (extended ? ports.join() : "5001"),
+                    "answerer used an endpoint the peer never accepted");
+                api.close(token);
+            }
+
+            // Malformed extension data cannot enlarge or suppress a valid legacy fallback.
+            for (const extensions of [[field,field], [wirePorts(peer,[5001,5001,5003])],
+                [wirePorts(peer,[5001,5002,5003,5004])], [wirePorts(peer,[5001,9001])],
+                [portsAttr + " " + peer + ":5001 8.8.4.4:5002"], [portsAttr.replace(":1",":2")],
+                [wirePorts(peer,[5002,5003])]]) {
+                await offer([peerField,...extensions]);
+                advance(6000); await settleGateway();
+                check(openCounts() === "1" && addedPorts() === "5001",
+                    "invalid extension escaped legacy bounds: " + extensions.join());
+                api.close(token);
+            }
+            await offer([field]);
+            advance(6000); await settleGateway();
+            check(!openCounts() && !added.length, "standalone list enabled mapping without gateway negotiation");
+            api.close(token);
+
+            // No legacy candidate is available when WebKit already advertised our first reserve as a normal UDP endpoint.
+            localSDP = sdp(own).replace("a=end-of-candidates",
+                "a=candidate:3 1 udp 75 " + own + " 5001 typ host" + crlf + "a=end-of-candidates");
+            plans = [own + ":5002",own + ":5003"];
+            const extendedOnly = await offer([peerField], "");
+            check(extendedOnly.includes(wirePorts(own,[5002,5003]) + crlf), "new-only candidates missing from offer");
+            advance(6000); await settleGateway();
+            check(!openCounts() && addedPorts() === "5001", "opened an unannounced port for a legacy peer");
+            api.close(token);
+            await offer([peerField,field], "");
+            advance(6000); await settleGateway();
+            check(openCounts() === "2" && addedPorts() === ports.join(), "lost usable extended-only plan");
+            api.close(token);
+            """)
+    }
+
+    func testGatewayAlternatesRespectOrdinaryCandidateCountAndMediaScope() async throws {
+        try await exerciseGateway("""
+            const ports = [5001,5002,5003], field = wirePorts(peer, ports);
+            plans = ports.map(p => own + ":" + p);
+            for (const extraCandidates of [61,62]) {
+                report = new Map(); calls.length = added.length = 0;
+                await api.createOffer(++token, {stunURL});
+                const ordinary = Array.from({length:extraCandidates}, (_, i) =>
+                    "a=candidate:" + (100 + i) + " 1 udp 30 10.0.0.1 " + (45000 + i) + " typ host");
+                const answer = sdp(peer,[peerField,field]).replace("a=end-of-candidates", ordinary.join(crlf) + crlf + "a=end-of-candidates");
+                await api.acceptAnswer(token, {sdp:answer});
+                advance(6000); await settleGateway();
+                check(added.filter(Boolean).length <= 64 - (2 + extraCandidates), "private extension bypassed WebKit candidate budget");
+                api.close(token);
+            }
+            calls.length = added.length = 0;
+            await api.createOffer(++token, {stunURL});
+            const wrongScope = sdp(peer,[peerField]).replace("a=ice-ufrag:test", field + crlf + "a=ice-ufrag:test");
+            await api.acceptAnswer(token,{sdp:wrongScope});
+            advance(6000); await settleGateway();
+            check(!pc.remoteDescription.sdp.includes(portsAttr) && openCounts() === "1" && addedPorts() === "5001",
+                "a media-scoped extension overrode session-level negotiation");
+            api.close(token);
+            """)
+    }
+
+    func testOnlyPositivePortVariationGivesPeerMappingAHeadStart() async throws {
+        try await exerciseGateway("""
+            observed = true;
+            await offer([peerField]);
+            advance(6000); await settleGateway();
+            check(operations() === "prepare" && added[0].includes(peer + " 5001"), "did not try peer first");
+            advance(3999); await settleGateway();
+            check(operations() === "prepare", "opened before peer could respond");
+            advance(1); await settleGateway();
+            check(operations() === "prepare,open", "lost local fallback when the peer was unreachable");
+            api.close(token);
+
+            await offer([peerField]);
+            advance(6000); await settleGateway();
+            pc.iceConnectionState = "failed"; state("failed"); await settleGateway();
+            check(!pc.closed && operations() === "prepare,open", "discarded pending local mapping on ICE failure");
+            advance(12000); await settleGateway();
+            check(pc.closed && operations() === "prepare,open,stop", "failed hinted fallback was unbounded");
+
+            await offer([peerField]);
+            advance(6000); await settleGateway();
+            pc.iceConnectionState = "connected"; listeners.get("iceconnectionstatechange")();
+            advance(5000); await settleGateway();
+            check(operations() === "prepare", "opened after the peer's mapping worked");
+            api.close(token);
+
+            await offer([peerField]);
+            advance(6000); await settleGateway();
+            report = direct;
+            advance(4000); await settleGateway();
+            check(operations() === "prepare", "ignored an already successful pair while awaiting ICE state");
+            api.close(token);
+
+            await offer([peerField]);
+            advance(6000); await settleGateway();
+            api.close(token); advance(5000); await settleGateway();
+            check(operations() === "prepare", "opened after cancellation");
+
+            for (const remote of [[peerField,hint], [attr]]) {
+                await offer(remote);
+                advance(6000); await settleGateway();
+                check(operations() === "prepare,open", "delayed when both ports vary or remote cannot map");
+                api.close(token);
+            }
+            await offer([peerField,hint,hint]);
+            advance(6000); await settleGateway();
+            check(operations() === "prepare", "accepted duplicate remote hints");
+            api.close(token);
+
+            observed = false;
+            await offer([peerField,hint]);
+            advance(6000); await settleGateway();
+            check(operations() === "prepare,open", "peer hint or absent local observation delayed local fallback");
+            api.close(token);
             """)
     }
 
@@ -276,6 +719,83 @@ final class TransportRecoveryTests: XCTestCase {
             check(channels.get("jika-guest-screen-v2").readyState === "open" && !pc.closed,
                   "an old viewer declining the viewport channel closed the primary connection");
             return true;
+            """)
+    }
+
+    func testScreenAudioIsOptInAndOldHostCanDeclineIndependently() async throws {
+        try await exercise("""
+            await start("guestScreen", "offer");
+            const screen = channels.get("jika-guest-screen-v2"), name = "jika-screen-audio-v1/guest";
+            const request = (enabled, revision) => api.requestScreenAudio(token, {enabled, revision: String(revision)});
+            screen.onmessage({data: "screen-started-v1"});
+            check(!channels.has(name), "opened audio by default");
+            request("1", 1);
+            const refused = channels.get(name);
+            refused.close();
+            check(seen("guestScreenAudioUnavailable").at(-1)?.value === "1" && screen.readyState === "open",
+                  "an older host declining audio interrupted video");
+            request("1", 2);
+            const audio = channels.get(name);
+            check(!audio.ordered && audio.maxRetransmits === 0, "audio used reliable delivery");
+            audio.readyState = "open"; audio.onopen();
+            const sample = sequence => new Uint8Array([0, 0, 0, sequence, 65]).buffer;
+            audio.onmessage({data: sample(2)});
+            audio.onmessage({data: sample(1)});
+            check(seen("guestScreenAudioPacket").length === 1 && seen("guestScreenAudioPacket")[0].value === "QQ==",
+                  "missed audio or replayed a late packet");
+            request("0", 3);
+            audio.onmessage({data: sample(3)});
+            check(audio.readyState === "closed" && seen("guestScreenAudioPacket").length === 1, "played audio after OFF");
+            request("1", 4);
+            request("0", 3);
+            const current = channels.get(name);
+            check(current.readyState === "connecting", "stale toggle closed the new request");
+            advance(8001);
+            check(current.readyState === "closed" && seen("guestScreenAudioUnavailable").at(-1)?.value === "4",
+                  "unanswered request left the switch enabled");
+            """)
+    }
+
+    func testScreenAudioRequiresAcceptedSharingAndStopsOnRevocation() async throws {
+        try await exercise("""
+            const openAudio = (scope, revision) => {
+                const audio = channel("jika-screen-audio-v1/" + scope);
+                Object.assign(audio, {ordered:false, maxRetransmits:0, protocol:String(revision), readyState:"open"});
+                pc.ondatachannel({channel:audio});
+                return audio;
+            };
+            await start("guestScreen", "answer");
+            check(openAudio("guest", 1).readyState === "closed", "guest audio authorized before sharing");
+            api.setGuestScreenAvailable(token, {available:"1"});
+            const first = openAudio("guest", 2);
+            check(seen("guestScreenAudioRequested").at(-1)?.value === "1", "host missed audio opt-in");
+            api.sendScreenAudioPacket(token, {packet:"QQ==", revision:"2"});
+            check(new Uint8Array(first.sent[0]).join() === "0,0,0,1,65", "invalid audio frame");
+            first.bufferedAmount = 50000;
+            api.sendScreenAudioPacket(token, {packet:"QQ==", revision:"2"});
+            check(first.sent.length === 1, "slow path queued stale audio");
+            api.setGuestScreenAvailable(token, {available:"0"});
+            check(first.readyState === "closed" && seen("guestScreenAudioRequested").at(-1)?.value === "0",
+                  "capture outlived guest sharing");
+            await start("registered", "answer");
+            const grant = "11111111-1111-4111-8111-111111111111", id = "22222222-2222-4222-8222-222222222222";
+            api.setRegisteredScreenGrant(token, {grant});
+            const screen = channel("jika-screen/" + grant + "/" + id);
+            pc.ondatachannel({channel: screen}); screen.readyState = "open"; screen.onopen();
+            check(openAudio(id, 1).readyState === "closed", "accepted audio before native screen approval");
+            api.acceptRegisteredScreen(token, {id, grant});
+            check(openAudio("guest", 2).readyState === "closed", "accepted wrong screen scope");
+            const audio = openAudio(id, 3);
+            check(openAudio(id, 2).readyState === "closed" && audio.readyState === "open",
+                  "delayed older opt-in superseded current audio");
+            state("disconnected");
+            check(audio.readyState === "closed", "capture survived loss of a verified route");
+            state("connected"); await settle();
+            const recovered = openAudio(id, 4);
+            check(recovered.readyState === "open", "could not opt in on recovered route");
+            api.setRegisteredScreenGrant(token, {grant:""});
+            check(recovered.readyState === "closed" && seen("guestScreenAudioRequested").at(-1)?.screenID === id,
+                  "registered screen revocation left audio running");
             """)
     }
 
@@ -703,24 +1223,33 @@ final class TransportRecoveryTests: XCTestCase {
             await start("guestScreen", "answer");
             const host = channels.get("jika-guest-control-v1");
             api.setGuestControlGrant(token, {grant});
-            check(JSON.parse(host.sent.at(-1)).directTrackpad === false, "ordinary host advertised a trackpad");
+            const ordinary = JSON.parse(host.sent.at(-1));
+            check(!ordinary.directTrackpad && !ordinary.threeFingerTrackpad, "ordinary host advertised a trackpad");
             api.setGuestControlGrant(token, {grant: next, directTrackpad: "1"});
             const enabled = host.sent.at(-1);
-            check(JSON.parse(enabled).directTrackpad === true, "capable host was not advertised");
+            const capable = JSON.parse(enabled);
+            check(capable.directTrackpad === true && capable.threeFingerTrackpad === true, "capable host was not advertised");
             api.setGuestControlGrant(token, {grant: next, directTrackpad: "0"});
             const withdrawn = host.sent.at(-1);
-            check(JSON.parse(withdrawn).directTrackpad === false, "host did not withdraw failed device");
+            check(!JSON.parse(withdrawn).directTrackpad && !JSON.parse(withdrawn).threeFingerTrackpad,
+                  "host did not withdraw failed device");
             await start("guestScreen");
             const viewer = channels.get("jika-guest-control-v1");
             viewer.onmessage({data: enabled});
-            check(seen("guestControlGrant").at(-1)?.directTrackpad === true, "viewer lost advertised capability");
+            const latest = () => seen("guestControlGrant").at(-1);
+            check(latest()?.directTrackpad && latest()?.threeFingerTrackpad, "viewer lost advertised capability");
             viewer.onmessage({data: withdrawn});
-            check(seen("guestControlGrant").at(-1)?.value === next && seen("guestControlGrant").at(-1)?.directTrackpad === false,
+            check(latest()?.value === next && !latest().directTrackpad && !latest().threeFingerTrackpad,
                   "device failure did not preserve ordinary control");
+            viewer.onmessage({data: JSON.stringify({type: "grant", grant, directTrackpad: true})});
+            check(latest()?.value === grant && latest().directTrackpad && !latest().threeFingerTrackpad,
+                  "legacy trackpad host should support only four contacts");
             viewer.onmessage({data: JSON.stringify({type: "grant", grant: ""})});
-            check(seen("guestControlGrant").at(-1)?.directTrackpad === false, "revoke retained direct capability");
+            check(latest()?.value === "" && !latest().directTrackpad && !latest().threeFingerTrackpad,
+                  "revoke retained direct capability");
             viewer.onmessage({data: JSON.stringify({type: "grant", grant})});
-            check(seen("guestControlGrant").at(-1)?.directTrackpad === false, "older host inherited direct capability");
+            check(latest()?.value === grant && !latest().directTrackpad && !latest().threeFingerTrackpad,
+                  "older host inherited direct capability");
             return true;
             """)
     }

@@ -99,8 +99,8 @@ final class LocalizationTests: XCTestCase {
     func testSavedDeviceNamesUseTheCurrentLanguageOnlyForGeneratedNames() {
         let id = "0123456789ABCDEF"
         let fallback = L(.deviceGeneratedName(String(id.prefix(8))))
-        XCTAssertEqual(TerminalPerson.Device(id: id, name: "").displayName, fallback)
-        XCTAssertEqual(TerminalPerson.Device(id: id, name: "Café Mac").displayName, "Café Mac")
+        XCTAssertEqual(TerminalPerson.Device(id: id, name: "", registrationID: UUID()).displayName, fallback)
+        XCTAssertEqual(TerminalPerson.Device(id: id, name: "Café Mac", registrationID: UUID()).displayName, "Café Mac")
     }
     #endif
 }

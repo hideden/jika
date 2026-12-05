@@ -14,7 +14,9 @@ final class PhoneViewerMenuTests: XCTestCase {
         let model = SessionModel(role: .phone, identityProvider: { identity }, cloudPreferences: defaults)
         XCTAssertTrue(model.registeredPeerFingerprints.isEmpty)
         let connections = OutgoingConnections(setup: model, localDiscovery: nil)
-        let settings = NavigationStack { PhoneSettings(connections: connections) }.defaultAppStorage(defaults)
+        let settings = NavigationStack { PhoneSettings(connections: connections) }
+            .environmentObject(PhoneAppLock(defaults: defaults))
+            .defaultAppStorage(defaults)
         let rows = try await renderedRows(settings, height: 560, named: "Unpaired phone settings")
         let text = rows.joined().filter { !$0.isWhitespace }
         XCTAssertTrue(text.contains(identity.fingerprint), rows.description)
@@ -22,7 +24,7 @@ final class PhoneViewerMenuTests: XCTestCase {
 
     func testTerminalMenuShowsSettingsConnectionDetailsAndReturn() async throws {
         let model = SessionModel(role: .phone)
-        let terminal = TerminalPage(model: model, display: model.terminalDisplay, peerName: "hideden-macbook")
+        let terminal = TerminalPage(model: model, peerName: "hideden-macbook")
         let rows = try await renderedRows(terminal.menu, height: 270, named: "Terminal menu")
         try assertOrder(["Terminal", "Terminal settings", "Connected to", "Round-trip time",
                          "Back to connection"], in: rows)
@@ -32,11 +34,40 @@ final class PhoneViewerMenuTests: XCTestCase {
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Paste History") }, rows.description)
     }
 
-    func testScreenMenuShowsSettingsVideoMetricsAndReturn() async throws {
-        let screen = ScreenFloatingMenu(page: .constant(.main), screen: GuestConnectionModel(),
+    func testTerminalAndScreenKeepCustomKeyboardSettingsWithoutKeyboardOnTap() async throws {
+        let suite = "jika.test.keyboard-on-tap." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let terminal = CustomKeyboardSettings(scope: .terminal).defaultAppStorage(defaults)
+        let terminalRows = try await renderedRows(terminal, height: 340, named: "Terminal keyboard settings")
+        let screen = CustomKeyboardSettings(scope: .screen).defaultAppStorage(defaults)
+        let screenRows = try await renderedRows(screen, height: 340, named: "Screen sharing keyboard settings")
+        for rows in [terminalRows, screenRows] {
+            XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Keyboard on tap") }, rows.description)
+            XCTAssertTrue(rows.contains { $0.localizedCaseInsensitiveContains("JIKA Keyboard") }, rows.description)
+        }
+    }
+
+    func testViewOnlyScreenMenuCanToggleAudioAndShowsSettingsMetricsAndReturn() async throws {
+        let session = SessionModel(role: .phone)
+        let viewer = GuestConnectionModel(registeredSession: session, id: UUID(), isHost: false,
+                                          preference: ScreenVideoPreference(), qualityPreferences: .standard, onEnd: {})
+        defer { viewer.stop() }
+        XCTAssertFalse(viewer.canSendRemoteControl)
+        let screen = ScreenFloatingMenu(page: .constant(.main), screen: viewer,
                                         receivedSize: nil, onReturn: {})
-        let rows = try await renderedRows(screen.menu, height: 304, named: "Screen sharing menu")
-        try assertOrder(["Screen Sharing", "Screen sharing settings", "Incoming video bitrate",
+        let rows = try await renderedRows(screen.menu, height: 350, named: "Screen sharing menu") { view in
+            let control = try XCTUnwrap(self.findView(UISwitch.self, in: view))
+            XCTAssertTrue(control.isEnabled)
+            XCTAssertFalse(control.isOn)
+            XCTAssertFalse(viewer.screenAudioEnabled)
+            for enabled in [true, false] {
+                control.setOn(enabled, animated: false)
+                control.sendActions(for: .valueChanged)
+                XCTAssertEqual(viewer.screenAudioEnabled, enabled)
+            }
+        }
+        try assertOrder(["Screen Sharing", "Listen to Mac Audio", "Screen sharing settings", "Incoming video bitrate",
                          "Display frame rate", "Video resolution", "Video codec", "Back to connection"], in: rows)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Dictation") }, rows.description)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Open Terminal") })
@@ -46,16 +77,9 @@ final class PhoneViewerMenuTests: XCTestCase {
     func testControllableScreenMenuShowsClipboardAndHistoryActions() async throws {
         let screen = ScreenFloatingMenu(page: .constant(.main), screen: GuestConnectionModel(),
                                         receivedSize: CGSize(width: 1280, height: 800), inputTarget: UUID(), onReturn: {})
-        let rows = try await renderedRows(screen.menu, height: 400, named: "Screen sharing paste menu") { view in
-            @MainActor func findPasteControl(in view: UIView) -> UIPasteControl? {
-                if let control = view as? UIPasteControl { return control }
-                for child in view.subviews {
-                    if let control = findPasteControl(in: child) { return control }
-                }
-                return nil
-            }
+        let rows = try await renderedRows(screen.menu, height: 444, named: "Screen sharing paste menu") { view in
             // UIKit can omit the system paste button from rendered images.
-            let control = try XCTUnwrap(findPasteControl(in: view))
+            let control = try XCTUnwrap(self.findView(UIPasteControl.self, in: view))
             XCTAssertNotNil(control.window)
             XCTAssertNotNil(control.target)
             XCTAssertFalse(control.isHidden)
@@ -63,6 +87,11 @@ final class PhoneViewerMenuTests: XCTestCase {
             XCTAssertGreaterThan(control.bounds.height, 0)
         }
         try assertOrder(["Screen sharing settings", "Paste History", "Incoming video bitrate"], in: rows)
+    }
+
+    private func findView<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+        if let control = view as? T { return control }
+        return view.subviews.lazy.compactMap { self.findView(type, in: $0) }.first
     }
 
     private func assertOrder(_ labels: [String], in lines: [String], file: StaticString = #filePath,

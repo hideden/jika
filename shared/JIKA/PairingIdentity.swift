@@ -23,7 +23,7 @@ enum PairingError: LocalizedError {
 
 @MainActor
 final class PairingIdentity {
-    private struct Registration: Equatable {
+    private struct Registration: Equatable, Codable {
         let keys: Data
         let id: UUID
         let pairingRevision: UUID?
@@ -32,18 +32,6 @@ final class PairingIdentity {
             self.keys = keys
             self.id = id
             self.pairingRevision = pairingRevision
-        }
-
-        init?(stored: Any?) {
-            guard let record = stored as? [String: Any], let keys = record["keys"] as? Data, keys.count == 64,
-                  let value = record["id"] as? String, let id = UUID(uuidString: value) else { return nil }
-            self.init(keys: keys, id: id, pairingRevision: (record["pairingRevision"] as? String).flatMap(UUID.init(uuidString:)))
-        }
-
-        var stored: [String: Any] {
-            var result: [String: Any] = ["keys": keys, "id": id.uuidString]
-            result["pairingRevision"] = pairingRevision?.uuidString
-            return result
         }
     }
 
@@ -56,16 +44,18 @@ final class PairingIdentity {
         var keys: Data { registration.keys }
     }
 
-    private struct Registry {
-        var peers: [Peer]
+    private struct Registry: Codable {
+        var registrations: [Registration] = []
         var selection: String?
         var personalRevocations: [String: UUID] = [:]
         var retiredRevisions: [String: UUID] = [:]
+        var offers: [String: ConsumedOffer] = [:]
 
+        var peers: [Peer] { registrations.compactMap(PairingIdentity.peer) }
         var selected: Peer? { peers.first { $0.fingerprint == selection } ?? peers.first }
     }
 
-    private struct ConsumedOffer {
+    private struct ConsumedOffer: Codable {
         let deadline: TimeInterval
         // A nil registration keeps a replay record after the device is forgotten.
         let registration: Registration?
@@ -100,10 +90,12 @@ final class PairingIdentity {
     private static let ttl: TimeInterval = 300
     private static let maximumPeers = 64
     private static let maximumConsumedOffers = 256
-    private static let registeredKeys = "pairedPublicKeys.v2"
-    private static let legacyPeerKey = "pairedPublicKeys.v1"
-    private static let consumedOfferKey = "usedOffers.v2"
-    private static let legacyConsumedOfferKey = "usedOffers.v1"
+    private static let obsoletePreferenceKeys = [
+        "pairedPublicKeys.v1", "pairedPublicKeys.v2", "usedOffers.v1", "usedOffers.v2", "terminal.people.v1.mac"
+    ]
+    private static let protectedIdentityMarker = Data("JIKA.protectedTrust.v1".utf8)
+    private static let trustAccount = "registeredPeers"
+    let trustStore: ProtectedTrustStore
     private let signing: Curve25519.Signing.PrivateKey
     private let decryption: Curve25519.KeyAgreement.PrivateKey
     private let defaults: UserDefaults
@@ -120,12 +112,24 @@ final class PairingIdentity {
         try self.init(keychainService: bundleID + ".deviceIdentity.v1")
     }
 
-    convenience init(keychainService: String) throws {
-        try self.init(keyMaterial: Self.loadKeys(service: keychainService), defaults: .standard, now: Date.init)
+    convenience init(keychainService: String, defaults: UserDefaults = .standard) throws {
+        let keys = try Self.loadKeys(service: keychainService)
+        try self.init(keyMaterial: keys.material, defaults: defaults, now: Date.init,
+                      supportedProtocolVersions: JIKAProtocolVersion.supported) { fingerprint in
+            ProtectedTrustStore(service: keychainService + keys.trustNamespace + fingerprint)
+        }
     }
 
-    init(keyMaterial: Data, defaults: UserDefaults, now: @escaping () -> Date,
-         supportedProtocolVersions: [Int] = JIKAProtocolVersion.supported) throws {
+    convenience init(keyMaterial: Data, defaults: UserDefaults, now: @escaping () -> Date,
+                     supportedProtocolVersions: [Int] = JIKAProtocolVersion.supported,
+                     trustStore: ProtectedTrustStore? = nil) throws {
+        try self.init(keyMaterial: keyMaterial, defaults: defaults, now: now, supportedProtocolVersions: supportedProtocolVersions) {
+            trustStore ?? .testing(defaults: defaults, namespace: $0)
+        }
+    }
+
+    private init(keyMaterial: Data, defaults: UserDefaults, now: @escaping () -> Date,
+                 supportedProtocolVersions: [Int], makeStore: (String) -> ProtectedTrustStore) throws {
         guard keyMaterial.count == 64 else { throw PairingError.invalidCode }
         guard JIKAProtocolVersion.valid(supportedProtocolVersions) else { throw JIKAProtocolVersion.Failure.invalidNegotiation }
         signing = try .init(rawRepresentation: keyMaterial.prefix(32))
@@ -133,20 +137,28 @@ final class PairingIdentity {
         self.defaults = defaults
         self.now = now
         self.supportedProtocolVersions = supportedProtocolVersions
+        let publicKeys = signing.publicKey.rawRepresentation + decryption.publicKey.rawRepresentation
+        self.trustStore = makeStore(ConnectionPublicKeys.fingerprint(of: publicKeys))
+        for key in Self.obsoletePreferenceKeys { defaults.removeObject(forKey: key) }
+        let data = try self.trustStore.read(account: Self.trustAccount) { try PropertyListEncoder().encode(Registry()) }
+        _ = try decodeRegistry(data)
+        BrowserWebsiteStore.resumeRemoval(in: defaults)
     }
 
     private init(signing: Curve25519.Signing.PrivateKey, decryption: Curve25519.KeyAgreement.PrivateKey,
-                 defaults: UserDefaults, now: @escaping () -> Date, supportedProtocolVersions: [Int]) {
+                 defaults: UserDefaults, now: @escaping () -> Date, supportedProtocolVersions: [Int],
+                 trustStore: ProtectedTrustStore) {
         self.signing = signing
         self.decryption = decryption
         self.defaults = defaults
         self.now = now
         self.supportedProtocolVersions = supportedProtocolVersions
+        self.trustStore = trustStore
     }
 
     func makeSessionIdentity(isolatingSelection: Bool = false) -> PairingIdentity {
         let identity = PairingIdentity(signing: signing, decryption: decryption, defaults: defaults, now: now,
-                                       supportedProtocolVersions: supportedProtocolVersions)
+                                       supportedProtocolVersions: supportedProtocolVersions, trustStore: trustStore)
         if isolatingSelection {
             identity.isolatesSelection = true
             identity.sessionSelection = peerFingerprint
@@ -168,6 +180,14 @@ final class PairingIdentity {
     var peerFingerprint: String? { selectedPeer(in: registry())?.fingerprint }
     var registeredPeerFingerprints: [String] { registry().peers.map(\.fingerprint) }
 
+    func browserDataStoreIdentifier(for fingerprint: String) -> UUID? {
+        registry().peers.first { $0.fingerprint == fingerprint }?.registration.id
+    }
+
+    func browserTabStore(for fingerprint: String) -> BrowserTabStore? {
+        browserDataStoreIdentifier(for: fingerprint).map { BrowserTabStore(registration: $0, defaults: defaults) }
+    }
+
     func browserBookmarks(for fingerprint: String) -> BrowserBookmarks {
         guard let registrationID = registry().peers.first(where: { $0.fingerprint == fingerprint })?.registration.id else {
             return BrowserBookmarks()
@@ -183,7 +203,9 @@ final class PairingIdentity {
             APNSGateway.base64URL($0.verifier.rawRepresentation)
         }
     }
-    var personalRevocations: [String: UUID] { registry().personalRevocations }
+    var personalRevocations: [String: UUID] {
+        get throws { try readRegistry().personalRevocations }
+    }
 
     // Devices paired before pairing revisions were published share the legacy revision.
     private static let legacyPersonalRevision = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
@@ -231,7 +253,7 @@ final class PairingIdentity {
         return value
     }
 
-    private static func peer(_ registration: Registration) -> Peer? {
+    private nonisolated static func peer(_ registration: Registration) -> Peer? {
         let keys = registration.keys
         guard keys.count == 64,
               let verifier = try? Curve25519.Signing.PublicKey(rawRepresentation: keys.prefix(32)),
@@ -240,47 +262,42 @@ final class PairingIdentity {
                     verifier: verifier, encryptionKey: encryptionKey)
     }
 
-    private func registry() -> Registry {
-        let local = publicKeys
-        if let legacy = defaults.data(forKey: Self.legacyPeerKey) {
-            defer { defaults.removeObject(forKey: Self.legacyPeerKey) }
-            if defaults.object(forKey: Self.registeredKeys) == nil,
-               legacy != local, let peer = Self.peer(Registration(keys: legacy)) {
-                let migrated = Registry(peers: [peer], selection: peer.fingerprint)
-                saveRegistry(migrated)
-                return migrated
-            }
+    private func decodeRegistry(_ data: Data) throws -> Registry {
+        guard var registry = try? PropertyListDecoder().decode(Registry.self, from: data) else {
+            throw PairingError.keychain(errSecDecode)
         }
-        let stored = defaults.dictionary(forKey: Self.registeredKeys)
-        let registrations = stored?["peers"] as? [Any] ?? []
-        var fingerprints: Set<String> = []
-        let peers = registrations.prefix(Self.maximumPeers).compactMap { item -> Peer? in
-            guard let record = Registration(stored: item), record.keys != local, let peer = Self.peer(record),
-                  fingerprints.insert(peer.fingerprint).inserted else { return nil }
-            return peer
-        }
-        let revisions = (stored?["personalRevocations"] as? [String: String] ?? [:]).compactMapValues(UUID.init(uuidString:))
-        let retired = (stored?["retiredRevisions"] as? [String: String] ?? [:]).compactMapValues(UUID.init(uuidString:))
-        return Registry(peers: peers, selection: stored?["selected"] as? String, personalRevocations: revisions,
-                        retiredRevisions: retired)
+        let peers = registry.peers
+        let fingerprints = Set(peers.map(\.fingerprint))
+        guard peers.count == registry.registrations.count, peers.count <= Self.maximumPeers,
+              !peers.contains(where: { $0.keys == publicKeys }),
+              fingerprints.count == peers.count, Set(registry.registrations.map(\.id)).count == peers.count,
+              registry.selection.map(fingerprints.contains) ?? peers.isEmpty else { throw PairingError.keychain(errSecDecode) }
+        let time = now().timeIntervalSince1970
+        registry.offers = registry.offers.filter { $0.value.deadline > time }
+        return registry
     }
 
-    private func saveRegistry(_ registry: Registry) {
-        defaults.set(["peers": registry.peers.map(\.registration.stored), "selected": registry.selection ?? "",
-                      "personalRevocations": registry.personalRevocations.mapValues(\.uuidString),
-                      "retiredRevisions": registry.retiredRevisions.mapValues(\.uuidString)],
-                     forKey: Self.registeredKeys)
+    private func readRegistry() throws -> Registry {
+        let data = try trustStore.read(account: Self.trustAccount) { throw PairingError.keychain(errSecItemNotFound) }
+        return try decodeRegistry(data)
     }
 
-    private func select(_ peer: Peer, in registry: Registry) {
-        if isolatesSelection {
-            sessionSelection = peer.fingerprint
-            return
+    // UI queries expose no trusted peers while the protected store is unavailable.
+    private func registry() -> Registry { (try? readRegistry()) ?? Registry() }
+
+    func registeredPeerDataStoreIdentifiers() throws -> [String: UUID] {
+        Dictionary(uniqueKeysWithValues: try readRegistry().peers.map { ($0.fingerprint, $0.registration.id) })
+    }
+
+    private func updateRegistry<T>(_ mutation: (inout Registry) throws -> T) throws -> T {
+        var result: T?
+        _ = try trustStore.update(account: Self.trustAccount, initial: { throw PairingError.keychain(errSecItemNotFound) }) { data in
+            var registry = try decodeRegistry(data)
+            result = try mutation(&registry)
+            return try PropertyListEncoder().encode(registry)
         }
-        guard registry.selection != peer.fingerprint else { return }
-        var updated = registry
-        updated.selection = peer.fingerprint
-        saveRegistry(updated)
+        guard let result else { throw PairingError.keychain(errSecInternalError) }
+        return result
     }
 
     private func selectedPeer(in registry: Registry) -> Peer? {
@@ -289,9 +306,19 @@ final class PairingIdentity {
     }
 
     func selectPeer(fingerprint: String) throws {
-        let registry = registry()
-        guard let peer = registry.peers.first(where: { $0.fingerprint == fingerprint }) else { throw PairingError.missingPeer }
-        select(peer, in: registry)
+        guard let peer = try readRegistry().peers.first(where: { $0.fingerprint == fingerprint }) else { throw PairingError.missingPeer }
+        try selectRegisteredPeer(peer)
+    }
+
+    private func selectRegisteredPeer(_ peer: Peer) throws {
+        if isolatesSelection {
+            sessionSelection = peer.fingerprint
+            return
+        }
+        try updateRegistry { registry in
+            guard registry.registrations.contains(peer.registration) else { throw PairingError.missingPeer }
+            registry.selection = peer.fingerprint
+        }
     }
 
     func pair(with code: String, pairingRevision: UUID? = nil) throws {
@@ -300,55 +327,63 @@ final class PairingIdentity {
         guard let peer = Self.peer(Registration(keys: keys, pairingRevision: pairingRevision)) else {
             throw PairingError.invalidCode
         }
-        var registry = registry()
-        if let pairingRevision, registry.retiredRevisions[peer.fingerprint] == pairingRevision {
-            throw PairingError.withdrawnPairing
-        }
-        if let index = registry.peers.firstIndex(where: { $0.fingerprint == peer.fingerprint }) {
-            let known = registry.peers[index]
-            guard known.keys == keys else { throw PairingError.invalidCode }
-            guard let pairingRevision, pairingRevision != known.registration.pairingRevision else {
-                select(known, in: registry)
-                return
+        let replacedID: UUID? = try updateRegistry { registry in
+            if let pairingRevision, registry.retiredRevisions[peer.fingerprint] == pairingRevision {
+                throw PairingError.withdrawnPairing
             }
-            registry.peers[index] = peer
-        } else {
-            guard registry.peers.count < Self.maximumPeers else { throw PairingError.peerLimit }
-            registry.peers.append(peer)
+            var previousID: UUID?
+            if let index = registry.peers.firstIndex(where: { $0.fingerprint == peer.fingerprint }) {
+                let known = registry.registrations[index]
+                guard known.keys == keys else { throw PairingError.invalidCode }
+                guard let pairingRevision, pairingRevision != known.pairingRevision else {
+                    if !isolatesSelection { registry.selection = peer.fingerprint }
+                    return nil
+                }
+                registry.registrations[index] = peer.registration
+                previousID = known.id
+            } else {
+                guard registry.registrations.count < Self.maximumPeers else { throw PairingError.peerLimit }
+                registry.registrations.append(peer.registration)
+            }
+            if pairingRevision != nil { registry.personalRevocations.removeValue(forKey: peer.fingerprint) }
+            registry.selection = peer.fingerprint
+            return previousID
         }
-        if pairingRevision != nil { registry.personalRevocations.removeValue(forKey: peer.fingerprint) }
-        registry.selection = peer.fingerprint
-        saveRegistry(registry)
+        if isolatesSelection { sessionSelection = peer.fingerprint }
+        if let replacedID { BrowserWebsiteStore.retire(replacedID, defaults: defaults) }
     }
 
-    func forgetPeer() {
-        guard let fingerprint = peerFingerprint else { return }
-        forgetPeer(fingerprint, announceToAccount: false)
+    func forgetPeer() throws {
+        guard let peer = selectedPeer(in: try readRegistry()) else { return }
+        try forgetPeer(peer.fingerprint, announceToAccount: false)
     }
 
-    func forgetPeer(_ fingerprint: String, announceToAccount: Bool) {
-        var registry = registry()
-        guard let index = registry.peers.firstIndex(where: { $0.fingerprint == fingerprint }) else { return }
-        let selected = registry.peers[index]
-        let wasSelected = registry.selected?.fingerprint == fingerprint
-        if pending?.peer.registration == selected.registration { pending = nil }
-        saveConsumedOffers(consumedOffers().mapValues { offer in
-            offer.registration == selected.registration ? ConsumedOffer(deadline: offer.deadline, registration: nil) : offer
-        })
-        registry.peers.remove(at: index)
-        registry.retiredRevisions[fingerprint] = selected.registration.pairingRevision ?? Self.legacyPersonalRevision
-        if announceToAccount {
-            registry.personalRevocations[fingerprint] = selected.registration.pairingRevision ?? Self.legacyPersonalRevision
+    func forgetPeer(_ fingerprint: String, announceToAccount: Bool) throws {
+        let removed: Registration? = try updateRegistry { registry in
+            let peers = registry.peers
+            guard let index = peers.firstIndex(where: { $0.fingerprint == fingerprint }) else { return nil }
+            let wasSelected = registry.selected?.fingerprint == fingerprint
+            let registration = registry.registrations.remove(at: index)
+            registry.offers = registry.offers.mapValues { offer in
+                offer.registration == registration ? ConsumedOffer(deadline: offer.deadline, registration: nil) : offer
+            }
+            let revision = registration.pairingRevision ?? Self.legacyPersonalRevision
+            registry.retiredRevisions[fingerprint] = revision
+            if announceToAccount { registry.personalRevocations[fingerprint] = revision }
+            if wasSelected {
+                let remaining = registry.peers
+                registry.selection = remaining.isEmpty ? nil : remaining[index % remaining.count].fingerprint
+            }
+            return registration
         }
-        if wasSelected {
-            registry.selection = registry.peers.isEmpty ? nil : registry.peers[index % registry.peers.count].fingerprint
-        }
-        saveRegistry(registry)
+        guard let removed else { return }
+        if pending?.peer.registration == removed { pending = nil }
         BrowserBookmarks.forget(fingerprint, defaults: defaults)
+        BrowserWebsiteStore.retire(removed.id, defaults: defaults)
     }
 
     func makeOffer(sdp: String, to fingerprint: String? = nil, replacing previous: UUID? = nil) throws -> (token: String, id: UUID, deadline: Date) {
-        let registry = registry()
+        let registry = try readRegistry()
         let recipient = if let fingerprint {
             registry.peers.first { $0.fingerprint == fingerprint }
         } else {
@@ -375,7 +410,7 @@ final class PairingIdentity {
     func readOffer(_ token: String, matching expectedID: UUID? = nil,
                    from expectedFingerprint: String? = nil,
                    allowedFingerprints: Set<String>? = nil) throws -> VerifiedOffer {
-        let registry = registry()
+        let registry = try readRegistry()
         let peers = registry.peers.filter { peer in
             (expectedFingerprint == nil || peer.fingerprint == expectedFingerprint) &&
                 (allowedFingerprints?.contains(peer.fingerprint) ?? true)
@@ -383,12 +418,6 @@ final class PairingIdentity {
         let (offer, peer) = try open(token, kind: .offer, from: peers)
         guard expectedID == nil || expectedID == offer.id else { throw PairingError.invalidToken }
         let id = offer.id.uuidString
-        var consumed = consumedOffers()
-        // Legacy records did not record a signer. They can reject a replay,
-        // but cannot authorize an Answer for any registered key.
-        let legacyDeadline = defaults.dictionary(forKey: Self.legacyConsumedOfferKey)?[id] as? TimeInterval ?? -.infinity
-        guard consumed[id] == nil, legacyDeadline <= now().timeIntervalSince1970 else { throw PairingError.replay }
-        guard consumed.count < Self.maximumConsumedOffers else { throw PairingError.offerLimit }
         let deadline = offer.issuedAt.addingTimeInterval(Self.ttl)
         let details = try JIKAProtocolSDP.readRegisteredOffer(offer.sdp)
         let selected: Int
@@ -399,57 +428,48 @@ final class PairingIdentity {
                                                       rejectionVersions: supportedProtocolVersions)
             let token = try seal(rejected, to: peer)
             // Remember the attempt, without authorizing a subsequent normal answer.
-            consumed[id] = ConsumedOffer(deadline: deadline.timeIntervalSince1970, registration: nil)
-            saveConsumedOffers(consumed)
+            try recordOffer(ConsumedOffer(deadline: deadline.timeIntervalSince1970, registration: nil), id: id, peer: peer)
             throw ProtocolRejection(id: offer.id, fingerprint: peer.fingerprint, deadline: deadline, token: token, reason: reason)
         }
-        consumed[id] = ConsumedOffer(deadline: deadline.timeIntervalSince1970,
-                                     registration: peer.registration, protocolVersion: selected)
-        saveConsumedOffers(consumed)
-        select(peer, in: registry)
+        try recordOffer(ConsumedOffer(deadline: deadline.timeIntervalSince1970,
+                                     registration: peer.registration, protocolVersion: selected), id: id, peer: peer)
+        if isolatesSelection { sessionSelection = peer.fingerprint }
         verifiedSignalingKeys = signalingKeys(for: peer)
         return VerifiedOffer(sdp: details.sdp, id: offer.id, deadline: deadline, replacing: details.replacing)
     }
 
-    private func consumedOffers() -> [String: ConsumedOffer] {
-        let time = now().timeIntervalSince1970
-        let stored = defaults.dictionary(forKey: Self.consumedOfferKey) ?? [:]
-        return stored.compactMapValues { item in
-            guard let record = item as? [String: Any], let deadline = record["deadline"] as? TimeInterval,
-                  deadline.isFinite, deadline > time else { return nil }
-            return ConsumedOffer(deadline: deadline, registration: Registration(stored: record["peer"]),
-                                 protocolVersion: record["protocolVersion"] as? Int ?? 1)
+    private func recordOffer(_ offer: ConsumedOffer, id: String, peer: Peer) throws {
+        try updateRegistry { registry in
+            guard registry.registrations.contains(peer.registration) else { throw PairingError.missingPeer }
+            guard registry.offers[id] == nil else { throw PairingError.replay }
+            guard registry.offers.count < Self.maximumConsumedOffers else { throw PairingError.offerLimit }
+            registry.offers[id] = offer
+            if offer.registration != nil, !isolatesSelection { registry.selection = peer.fingerprint }
         }
     }
 
-    private func saveConsumedOffers(_ offers: [String: ConsumedOffer]) {
-        defaults.set(offers.mapValues { offer -> [String: Any] in
-            var record: [String: Any] = ["deadline": offer.deadline, "protocolVersion": offer.protocolVersion]
-            if let peer = offer.registration { record["peer"] = peer.stored }
-            return record
-        }, forKey: Self.consumedOfferKey)
-    }
-
     func makeAnswer(sdp: String, for id: UUID) throws -> String {
-        guard let offer = consumedOffers()[id.uuidString], let registration = offer.registration,
-              let peer = registry().peers.first(where: { $0.registration == registration }) else { throw PairingError.expired }
+        let registry = try readRegistry()
+        guard let offer = registry.offers[id.uuidString], let registration = offer.registration,
+              let peer = registry.peers.first(where: { $0.registration == registration }) else { throw PairingError.expired }
         let selected = try JIKAProtocolVersion.validateSelection(offer.protocolVersion, local: supportedProtocolVersions)
         let description = try JIKAProtocolSDP.answer(sdp, selected: selected)
         return try seal(.init(kind: .answer, id: id, issuedAt: now(), sdp: description), to: peer)
     }
 
     func makeConnectionRejection(id: UUID, deadline: Date, reason: ConnectionRejectionReason) throws -> String {
-        guard let offer = consumedOffers()[id.uuidString], offer.deadline == deadline.timeIntervalSince1970,
+        let registry = try readRegistry()
+        guard let offer = registry.offers[id.uuidString], offer.deadline == deadline.timeIntervalSince1970,
               let registration = offer.registration,
-              let peer = registry().peers.first(where: { $0.registration == registration }) else { throw PairingError.expired }
+              let peer = registry.peers.first(where: { $0.registration == registration }) else { throw PairingError.expired }
         return try seal(.init(kind: .answer, id: id, issuedAt: now(), sdp: "", connectionRejection: reason), to: peer)
     }
 
     func readAnswer(_ token: String, for id: UUID, updateSelection: Bool = true) throws -> String {
         guard let pending, id == pending.id else { throw PairingError.wrongSession }
         guard pending.deadline > now() else { throw PairingError.expired }
-        let registry = registry()
-        guard registry.peers.contains(where: { $0.registration == pending.peer.registration }) else { throw PairingError.missingPeer }
+        let registry = try readRegistry()
+        guard registry.registrations.contains(pending.peer.registration) else { throw PairingError.missingPeer }
         let (answer, peer) = try open(token, kind: .answer, from: [pending.peer])
         guard answer.id == id else { throw PairingError.wrongSession }
         self.pending = nil
@@ -461,7 +481,7 @@ final class PairingIdentity {
         }
         let details = try JIKAProtocolSDP.readAnswer(answer.sdp)
         _ = try JIKAProtocolVersion.validateSelection(details.selected, offered: pending.offeredVersions, local: supportedProtocolVersions)
-        if updateSelection { select(peer, in: registry) }
+        if updateSelection { try selectRegisteredPeer(peer) }
         verifiedSignalingKeys = signalingKeys(for: peer)
         return details.sdp
     }
@@ -506,7 +526,7 @@ final class PairingIdentity {
         return (message, peer)
     }
 
-    private static func loadKeys(service: String) throws -> Data {
+    private static func loadKeys(service: String) throws -> (material: Data, trustNamespace: String) {
         let item: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -514,21 +534,29 @@ final class PairingIdentity {
         ]
         var query = item
         query[kSecReturnData as String] = true
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecSuccess, let data = result as? Data { return data }
-        guard status == errSecItemNotFound else { throw PairingError.keychain(status) }
+        query[kSecReturnAttributes as String] = true
+        func existing() throws -> (Data, String)? {
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(query as CFDictionary, &result)
+            if status == errSecItemNotFound { return nil }
+            guard status == errSecSuccess else { throw PairingError.keychain(status) }
+            guard let attributes = result as? [String: Any], let data = attributes[kSecValueData as String] as? Data else {
+                throw PairingError.keychain(errSecDecode)
+            }
+            let marker = attributes[kSecAttrGeneric as String] as? Data
+            // Only identities created with this exact marker have a protected-only original store.
+            // Keep older identities' private keys, but isolate their new registry and permissions.
+            return (data, marker == protectedIdentityMarker ? ".trust." : ".trust.v2.")
+        }
+        if let keys = try existing() { return keys }
         let data = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
         var newItem = item
         newItem[kSecValueData as String] = data
         newItem[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        newItem[kSecAttrGeneric as String] = protectedIdentityMarker
         let added = SecItemAdd(newItem as CFDictionary, nil)
-        if added == errSecDuplicateItem {
-            let retry = SecItemCopyMatching(query as CFDictionary, &result)
-            guard retry == errSecSuccess, let existing = result as? Data else { throw PairingError.keychain(retry) }
-            return existing
-        }
+        if added == errSecDuplicateItem, let keys = try existing() { return keys }
         guard added == errSecSuccess else { throw PairingError.keychain(added) }
-        return data
+        return (data, ".trust.")
     }
 }

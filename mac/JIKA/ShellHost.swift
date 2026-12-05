@@ -15,6 +15,7 @@ final class ShellHost {
     }
 
     private(set) var isReady = false
+    private(set) var sixelEnabled = false
 
     var onOutput: ((Data) -> Void)?
     var onTitle: ((String) -> Void)?
@@ -48,7 +49,8 @@ final class ShellHost {
     }
 
     func launch(in directory: URL = FileManager.default.homeDirectoryForCurrentUser,
-                environment: [String: String]? = nil) throws {
+                environment: [String: String]? = nil, enableSixel: Bool = false,
+                preferences: UserDefaults = .standard) throws {
         guard process == nil else { throw ShellHostError("terminal.already.running") }
         guard let executable = Bundle.main.executableURL?.deletingLastPathComponent()
             .appendingPathComponent("jika-shell"),
@@ -65,7 +67,26 @@ final class ShellHost {
         let child = Process()
         child.executableURL = executable
         child.currentDirectoryURL = directory
-        child.environment = environment
+        var variables = environment ?? ProcessInfo.processInfo.environment
+        let addCommandToPath = preferences.object(forKey: MacLaunchPreferences.addCommandToPathKey) as? Bool
+            ?? MacLaunchPreferences.addCommandToPathByDefault
+        if addCommandToPath {
+            let helpers = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers").path
+            let inheritedPath = variables["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"
+            let otherDirectories = inheritedPath.components(separatedBy: ":").filter { $0 != helpers && $0 != helpers + "/" }
+            variables["PATH"] = ([helpers] + otherDirectories).joined(separator: ":")
+        }
+        var sixelForChild = false
+        let terminfo = Bundle.main.url(forResource: "TerminalAssets", withExtension: "bundle")?
+            .appendingPathComponent("terminfo", isDirectory: true)
+        if enableSixel, let terminfo, FileManager.default.isReadableFile(atPath: terminfo.path) {
+            variables["JIKA_SIXEL_TTY"] = "1"
+            variables["TERMINFO_DIRS"] = terminfo.path + ":" + (variables["TERMINFO_DIRS"] ?? "")
+            // Codex uses TERM to discover SIXEL when there is no TERM_PROGRAM override.
+            variables.removeValue(forKey: "TERM_PROGRAM")
+            sixelForChild = true
+        }
+        child.environment = variables
         child.standardInput = toHelper
         child.standardOutput = fromHelper
         // The child's stderr is diagnostic text, distinct from its framed stdout.
@@ -73,6 +94,7 @@ final class ShellHost {
         try child.run()
 
         process = child
+        sixelEnabled = sixelForChild
         input = Self.channel(for: writer)
         let reader = Self.channel(for: fromHelper.fileHandleForReading)
         output = reader
@@ -110,9 +132,9 @@ final class ShellHost {
         return channel
     }
 
-    func open(columns: Int, rows: Int) throws {
+    func open(columns: Int, rows: Int, pixels: CGSize? = nil) throws {
         guard isReady, !terminalOpen else { throw ShellHostError("terminal.shell.start.failed") }
-        try send(.open, payload: sizePayload(columns: columns, rows: rows))
+        try send(.open, payload: sizePayload(columns: columns, rows: rows, pixels: pixels))
         terminalOpen = true
     }
 
@@ -123,9 +145,9 @@ final class ShellHost {
         try send(.input, payload: bytes)
     }
 
-    func resize(columns: Int, rows: Int) throws {
+    func resize(columns: Int, rows: Int, pixels: CGSize? = nil) throws {
         guard terminalOpen else { throw ShellHostError("terminal.closed.state") }
-        try send(.resize, payload: sizePayload(columns: columns, rows: rows))
+        try send(.resize, payload: sizePayload(columns: columns, rows: rows, pixels: pixels))
     }
 
     func setOutputPaused(_ paused: Bool) {
@@ -154,6 +176,7 @@ final class ShellHost {
         readFailure = nil
         terminalOpen = false
         isReady = false
+        sixelEnabled = false
         if let child, child.isRunning { child.terminate() }
     }
 
@@ -239,12 +262,19 @@ final class ShellHost {
         }
     }
 
-    private func sizePayload(columns: Int, rows: Int) throws -> Data {
+    private func sizePayload(columns: Int, rows: Int, pixels: CGSize?) throws -> Data {
         guard (1...500).contains(columns), (1...300).contains(rows) else {
             throw ShellHostError("terminal.dimensions.invalid")
         }
-        return Data([UInt8(columns >> 8), UInt8(truncatingIfNeeded: columns),
-                     UInt8(rows >> 8), UInt8(truncatingIfNeeded: rows)])
+        var values = [columns, rows]
+        if let pixels {
+            let limit = CGFloat(UInt16.max)
+            guard (1...limit).contains(pixels.width), (1...limit).contains(pixels.height) else {
+                throw ShellHostError("terminal.dimensions.invalid")
+            }
+            values += [Int(pixels.width), Int(pixels.height)]
+        }
+        return Data(values.flatMap { [UInt8($0 >> 8), UInt8(truncatingIfNeeded: $0)] })
     }
 
     private func send(_ type: Frame, payload: Data) throws {

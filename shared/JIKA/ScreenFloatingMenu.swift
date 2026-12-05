@@ -1,5 +1,12 @@
-#if os(iOS)
 import SwiftUI
+
+#if os(iOS)
+extension EnvironmentValues {
+    var viewerCameraEdge: Edge.Set {
+        guard #available(iOS 27.1, *), let edge = toolbarVerticalEdge else { return [] }
+        return edge == .trailing ? .trailing : .leading
+    }
+}
 
 @MainActor
 struct ScreenFloatingMenu: View {
@@ -9,7 +16,7 @@ struct ScreenFloatingMenu: View {
     @Binding var page: Page?
     let screen: GuestConnectionModel?
     let receivedSize: CGSize?
-    var supportsDirectSwipes = false
+    var directSwipeFingerCounts: Set<Int> = []
     var inputTarget: UUID?
     let onReturn: () -> Void
 
@@ -33,7 +40,7 @@ struct ScreenFloatingMenu: View {
         let layout: ViewerMenuLayout = switch page {
         case .pasteHistory: .pasteHistory
         case .settings: .menu(title: "screen.settings.title", height: 460)
-        case .main, nil: .menu(title: "screen.sharing.title", height: target == nil ? 258 : 346)
+        case .main, nil: .menu(title: "screen.sharing.title", height: target == nil ? 302 : 390)
         }
         let back = ViewerMenuBackButton(label: "screen.menu.back", id: "screen.controls.settings.back") { page = .main }
         return ViewerMenuPanel(layout: layout, back: page == .main ? nil : back,
@@ -48,7 +55,7 @@ struct ScreenFloatingMenu: View {
                     }
                 }
             case .settings:
-                ScreenViewerSettings(receivedSize: receivedSize, supportsDirectSwipes: supportsDirectSwipes)
+                ScreenViewerSettings(receivedSize: receivedSize, directSwipeFingerCounts: directSwipeFingerCounts)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Divider()
                 CustomKeyboardSettings(scope: .screen)
@@ -60,6 +67,9 @@ struct ScreenFloatingMenu: View {
                     TerminalAccessorySettings(preferences: .screenClosed)
                 }
             case .main, nil:
+                if let screen {
+                    ScreenAudioToggle(screen: screen)
+                }
                 ViewerMenuAction("screen.settings.title", icon: "slider.horizontal.3", id: "screen.controls.settings") {
                     page = .settings
                 }
@@ -87,6 +97,41 @@ struct ScreenFloatingMenu: View {
         .preferredColorScheme(.dark)
     }
 }
+#endif
+
+@MainActor
+struct ScreenAudioToggle: View {
+    @ObservedObject var screen: GuestConnectionModel
+
+    var body: some View {
+        #if os(iOS)
+        toggle(symbol: "speaker.wave.2")
+            .toggleStyle(.switch)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 12)
+        if let message = screen.screenAudioMessage {
+            Text(verbatim: message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+        }
+        #else
+        toggle(symbol: screen.screenAudioEnabled ? "speaker.wave.2.fill" : "speaker.slash")
+            .toggleStyle(.button)
+            .labelStyle(.iconOnly)
+            .help("screen.audio.listen")
+        #endif
+    }
+
+    private func toggle(symbol: String) -> some View {
+        Toggle(isOn: Binding(get: { screen.screenAudioEnabled }, set: { screen.setScreenAudioEnabled($0) })) {
+            Label("screen.audio.listen", systemImage: symbol)
+        }
+        .disabled(!screen.canRequestScreenAudio)
+        .accessibilityIdentifier("screen.audio.toggle")
+    }
+}
 
 enum ViewerMenuLayout {
     case menu(title: LocalizedStringKey, height: CGFloat)
@@ -108,8 +153,12 @@ struct ViewerMenuPanel<Content: View>: View {
     let close: () -> Void
     @ViewBuilder let content: () -> Content
 
+    #if os(iOS)
     @Environment(\.verticalSizeClass) private var verticalSize
+    #endif
     @Environment(\.dynamicTypeSize) private var dynamicType
+    @ScaledMetric(relativeTo: .body) private var historyWidth: CGFloat = 320
+    @ScaledMetric(relativeTo: .body) private var historyListHeight: CGFloat = 264
     @State private var contentHeight: CGFloat?
 
     var body: some View {
@@ -136,16 +185,18 @@ struct ViewerMenuPanel<Content: View>: View {
                             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                     }
                     .scrollBounceBehavior(.basedOnSize)
-                    .frame(idealHeight: min(264, contentHeight ?? 44))
+                    .frame(idealHeight: min(dynamicType.isAccessibilitySize ? historyListHeight : 264, contentHeight ?? 44))
                 }
                 .padding(6)
-                .frame(idealWidth: 320, maxWidth: .infinity)
+                .frame(idealWidth: dynamicType.isAccessibilitySize ? historyWidth : 320, maxWidth: .infinity)
                 .foregroundStyle(JIKAStyle.ink)
                 .background(JIKAStyle.surface)
                 .presentationBackground(JIKAStyle.surface)
             }
         }
+        #if os(iOS)
         .presentationCompactAdaptation(verticalSize == .compact || dynamicType.isAccessibilitySize ? .sheet : .popover)
+        #endif
         .accessibilityAction(.escape, close)
     }
 
@@ -238,9 +289,11 @@ struct MovableViewerMenuButton<Content: View>: View {
     }
 
     private func occlusions(in area: GeometryProxy) -> [CGRect] {
+        #if os(iOS)
         if #available(iOS 27.1, *), avoidsDisplayOcclusions {
             return area.reservedRegions(kind: .occlusion).map(\.frame)
         }
+        #endif
         return []
     }
 }
@@ -317,4 +370,3 @@ struct ViewerMenuGlyph: View {
             .contentShape(Rectangle())
     }
 }
-#endif

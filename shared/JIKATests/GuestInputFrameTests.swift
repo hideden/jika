@@ -20,25 +20,33 @@ final class GuestInputFrameTests: XCTestCase {
         }
     }
 
-    func testTrackpadSamplesValidateFourStableContactsAndCoalesceOnlyMotion() throws {
+    func testTrackpadSamplesValidateThreeOrFourStableContactsAndCoalesceOnlyMotion() throws {
         let contacts = (0..<4).map { TrackpadContact(id: UInt8($0), x: Double($0) / 4, y: 1) }
-        let begin = GuestInputFrame.trackpad(.init(phase: .began, contacts: contacts))
-        let move = GuestInputFrame.trackpad(.init(phase: .moved, contacts: contacts.reversed()))
         let end = GuestInputFrame.trackpad(.init(phase: .ended, contacts: []))
         let cancel = GuestInputFrame.trackpad(.init(phase: .cancelled, contacts: []))
-        for frame in [begin, move, end, cancel] {
-            XCTAssertEqual(GuestInputFrame.decode(try encode(frame)), frame)
-        }
-        XCTAssertEqual(move.coalesced(after: move), move)
-        for barrier in [begin, end, cancel] {
-            XCTAssertNil(move.coalesced(after: barrier))
-            XCTAssertNil(barrier.coalesced(after: move))
+        for count in 3...4 {
+            let points = Array(contacts.prefix(count))
+            let begin = GuestInputFrame.trackpad(.init(phase: .began, contacts: points))
+            let move = GuestInputFrame.trackpad(.init(phase: .moved, contacts: points.reversed()))
+            let otherPoints = Array(contacts.prefix(count == 3 ? 4 : 3))
+            let differentCount = GuestInputFrame.trackpad(.init(phase: .moved, contacts: otherPoints))
+            for frame in [begin, move, end, cancel] {
+                XCTAssertEqual(GuestInputFrame.decode(try encode(frame)), frame)
+            }
+            XCTAssertEqual(move.coalesced(after: move), move)
+            for barrier in [begin, differentCount, end, cancel] {
+                XCTAssertNil(move.coalesced(after: barrier))
+                XCTAssertNil(barrier.coalesced(after: move))
+            }
         }
         for invalid in [TrackpadContact(id: 3, x: -1, y: 0), TrackpadContact(id: 4, x: 0, y: 1), contacts[0]] {
             let frame = GuestInputFrame.trackpad(.init(phase: .moved, contacts: Array(contacts.prefix(3)) + [invalid]))
             XCTAssertNil(GuestInputFrame.decode(try encode(frame)))
         }
         XCTAssertFalse(GuestInputFrame.trackpad(.init(phase: .moved, contacts: [])).isValid)
+        XCTAssertFalse(GuestInputFrame.trackpad(.init(phase: .began, contacts: Array(contacts.prefix(2)))).isValid)
+        XCTAssertFalse(GuestInputFrame.trackpad(.init(phase: .moved, contacts: Array(contacts.suffix(3)))).isValid)
+        XCTAssertFalse(GuestInputFrame.trackpad(.init(phase: .began, contacts: contacts + [.init(id: 4, x: 0, y: 1)])).isValid)
         XCTAssertFalse(GuestInputFrame.trackpad(.init(phase: .ended, contacts: contacts)).isValid)
     }
 

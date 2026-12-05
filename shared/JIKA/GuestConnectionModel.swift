@@ -14,6 +14,12 @@ extension KeyExchangeChannel: GuestExchangeChannel {}
 /// A guest session has its own WebRTC peer and never joins the registered-device directory.
 @MainActor
 final class GuestConnectionModel: ObservableObject {
+    static let hiddenScreenDelay = Duration.seconds(10)
+    #if os(macOS)
+    private var visibleGuestScreens: Set<UUID> = []
+    private var hiddenGuestScreen: Task<Void, Never>?
+    #endif
+
     enum Phase {
         case idle, hostInvitation, preparing, viewerOffer, hostApproval, hostAnswer
         case viewerApproval, connecting, connected, ended
@@ -42,6 +48,11 @@ final class GuestConnectionModel: ObservableObject {
     @Published private(set) var isSharing = false
     @Published private(set) var remoteScreenAvailable = false
     @Published private(set) var isRemoteDisplayAsleep = false
+    @Published private(set) var screenAudioEnabled = false
+    @Published private(set) var screenAudioMessage: String?
+    var canRequestScreenAudio: Bool {
+        !isHost && phase == .connected && !isRemoteDisplayAsleep && (registeredScreenID != nil || remoteScreenAvailable)
+    }
     @Published private(set) var receivedImage: CGImage?
     private(set) var receivedVideoCodec: GuestVideoCodec?
     @Published private(set) var activeCursorMode: GuestCursorMode = .embedded
@@ -53,11 +64,11 @@ final class GuestConnectionModel: ObservableObject {
     @Published private(set) var permitsRemoteControl = false
     @Published private(set) var terminalSession: SessionModel?
     @Published private(set) var canSendRemoteControl = false
-    @Published private(set) var supportsDirectSwipes = false
+    @Published private(set) var directSwipeFingerCounts: Set<Int> = []
     @Published private(set) var canOfferRemoteControl = false
     @Published private(set) var remoteControlStatus: String?
 
-    private var generation = 0
+    private(set) var generation = 0
     private var host: GuestIdentity.Host?
     private var viewer: GuestIdentity.Viewer?
     private var manualViewer: GuestIdentity.ManualViewer?
@@ -86,8 +97,11 @@ final class GuestConnectionModel: ObservableObject {
     private var inputSender: Task<Void, Never>?
     private var inputDisplayRevision = 0
     private var video: GuestVideoSession?
+    private var audioPlayer: ScreenSystemAudioPlayer?
+    private var audioRequest: Task<Void, Never>?
     var receivedVideoCounters: GuestVideoSession.ReceiveCounters? { video?.receiveCounters }
     private let qualityPreferences: UserDefaults
+    private var routeSettings: AnyCancellable?
     private var viewerPreference = ScreenVideoPreference()
     private var qualitySettings: AnyCancellable?
     private var requestedCursorMode: GuestCursorMode = .embedded
@@ -106,6 +120,7 @@ final class GuestConnectionModel: ObservableObject {
     #if os(macOS)
     private var guestWorkspace: TerminalWorkspace?
     private var capture: GuestScreenCapture?
+    private var audioSender: ScreenAudioSender?
     private var cursorUpdates: Task<Void, Never>?
     private(set) var sharedDisplay: GuestScreenDisplay?
     // The host can select a sleeping display before Quartz supplies its input geometry.
@@ -120,13 +135,20 @@ final class GuestConnectionModel: ObservableObject {
     private var inputRecovery: Task<Void, Never>?
     #endif
 
-    init(qualityPreferences: UserDefaults = .standard) {
+    init(qualityPreferences: UserDefaults = .standard, method: GuestExchangeMethod? = nil) {
         self.qualityPreferences = qualityPreferences
         #if os(iOS)
         screenThumbnail = ScreenThumbnailStore()
         #endif
         transport = Transport()
         registeredScreenID = nil
+        routeSettings = NotificationCenter.default.publisher(for: .connectionRoutesChanged, object: qualityPreferences)
+            .sink { [weak self] _ in
+                guard let self, phase != .ended else { return }
+                // Before the scanner opens a session, use its selected method to dismiss it when disabled.
+                let currentMethod: GuestExchangeMethod = phase == .idle ? (method ?? .manual) : (isManualGuest ? .manual : .qr)
+                if !currentMethod.isEnabled(in: qualityPreferences) { finish(nil) }
+            }
     }
 
     /// Reuse the camera/codec/input lifecycle but leave the authenticated parent connection intact.
@@ -150,7 +172,8 @@ final class GuestConnectionModel: ObservableObject {
 
     func startHost() {
         #if os(macOS)
-        guard phase == .idle || phase == .ended else { return }
+        guard registeredScreenID == nil, GuestExchangeMethod.qr.isEnabled(in: qualityPreferences),
+              phase == .idle || phase == .ended else { return }
         do {
             let host = try GuestIdentity.Host()
             begin(isHost: true, expiresAt: host.invitation.expiresAt)
@@ -165,6 +188,7 @@ final class GuestConnectionModel: ObservableObject {
 
     #if os(macOS)
     func issueGuestKeyInvitation(_ issue: (String) throws -> KeyExchangeInvite) throws {
+        guard GuestExchangeMethod.qr.isEnabled(in: qualityPreferences) else { throw GuestExchangeMethod.Disabled() }
         guard phase == .idle || phase == .ended else { throw GuestIdentity.Failure.wrongPhase }
         startHost()
         guard phase == .hostInvitation else { throw GuestIdentity.Failure.invalidInvitation }
@@ -181,7 +205,7 @@ final class GuestConnectionModel: ObservableObject {
 
     func acceptGuestKeyRequest(_ notice: KeyExchangeNotice, stunURL: String?,
                                open: @escaping @MainActor (KeyExchangeInvite, KeyExchangeNotice) async throws -> any GuestExchangeChannel) async -> Bool {
-        guard phase == .hostInvitation, let invite = keyInvitation,
+        guard GuestExchangeMethod.qr.isEnabled(in: qualityPreferences), phase == .hostInvitation, let invite = keyInvitation,
               invite.mode == .guest, invite.accepts(notice) else { return false }
         keyInvitation = nil
         let attempt = generation
@@ -201,7 +225,8 @@ final class GuestConnectionModel: ObservableObject {
 
     func joinGuestKeyInvitation(_ code: String, source: Source, stunURL: String?, method: KeyRegistrationMethod = .qr,
                                 open: (@MainActor (KeyExchangeInvite) async throws -> any GuestExchangeChannel)? = nil) async {
-        guard registeredScreenID == nil, phase == .idle || phase == .ended else { return }
+        guard registeredScreenID == nil, GuestExchangeMethod.qr.isEnabled(in: qualityPreferences),
+              phase == .idle || phase == .ended else { return }
         let invite: KeyExchangeInvite
         let attempt = generation + 1 // receive starts the viewer session when the signed guest invitation is valid.
         let value = code.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -266,7 +291,8 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     func startManualOffer(stunURL: String?) async {
-        guard registeredScreenID == nil, phase == .idle || phase == .ended else { return }
+        guard registeredScreenID == nil, GuestExchangeMethod.manual.isEnabled(in: qualityPreferences),
+              phase == .idle || phase == .ended else { return }
         do {
             let viewer = try GuestIdentity.ManualViewer()
             begin(isHost: false, expiresAt: viewer.expiresAt, manual: true)
@@ -285,7 +311,8 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     func receiveManualOffer(_ code: String, stunURL: String?) async {
-        guard registeredScreenID == nil, phase == .idle || phase == .ended || phase == .hostInvitation else { return }
+        guard registeredScreenID == nil, GuestExchangeMethod.manual.isEnabled(in: qualityPreferences),
+              phase == .idle || phase == .ended || phase == .hostInvitation else { return }
         do {
             let host = try GuestIdentity.ManualHost(offer: code)
             if phase == .hostInvitation { stop() }
@@ -337,6 +364,7 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     func receive(_ code: String, source: Source, stunURL: String?) async {
+        guard registeredScreenID == nil, GuestExchangeMethod.qr.isEnabled(in: qualityPreferences) else { return }
         let token = code.trimmingCharacters(in: .whitespacesAndNewlines)
         errorMessage = nil
         do {
@@ -366,6 +394,9 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     private func handleGuestSignalingError(_ error: Error) {
+        let failure = error as NSError
+        transport.recordConnectionDiagnostic("connection.guest.signal.failed",
+                                             detail: "\(failure.domain) (\(failure.code))\n\(failure.localizedDescription)")
         if let incompatibility = error as? JIKAProtocolVersion.Failure,
            incompatibility == .updateLocal || incompatibility == .updatePeer {
             finish(incompatibility.localizedDescription)
@@ -444,8 +475,14 @@ final class GuestConnectionModel: ObservableObject {
             guard let self, self.generation == attempt, !self.isHost else { return }
             let becameAvailable = available && !self.remoteScreenAvailable
             self.remoteScreenAvailable = available
-            if becameAvailable { self.requestMissingGuestImage() }
+            if becameAvailable {
+                self.requestMissingGuestImage()
+                #if os(macOS)
+                self.scheduleGuestVideoPauseIfHidden()
+                #endif
+            }
             if !available {
+                self.setScreenAudioEnabled(false)
                 #if os(iOS)
                 self.inputTargetRevision = UUID()
                 self.clearViewerThumbnail()
@@ -562,6 +599,7 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     private func bindMedia(attempt: Int) {
+        bindScreenAudio()
         transport.onGuestDisplayAsleep = { [weak self] asleep in
             guard let self, !self.isHost, self.generation == attempt, self.phase == .connected,
                   self.isRemoteDisplayAsleep != asleep else { return }
@@ -577,6 +615,7 @@ final class GuestConnectionModel: ObservableObject {
             if asleep { self.accessoryInput.releaseAll() }
             #endif
             if asleep {
+                self.setScreenAudioEnabled(false)
                 #if os(iOS)
                 self.clearViewerThumbnail()
                 #endif
@@ -650,6 +689,78 @@ final class GuestConnectionModel: ObservableObject {
         }
         #endif
         bindGuestInput(attempt: attempt)
+    }
+
+    private func bindScreenAudio() {
+        if isHost {
+            #if os(macOS)
+            audioSender = ScreenAudioSender(transport: transport, screenID: registeredScreenID)
+            transport.onScreenAudioRequested = { [weak self] _ in self?.updateHostScreenAudio() }
+            #endif
+            return
+        }
+        transport.onScreenAudioUnavailable = { [weak self] in
+            guard let self, self.screenAudioEnabled else { return }
+            self.setScreenAudioEnabled(false)
+            self.screenAudioMessage = L("screen.audio.unavailable")
+        }
+        transport.onScreenAudioPacket = { [weak self] packet in
+            guard let self, self.screenAudioEnabled, self.canRequestScreenAudio else { return }
+            if self.audioPlayer == nil { self.audioPlayer = ScreenSystemAudioPlayer() }
+            do { try self.audioPlayer?.play(packet) }
+            catch {
+                self.setScreenAudioEnabled(false)
+                self.screenAudioMessage = L("screen.audio.playback.failed")
+            }
+        }
+    }
+
+    #if os(macOS)
+    /// Guest video shares a transport with the rest of the guest session.
+    func setGuestScreenVisible(_ visible: Bool, presentation: UUID) {
+        guard registeredScreenID == nil, !isHost, phase == .connected else { return }
+        if visible {
+            visibleGuestScreens.insert(presentation)
+            hiddenGuestScreen?.cancel()
+            hiddenGuestScreen = nil
+            video?.resumeViewer()
+        } else if visibleGuestScreens.remove(presentation) != nil {
+            scheduleGuestVideoPauseIfHidden()
+        }
+    }
+
+    private func scheduleGuestVideoPauseIfHidden() {
+        guard visibleGuestScreens.isEmpty, remoteScreenAvailable, hiddenGuestScreen == nil else { return }
+        hiddenGuestScreen = Task { [weak self] in
+            do { try await Task.sleep(for: Self.hiddenScreenDelay) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.hiddenGuestScreen = nil
+            if self.visibleGuestScreens.isEmpty, self.remoteScreenAvailable, self.phase == .connected {
+                self.video?.suspendViewer()
+            }
+        }
+    }
+    #endif
+
+    func setScreenAudioEnabled(_ enabled: Bool) {
+        guard !isHost, !enabled || canRequestScreenAudio else { return }
+        screenAudioMessage = nil
+        guard screenAudioEnabled != enabled else { return }
+        screenAudioEnabled = enabled
+        if !enabled {
+            audioPlayer?.stop()
+            audioPlayer = nil
+        }
+        audioRequest?.cancel()
+        audioRequest = Task { [weak self, transport, registeredScreenID] in
+            guard !Task.isCancelled else { return }
+            do { try await transport.requestScreenAudio(enabled, screenID: registeredScreenID) }
+            catch {
+                guard let self, enabled, !Task.isCancelled, self.screenAudioEnabled else { return }
+                self.setScreenAudioEnabled(false)
+                self.screenAudioMessage = L("screen.audio.unavailable")
+            }
+        }
     }
 
     #if os(iOS)
@@ -903,6 +1014,7 @@ final class GuestConnectionModel: ObservableObject {
 
     private func captureVisibilityChanged(_ visible: Bool) {
         displayVisible = visible
+        updateHostScreenAudio()
         let asleep = !visible && capture?.isSuspendedForDisplaySleep == true
         if !visible {
             stopCursorUpdates()
@@ -944,6 +1056,11 @@ final class GuestConnectionModel: ObservableObject {
         updateHostControlAvailability()
     }
 
+    private func updateHostScreenAudio() {
+        let shouldCapture = phase == .connected && displayVisible && transport.screenAudioRequested
+        audioSender?.setDisplay(shouldCapture ? sharingDisplayID : nil)
+    }
+
     func stopScreenSharing() {
         guard isHost, phase == .connected else { return }
         if registeredScreenID != nil { stop(); return }
@@ -952,6 +1069,7 @@ final class GuestConnectionModel: ObservableObject {
         capture = nil
         let wasSharing = isSharing
         isSharing = false
+        updateHostScreenAudio()
         if wasSharing { publishGuestScreenAvailability() }
         isSelectingScreen = false
         sharedDisplay = nil
@@ -1015,16 +1133,16 @@ final class GuestConnectionModel: ObservableObject {
         }
         transport.onGuestControlGrant = { [weak self] grant in
             guard let self, self.generation == attempt, !self.isHost, self.phase == .connected else { return }
-            let supportsDirect = grant != nil && self.transport.directTrackpadGrant == grant
+            let fingerCounts = self.transport.directSwipeFingerCounts(for: grant)
             if self.controlGrant == grant {
-                self.supportsDirectSwipes = self.canSendRemoteControl && supportsDirect
+                self.directSwipeFingerCounts = self.canSendRemoteControl ? fingerCounts : []
                 return
             }
             self.clearControl()
             if self.inputChannelAvailable {
                 self.controlGrant = grant
                 self.canSendRemoteControl = grant != nil
-                self.supportsDirectSwipes = supportsDirect
+                self.directSwipeFingerCounts = fingerCounts
                 GuestDiagnostics.record(grant == nil ? "viewer.control.revoked" : "viewer.control.granted")
             }
         }
@@ -1251,12 +1369,12 @@ final class GuestConnectionModel: ObservableObject {
         enqueueRemoteControl(.wakeDisplay)
     }
 
-    #if os(iOS)
     var draftInputGrant: UUID? {
         guard phase == .connected, canSendRemoteControl, !isRemoteDisplayAsleep, receivedImage != nil else { return nil }
         return controlGrant
     }
 
+    #if os(iOS)
     var screenInputTarget: UUID? { draftInputGrant == nil ? nil : inputTargetRevision }
 
     func submitScreenPassword(_ text: String, target: UUID) -> Bool {
@@ -1297,7 +1415,10 @@ final class GuestConnectionModel: ObservableObject {
     func enqueueRemoteControl(_ frame: GuestInputFrame) {
         guard !isHost, phase == .connected, canSendRemoteControl, frame.isValid, inputQueue.first != .cancel,
               isRemoteDisplayAsleep == (frame == .wakeDisplay) || frame == .heldModifiers([]), let grant = controlGrant else { return }
-        if case .trackpad = frame, !supportsDirectSwipes { return }
+        if case let .trackpad(sample) = frame {
+            guard !directSwipeFingerCounts.isEmpty,
+                  sample.contacts.isEmpty || directSwipeFingerCounts.contains(sample.contacts.count) else { return }
+        }
         if case let .frame(previous)? = inputQueue.last, let combined = frame.coalesced(after: previous) {
             inputQueue[inputQueue.count - 1] = .frame(combined)
         } else if inputQueue.count >= Self.inputQueueLimit {
@@ -1384,7 +1505,7 @@ final class GuestConnectionModel: ObservableObject {
         #endif
         permitsRemoteControl = false
         canSendRemoteControl = false
-        supportsDirectSwipes = false
+        directSwipeFingerCounts = []
         controlGrant = nil
         discardPendingInput()
     }
@@ -1418,6 +1539,14 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     private func finish(_ reason: String?) {
+        if let reason {
+            transport.recordConnectionDiagnostic("connection.guest.failed phase=\(phase)", detail: reason)
+        }
+        #if os(macOS)
+        hiddenGuestScreen?.cancel()
+        hiddenGuestScreen = nil
+        visibleGuestScreens.removeAll()
+        #endif
         generation += 1
         #if os(iOS)
         lastPresentedImage = nil
@@ -1464,7 +1593,18 @@ final class GuestConnectionModel: ObservableObject {
         displayVisible = false
         capture?.stop()
         capture = nil
+        audioSender?.setDisplay(nil)
+        audioSender = nil
         #endif
+        audioRequest?.cancel()
+        audioRequest = nil
+        audioPlayer?.stop()
+        audioPlayer = nil
+        screenAudioEnabled = false
+        screenAudioMessage = nil
+        transport.onScreenAudioRequested = nil
+        transport.onScreenAudioPacket = nil
+        transport.onScreenAudioUnavailable = nil
         receivedImage = nil
         receivedVideoCodec = nil
         remoteScreenAvailable = false

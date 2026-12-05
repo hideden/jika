@@ -1,0 +1,193 @@
+import SwiftUI
+
+enum MacRegistrationSheet: Hashable, Identifiable {
+    case share(KeyRegistrationMethod), connect(KeyRegistrationMethod?)
+    var id: Self { self }
+}
+
+@MainActor
+struct MacHomeSidebar: View {
+    let compact: Bool
+    let devices: [MacConnections.PermissionDevice]
+    let pairedMacs: [OutgoingConnections.Target]
+    let incomingGuests: [MacGuestReception.Entry]
+    let outgoingGuests: [OutgoingGuest]
+    let guestMethods: [GuestExchangeMethod]
+    let canRegister: Bool
+    @Binding var destination: MacDestination
+    let register: (MacRegistrationSheet) -> Void
+    let joinGuest: (GuestExchangeMethod) -> Void
+
+    var body: some View {
+        if compact {
+            HStack {
+                Menu { sections } label: { Label("keyboard.navigation", systemImage: "sidebar.left") }
+                    .menuStyle(.borderlessButton).fixedSize()
+                Spacer()
+                brand
+            }
+            .padding(.horizontal, 14).frame(minHeight: 46)
+            .background(JIKAStyle.sidebar)
+        } else {
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { sections }
+                        .padding(.horizontal, 8).padding(.bottom, 12)
+                }
+                Divider()
+                brand.padding(.horizontal, 16).padding(.vertical, 10)
+            }
+            .background(JIKAStyle.sidebar)
+        }
+    }
+
+    private var brand: some View {
+        HStack(spacing: 9) {
+            JIKABrandBadge(size: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(verbatim: "JIKA").font(.system(size: 13, weight: .semibold)).foregroundStyle(JIKAStyle.ink)
+                Text(verbatim: "Ver. \(JIKABrand.version)").font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    @ViewBuilder private var sections: some View {
+        section("screen.share.this.mac") {
+            link(L("permissions.title"), icon: "checkmark.shield", to: .permissions, count: devices.count + incomingGuests.count)
+            ForEach(devices) { device in
+                link(device.name, icon: device.symbol, to: .permissionDevice(device.id), indent: 1)
+            }
+            ForEach(incomingGuests) { guest in
+                link(guest.name, icon: "person", to: .permissionDevice(guest.rowID), indent: 1)
+            }
+            branch("device.add.new", icon: "plus", indent: 1) {
+                action(L("qr.code.display"), icon: "qrcode", indent: 2) { register(.share(.qr)) }
+                action(L("invitation.code.issue"), icon: "ticket", indent: 2) { register(.share(.code)) }
+            }
+            .disabled(!canRegister)
+        }
+        section("connection.connect.other.mac", overview: .macConnections) {
+            link(L("pairing.paired"), icon: "link", to: .pairedMacs, count: pairedMacs.count)
+            ForEach(pairedMacs) { target in
+                link(target.name, icon: "laptopcomputer", to: .device(target.id), indent: 1)
+            }
+            branch("connection.connect.new.mac", icon: "plus", indent: 1) {
+                action(L("qr.code.scan"), icon: "qrcode.viewfinder", indent: 2) { register(.connect(.qr)) }
+                action(L("invitation.code.enter"), icon: "ticket", indent: 2) { register(.connect(.code)) }
+            }
+            .disabled(!canRegister)
+        }
+        if !guestMethods.isEmpty {
+            section("guest.connection.title") {
+                branch("screen.share.this.mac", icon: "square.and.arrow.up") {
+                    ForEach(guestMethods, id: \.self) { method in
+                        link(guestTitle(method, hosting: true), icon: method.symbol, to: .guestInvitation(method), indent: 1)
+                    }
+                }
+                branch("connection.connect.other.mac", icon: "laptopcomputer") {
+                    ForEach(outgoingGuests) { guest in
+                        link(guest.name, icon: "person", to: .guest(guest.id), indent: 1)
+                    }
+                    ForEach(guestMethods, id: \.self) { method in
+                        action(guestTitle(method, hosting: false), icon: method.symbol, indent: 1) { joinGuest(method) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func guestTitle(_ method: GuestExchangeMethod, hosting: Bool) -> String {
+        switch method {
+        case .qr: L("qr.code.title")
+        case .code: hosting ? L("invitation.code.issue") : L("invitation.code.enter")
+        case .manual: hosting ? L("exchange.manual.receive") : L("exchange.manual.issue")
+        }
+    }
+
+    @ViewBuilder private func section<Content: View>(_ title: LocalizedStringResource, overview: MacDestination? = nil,
+                                                      @ViewBuilder content: () -> Content) -> some View {
+        if compact {
+            Section {
+                if let overview { Button(L(title)) { destination = overview } }
+                content()
+            } header: { Text(title) }
+        } else {
+            let heading = Text(title).font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(JIKAStyle.muted).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 8).padding(.top, 12).padding(.bottom, 4)
+                .accessibilityAddTraits(.isHeader)
+            if let overview {
+                Button { destination = overview } label: { heading.contentShape(Rectangle()) }.buttonStyle(.plain)
+            } else { heading }
+            content()
+        }
+    }
+
+    private func branch<Content: View>(_ title: LocalizedStringResource, icon: String, indent: Int = 0,
+                                       @ViewBuilder content: () -> Content) -> some View {
+        SidebarBranch(title: title, icon: icon, compact: compact, indent: indent, content: content())
+    }
+
+    private func link(_ title: String, icon: String, to route: MacDestination, count: Int? = nil, indent: Int = 0) -> some View {
+        action(title, icon: icon, count: count, indent: indent, selected: destination == route) { destination = route }
+    }
+
+    @ViewBuilder private func action(_ title: String, icon: String, count: Int? = nil, indent: Int,
+                                     selected: Bool = false, perform: @escaping () -> Void) -> some View {
+        if compact {
+            Button(action: perform) {
+                Label(count.map { "\(title)  (\($0))" } ?? title, systemImage: icon)
+            }
+        } else {
+            Button(action: perform) {
+                HStack(spacing: 7) {
+                    Image(systemName: icon).frame(width: 16).foregroundStyle(selected ? JIKAStyle.accentText : JIKAStyle.muted)
+                    Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    if let count {
+                        Text(verbatim: String(count)).font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted)
+                    }
+                }
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? JIKAStyle.accentText : JIKAStyle.ink)
+                .padding(.leading, 8 + CGFloat(indent) * 12).padding(.trailing, 8)
+                .frame(minHeight: 26).contentShape(Rectangle())
+                .background(selected ? JIKAStyle.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain).help(title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+        }
+    }
+}
+
+private struct SidebarBranch<Content: View>: View {
+    let title: LocalizedStringResource
+    let icon: String
+    let compact: Bool
+    let indent: Int
+    let content: Content
+    @State private var expanded = false
+
+    var body: some View {
+        if compact {
+            Menu { content } label: { Label(L(title), systemImage: icon) }
+        } else {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: icon).frame(width: 16).foregroundStyle(JIKAStyle.muted)
+                    Text(title).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.forward")
+                        .font(.system(size: 9, weight: .semibold)).foregroundStyle(JIKAStyle.muted)
+                }
+                .font(.system(size: 13, weight: .medium)).foregroundStyle(JIKAStyle.ink)
+                .padding(.leading, 8 + CGFloat(indent) * 12).padding(.trailing, 8)
+                .frame(minHeight: 27).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).help(L(title))
+            .accessibilityValue(expanded ? L("disclosure.expanded") : L("disclosure.collapsed.label"))
+            if expanded { content }
+        }
+    }
+}

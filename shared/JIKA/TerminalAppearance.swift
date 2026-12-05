@@ -141,11 +141,14 @@ struct TerminalAppearance: Codable, Equatable, Sendable {
 final class TerminalProfileStore: ObservableObject {
     static let shared = TerminalProfileStore(defaults: .standard)
     @Published private(set) var profile: TerminalAppearance
+    @Published private(set) var inlineImagesEnabled: Bool
     private let defaults: UserDefaults
     private static let storageKey = "terminal.appearance.profile"
+    private static let inlineImagesKey = "terminal.inlineImages.enabled"
 
     init(defaults: UserDefaults) {
         self.defaults = defaults
+        inlineImagesEnabled = defaults.bool(forKey: Self.inlineImagesKey)
         if let data = defaults.data(forKey: Self.storageKey),
            let saved = try? JSONDecoder().decode(TerminalAppearance.self, from: data) {
             profile = saved.normalized()
@@ -156,6 +159,12 @@ final class TerminalProfileStore: ObservableObject {
             if let background = defaults.string(forKey: "terminal.appearance.background") { legacy.background = background }
             profile = legacy.normalized()
         }
+    }
+
+    func setInlineImagesEnabled(_ enabled: Bool) {
+        guard inlineImagesEnabled != enabled else { return }
+        defaults.set(enabled, forKey: Self.inlineImagesKey)
+        inlineImagesEnabled = enabled
     }
 
     func save(_ value: TerminalAppearance) {

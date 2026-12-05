@@ -12,9 +12,18 @@ enum MacConnectionNotice: Equatable, Sendable {
 
     @MainActor
     static func registerForPush(from source: RegistrationSource) {
+        guard ConnectionRoute.apns.isEnabled() else { return }
         let types: NSApplication.RemoteNotificationType = [.alert]
         GuestDiagnostics.record("push.registration.requested source=\(source.rawValue) types=\(types.rawValue)")
         NSApp.registerForRemoteNotifications(matching: types)
+    }
+
+    func isEnabled(in defaults: UserDefaults) -> Bool {
+        guard ConnectionRoute.apns.isEnabled(in: defaults) else { return false }
+        switch self {
+        case .guestRequest, .guestReply: return ConnectionRoute.guest.isEnabled(in: defaults)
+        default: return true
+        }
     }
 
     enum Category: String, CaseIterable {

@@ -1,4 +1,3 @@
-#if os(iOS)
 import SwiftUI
 
 struct ScreenCommand: Identifiable {
@@ -21,25 +20,32 @@ struct ScreenCommand: Identifiable {
         frame = .systemAction(action)
     }
 
-    static let macCommands = [
+    static let editing = [
         Self(id: "copy", title: L("action.copy"), chord: "⌘C", key: .c, modifiers: [.command]),
         Self(id: "paste", title: L("action.paste"), chord: "⌘V", key: .v, modifiers: [.command]),
         Self(id: "cut", title: L("action.cut"), chord: "⌘X", key: .x, modifiers: [.command]),
         Self(id: "undo", title: L("action.undo"), chord: "⌘Z", key: .z, modifiers: [.command]),
         Self(id: "redo", title: L("menu.edit.redo"), chord: "⇧⌘Z", key: .z, modifiers: [.shift, .command]),
-        Self(id: "selectAll", title: L("action.select.all"), chord: "⌘A", key: .a, modifiers: [.command]),
+        Self(id: "selectAll", title: L("action.select.all"), chord: "⌘A", key: .a, modifiers: [.command])
+    ]
+    static let navigation = [
         Self(id: "switchApp", title: L("shortcut.switch.apps"), chord: "⌘Tab", key: .tab, modifiers: [.command]),
-        Self(id: "spotlight", title: "Spotlight", chord: "⌘Space", key: .space, modifiers: [.command]),
-        Self(.missionControl), Self(.previousDesktop), Self(.nextDesktop),
+        Self(id: "spotlight", title: "Spotlight", chord: "⌘Space", key: .space, modifiers: [.command])
+    ]
+    static let windowAndApp = [
         Self(id: "closeWindow", title: L("menu.window.close"), chord: "⌘W", key: .w, modifiers: [.command]),
         Self(id: "quit", title: L("shortcut.quit.app"), chord: "⌘Q", key: .q, modifiers: [.command]),
         Self(id: "forceQuit", title: L("shortcut.force.quit"), chord: "⌥⌘Esc", key: .escape, modifiers: [.option, .command])
     ]
+}
+
+#if os(iOS)
+extension ScreenCommand {
     static let controlCommands = ProgrammingAccessory.terminalShortcuts.map {
         Self(id: "control." + $0.letter.rawValue, title: $0.description, chord: $0.title,
              key: $0.letter, modifiers: [.control])
     }
-    static let all = macCommands + controlCommands
+    static let all = editing + navigation + ScreenSystemAction.allCases.map(Self.init) + windowAndApp + controlCommands
 }
 
 /// Only the list intercepts taps. A tap on the shared image can still be a Command-click.

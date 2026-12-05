@@ -2,12 +2,104 @@
 import Foundation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import XCTest
 @testable import JIKA
 
 @MainActor
 final class RemotePasteHistoryTests: XCTestCase {
-    func testSystemPasteControlAcceptsPlainTextAndRecordsOnlySuccessfulDelivery() async throws {
+    private func pasteKey(in view: UIView) -> RemotePasteKeyView? {
+        if let key = view as? RemotePasteKeyView { return key }
+        return view.subviews.lazy.compactMap { self.pasteKey(in: $0) }.first
+    }
+
+    func testTerminalPasteKeyConvertsClipboardImageToPNGWithoutPastingAlternateTextOrSavingHistory() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let history = RemotePasteHistory(fileURL: file)
+        let expectedSize = CGSize(width: 11, height: 7)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let image = UIGraphicsImageRenderer(size: expectedSize, format: format).image { renderer in
+            UIColor.systemBlue.setFill()
+            renderer.fill(CGRect(origin: .zero, size: expectedSize))
+        }
+        let jpeg = try XCTUnwrap(image.jpegData(compressionQuality: 0.9))
+        let provider = NSItemProvider(item: jpeg as NSData, typeIdentifier: UTType.jpeg.identifier)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let received = expectation(description: "Explicit paste delivered a PNG")
+        var imageResult: Result<Data, Error>?
+        let button = RemotePasteKey(width: 44, id: "test.image", history: history, onPasteImage: { result in
+            imageResult = result
+            received.fulfill()
+        }) { text in
+            XCTFail("Clipboard image delivered as terminal text: \(text)")
+            return false
+        }
+        let host = UIHostingController(rootView: button)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        host.view.layoutIfNeeded()
+        let target = try XCTUnwrap(pasteKey(in: host.view))
+        XCTAssertEqual(target.canPaste([provider]), true)
+        target.paste(itemProviders: [NSItemProvider(object: "alternate text" as NSString), provider])
+        await fulfillment(of: [received], timeout: 4)
+        let png = try XCTUnwrap(imageResult).get()
+        XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
+        XCTAssertEqual(UIImage(data: png)?.size, expectedSize)
+        XCTAssertTrue(history.entries.isEmpty)
+    }
+
+    func testUnreadableImageReportsErrorInsteadOfSendingItsTextAlternative() async {
+        let badImage = NSItemProvider(item: Data([3, 2, 1]) as NSData, typeIdentifier: UTType.png.identifier)
+        let completed = expectation(description: "Invalid image reported to terminal")
+        loadRemotePaste(from: [badImage, NSItemProvider(object: "alt" as NSString)], onPasteImage: { result in
+            if case .success = result { XCTFail("Invalid content must never reach the uploader") }
+            completed.fulfill()
+        }) { _ in XCTFail("Did not request a text paste") }
+        await fulfillment(of: [completed], timeout: 3)
+    }
+
+    func testSystemClipboardImageRetainsMarkupPixels() async throws {
+        let clipboard = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: clipboard.name) }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        clipboard.image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24), format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+            UIColor.red.setStroke()
+            let annotation = UIBezierPath(ovalIn: CGRect(x: 4, y: 4, width: 16, height: 16))
+            annotation.lineWidth = 3
+            annotation.stroke()
+        }
+        XCTAssertTrue(clipboard.hasImages)
+        var pasted: Result<Data, Error>?
+        let ready = expectation(description: "System-provided clipboard image converted")
+        loadRemotePaste(from: clipboard.itemProviders, onPasteImage: {
+            pasted = $0
+            ready.fulfill()
+        }) { _ in XCTFail("Expected a clipboard image") }
+        await fulfillment(of: [ready], timeout: 4)
+        let annotated = try XCTUnwrap(UIImage(data: try XCTUnwrap(pasted).get())?.cgImage)
+        var rgba = [UInt8](repeating: 0, count: 24 * 24 * 4)
+        try rgba.withUnsafeMutableBytes { bytes in
+            let context = try XCTUnwrap(CGContext(data: bytes.baseAddress, width: 24, height: 24, bitsPerComponent: 8,
+                                                   bytesPerRow: 24 * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(annotated, in: CGRect(x: 0, y: 0, width: 24, height: 24))
+        }
+        let mark = (12 * 24 + 4) * 4
+        XCTAssertGreaterThan(rgba[mark], 240)
+        XCTAssertLessThan(rgba[mark + 1], 16)
+        XCTAssertLessThan(rgba[mark + 2], 16)
+        let center = (12 * 24 + 12) * 4
+        XCTAssertEqual(Array(rgba[center..<(center + 4)]), [255, 255, 255, 255])
+    }
+
+    func testCompactPasteKeyShowsIconAndRecordsOnlySuccessfulDelivery() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -28,28 +120,15 @@ final class RemotePasteHistoryTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true; previous?.makeKey() }
         host.view.layoutIfNeeded()
-        func pasteControl(in view: UIView) -> UIPasteControl? {
-            if let control = view as? UIPasteControl { return control }
-            return view.subviews.lazy.compactMap { pasteControl(in: $0) }.first
-        }
-        let control = try XCTUnwrap(pasteControl(in: host.view))
-        let key = try XCTUnwrap(control.superview)
-        // The remote system control can resolve colors using the device's
-        // appearance even when the keyboard uses its own color scheme.
-        let lightDevice = UITraitCollection(userInterfaceStyle: .light)
-        let darkKeyboard = UITraitCollection(userInterfaceStyle: .dark)
-        for (configured, expected) in [(control.configuration.baseBackgroundColor, JIKAStyle.keyboardControlFill),
-                                       (control.configuration.baseForegroundColor, JIKAStyle.keyboardControlInk)] {
-            XCTAssertEqual(try XCTUnwrap(configured).resolvedColor(with: lightDevice).cgColor,
-                           UIColor(expected).resolvedColor(with: darkKeyboard).cgColor)
-        }
+        let key = try XCTUnwrap(pasteKey(in: host.view))
         XCTAssertEqual(key.bounds.width, 28, accuracy: 0.1)
-        XCTAssertGreaterThanOrEqual(control.bounds.width, 44, "UIKit needs room to draw its paste glyph")
-        let hitArea = control.convert(control.bounds, to: key)
-        XCTAssertEqual(hitArea.minX, key.bounds.minX, accuracy: 0.1)
-        XCTAssertEqual(hitArea.minY, key.bounds.minY, accuracy: 0.1)
-        XCTAssertEqual(hitArea.width, key.bounds.width, accuracy: 0.1)
-        XCTAssertEqual(hitArea.height, key.bounds.height, accuracy: 0.1)
+        XCTAssertEqual(key.bounds.height, 42, accuracy: 0.1)
+        let snapshot = UIGraphicsImageRenderer(size: key.bounds.size).image { context in
+            let frame = key.convert(key.bounds, to: host.view)
+            context.cgContext.translateBy(x: -frame.minX, y: -frame.minY)
+            host.view.drawHierarchy(in: host.view.bounds, afterScreenUpdates: true)
+        }
+        try assertKeyboardInk(in: snapshot, regions: ["compact paste icon": CGRect(x: 5, y: 11, width: 18, height: 20)])
         let historyIcon = try XCTUnwrap(key.subviews.compactMap { $0 as? UIImageView }.first)
         let icon = historyIcon.frame
         XCTAssertNotNil(historyIcon.image)
@@ -63,14 +142,18 @@ final class RemotePasteHistoryTests: XCTestCase {
         let hit = key.hitTest(CGPoint(x: icon.midX, y: icon.midY), with: nil)
         XCTAssertNotNil(hit)
         XCTAssertFalse(hit === historyIcon)
-        let target = try XCTUnwrap(control.target)
+        let control = key.control
+        XCTAssertTrue(control.target === key)
+        let tapArea = control.convert(control.bounds, to: key)
+        XCTAssertEqual(tapArea.width, key.bounds.width, accuracy: 0.1)
+        XCTAssertEqual(tapArea.height, key.bounds.height, accuracy: 0.1)
         let image = NSItemProvider(object: UIImage())
-        XCTAssertEqual(target.canPaste?([image]), false)
-        target.paste?(itemProviders: [image])
+        XCTAssertFalse(key.canPaste([image]))
+        key.paste(itemProviders: [image])
         let text = "東京\r\n次へ"
-        let textProvider = NSItemProvider(object: text as NSString)
-        XCTAssertEqual(target.canPaste?([textProvider]), true)
-        target.paste?(itemProviders: [image, textProvider])
+        let provider = NSItemProvider(object: text as NSString)
+        XCTAssertTrue(key.canPaste([provider]))
+        key.paste(itemProviders: [image, provider])
         await fulfillment(of: [accepted], timeout: 3)
         XCTAssertEqual(delivered, [text])
         XCTAssertEqual(store.entries.map(\.text), [text])
@@ -80,6 +163,7 @@ final class RemotePasteHistoryTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(20))
         }
         let historyAction = try XCTUnwrap(control.accessibilityCustomActions?.first)
+        XCTAssertEqual(historyAction.name, L("paste.history.title"))
         XCTAssertEqual(historyAction.actionHandler?(historyAction), true)
         while host.presentedViewController == nil && ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(20))
@@ -99,6 +183,22 @@ final class RemotePasteHistoryTests: XCTestCase {
         }
         try await waitForHeight(240...340)
         XCTAssertEqual(delivered, [text], "Opening history must not paste again")
+    }
+
+    func testHistoryRequestsMoreLandscapeWidthAtAccessibilityTextSizes() {
+        let history = RemotePasteHistory(fileURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString))
+        let panel = ViewerMenuPanel(layout: .pasteHistory, closeID: "test.close", close: {}) {
+            RemotePasteHistoryList(history: history) { _ in }
+        }
+        let landscape = CGSize(width: 874, height: 402)
+        func preferredWidth(_ size: DynamicTypeSize) -> CGFloat {
+            let host = UIHostingController(rootView: panel
+                .fixedSize(horizontal: true, vertical: false)
+                .dynamicTypeSize(size))
+            return host.sizeThatFits(in: landscape).width
+        }
+        XCTAssertEqual(preferredWidth(.large), 320, accuracy: 1)
+        XCTAssertGreaterThan(preferredWidth(.accessibility5), landscape.width / 2)
     }
 
     func testFreshPasteAndReplayPreserveOriginalTextAndOrderAcrossLaunches() throws {

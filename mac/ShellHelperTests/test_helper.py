@@ -3,6 +3,7 @@ import contextlib
 import os
 import re
 import select
+import shlex
 import struct
 import subprocess
 import sys
@@ -151,6 +152,17 @@ class HelperTests(unittest.TestCase):
             output = receive_output_until_exit(child)
             self.assertIn(b"X" * 65536, output)
             self.assertEqual(child.wait(timeout=3), 0)
+
+    def test_optional_pixel_dimensions_on_open_and_resize(self):
+        with launch() as (child, _):
+            code = 'import fcntl, struct, termios; print(*struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, bytes(8))))'
+            probe = f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}\n".encode()
+            send(child, "O", struct.pack("!HHHH", 80, 24, 640, 384))
+            send(child, "I", probe)
+            receive_until(child, rb"\r?\n24 80 640 384\r?\n")
+            send(child, "R", struct.pack("!HHHH", 100, 30, 800, 480))
+            send(child, "I", probe)
+            receive_until(child, rb"\r?\n30 100 800 480\r?\n")
 
     def test_input_before_open_is_rejected(self):
         with launch() as (child, _):

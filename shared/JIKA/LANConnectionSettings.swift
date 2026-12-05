@@ -47,33 +47,24 @@ private final class SSIDLocationAccess: NSObject, ObservableObject, @preconcurre
 }
 
 @MainActor
-struct LANConnectionSettings: View {
+struct LANConnectionSettings<OtherRoutes: View>: View {
+    @ViewBuilder let otherRoutes: () -> OtherRoutes
     @ObservedObject private var monitor = LANConnectionMonitor.shared
     @StateObject private var location = SSIDLocationAccess()
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var explainingPermission = false
     @State private var draft = ""
-
-    private var mode: LANConnectionRules.Mode { monitor.rules.mode }
-    private var entries: [String] { mode == .ssid ? monitor.rules.ssids : monitor.rules.gateways }
-    private var current: [String] { mode == .ssid ? monitor.currentSSIDs : monitor.currentGateways }
-    private var suggestions: [String] { current.compactMap { monitor.rules.valueToAdd($0, for: mode) } }
-
-    private func setSelection(enabled: Bool, mode: LANConnectionRules.Mode) {
-        if enabled && mode == .ssid && location.status != .granted {
-            explainingPermission = true
-        } else {
-            applySelection(enabled: enabled, mode: mode)
-        }
-    }
-
-    private func applySelection(enabled: Bool, mode: LANConnectionRules.Mode) {
-        var rules = monitor.rules
-        rules.isEnabled = enabled
-        rules.mode = mode
-        monitor.rules = rules
-    }
+    #if os(macOS)
+    private enum EntryType: Hashable { case ssid, gateway }
+    @State private var entryType = EntryType.ssid
+    @State private var explainingGatewayAccess = false
+    @State private var macDraft = ""
+    private var addingSSID: Bool { entryType == .ssid }
+    private var gatewayDraft: LANGateway? { LANGateway(ip: draft, mac: macDraft) }
+    #else
+    private let addingSSID = true
+    #endif
 
     private func openLocationSettings() {
         #if os(iOS)
@@ -86,41 +77,39 @@ struct LANConnectionSettings: View {
 
     var body: some View {
         Section {
-            Toggle("lan.direct.enabled", isOn: Binding(get: { monitor.rules.isEnabled }, set: {
-                setSelection(enabled: $0, mode: mode)
-            }))
-            .accessibilityIdentifier("settings.connection.lanDirect")
-            Picker("lan.match.method", selection: Binding(get: { mode }, set: {
-                setSelection(enabled: monitor.rules.isEnabled, mode: $0)
-            })) {
-                Text("lan.match.ssid").tag(LANConnectionRules.Mode.ssid)
-                Text("lan.match.gateway").tag(LANConnectionRules.Mode.gateway)
-            }
-            .pickerStyle(.menu)
-            .accessibilityIdentifier("settings.connection.lanMatch")
-
-            if monitor.rules.isEnabled {
-                if mode == .ssid && location.status != .granted {
-                    Text("lan.permission.required").font(.footnote).foregroundStyle(.secondary)
-                    if location.status != .denied {
-                        Button("lan.permission.review") { explainingPermission = true }
-                    }
-                    if location.status == .denied || location.status == .reduced {
-                        Button("settings.open", action: openLocationSettings)
-                    }
-                }
-                networkList
-            }
+            otherRoutes()
+            Toggle("lan.direct.enabled", isOn: $monitor.rules.isEnabled)
+                .accessibilityIdentifier("settings.connection.lanDirect")
+        } header: {
+            Text("connection.routes.title")
         } footer: {
-            if monitor.rules.isEnabled {
-                if mode == .ssid { Text("lan.ssid.hint") } else { Text("lan.gateway.hint") }
+            #if os(macOS)
+            Text("lan.direct.hint")
+            #else
+            Text("lan.direct.ssid.hint")
+            #endif
+        }
+
+        Section("lan.ssid.name") {
+            if monitor.rules.ssids.isEmpty { Text("lan.list.empty").foregroundStyle(.secondary) }
+            ForEach(monitor.rules.ssids, id: \.utf8Data) { ssid in
+                entryRow(ssid) { monitor.rules.removeSSID(ssid) }
+            }
+            if monitor.rules.isEnabled && location.status != .granted &&
+                (addingSSID || !monitor.rules.ssids.isEmpty) {
+                Text("lan.permission.required").font(.footnote).foregroundStyle(.secondary)
+                if location.status != .denied {
+                    Button("lan.permission.review") { explainingPermission = true }
+                }
+                if location.status == .denied || location.status == .reduced {
+                    Button("settings.open", action: openLocationSettings)
+                }
             }
         }
         .alert("lan.permission.title", isPresented: $explainingPermission) {
             Button("action.cancel", role: .cancel) {}
-            Button(location.status == .denied ? L("settings.open") : L("lan.permission.continue")) {
-                applySelection(enabled: true, mode: .ssid)
-                if location.status == .denied { openLocationSettings() } else { location.requestAfterExplanation() }
+            Button("lan.permission.continue") {
+                location.requestAfterExplanation()
             }
         } message: {
             #if os(iOS)
@@ -129,7 +118,6 @@ struct LANConnectionSettings: View {
             Text("lan.permission.mac")
             #endif
         }
-        .onChange(of: mode) { _, _ in draft = "" }
         .onChange(of: location.status) { _, _ in Task { await monitor.refresh() } }
         .task(id: scenePhase) {
             if scenePhase == .active {
@@ -137,60 +125,153 @@ struct LANConnectionSettings: View {
                 await monitor.refresh()
             }
         }
+
+        #if os(macOS)
+        gatewaySection
+        Section {
+            Picker("lan.entry.type", selection: $entryType) {
+                Text("lan.ssid.name").tag(EntryType.ssid)
+                Text("lan.gateway.name").tag(EntryType.gateway)
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("settings.connection.lanEntryType")
+            .onChange(of: entryType) { _, selected in
+                draft = ""
+                macDraft = ""
+                if selected == .gateway && monitor.rules.isEnabled && !monitor.rules.gatewayAccessGranted {
+                    explainingGatewayAccess = true
+                }
+            }
+            if addingSSID { ssidEditor } else { gatewayEditor }
+        }
+        #else
+        Section { ssidEditor }
+        #endif
     }
 
     @ViewBuilder
-    private var networkList: some View {
-        ForEach(entries, id: \.utf8Data) { value in
-            HStack {
-                Text(verbatim: value)
-                Spacer()
-                Button(role: .destructive) {
-                    monitor.rules.remove(value, for: mode)
-                } label: {
-                    Image(systemName: "trash")
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(Text(.lanRemoveEntry(value)))
+    private var ssidEditor: some View {
+        if monitor.rules.isEnabled {
+            ForEach(monitor.currentSSIDs.filter(monitor.rules.canAddSSID), id: \.utf8Data) { ssid in
+                Button {
+                    Task {
+                        await monitor.refresh()
+                        guard monitor.rules.isEnabled, addingSSID,
+                              monitor.currentSSIDs.contains(where: { $0.utf8.elementsEqual(ssid.utf8) }) else { return }
+                        monitor.rules.addSSID(ssid)
+                    }
+                } label: { Label(.lanAddCurrentSsid(ssid), systemImage: "plus.circle") }
             }
-        }
-        ForEach(suggestions, id: \.utf8Data) { value in
-            Button {
-                let selectedMode = mode
-                Task {
-                    await monitor.refresh()
-                    guard monitor.rules.isEnabled, selectedMode == mode,
-                          current.contains(where: { $0.utf8.elementsEqual(value.utf8) }) else { return }
-                    monitor.rules.add(value, for: selectedMode)
-                }
-            } label: {
-                Label {
-                    Text(mode == .ssid ? .lanAddCurrentSsid(value) : .lanAddCurrentGateway(value))
-                } icon: {
-                    Image(systemName: "plus.circle")
-                }
+            if monitor.currentSSIDs.isEmpty && location.status == .granted {
+                Text("lan.ssid.unavailable").font(.footnote).foregroundStyle(.secondary)
             }
-        }
-        if current.isEmpty && (mode == .gateway || location.status == .granted) {
-            Text(mode == .ssid ? L("lan.ssid.unavailable") : L("lan.gateway.unavailable"))
-                .font(.footnote).foregroundStyle(.secondary)
         }
         HStack {
-            TextField(mode == .ssid ? L("lan.ssid.input") : L("lan.gateway.input"), text: $draft)
+            TextField("lan.ssid.name", text: $draft)
+                .accessibilityIdentifier("settings.connection.lanEntry")
                 .autocorrectionDisabled()
                 #if os(iOS)
                 .textInputAutocapitalization(.never)
-                .keyboardType(mode == .ssid ? .default : .asciiCapable)
                 #endif
-                .onSubmit(addDraft)
-                .accessibilityIdentifier("settings.connection.lanEntry")
-            Button("action.add", action: addDraft)
-                .disabled(monitor.rules.valueToAdd(draft, for: mode) == nil)
+                .onSubmit(addSSID)
+            Button("action.add", action: addSSID).disabled(!monitor.rules.canAddSSID(draft))
         }
     }
 
-    private func addDraft() {
-        if monitor.rules.add(draft, for: mode) { draft = "" }
+    private func addSSID() {
+        if monitor.rules.addSSID(draft) { draft = "" }
+    }
+
+    #if os(macOS)
+    private var gatewaySection: some View {
+        Section {
+            if monitor.rules.gateways.isEmpty && monitor.rules.legacyGatewayIPs.isEmpty {
+                Text("lan.list.empty").foregroundStyle(.secondary)
+            }
+            ForEach(monitor.rules.gateways, id: \.self) { gateway in
+                entryRow(gateway.displayName) { monitor.rules.remove(gateway) }
+            }
+            ForEach(monitor.rules.legacyGatewayIPs, id: \.self) { ip in
+                entryRow(ip) { monitor.rules.removeLegacyGateway(ip: ip) }
+            }
+            if !monitor.rules.legacyGatewayIPs.isEmpty {
+                Text("lan.gateway.legacy").font(.footnote).foregroundStyle(.secondary)
+            }
+            if monitor.rules.isEnabled && (entryType == .gateway || monitor.rules.gatewayAccessGranted ||
+                !monitor.rules.gateways.isEmpty || !monitor.rules.legacyGatewayIPs.isEmpty) {
+                Button(monitor.rules.gatewayAccessGranted ? L("lan.gateway.revoke") : L("lan.gateway.access")) {
+                    if monitor.rules.gatewayAccessGranted {
+                        monitor.rules.gatewayAccessGranted = false
+                    } else {
+                        explainingGatewayAccess = true
+                    }
+                }
+                .accessibilityIdentifier("settings.connection.gatewayAccess")
+            }
+        } header: {
+            Text("lan.gateway.name")
+        }
+        .alert("lan.gateway.permission.title", isPresented: $explainingGatewayAccess) {
+            Button("action.cancel", role: .cancel) {}
+            Button("lan.gateway.permission.allow") {
+                guard monitor.rules.isEnabled else { return }
+                monitor.rules.gatewayAccessGranted = true
+                entryType = .gateway
+            }
+        } message: {
+            Text("lan.gateway.permission.message")
+        }
+    }
+
+    @ViewBuilder
+    private var gatewayEditor: some View {
+        if monitor.rules.canReadGateways {
+            ForEach(monitor.currentGateways.filter { !monitor.rules.gateways.contains($0) }, id: \.self) { gateway in
+                Button {
+                    Task {
+                        await monitor.refresh()
+                        guard monitor.rules.canReadGateways, entryType == .gateway,
+                              monitor.currentGateways.contains(gateway) else { return }
+                        monitor.rules.add(gateway)
+                    }
+                } label: { Label(.lanAddCurrentGateway(gateway.displayName), systemImage: "plus.circle") }
+            }
+            if monitor.currentGateways.isEmpty {
+                Text("lan.gateway.unavailable").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        if !monitor.rules.isEnabled || monitor.rules.gatewayAccessGranted {
+            HStack {
+                VStack(alignment: .leading) {
+                    TextField("lan.gateway.input", text: $draft)
+                        .accessibilityIdentifier("settings.connection.lanEntry")
+                    TextField("lan.gateway.mac", text: $macDraft)
+                        .accessibilityIdentifier("settings.connection.lanMAC")
+                }
+                .autocorrectionDisabled()
+                .onSubmit(addGateway)
+                Button("action.add", action: addGateway)
+                    .disabled(gatewayDraft.map(monitor.rules.gateways.contains) ?? true)
+            }
+        }
+    }
+
+    private func addGateway() {
+        if let gatewayDraft, monitor.rules.add(gatewayDraft) {
+            draft = ""
+            macDraft = ""
+        }
+    }
+    #endif
+
+    private func entryRow(_ label: String, remove: @escaping () -> Void) -> some View {
+        HStack {
+            Text(verbatim: label)
+            Spacer()
+            Button(role: .destructive, action: remove) { Image(systemName: "trash") }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(Text(.lanRemoveEntry(label)))
+        }
     }
 }
 

@@ -98,7 +98,8 @@ final class GuestScreenInput {
     private var drag: Drag?
     private var dragCompletion: Task<Void, Never>?
     private var trackpad: DirectTrackpad?
-    private var hasTrackpadContacts = false
+    private var trackpadContactCount = 0
+    private var hasTrackpadContacts: Bool { trackpadContactCount > 0 }
     var onDirectSwipesUnavailable: (() -> Void)?
     private var lastHandlingResult: HandlingResult?
     // A held drag, modifier, or trackpad gesture belongs to one viewer until released.
@@ -315,7 +316,8 @@ final class GuestScreenInput {
             guard hasTrackpadContacts else { return .applied }
         case .began, .moved:
             let expectedPhase: TrackpadContactFrame.Phase = hasTrackpadContacts ? .moved : .began
-            guard sample.phase == expectedPhase, drag == nil, heldModifiers.isEmpty else {
+            guard sample.phase == expectedPhase, !hasTrackpadContacts || sample.contacts.count == trackpadContactCount,
+                  drag == nil, heldModifiers.isEmpty else {
                 return reject(.invalidGestureState)
             }
             guard let cursor = environment.cursorLocation(), display.normalizedCursorPosition(cursor) != nil else {
@@ -337,13 +339,13 @@ final class GuestScreenInput {
         guard let trackpad else { return false }
         do {
             try trackpad.send(contacts)
-            hasTrackpadContacts = !contacts.isEmpty
+            trackpadContactCount = contacts.count
             if hasTrackpadContacts { Self.heldInputOwner = self } else { releaseOwnershipIfIdle() }
             return true
         } catch {
             // Removing the HID device also releases touches when a liftoff report itself fails.
             self.trackpad = nil
-            hasTrackpadContacts = false
+            trackpadContactCount = 0
             trackpad.close()
             releaseOwnershipIfIdle()
             onDirectSwipesUnavailable?()
@@ -665,7 +667,7 @@ final class GuestScreenInput {
             return postKey(key.virtualCode, flags: modifierFlags(modifiers), focusedPID: pid, source: source)
         case .systemShortcut(let shortcut, let pid):
             guard destination == .desktop else { return .focusUnavailable }
-            return postKey(shortcut.keyCode, flags: shortcut.flags, focusedPID: pid, source: source, keepIntrinsicFlags: true)
+            return postKey(shortcut.keyCode, flags: shortcut.flags, focusedPID: pid, source: source)
         case .modifier(let modifier, let down, let flags):
             guard destination == .desktop else { return .focusUnavailable }
             return postModifier(modifier, down: down, flags: flags, source: source) ? nil : .eventCreationFailed
@@ -714,7 +716,7 @@ final class GuestScreenInput {
         }
         for down in [true, false] {
             guard let cg = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return .eventCreationFailed }
-            cg.flags = flags
+            cg.flags = flags.union(cg.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
             guard let base = NSEvent(cgEvent: cg),
                   let key = NSEvent.keyEvent(with: base.type, location: .zero, modifierFlags: base.modifierFlags,
                                              timestamp: base.timestamp, windowNumber: window.windowNumber, context: nil,
@@ -783,14 +785,14 @@ final class GuestScreenInput {
     }
 
     private static func postKey(_ code: CGKeyCode, flags: CGEventFlags, focusedPID: pid_t?, source: CGEventSource,
-                                text: [UniChar] = [], keepIntrinsicFlags: Bool = false) -> Rejection? {
+                                text: [UniChar] = []) -> Rejection? {
         // A Unicode paste can span several event pairs. Stop if focus changes.
         guard GuestScreenSystemSession.isActive else { return .inactiveSession }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == focusedPID else { return .focusUnavailable }
         guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
               let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return .eventCreationFailed }
         for event in [down, up] {
-            event.flags = keepIntrinsicFlags ? flags.union(event.flags.intersection([.maskSecondaryFn, .maskNumericPad])) : flags
+            event.flags = flags.union(event.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
             if !text.isEmpty {
                 event.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
             }
@@ -846,8 +848,9 @@ extension UnifiedWorkspaceWindow {
         let display: TerminalDisplay
         switch workspace.selectedTab {
         case let .local(session)? where session.state == .active: display = session.display
-        case let .remote(_, session, _)? where session.terminalState == .active && session.remoteTerminalInputAllowed:
-            display = session.terminalDisplay
+        case let .remote(tab)? where tab.peer.session.remoteTerminalInputAllowed:
+            guard let stream = workspace.attachment(for: tab.peer), stream.state == .active else { return nil }
+            display = stream.display
         default: return nil
         }
         guard attachedSheet == nil, sheetParent == nil, navigation.page == .terminal, isOnSharedDisplay(displayBounds),
@@ -870,7 +873,14 @@ extension GuestScreenInput.Environment {
     }
 }
 
-private extension GuestInputFrame.Key {
+extension GuestInputFrame.Key {
+    private static let keysByVirtualCode = Dictionary(uniqueKeysWithValues: allCases.map { ($0.virtualCode, $0) })
+
+    init?(virtualCode: CGKeyCode) {
+        guard let key = Self.keysByVirtualCode[virtualCode] else { return nil }
+        self = key
+    }
+
     var virtualCode: CGKeyCode {
         switch self {
         case .returnKey: return CGKeyCode(kVK_Return)
@@ -934,6 +944,50 @@ private extension GuestInputFrame.Key {
         case .period: return CGKeyCode(kVK_ANSI_Period)
         case .slash: return CGKeyCode(kVK_ANSI_Slash)
         case .grave: return CGKeyCode(kVK_ANSI_Grave)
+        case .isoSection: return CGKeyCode(kVK_ISO_Section)
+        case .jisYen: return CGKeyCode(kVK_JIS_Yen)
+        case .jisUnderscore: return CGKeyCode(kVK_JIS_Underscore)
+        case .jisEisu: return CGKeyCode(kVK_JIS_Eisu)
+        case .jisKana: return CGKeyCode(kVK_JIS_Kana)
+        case .jisKeypadComma: return CGKeyCode(kVK_JIS_KeypadComma)
+        case .keypadDecimal: return CGKeyCode(kVK_ANSI_KeypadDecimal)
+        case .keypadMultiply: return CGKeyCode(kVK_ANSI_KeypadMultiply)
+        case .keypadPlus: return CGKeyCode(kVK_ANSI_KeypadPlus)
+        case .keypadClear: return CGKeyCode(kVK_ANSI_KeypadClear)
+        case .keypadDivide: return CGKeyCode(kVK_ANSI_KeypadDivide)
+        case .keypadEnter: return CGKeyCode(kVK_ANSI_KeypadEnter)
+        case .keypadMinus: return CGKeyCode(kVK_ANSI_KeypadMinus)
+        case .keypadEquals: return CGKeyCode(kVK_ANSI_KeypadEquals)
+        case .keypad0: return CGKeyCode(kVK_ANSI_Keypad0)
+        case .keypad1: return CGKeyCode(kVK_ANSI_Keypad1)
+        case .keypad2: return CGKeyCode(kVK_ANSI_Keypad2)
+        case .keypad3: return CGKeyCode(kVK_ANSI_Keypad3)
+        case .keypad4: return CGKeyCode(kVK_ANSI_Keypad4)
+        case .keypad5: return CGKeyCode(kVK_ANSI_Keypad5)
+        case .keypad6: return CGKeyCode(kVK_ANSI_Keypad6)
+        case .keypad7: return CGKeyCode(kVK_ANSI_Keypad7)
+        case .keypad8: return CGKeyCode(kVK_ANSI_Keypad8)
+        case .keypad9: return CGKeyCode(kVK_ANSI_Keypad9)
+        case .f1: return CGKeyCode(kVK_F1)
+        case .f2: return CGKeyCode(kVK_F2)
+        case .f3: return CGKeyCode(kVK_F3)
+        case .f4: return CGKeyCode(kVK_F4)
+        case .f5: return CGKeyCode(kVK_F5)
+        case .f6: return CGKeyCode(kVK_F6)
+        case .f7: return CGKeyCode(kVK_F7)
+        case .f8: return CGKeyCode(kVK_F8)
+        case .f9: return CGKeyCode(kVK_F9)
+        case .f10: return CGKeyCode(kVK_F10)
+        case .f11: return CGKeyCode(kVK_F11)
+        case .f12: return CGKeyCode(kVK_F12)
+        case .f13: return CGKeyCode(kVK_F13)
+        case .f14: return CGKeyCode(kVK_F14)
+        case .f15: return CGKeyCode(kVK_F15)
+        case .f16: return CGKeyCode(kVK_F16)
+        case .f17: return CGKeyCode(kVK_F17)
+        case .f18: return CGKeyCode(kVK_F18)
+        case .f19: return CGKeyCode(kVK_F19)
+        case .f20: return CGKeyCode(kVK_F20)
         }
     }
 }

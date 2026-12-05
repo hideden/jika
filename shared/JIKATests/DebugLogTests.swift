@@ -62,6 +62,16 @@ final class DebugLogTests: XCTestCase {
         XCTAssertFalse(contents.contains("after-export"))
     }
 
+    func testConnectionDetailsExportAsOneEntryWithIndentedLines() throws {
+        let log = DebugLogStore()
+        log.recordConnection("ice.offer.remote connection=test",
+                             detail: "a=ice-pwd:example\r\na=candidate:1 1 udp 1 192.0.2.4 49153 typ host\r\n\u{1b}spoofed")
+        XCTAssertEqual(log.entries.count, 1)
+        let report = log.exportText()
+        XCTAssertTrue(report.contains("ice.offer.remote connection=test\n  a=ice-pwd:example\n"))
+        XCTAssertTrue(report.contains("\n  a=candidate:1 1 udp 1 192.0.2.4 49153 typ host\n  \\u{1b}spoofed\n"))
+    }
+
     func testBackgroundAndForegroundProducersCanWriteWhileTakingSnapshots() {
         let log = DebugLogStore()
         DispatchQueue.concurrentPerform(iterations: 200) { i in

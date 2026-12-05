@@ -17,33 +17,52 @@ final class DebugLogStore: ObservableObject, @unchecked Sendable {
     }()
 
     private let capacity = 1_000
+    private let byteCapacity = 8_000_000
+    private let detailCapacity = 512 * 1024
     private let lock = NSLock()
     private var buffer: [Entry] = []
-    private var oldest = 0
+    private var bufferBytes = 0
     private var sequence: UInt64 = 0
     private var notificationPending = false
     let objectWillChange = ObservableObjectPublisher()
 
     var entries: [Entry] {
-        lock.withLock {
-            guard oldest != 0 else { return buffer }
-            return Array(buffer[oldest...]) + buffer[..<oldest]
-        }
+        lock.withLock { buffer }
     }
 
     /// Supply fixed event names and validated diagnostic fields only, never payloads or key material.
     func record(_ message: String, at date: Date = .now) {
+        recordConnection(message, detail: nil, at: date)
+    }
+
+    /// Connection details can contain network addresses, SDP, and WebRTC statistics.
+    func recordConnection(_ message: String, detail: String?, at date: Date = .now) {
         guard !message.isEmpty, message.utf8.count <= 1_024,
               message.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil else { return }
-        let line = "\(date.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))) \(message)"
+        var line = "\(date.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))) \(message)"
+        if let detail, !detail.isEmpty {
+            let bytes = detail.utf8
+            let text = String(decoding: bytes.prefix(detailCapacity), as: UTF8.self)
+            let controls = CharacterSet.controlCharacters
+            for row in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+                line += "\n  "
+                for scalar in row.unicodeScalars {
+                    if controls.contains(scalar), scalar != "\t" {
+                        line += "\\u{\(String(scalar.value, radix: 16))}"
+                    } else {
+                        line.unicodeScalars.append(scalar)
+                    }
+                }
+            }
+            if bytes.count > detailCapacity { line += "\n  [connection details truncated]" }
+        }
+        let size = line.utf8.count + 1
         let notify = lock.withLock {
             sequence += 1
-            let entry = Entry(id: sequence, line: line)
-            if buffer.count < capacity {
-                buffer.append(entry)
-            } else {
-                buffer[oldest] = entry
-                oldest = (oldest + 1) % capacity
+            buffer.append(Entry(id: sequence, line: line))
+            bufferBytes += size
+            while buffer.count > capacity || bufferBytes > byteCapacity {
+                bufferBytes -= buffer.removeFirst().line.utf8.count + 1
             }
             guard !notificationPending else { return false }
             notificationPending = true

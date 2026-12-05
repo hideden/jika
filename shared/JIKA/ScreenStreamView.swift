@@ -9,10 +9,12 @@ struct ScreenStreamView: View {
     var onReturn: (() -> Void)? = nil
     #if os(macOS)
     @FocusState private var wakeButtonFocused: Bool
+    @State private var presentationID = UUID()
     #elseif os(iOS)
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(ScreenSwipeMode.preferenceKey) private var swipeMode = ScreenSwipeMode.deviceDefault
+    @AppStorage(ScreenSwipeFingerCount.preferenceKey) private var swipeFingerCount = ScreenSwipeFingerCount.four
     @State private var viewportSize: CGSize = .zero
     @State private var zoom: (screen: ObjectIdentifier, factor: CGFloat)?
 
@@ -33,10 +35,10 @@ struct ScreenStreamView: View {
     #endif
 
     var body: some View {
+        let inputGrant = model.draftInputGrant
         #if os(iOS)
         let report = viewportReport
         let screen = ObjectIdentifier(model)
-        let inputGrant = model.draftInputGrant
         #endif
         VStack(spacing: 0) {
             #if os(macOS)
@@ -74,7 +76,8 @@ struct ScreenStreamView: View {
                     #if os(iOS)
                     GuestRemoteTouchSurface(image: image, controlEnabled: model.canSendRemoteControl && scenePhase == .active,
                                             inputGrant: inputGrant,
-                                            swipeMode: swipeMode.effective(supportsDirect: model.supportsDirectSwipes),
+                                            swipeMode: swipeMode.effective(supportsDirect: model.directSwipeFingerCounts.contains(swipeFingerCount.rawValue)),
+                                            swipeFingerCount: swipeFingerCount,
                                             cursorMode: model.activeCursorMode, remoteCursor: model.remoteCursorPosition,
                                             didPresentImage: model.didPresentScreenImage,
                                             didChangeZoom: { zoom = (screen, $0) },
@@ -86,10 +89,13 @@ struct ScreenStreamView: View {
                         .accessibilityIdentifier("screen.image")
                         .id(screen)
                     #else
-                    MacRemoteControlSurface(image: image, controlEnabled: model.canSendRemoteControl,
-                                            send: model.enqueueRemoteControl)
+                    MacRemoteControlSurface(image: image, inputGrant: inputGrant) { frame in
+                        guard let inputGrant, model.draftInputGrant == inputGrant else { return }
+                        model.enqueueRemoteControl(frame)
+                    }
                         .accessibilityLabel("screen.sharing.mac.display")
                         .accessibilityIdentifier("screen.image")
+                        .id(ObjectIdentifier(model))
                     #endif
                 } else {
                     ProgressView("screen.video.waiting")
@@ -111,7 +117,12 @@ struct ScreenStreamView: View {
                 Text(message).font(.callout).foregroundStyle(JIKAStyle.danger).padding()
             }
         }
-        .onAppear { GuestDiagnostics.record("viewer.screen.visible") }
+        .onAppear {
+            GuestDiagnostics.record("viewer.screen.visible")
+            #if os(macOS)
+            model.setGuestScreenVisible(true, presentation: presentationID)
+            #endif
+        }
         #if os(iOS)
         .task(id: report) {
             guard !Task.isCancelled, let report else { return }
@@ -120,11 +131,19 @@ struct ScreenStreamView: View {
         .onChange(of: showsImage) { _, visible in
             if !visible { zoom = nil }
         }
-        .onDisappear {
-            zoom = nil
-            model.endScreenPresentation()
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { model.setScreenAudioEnabled(false) }
         }
         #endif
+        .onDisappear {
+            model.setScreenAudioEnabled(false)
+            #if os(macOS)
+            model.setGuestScreenVisible(false, presentation: presentationID)
+            #elseif os(iOS)
+            zoom = nil
+            model.endScreenPresentation()
+            #endif
+        }
     }
 
     private var sleepingDisplay: some View {
@@ -178,7 +197,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
 
     private struct StreamState: Equatable {
         var hasControlGrant = false
-        var supportsDirectSwipes = false
+        var directSwipeFingerCounts: Set<Int> = []
         var displayIsAsleep = false
         var imageSize: CGSize?
         var inputTarget: UUID?
@@ -193,11 +212,11 @@ struct PhoneScreenViewerLayout<Content: View>: View {
             image.map { CGSize(width: $0.width, height: $0.height) }
         }.removeDuplicates()
         return screen.$canSendRemoteControl
-            .combineLatest(screen.$isRemoteDisplayAsleep, sizes, screen.$supportsDirectSwipes)
+            .combineLatest(screen.$isRemoteDisplayAsleep, sizes, screen.$directSwipeFingerCounts)
             .combineLatest(screen.$inputTargetRevision)
             .map { video, revision in
                 let (allowed, asleep, size, direct) = video
-                return StreamState(hasControlGrant: allowed, supportsDirectSwipes: direct,
+                return StreamState(hasControlGrant: allowed, directSwipeFingerCounts: direct,
                                    displayIsAsleep: asleep, imageSize: asleep ? nil : size,
                                    inputTarget: allowed && !asleep && size != nil ? revision : nil)
             }
@@ -220,7 +239,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                     .overlay {
                         if draft == nil, password == nil {
                             ScreenFloatingMenu(page: $menuPage, screen: screen, receivedSize: stream.imageSize,
-                                               supportsDirectSwipes: stream.supportsDirectSwipes,
+                                               directSwipeFingerCounts: stream.directSwipeFingerCounts,
                                                inputTarget: scenePhase == .active ? stream.inputTarget : nil,
                                                onReturn: { if let onReturn { onReturn() } else { dismiss() } })
                         }
@@ -254,8 +273,6 @@ struct PhoneScreenViewerLayout<Content: View>: View {
             }
         }
         .accessibilityHidden(password != nil)
-        // Leave the keyboard region intact: presenting the software keyboard resizes the
-        // UIKit touch surface and its aspect-fit transform together.
         .overlay {
             if let request = password {
                 PasswordInputEditor(onCancel: { password = nil }) { text in
@@ -276,6 +293,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
             }
         }
         .ignoresSafeArea(.container, edges: .bottom)
+        .modifier(DockedKeyboardAvoidance())
         .background(Color.black.ignoresSafeArea())
         .immersiveScreenPresentation(prefersHorizontalBars: true)
         .preferredColorScheme(appAppearance.colorScheme)

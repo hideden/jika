@@ -39,6 +39,7 @@ final class MacGuestReception: ObservableObject {
     }
 
     struct Entry: Identifiable {
+        let exchangeID = UUID()
         let id: Int
         let method: GuestExchangeMethod
         let stunURL: String?
@@ -52,6 +53,11 @@ final class MacGuestReception: ObservableObject {
     @Published private(set) var entries: [Entry] = []
     private var observations: [Int: AnyCancellable] = [:]
     private var nextID = 1
+    private let preferences: UserDefaults
+
+    init(preferences: UserDefaults = .standard) {
+        self.preferences = preferences
+    }
 
     var connected: [Entry] { entries.filter { $0.model.phase == .connected } }
 
@@ -60,9 +66,11 @@ final class MacGuestReception: ObservableObject {
     }
 
     func open(_ method: GuestExchangeMethod, stunURL: () throws -> String?) throws -> Entry {
+        guard method.isEnabled(in: preferences) else { throw GuestExchangeMethod.Disabled() }
         if let pending = pending(method) { return pending }
         let server = method == .manual ? nil : try stunURL()
-        let entry = Entry(id: nextID, method: method, stunURL: server, model: GuestConnectionModel(), services: InvitationServices())
+        let model = GuestConnectionModel(qualityPreferences: preferences, method: method)
+        let entry = Entry(id: nextID, method: method, stunURL: server, model: model, services: InvitationServices())
         nextID += 1
         entries.append(entry)
         observations[entry.id] = entry.model.$phase.removeDuplicates()
@@ -128,18 +136,50 @@ struct MacReceivingGuestTransports: View {
 @MainActor
 struct MacGuestReceptionSection: View {
     @ObservedObject var reception: MacGuestReception
-    let setup: SessionModel
+    @ObservedObject var setup: SessionModel
     let showConnected: (MacGuestReception.Entry) -> Void
     @State private var showing: MacGuestReception.Entry?
     @State private var error: String?
     @State private var method: GuestExchangeMethod = .qr
+    let initialMethod: GuestExchangeMethod?
+    private var pushEnabled: Bool { setup.isConnectionRouteEnabled(.apns) }
+    @State private var editingPermissions = false
+
+    init(reception: MacGuestReception, setup: SessionModel, initialMethod: GuestExchangeMethod? = nil,
+         showConnected: @escaping (MacGuestReception.Entry) -> Void) {
+        self.reception = reception
+        self.setup = setup
+        self.initialMethod = initialMethod
+        self.showConnected = showConnected
+        _method = State(initialValue: initialMethod ?? .qr)
+    }
 
     var body: some View {
+        GeometryReader { area in
+            invitation(compactQR: method == .qr && area.size.height < 540)
+        }
+        .onAppear { if initialMethod != nil { start() } }
+        .onChange(of: pushEnabled, initial: true) { _, enabled in
+            if !enabled { method = .manual }
+        }
+    }
+
+    private func invitation(compactQR: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Text("guest.invite.action").font(.headline)
                 Spacer()
                 if let showing {
+                    if compactQR {
+                        Button { editingPermissions = true } label: {
+                            Label("guest.permissions", systemImage: "slider.horizontal.3")
+                        }
+                        .help("guest.permissions")
+                        .popover(isPresented: $editingPermissions) {
+                            InvitationServiceEditor(services: showing.services)
+                                .frame(width: 360).padding(12)
+                        }
+                    }
                     Button("invitation.cancel", role: .destructive) {
                         reception.remove(showing)
                         self.showing = nil
@@ -148,16 +188,20 @@ struct MacGuestReceptionSection: View {
             }
             .padding(.horizontal, 18).frame(height: 48)
             Divider()
-            Picker("invitation.method", selection: $method) {
-                ForEach(GuestExchangeMethod.allCases, id: \.self) {
-                    Text($0 == .manual ? L("exchange.method.manual") : $0.sourceTitle).tag($0)
+            if pushEnabled && initialMethod == nil {
+                Picker("invitation.method", selection: $method) {
+                    ForEach(GuestExchangeMethod.allCases, id: \.self) {
+                        Text($0 == .manual ? L("exchange.method.manual") : $0.sourceTitle).tag($0)
+                    }
                 }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+                .padding([.horizontal, .top], 16)
             }
-            .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
-            .padding([.horizontal, .top], 16)
             if let showing {
-                InvitationServiceEditor(services: showing.services)
-                    .padding(.horizontal, 16).padding(.top, 10)
+                if !compactQR {
+                    InvitationServiceEditor(services: showing.services)
+                        .padding(.horizontal, 16).padding(.top, 10)
+                }
                 GuestConnectionView(hosting: true, stunURL: showing.stunURL, method: showing.method,
                                     retainedModel: showing.model, onReturn: { self.showing = nil })
                     .id(showing.id)

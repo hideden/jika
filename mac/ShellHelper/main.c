@@ -85,9 +85,14 @@ static bool writePending(int fd, struct buffer *pending) {
 }
 
 static bool validSize(const uint8_t *payload, size_t length, struct winsize *size) {
-    if (length != 4) return false;
+    if (length != 4 && length != 8) return false;
     size->ws_col = ((unsigned)payload[0] << 8) | payload[1];
     size->ws_row = ((unsigned)payload[2] << 8) | payload[3];
+    if (length == 8) {
+        size->ws_xpixel = ((unsigned)payload[4] << 8) | payload[5];
+        size->ws_ypixel = ((unsigned)payload[6] << 8) | payload[7];
+        if (!size->ws_xpixel || !size->ws_ypixel) return false;
+    }
     return size->ws_col >= 1 && size->ws_col <= 500 && size->ws_row >= 1 && size->ws_row <= 300;
 }
 
@@ -130,7 +135,9 @@ static bool startTerminal(struct terminal *terminal, struct winsize *size) {
             setenv("SHELL", shell, 1);
         }
         if (account) setenv("HOME", account->pw_dir, 0);
-        setenv("TERM", "xterm-256color", 1);
+        const char *sixel = getenv("JIKA_SIXEL_TTY");
+        setenv("TERM", sixel && strcmp(sixel, "1") == 0 ? "jika-sixel" : "xterm-256color", 1);
+        unsetenv("JIKA_SIXEL_TTY");
         // A login shell reads the user's login environment even when JIKA
         // was launched by Finder. Its current directory comes from the parent.
         char *loginName;

@@ -7,8 +7,9 @@
     const label = "peerlink.text.v1";
     const terminalLabel = "peerlink.terminal.v1";
     const terminalResumeProtocol = "jika-terminal-resume-v1";
-    const fileLabel = "jika-files-v1";
+    const fileLabel = "jika-files-v2";
     const maxFileFrameBytes = 60 * 1024;
+    const maxFileBufferedBytes = 1024 * 1024;
     const browserLabel = "jika-browser-v1";
     const maxBrowserFrameBytes = 20 * 1024;
     const displayNameLabel = "jika-device-name-v1";
@@ -42,6 +43,8 @@
     const videoCodecProtocol = "jika-screen-codec-v1";
     const videoQualityPrefix = "jika-quality/";
     const videoViewportPrefix = "jika-viewer-viewport/";
+    const screenAudioPrefix = "jika-screen-audio-v1/";
+    const maxScreenAudioBytes = 1276; // ScreenAudioFormat.maxPayload, one Opus frame.
     const cursorModePrefix = "cursor-mode/";
     const cursorPositionPrefix = "cursor-position/";
     // Match GuestInputFrame.maximumBytes. The envelope can escape the input a second time.
@@ -57,6 +60,7 @@
     const routeRecoveryMilliseconds = 30000;
     const finalRouteProbeMilliseconds = 2000;
     const iceStates = ["new", "checking", "connected", "completed", "disconnected", "failed", "closed"];
+    const iceGatheringStates = ["new", "gathering", "complete"];
     const connectionStates = ["new", "connecting", "connected", "disconnected", "failed", "closed"];
     const rtcErrorDetails = ["data-channel-failure", "dtls-failure", "fingerprint-failure", "sctp-failure",
         "sdp-syntax-error", "hardware-encoder-not-available", "hardware-encoder-error"];
@@ -68,7 +72,13 @@
             const message = {
                 token: session.token, event, value, screenID: session.registeredScreenID || "", networkInterrupted
             };
-            if (event === "guestControlGrant") message.directTrackpad = !!value && session.guestDirectTrackpad === true;
+            if (event === "guestControlGrant") {
+                message.directTrackpad = !!value && session.guestDirectTrackpad === true;
+                message.threeFingerTrackpad = message.directTrackpad && session.guestThreeFingerTrackpad === true;
+            }
+            if (event === "guestScreenAudioPacket" || event === "guestScreenAudioRequested") {
+                message.audioRevision = session.screenAudioRevision;
+            }
             window.webkit.messageHandlers.peerEvents.postMessage(message);
         }
     }
@@ -81,6 +91,76 @@
             rx: code(error?.receivedAlert, 255),
             tx: code(error?.sentAlert, 255)
         };
+    }
+
+    function iceDiagnostic(session, event, fields = [], detail) {
+        // A final stats reply can arrive after disposal of the peer it describes.
+        if (session.token !== latestToken) return;
+        const {iceConnectionState, iceGatheringState, connectionState, signalingState} = session.pc;
+        const ice = iceStates.includes(iceConnectionState) ? iceConnectionState : "unknown";
+        const gathering = iceGatheringStates.includes(iceGatheringState) ? iceGatheringState : "unknown";
+        try {
+            const value = [event, "mode=" + session.mode, "role=" + session.role, "ice=" + ice, "gathering=" + gathering,
+                "pc=" + (connectionState || "unknown"), "signaling=" + (signalingState || "unknown"), ...fields].join(" ");
+            const message = {token: session.token, event: "iceDiagnostic", value};
+            if (typeof detail === "string") message.detail = detail;
+            window.webkit.messageHandlers.peerEvents.postMessage(message);
+        } catch {
+            // Diagnostics must not affect negotiation.
+        }
+    }
+
+    function iceErrorDiagnostic(session, operation, error) {
+        iceDiagnostic(session, "ice.error", ["operation=" + operation], JSON.stringify({
+            name: error?.name, message: String(error?.message ?? error),
+            sdpLineNumber: error?.sdpLineNumber, ...rtcErrorSnapshot(error)
+        }, null, 2));
+    }
+
+    function iceStatsDiagnostic(session, event, report, fields = []) {
+        try {
+            const {pair, transport} = selectedPath(report);
+            const dtls = session.pc.sctp?.transport;
+            iceDiagnostic(session, event, fields, JSON.stringify({
+                selectedPair: pair?.id, transport: transport?.id,
+                selected: pair ? signaledEndpoints(session, report, pair) : undefined,
+                iceRole: dtls?.iceTransport?.role, dtlsState: dtls?.state, sctpState: session.pc.sctp?.state,
+                stats: [...report.values()]
+            }, null, 2));
+        } catch (error) {
+            iceErrorDiagnostic(session, "getStats", error);
+        }
+    }
+
+    async function captureICEStats(session, trigger) {
+        try {
+            const report = await session.pc.getStats();
+            iceStatsDiagnostic(session, "ice.stats", report, ["trigger=" + trigger]);
+        } catch (error) {
+            iceErrorDiagnostic(session, "getStats", error);
+        }
+    }
+
+    function iceAddressKind(address) {
+        if (iceMDNSHost(address)) return "mdns";
+        if (numericAddress(address)) return address.includes(":") ? "ipv6" : "ipv4";
+        return "unknown";
+    }
+
+    function iceDescriptionDiagnostic(session, description, sdp, deferred = false) {
+        if (typeof sdp !== "string") return;
+        const counts = {host: 0, srflx: 0, prflx: 0, ipv4: 0, ipv6: 0, mdns: 0, unknown: 0};
+        const lines = sdp.split(/\r?\n/);
+        for (const line of lines) {
+            if (!line.startsWith("a=candidate:")) continue;
+            const fields = line.trim().split(/\s+/);
+            const type = fields[7]?.toLowerCase();
+            if (!directTypes.includes(type)) continue;
+            counts[type]++;
+            counts[iceAddressKind(fields[4])]++;
+        }
+        iceDiagnostic(session, description, [...Object.entries(counts).map(([key, count]) => key + "=" + count),
+            "end=" + Number(lines.includes("a=end-of-candidates")), "deferred=" + Number(deferred)], sdp);
     }
 
     function guestDiagnostic(session, category, snapshot = {}, token = session?.token) {
@@ -109,7 +189,7 @@
         return fields.length ? message + " (" + fields.join(" / ") + ")" : message;
     }
 
-    function observeGuestDTLSErrors(session) {
+    function observeDTLS(session) {
         if (active !== session) return;
         const dtls = session.pc.sctp?.transport;
         if (!dtls || dtls === session.observedGuestDTLS) return;
@@ -117,7 +197,12 @@
         dtls.addEventListener?.("error", event => {
             const snapshot = rtcErrorSnapshot(event?.error);
             session.guestDTLSError = snapshot;
+            iceErrorDiagnostic(session, "dtls", event?.error);
             guestDiagnostic(session, "peer.dtls-error", snapshot);
+        });
+        dtls.addEventListener?.("statechange", () => {
+            if (active !== session) return;
+            iceDiagnostic(session, "ice.dtls-state", ["dtls=" + dtls.state]);
         });
     }
 
@@ -128,6 +213,12 @@
 
     function dispose(session) {
         if (!session || active !== session) return;
+        clearTimeout(session.gateway?.timer);
+        clearTimeout(session.gateway?.openTimer);
+        clearTimeout(session.gateway?.expiry);
+        clearTimeout(session.gateway?.failureTimer);
+        stopGatewayMapping(session);
+        closeScreenAudio(session);
         active = null;
         finishRouteRecovery(session);
         clearTimeout(session.expiry);
@@ -150,6 +241,8 @@
     }
 
     function fail(session, reason, networkInterrupted = false) {
+        iceDiagnostic(session, "ice.failure", ["networkInterrupted=" + Number(networkInterrupted)], reason);
+        void captureICEStats(session, "failure");
         emit(session, "failed", reason, networkInterrupted);
         dispose(session);
     }
@@ -162,6 +255,7 @@
     function deadline(session, delay, reason) {
         clearTimeout(session.expiry);
         session.expiry = setTimeout(() => {
+            iceDiagnostic(session, "ice.timeout", ["reason=" + reason]);
             guestDiagnostic(session, "peer.timeout");
             fail(session, reason);
         }, delay);
@@ -195,6 +289,7 @@
         guestDiagnostic(session, "peer.route-paused");
         session.routeGeneration++;
         session.route = "";
+        closeScreenAudio(session, true);
         clearHeldTerminalRetry(session);
         session.guestVideoNeedsKeyframe = true;
         if (session.role === "offer" && session.terminalOutbound) {
@@ -229,14 +324,37 @@
             channel: null, route: "", pending: [], checking: false, routeGeneration: 0, recovery: null,
             guestVideoSequence: 0, guestVideoNeedsKeyframe: true,
             guestControlGrant: "", guestAdvertisedGrant: "", guestInputSequence: 0,
-            guestDirectTrackpad: false, advertisedDirectTrackpad: false,
+            guestDirectTrackpad: false, advertisedDirectTrackpad: false, guestThreeFingerTrackpad: false,
             takeInputCredit: packetBudget(guestInputBurst, guestInputsPerSecond),
             takeOutputCredit: packetBudget(8, 60)
         };
         active = session;
+        if (stunURL && window.webkit?.messageHandlers?.gatewayMapping) {
+            session.gateway = {};
+            pc.addEventListener("iceconnectionstatechange", () => checkGatewayFallback(session));
+        }
+        pc.oniceconnectionstatechange = () => {
+            if (active !== session) return;
+            iceDiagnostic(session, "ice.state");
+            void captureICEStats(session, "ice-state");
+        };
+        pc.onicegatheringstatechange = () => {
+            if (active !== session) return;
+            const sdp = pc.iceGatheringState === "complete" ? pc.localDescription?.sdp : undefined;
+            iceDiagnostic(session, "ice.gathering", [], sdp);
+        };
+        pc.onicecandidateerror = ({address, port, url, errorCode, errorText}) => {
+            if (active !== session) return;
+            iceDiagnostic(session, "ice.candidate-error", [], JSON.stringify({address, port, url, errorCode, errorText}, null, 2));
+        };
         pc.onicecandidate = ({candidate}) => {
+            if (active !== session) return;
+            iceDiagnostic(session, "ice.candidate.local", [], candidate ? JSON.stringify({
+                candidate: candidate.candidate, sdpMid: candidate.sdpMid,
+                sdpMLineIndex: candidate.sdpMLineIndex, usernameFragment: candidate.usernameFragment
+            }, null, 2) : "End of local candidates");
             const username = candidate?.usernameFragment;
-            if (active !== session || !username || username.length > 256 || !candidate.candidate) return;
+            if (!username || username.length > 256 || !candidate.candidate) return;
             const records = readSignaledCandidates("a=ice-ufrag:" + username + "\r\na=" + candidate.candidate);
             if (!records?.candidates.length) return;
             if (!session.gatheredLocal || session.gatheredLocal.username !== username) session.gatheredLocal = {username, candidates:[]};
@@ -244,7 +362,9 @@
         };
         pc.onconnectionstatechange = () => {
             if (active !== session) return;
+            iceDiagnostic(session, "ice.peer-state");
             session.routeGeneration++;
+            if ((pc.connectionState === "failed" || pc.connectionState === "disconnected") && tryFailedGatewayICE(session)) return;
             if (pc.connectionState === "failed") {
                 guestDiagnostic(session, "peer.failed");
                 const reason = "transport.udp.connection.failed";
@@ -254,6 +374,7 @@
             if (pc.connectionState === "disconnected" && (session.route || session.recovery)) {
                 pauseRoute(session);
             } else if (pc.connectionState === "disconnected" || pc.connectionState === "closed") {
+                void captureICEStats(session, pc.connectionState);
                 guestDiagnostic(session, "peer.disconnected");
                 emit(session, "disconnected");
                 dispose(session);
@@ -262,6 +383,21 @@
             }
         };
         pc.ondatachannel = ({ channel }) => {
+            if (channel.label.startsWith(screenAudioPrefix)) {
+                // Opening the optional channel is the viewer's opt-in. Newer toggles
+                // supersede delayed DCEP opens across unordered SCTP streams.
+                const revision = Number(channel.protocol);
+                if (role === "answer" && screenAudioAuthorized(session) &&
+                    channel.label === screenAudioPrefix + (session.registeredScreenID || "guest") &&
+                    !channel.ordered && channel.maxRetransmits === 0 && channel.maxPacketLifeTime === null &&
+                    Number.isSafeInteger(revision) && String(revision) === channel.protocol &&
+                    revision > (session.screenAudioRevision || 0)) {
+                    closeScreenAudio(session);
+                    session.screenAudioRevision = revision;
+                    attachScreenAudio(session, channel);
+                } else channel.close();
+                return;
+            }
             if (!channel.ordered || channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) {
                 channel.close();
                 return;
@@ -568,6 +704,256 @@
         return [...(sdp || "").matchAll(/^a=ice-ufrag:([^\s]+)\r?$/gm)].at(-1)?.[1];
     }
 
+    // Only advertise prospective ports here. Ask the local gateway after direct ICE stalls.
+    const gatewayAttribute = "a=x-jika-gateway-mapping:";
+    const gatewayPortsAttribute = "a=x-jika-gateway-ports:";
+    const portHintAttribute = "a=x-jika-stun-port-varies:";
+    const gatewayFallbackMilliseconds = 30000;
+
+    function gatewayCandidates(endpoints, sdp, legacy = false) {
+        if (!Array.isArray(endpoints) || endpoints.length > 3) return;
+        if (!endpoints.length) return [];
+        const matches = endpoints.map(e => typeof e === "string" && /^(\d{1,3}(?:\.\d{1,3}){3}):([1-9]\d{0,4})$/.exec(e));
+        const ip = matches[0]?.[1];
+        if (!ip || !numericAddress(ip) || !matches.every(m => m && m[1] === ip)) return;
+        const [a,b,c] = ip.split(".").map(Number);
+        if (a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127) ||
+            (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) ||
+            (a === 192 && (b === 168 || (b === 0 && (c === 0 || c === 2)) || (b === 31 && c === 196) ||
+                (b === 52 && c === 193) || (b === 88 && c === 99) || (b === 175 && c === 48))) ||
+            (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) || (a === 203 && b === 0 && c === 113)) return;
+        const ports = matches.map(m => Number(m[2]));
+        const candidates = readSignaledCandidates(sdp)?.candidates;
+        const ordinaryCount = (sdp.match(/^a=candidate:/gm) || []).length;
+        if (!candidates || ordinaryCount + ports.length > 64 ||
+            ports.some(p => p < 1024 || p > 65535) || candidates.some(c => c.address === ip && ports.includes(c.port))) return;
+        // Every port must derive, in order, from one signaled UDP srflx on this IP.
+        // This also rejects duplicate ports and combining ports from unrelated bases.
+        const valid = candidates.some(candidate => {
+            if (candidate.type !== "srflx" || candidate.address !== ip || !Number.isInteger(candidate.port) ||
+                candidate.port < 1024 || candidate.port > 65535) return false;
+            const masks = ports.map(port => port ^ candidate.port);
+            return masks.every((m,i) => m >= 1 && m <= (legacy ? 1 : 3) && (i === 0 || masks[i-1] < m));
+        });
+        if (!valid) return;
+        return ports.map((port,i) => "candidate:jikagw" + (i ? i + 1 : "") + " 1 udp " + (16777215 - i * 256) +
+            " " + ip + " " + port + " typ srflx raddr 0.0.0.0 rport 0");
+    }
+
+    async function gatewayRequest(session, op, extra = {}) {
+        try {
+            const result = await window.webkit.messageHandlers.gatewayMapping.postMessage({token:session.token, op, ...extra});
+            iceDiagnostic(session, "ice.gateway", ["operation=" + op], JSON.stringify({result, count: extra.count}, null, 2));
+            return result;
+        } catch (error) {
+            iceErrorDiagnostic(session, "gateway." + op, error);
+            throw error;
+        }
+    }
+
+    function selectGatewayCandidates(gateway) {
+        // A capability-only description contributes an empty list but can receive all three.
+        const multiple = gateway.localPorts !== undefined && gateway.remotePorts !== undefined;
+        gateway.localCount = multiple ? gateway.localPorts.length : Number(Boolean(gateway.legacyLocal));
+        gateway.candidates = multiple ? gateway.remotePorts : gateway.legacyRemote || [];
+    }
+
+    async function advertiseGateway(session, sdp) {
+        const gateway = session.gateway;
+        if (!gateway || (session.role === "answer" && !gateway.peer)) return sdp;
+        let result;
+        try { result = await gatewayRequest(session, "prepare", {sdp}); } catch {}
+        if (active !== session) throw Error("transport.connection.ended");
+        const first = typeof result === "string" ? result : result?.endpoint;
+        const endpoints = result?.endpoints ?? (first ? [first] : []);
+        const prefix = Array.isArray(endpoints) && endpoints.length && gatewayCandidates([endpoints[0]], sdp, true)
+            ? endpoints[0] : "";
+        const budget = 65536 - payloadSize(sdp);
+        let attributes = gatewayAttribute + "1" + (prefix ? " " + prefix : "") + "\r\n";
+        if (attributes.length > budget) return sdp;
+        gateway.legacyLocal = prefix;
+        if (session.role === "offer" || gateway.remotePorts !== undefined) {
+            // Truncation must preserve the native plan's prefix: native open receives only its count.
+            const ports = gatewayCandidates(endpoints, sdp) ? endpoints.slice() : (prefix ? [prefix] : []);
+            while (true) {
+                const extended = gatewayPortsAttribute + ["1", ...ports].join(" ") + "\r\n";
+                if (attributes.length + extended.length <= budget) {
+                    gateway.localPorts = ports;
+                    attributes += extended;
+                    break;
+                }
+                if (ports.length <= (prefix ? 1 : 0)) break;
+                ports.pop();
+            }
+        }
+        const hint = portHintAttribute + "1\r\n";
+        if ((prefix || gateway.localPorts?.length) && result?.differentPorts === true && attributes.length + hint.length <= budget) {
+            gateway.localPortVaries = true;
+            attributes += hint;
+        }
+        gateway.advertised = true;
+        selectGatewayCandidates(gateway);
+        return sdp.replace(/^m=/m, attributes + "m=");
+    }
+
+    function remoteGatewayDescription(session, sdp) {
+        const lines = sdp.split("\r\n");
+        const fields = lines.filter(line => line.startsWith(gatewayAttribute));
+        const multi = lines.filter(line => line.startsWith(gatewayPortsAttribute));
+        const hints = lines.filter(line => line.startsWith(portHintAttribute));
+        const ordinary = lines.filter(line => !line.startsWith(gatewayAttribute) &&
+            !line.startsWith(gatewayPortsAttribute) && !line.startsWith(portHintAttribute));
+        const media = lines.findIndex(line => line.startsWith("m="));
+        const sessionField = matches => matches.length === 1 && lines.indexOf(matches[0]) < media;
+        const gateway = session.gateway;
+        if (gateway && (session.role === "answer" || gateway.advertised) && sessionField(fields)) {
+            const field = fields[0].slice(gatewayAttribute.length);
+            const first = field.startsWith("1 ") && field.slice(2);
+            const legacy = field === "1" ? [] : first && gatewayCandidates([first], sdp, true);
+            if (legacy) {
+                gateway.peer = true;
+                gateway.legacyRemote = legacy;
+                if ((session.role === "answer" || gateway.localPorts !== undefined) && sessionField(multi)) {
+                    const [version, ...ports] = multi[0].slice(gatewayPortsAttribute.length).split(" ");
+                    if (version === "1" && (!first || ports[0] === first)) {
+                        gateway.remotePorts = gatewayCandidates(ports, sdp);
+                    }
+                }
+                gateway.peerPortVaries = Boolean(legacy.length || gateway.remotePorts?.length) &&
+                    sessionField(hints) && hints[0] === portHintAttribute + "1";
+                selectGatewayCandidates(gateway);
+                gateway.end = ordinary.includes("a=end-of-candidates");
+                return ordinary.filter(line => line !== "a=end-of-candidates").join("\r\n");
+            }
+        }
+        return ordinary.join("\r\n");
+    }
+
+    function stopGatewayMapping(session) {
+        if (!session.gateway?.mappingRequested) return;
+        session.gateway.mappingRequested = false;
+        gatewayRequest(session, "stop").catch(() => {});
+    }
+
+    async function finishGatewayCandidates(session) {
+        if (!session.gateway?.end || active !== session) return;
+        session.gateway.end = false;
+        try { await session.pc.addIceCandidate({candidate:"", sdpMLineIndex:0}); } catch {}
+    }
+
+    function checkGatewayFallback(session) {
+        const gateway = session.gateway, pc = session.pc;
+        if (active !== session || !gateway?.peer || !session.localCandidates || session.deferredRemoteCandidates) return;
+        const ice = pc.iceConnectionState;
+        const connected = ice === "connected" || ice === "completed";
+        if (connected && !gateway.hadWorkingICE) {
+            gateway.hadWorkingICE = true;
+            clearTimeout(gateway.expiry);
+            clearTimeout(gateway.failureTimer);
+            clearTimeout(gateway.openTimer);
+            gateway.openTimer = null;
+            if (gateway.mappingRequested) {
+                // Keep the lease that may carry this pair, but stop trying additional router ports.
+                gatewayRequest(session, "iceConnected").catch(() => {});
+            }
+        }
+        if (gateway.finished) return;
+        if (!gateway.advertised || (!gateway.candidates.length && !gateway.localCount) || connected) {
+            clearTimeout(gateway.timer);
+            gateway.finished = true;
+            void finishGatewayCandidates(session);
+        } else if (ice === "checking" && !gateway.timer) {
+            gateway.timer = setTimeout(() => activateGatewayFallback(session), 6000);
+        }
+    }
+
+    function tryFailedGatewayICE(session) {
+        const gateway = session.gateway, pc = session.pc;
+        if (pc.iceConnectionState !== "failed" || !gateway?.peer || !gateway.advertised || gateway.hadWorkingICE ||
+            (!gateway.candidates.length && !gateway.localCount) || !session.localCandidates || !session.remoteCandidates ||
+            session.deferredRemoteCandidates || session.route || session.recovery || pc.sctp?.transport?.state === "failed" ||
+            indicatesAuthenticationFailure(session.guestDTLSError)) return false;
+        if (gateway.failureTimer) return true;
+        if (gateway.finished && !(gateway.fallbackUntil > Date.now())) return false;
+        clearTimeout(gateway.timer);
+        // WebKit may exhaust its checklist before our delay or while a router is trying a later port.
+        // Give this generation a single bounded grace period in either case.
+        const grace = Math.min(12000, (gateway.fallbackUntil ?? Infinity) - Date.now());
+        gateway.failureTimer = setTimeout(() => {
+            if (active === session && !["connected", "completed"].includes(pc.iceConnectionState)) {
+                fail(session, "transport.udp.connection.failed", true);
+            }
+        }, grace);
+        if (gateway.openTimer) requestGatewayMapping(session);
+        else if (!gateway.finished) void activateGatewayFallback(session, true);
+        return true;
+    }
+
+    async function gatewayPairSucceeded(pc) {
+        let timer;
+        try {
+            // Background WebKit can leave a statistics read pending as ICE timers advance.
+            const stats = await Promise.race([pc.getStats(), new Promise(resolve => { timer = setTimeout(resolve, 750); })]);
+            return [...(stats?.values() ?? [])].some(s => s.type === "candidate-pair" && s.state === "succeeded");
+        } catch { return false; }
+        finally { clearTimeout(timer); }
+    }
+
+    function requestGatewayMapping(session) {
+        const gateway = session.gateway, pc = session.pc;
+        clearTimeout(gateway.openTimer);
+        gateway.openTimer = null;
+        if (active !== session || gateway.mappingRequested || gateway.hadWorkingICE ||
+            !["checking", "failed"].includes(pc.iceConnectionState) || pc.sctp?.transport?.state === "failed" ||
+            indicatesAuthenticationFailure(session.guestDTLSError)) return;
+        gateway.mappingRequested = true;
+        gatewayRequest(session, "open", {count:gateway.localCount}).catch(() => {});
+        gateway.expiry = setTimeout(() => {
+            if (active === session && !["connected","completed"].includes(pc.iceConnectionState)) stopGatewayMapping(session);
+        }, gatewayFallbackMilliseconds);
+    }
+
+    async function activateGatewayFallback(session, iceFailed = false) {
+        const gateway = session.gateway, pc = session.pc;
+        if (active !== session || gateway.finished) return;
+        gateway.timer = null;
+        // DTLS or data-channel failures on a working ICE pair cannot be repaired by a port mapping.
+        let workingPair = false;
+        if (!iceFailed) {
+            if (pc.iceConnectionState !== "checking") return checkGatewayFallback(session);
+            workingPair = await gatewayPairSucceeded(pc);
+            if (active !== session || gateway.finished || pc.iceConnectionState !== "checking") return;
+        }
+        gateway.finished = true;
+        if (!workingPair) {
+            gateway.fallbackUntil = Date.now() + gatewayFallbackMilliseconds;
+            if (gateway.localCount) {
+                if (gateway.localPortVaries && gateway.candidates.length && !gateway.peerPortVaries) {
+                    // Let this socket initiate checks to the peer's prospective endpoint first.
+                    // A silent auxiliary STUN server can never trigger this delay.
+                    gateway.openTimer = setTimeout(async () => {
+                        const succeeded = await gatewayPairSucceeded(pc);
+                        if (gateway.openTimer && !succeeded) requestGatewayMapping(session);
+                        else gateway.openTimer = null;
+                    }, 4000);
+                } else {
+                    requestGatewayMapping(session);
+                }
+            }
+            let added = false;
+            for (const candidate of gateway.candidates) {
+                if (active !== session) return;
+                try {
+                    await pc.addIceCandidate({candidate, sdpMLineIndex:0, usernameFragment:session.remoteCandidates.username});
+                    added = true;
+                    iceDiagnostic(session, "ice.candidate.gateway", [], candidate);
+                } catch (error) { iceErrorDiagnostic(session, "gateway.addIceCandidate", error); }
+            }
+            if (!added && gateway.openTimer) requestGatewayMapping(session);
+        }
+        await finishGatewayCandidates(session);
+    }
+
     function readSignaledCandidates(sdp) {
         const username = iceUsername(sdp);
         if (!username) return;
@@ -798,6 +1184,10 @@
             if (active !== session || check !== session.checking || connectionChannel(session)?.readyState !== "open") return;
             if (generation !== session.routeGeneration) return;
             if (session.recovery && !session.recovery.probing && Date.now() >= session.recovery.expires) return finalRouteProbe(session);
+            if (report && session.recovery && !session.recovery.loggedStats) {
+                session.recovery.loggedStats = true;
+                iceStatsDiagnostic(session, "ice.stats", report, ["trigger=recovery"]);
+            }
             const {pair, transport} = report ? selectedPath(report) : {};
             const path = report && selectedLANPath(session, report, pair, transport, previousPath);
             const route = report && selectedRoute(report, pair, path);
@@ -807,7 +1197,21 @@
                 pauseRoute(session);
                 return;
             }
+            if (session.gateway?.mappingRequested && [pair.localCandidateId, pair.remoteCandidateId].every(id => {
+                const address = reportedCandidateAddress(report.get(id));
+                // A native global, ULA or link-local IPv6 pair cannot be using this IPv4 forwarding rule.
+                return unicastAddress(address) && /^(?:[23][\da-f]{3}|f[cd][\da-f]{2}|fe[89ab][\da-f]):/i.test(address);
+            })) stopGatewayMapping(session);
             setLANPath(session, path, previousPath);
+            if (session.loggedICEPair !== path.id || session.recovery) {
+                session.loggedICEPair = path.id;
+                const local = report.get(pair.localCandidateId), remote = report.get(pair.remoteCandidateId);
+                iceStatsDiagnostic(session, "ice.selected", report, [
+                    "local=" + local.candidateType, "remote=" + remote.candidateType,
+                    "localAddress=" + iceAddressKind(reportedCandidateAddress(local)),
+                    "remoteAddress=" + iceAddressKind(reportedCandidateAddress(remote))
+                ]);
+            }
             if (session.route !== route) {
                 const recovered = Boolean(session.recovery);
                 session.route = route;
@@ -873,6 +1277,7 @@
             if (session.pendingGuestAck) publishGuestInputAck(session);
             if (session.cancelInputGrant) flushInterruptedGuestInput(session);
         } catch (error) {
+            iceErrorDiagnostic(session, "verifyRoute", error);
             guestDiagnostic(session, "peer.route-error", rtcErrorSnapshot(error));
             fail(session, error.message);
         } finally {
@@ -1052,6 +1457,7 @@
 
     function attachFiles(session, channel) {
         session.files = channel;
+        channel.bufferedAmountLowThreshold = 64 * 1024;
         channel.onopen = () => announceFiles(session);
         channel.onmessage = ({ data }) => {
             if (active !== session || session.files !== channel) return;
@@ -1070,6 +1476,39 @@
         };
         channel.onerror = () => channel.close();
         announceFiles(session);
+    }
+
+    async function sendFileTexts(session, texts) {
+        const channel = session.files;
+        if (!session.fileReady || channel?.readyState !== "open") throw Error("transport.file.channel.closed");
+        const sizes = texts.map(payloadSize);
+        const total = sizes.reduce((sum, size) => sum + size, 0);
+        if (!texts.length || texts.length > 16 || sizes.some(size => size === 0 || size > maxFileFrameBytes)) {
+            throw Error("transport.file.channel.closed");
+        }
+        if (channel.bufferedAmount + total > maxFileBufferedBytes) {
+            await new Promise((resolve, reject) => {
+                function finish(error) {
+                    clearInterval(timer);
+                    channel.removeEventListener("bufferedamountlow", drained);
+                    channel.removeEventListener("close", closed);
+                    if (error) reject(error); else resolve();
+                }
+                const drained = () => finish();
+                const closed = () => finish(Error("transport.file.channel.closed"));
+                let previous = channel.bufferedAmount;
+                const timer = setInterval(() => {
+                    if (channel.bufferedAmount >= previous) finish(Error("files.transfer.timeout"));
+                    else previous = channel.bufferedAmount;
+                }, 45000);
+                channel.addEventListener("bufferedamountlow", drained);
+                channel.addEventListener("close", closed);
+                if (channel.readyState !== "open") closed();
+                else if (channel.bufferedAmount <= channel.bufferedAmountLowThreshold) drained();
+            });
+            return "busy"; // No part of this group was sent.
+        }
+        texts.forEach((text, index) => sendData(session, channel, text, sizes[index]));
     }
 
     function announceBrowser(session) {
@@ -1340,6 +1779,7 @@
     function connectChannel(session, channel) {
         const opened = () => {
             if (active !== session || session.monitor) return;
+            iceDiagnostic(session, "ice.channel.open", [], channel.label);
             deadline(session, 12000, "transport.udp.route.unverified");
             session.monitor = setInterval(() => updateRoute(session), 1000);
             updateRoute(session);
@@ -1347,6 +1787,7 @@
         channel.onopen = opened;
         channel.onclose = () => {
             if (active !== session) return;
+            iceDiagnostic(session, "ice.channel.closed", [], channel.label);
             guestDiagnostic(session, "video.close");
             // WebKit can close SCTP before delivering the ICE failure callback. Only
             // classify a registered viewer's close as retryable with evidence of ICE loss.
@@ -1363,6 +1804,7 @@
         channel.onerror = event => {
             const reason = "transport.channel.error";
             const snapshot = rtcErrorSnapshot(event?.error);
+            iceErrorDiagnostic(session, "dataChannel", event?.error);
             guestDiagnostic(session, "video.error", snapshot);
             const report = snapshot.detail || snapshot.sctp !== undefined ? snapshot : session.guestDTLSError;
             const networkError = (!snapshot.detail || ["data-channel-failure", "sctp-failure"].includes(snapshot.detail)) &&
@@ -1419,6 +1861,7 @@
                 const grant = frame.slice(screenGrantPrefix.length);
                 if (frame.startsWith(screenGrantPrefix) && (!grant || validGuestGrant(grant))) {
                     session.remoteScreenGrant = grant;
+                    if (grant !== session.subscriptionGrant) closeScreenAudio(session);
                     if (session.route || !grant) emit(session, "registeredScreenGrant", grant);
                     return;
                 }
@@ -1498,6 +1941,66 @@
         };
         channel.onerror = () => channel.close();
         if (channel.readyState === "open") publishVideoViewport(session);
+    }
+
+    function screenAudioAuthorized(session) {
+        if (active !== session || !session.route || session.guestScreen?.readyState !== "open") return false;
+        if (session.mode === "guestScreen") return session.screenAvailable === true;
+        if (session.mode !== "registered" || !session.registeredScreenID || !session.subscriptionGrant) return false;
+        return session.role === "answer"
+            ? !!session.guestControl && session.subscriptionGrant === session.localScreenGrant
+            : session.subscriptionGrant === session.remoteScreenGrant;
+    }
+
+    function closeScreenAudio(session, unavailable = false) {
+        const channel = session.screenAudio;
+        if (!channel) return;
+        session.screenAudio = null;
+        clearTimeout(session.screenAudioOpenTimer);
+        if (session.role === "answer" && session.screenAudioCapturing) {
+            session.screenAudioCapturing = false;
+            emit(session, "guestScreenAudioRequested", "0");
+        } else if (session.role === "offer" && unavailable) {
+            emit(session, "guestScreenAudioUnavailable", channel.protocol);
+        }
+        channel.close();
+    }
+
+    function attachScreenAudio(session, channel) {
+        session.screenAudio = channel;
+        session.screenAudioSequence = 0;
+        channel.binaryType = "arraybuffer";
+        session.screenAudioOpenTimer = setTimeout(() => {
+            if (session.screenAudio === channel) closeScreenAudio(session, true);
+        }, 8000);
+        channel.onopen = () => {
+            if (session.screenAudio !== channel) return;
+            if (!screenAudioAuthorized(session)) { closeScreenAudio(session, true); return; }
+            clearTimeout(session.screenAudioOpenTimer);
+            if (session.role === "answer" && !session.screenAudioCapturing) {
+                session.screenAudioCapturing = true;
+                emit(session, "guestScreenAudioRequested", "1");
+            }
+        };
+        channel.onclose = channel.onerror = () => {
+            if (session.screenAudio === channel) closeScreenAudio(session, true);
+        };
+        const takeCredit = packetBudget(12, 120);
+        channel.onmessage = ({data}) => {
+            if (session.screenAudio !== channel || !screenAudioAuthorized(session)) return;
+            if (session.role !== "offer" || !(data instanceof ArrayBuffer) ||
+                data.byteLength <= 4 || data.byteLength > maxScreenAudioBytes + 4) {
+                closeScreenAudio(session, true);
+                return;
+            }
+            countReceived(session, data);
+            const sequence = new DataView(data).getUint32(0);
+            const distance = (sequence - session.screenAudioSequence) >>> 0;
+            if (!distance || distance >= 0x80000000 || !takeCredit()) return;
+            session.screenAudioSequence = sequence;
+            emit(session, "guestScreenAudioPacket", btoa(String.fromCharCode(...new Uint8Array(data, 4))));
+        };
+        if (channel.readyState === "open") channel.onopen();
     }
 
     function validCursorPosition(value) {
@@ -1664,6 +2167,7 @@
                 const available = data === guestScreenStarted ? "1" : "0";
                 session.screenAvailable = available === "1";
                 if (!session.screenAvailable) {
+                    closeScreenAudio(session);
                     session.displayAsleep = session.announcedDisplayAsleep = undefined;
                     discardCursorPosition(session);
                 }
@@ -1753,6 +2257,7 @@
         session.guestControlGrant = "";
         session.guestAdvertisedGrant = "";
         session.guestDirectTrackpad = session.advertisedDirectTrackpad = false;
+        session.guestThreeFingerTrackpad = false;
         session.guestControlAvailable = false;
         session.guestUsedGrants = undefined;
         session.guestInputSequence = 0;
@@ -1771,6 +2276,7 @@
 
     function closeRegisteredScreen(session, id) {
         if (active !== session || session.registeredScreenID !== id) return;
+        closeScreenAudio(session);
         clearTimeout(session.screenOpenTimeout);
         clearTimeout(session.keyframeRequestTimer);
         session.keyframeRequestTimer = null;
@@ -1899,7 +2405,7 @@
         if (channel.bufferedAmount > maxGuestControlBufferedBytes) return;
         try {
             sendData(session, channel, JSON.stringify({ type: "grant", grant: session.guestControlGrant, inputAcks: true,
-                systemActions: true, directTrackpad: session.guestDirectTrackpad === true }));
+                systemActions: true, directTrackpad: session.guestDirectTrackpad, threeFingerTrackpad: session.guestDirectTrackpad }));
             session.guestAdvertisedGrant = session.guestControlGrant;
             session.advertisedDirectTrackpad = session.guestDirectTrackpad;
         } catch (error) {
@@ -1954,9 +2460,13 @@
                     closeGuestChannel(session, channel, "control.invalid-message");
                     return;
                 }
+                const directTrackpad = !!packet.grant && packet.directTrackpad === true;
+                const threeFingerTrackpad = directTrackpad && packet.threeFingerTrackpad === true;
                 if (packet.grant === session.guestControlGrant) {
-                    if (packet.grant && session.guestDirectTrackpad && packet.directTrackpad !== true) {
-                        session.guestDirectTrackpad = false;
+                    if ((session.guestDirectTrackpad && !directTrackpad) ||
+                        (session.guestThreeFingerTrackpad && !threeFingerTrackpad)) {
+                        session.guestDirectTrackpad &&= directTrackpad;
+                        session.guestThreeFingerTrackpad &&= threeFingerTrackpad;
                         if (session.guestControlAvailable && session.route) emit(session, "guestControlGrant", packet.grant);
                     }
                 } else {
@@ -1965,7 +2475,8 @@
                     session.acknowledgedGuestInput = 0;
                     session.guestInputAcks = packet.inputAcks === true;
                     session.guestSystemActions = packet.systemActions === true;
-                    session.guestDirectTrackpad = !!packet.grant && packet.directTrackpad === true;
+                    session.guestDirectTrackpad = directTrackpad;
+                    session.guestThreeFingerTrackpad = threeFingerTrackpad;
                     guestDiagnostic(session, packet.grant ? "control.granted" : "control.revoked");
                     // A grant can arrive before this peer has verified its UDP route.
                     if (session.guestControlAvailable && (session.route || !packet.grant)) emit(session, "guestControlGrant", packet.grant);
@@ -2111,6 +2622,7 @@
         const session = openSession(token, stunURL, mode, role);
         session.hotspotPeer = hotspotPeer;
         const pc = session.pc;
+        let operation = "createDataChannels";
         try {
             if (role === "offer") {
                 if (mode === "keyExchange") {
@@ -2125,8 +2637,12 @@
                     attachTerminal(session, pc.createDataChannel(terminalLabel, { ordered: true }));
                 }
             } else {
-                let remote = directSDP(sdp, false);
-                if (mode === "guestScreen" && deferRemoteCandidates === "1") {
+                operation = "setRemoteOffer";
+                const deferred = mode === "guestScreen" && deferRemoteCandidates === "1";
+                iceDescriptionDiagnostic(session, "ice.offer.remote", sdp, deferred);
+                const offer = directSDP(sdp, false);
+                let remote = remoteGatewayDescription(session, offer);
+                if (deferred) {
                     // Generate an Answer without starting outbound checks while the user copies it.
                     // Keep the ICE credentials and fingerprint so authenticated inbound checks can still connect.
                     const lines = remote.split("\r\n");
@@ -2134,12 +2650,16 @@
                     session.deferredRemoteCandidates = lines.filter(isCandidate);
                     remote = lines.filter(line => !isCandidate(line)).join("\r\n");
                 }
-                await pc.setRemoteDescription({ type: "offer", sdp: remote });
+                if (remote !== offer) iceDiagnostic(session, "ice.offer.applied", [], remote);
                 session.remoteCandidates = readSignaledCandidates(sdp);
+                await pc.setRemoteDescription({ type: "offer", sdp: remote });
             }
+            operation = role === "offer" ? "createOffer" : "createAnswer";
             const local = role === "offer" ? await pc.createOffer() : await pc.createAnswer();
+            operation = "setLocalDescription";
             await pc.setLocalDescription(local);
-            observeGuestDTLSErrors(session);
+            observeDTLS(session);
+            operation = "gather";
             let result;
             if (hotspotPeer) {
                 result = await gatherScopedDescription(session);
@@ -2148,12 +2668,20 @@
                 result = directSDP(pc.localDescription.sdp, true);
             }
             if (active !== session) throw Error("transport.connection.ended");
+            result = await advertiseGateway(session, result);
+            if (active !== session) throw Error("transport.connection.ended");
             session.localCandidates = readSignaledCandidates(result);
+            iceDescriptionDiagnostic(session, "ice." + role + ".local", result);
+            checkGatewayFallback(session);
             if (!session.route && connectionChannel(session)?.readyState !== "open") {
                 deadline(session, 300000, "transport.exchange.timeout");
             }
             return result;
         } catch (error) {
+            iceErrorDiagnostic(session, operation, error);
+            const local = pc.localDescription?.sdp;
+            if (local) iceDiagnostic(session, "ice.local-description-on-error", [], local);
+            void captureICEStats(session, "description-error");
             dispose(session);
             throw error;
         }
@@ -2230,11 +2758,10 @@
             announceFiles(session);
         },
         sendFileFrame(token, { text }) {
-            const session = current(token);
-            if (!session.fileReady || session.files?.readyState !== "open" ||
-                !text.length || payloadSize(text) > maxFileFrameBytes ||
-                session.files.bufferedAmount > 2 * maxFileFrameBytes) throw Error("transport.file.channel.closed");
-            sendData(session, session.files, text);
+            return sendFileTexts(current(token), [text]);
+        },
+        sendFileBatch(token, { texts }) {
+            return sendFileTexts(current(token), texts);
         },
         sendDisplayName(token, { name }) {
             const session = current(token);
@@ -2293,6 +2820,44 @@
         closeRegisteredScreen(token, { id }) {
             closeRegisteredScreen(current(token), id);
         },
+        requestScreenAudio(token, {enabled, revision}) {
+            const session = current(token);
+            const next = Number(revision);
+            if (session.role !== "offer" || !Number.isSafeInteger(next) || next < 1 ||
+                (enabled !== "1" && enabled !== "0")) throw Error("transport.screen.connection.missing");
+            if (next <= (session.screenAudioRevision || 0)) return;
+            session.screenAudioRevision = next;
+            closeScreenAudio(session);
+            if (enabled === "0") return;
+            if (!screenAudioAuthorized(session)) throw Error("transport.screen.connection.missing");
+            const channel = session.pc.createDataChannel(screenAudioPrefix + (session.registeredScreenID || "guest"),
+                {ordered: false, maxRetransmits: 0, protocol: String(next)});
+            attachScreenAudio(session, channel);
+        },
+        sendScreenAudioPacket(token, {packet, revision}) {
+            const session = current(token), channel = session.screenAudio;
+            if (session.role !== "answer" || !session.screenAudioCapturing || !screenAudioAuthorized(session) ||
+                channel?.readyState !== "open" || channel.protocol !== revision) return;
+            if (typeof packet !== "string" || !packet.length || packet.length > 4 * Math.ceil(maxScreenAudioBytes / 3)) {
+                throw Error("transport.screen.data.size");
+            }
+            const data = atob(packet);
+            if (!data.length || data.length > maxScreenAudioBytes) throw Error("transport.screen.data.size");
+            // Drop instead of queuing stale sound behind a slow link.
+            if (channel.bufferedAmount > 2 * (data.length + 4)) return;
+            const frame = new Uint8Array(data.length + 4);
+            session.screenAudioSequence = (session.screenAudioSequence + 1) >>> 0;
+            new DataView(frame.buffer).setUint32(0, session.screenAudioSequence);
+            for (let index = 0; index < data.length; index++) frame[index + 4] = data.charCodeAt(index);
+            try { sendData(session, channel, frame.buffer); }
+            catch (error) {
+                if (error?.name !== "OperationError") closeScreenAudio(session);
+            }
+        },
+        reportScreenAudioUnavailable(token, {revision}) {
+            const session = current(token);
+            if (session.role === "answer" && session.screenAudio?.protocol === revision) closeScreenAudio(session);
+        },
         requestVideoQuality(token, { quality }) {
             const session = current(token);
             const channel = session.guestScreen;
@@ -2342,24 +2907,42 @@
         createAnswer: (token, options) => describe(token, options, "answer"),
         async releaseManualGuestCandidates(token) {
             const session = current(token);
-            const candidates = session.deferredRemoteCandidates;
-            if (!candidates) return;
-            session.deferredRemoteCandidates = null;
+            if (!session.deferredRemoteCandidates?.length) return;
+            // Keep the empty queue as the gate until all ordinary candidates have been applied.
+            const candidates = session.deferredRemoteCandidates.splice(0);
             for (const line of candidates) {
                 const candidate = line === "a=end-of-candidates" ? "" : line.slice(2);
                 // directSDP validates that the Offer contains exactly one media section.
-                await session.pc.addIceCandidate({ candidate, sdpMLineIndex: 0 });
+                try {
+                    await session.pc.addIceCandidate({ candidate, sdpMLineIndex: 0 });
+                    iceDiagnostic(session, "ice.candidate.released", [], line);
+                } catch (error) {
+                    iceErrorDiagnostic(session, "releaseManualGuestCandidates", error);
+                    throw error;
+                }
                 if (active !== session) throw Error("transport.connection.ended");
             }
+            session.deferredRemoteCandidates = null;
+            checkGatewayFallback(session);
         },
         async acceptAnswer(token, { sdp }) {
             const session = current(token);
-            if (session.pc.signalingState !== "have-local-offer") throw Error("transport.answer.unexpected");
-            const answer = directSDP(sdp, false);
-            await session.pc.setRemoteDescription({ type: "answer", sdp: answer });
-            session.remoteCandidates = readSignaledCandidates(answer);
+            iceDescriptionDiagnostic(session, "ice.answer.remote", sdp);
+            try {
+                if (session.pc.signalingState !== "have-local-offer") throw Error("transport.answer.unexpected");
+                const received = directSDP(sdp, false);
+                const answer = remoteGatewayDescription(session, received);
+                if (answer !== received) iceDiagnostic(session, "ice.answer.applied", [], answer);
+                session.remoteCandidates = readSignaledCandidates(answer);
+                await session.pc.setRemoteDescription({ type: "answer", sdp: answer });
+            } catch (error) {
+                iceErrorDiagnostic(session, "setRemoteAnswer", error);
+                void captureICEStats(session, "description-error");
+                throw error;
+            }
             if (active !== session) throw Error("transport.connection.ended");
-            observeGuestDTLSErrors(session);
+            checkGatewayFallback(session);
+            observeDTLS(session);
             if (!session.route && connectionChannel(session)?.readyState !== "open") {
                 deadline(session, 30000, "transport.udp.connection.timeout");
                 emit(session, "connecting");
@@ -2531,6 +3114,7 @@
             if (session.role !== "answer") throw Error("transport.guest.screen.state.invalid");
             session.screenAvailable = available === "1";
             if (!session.screenAvailable) {
+                closeScreenAudio(session);
                 session.displayAsleep = undefined;
                 discardCursorPosition(session);
             }

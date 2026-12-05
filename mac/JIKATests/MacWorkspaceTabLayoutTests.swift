@@ -5,6 +5,12 @@ import XCTest
 
 @MainActor
 final class MacWorkspaceTabLayoutTests: XCTestCase {
+    // The pointer may be next to the menu bar. Allow this fixture's title bar to extend offscreen.
+    private final class TabStripWindow: NSWindow {
+        override var canBecomeKey: Bool { true }
+        override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+    }
+
     func testTabsShareTheStripEquallyAsTitlesChangeAndRemainReachableInOverflow() async throws {
         let suite = "JIKA.TabLayout." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -26,9 +32,16 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
         let bar = MacWorkspaceBar(workspace: workspace, page: .terminal, openHome: {}, openSettings: {},
                                   openTab: { activated = $0 }, newTab: { requestedNewTab = true }) { EmptyView() }
         let host = NSHostingView(rootView: bar)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 32),
-                              styleMask: .titled, backing: .buffered, defer: false)
+        host.safeAreaRegions.remove(.container)
+        let window = TabStripWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 32),
+                                   styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        window.configureMainWindowChrome()
+        XCTAssertFalse(window.isMovable, "AppKit must not move the window when a tab receives a drag")
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.isReleasedWhenClosed = false
+        // System menu windows can otherwise intercept tracking when the pointer is at the screen edge.
+        window.level = .popUpMenu
         window.acceptsMouseMovedEvents = true
         window.contentView = host
         window.makeKeyAndOrderFront(nil)
@@ -67,12 +80,17 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
             host.mouseEntered(with: enter)
+            window.sendEvent(move)
             host.mouseMoved(with: move)
             try await Task.sleep(for: .milliseconds(200))
         }
         func scrollView(in view: NSView) -> NSScrollView? {
             if let scroll = view as? NSScrollView { return scroll }
             return view.subviews.lazy.compactMap { scrollView(in: $0) }.first
+        }
+        func windowDragRegions(in view: NSView) -> [NSRect] {
+            if view is MacTitleBarDragRegion.DragView { return [view.convert(view.bounds, to: nil)] }
+            return view.subviews.flatMap { windowDragRegions(in: $0) }
         }
         func attachBar(_ name: String) throws {
             let rendered = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -144,6 +162,36 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
         try await verifyThreeTabs()
         try attachBar("mac-tab-strip-three-processes")
 
+        // Drag the first tab past the last tab, keeping the same running shells.
+        let dragStrip = try XCTUnwrap(scrollView(in: host))
+        let dragFrame = dragStrip.convert(dragStrip.bounds, to: nil)
+        let start = NSPoint(x: dragFrame.minX + singleWidth / 2, y: dragFrame.midY)
+        let end = NSPoint(x: dragFrame.maxX - singleWidth / 4, y: dragFrame.midY)
+        let dragRegions = windowDragRegions(in: host)
+        XCTAssertFalse(dragRegions.contains { $0.intersects(dragFrame) })
+        XCTAssertTrue(dragRegions.contains { $0.contains(NSPoint(x: dragFrame.maxX + 70, y: dragFrame.midY)) })
+        let frameBeforeDrag = window.frame
+        func mouse(_ type: NSEvent.EventType, at point: NSPoint) throws -> NSEvent {
+            try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        }
+        func drag(from start: NSPoint, to end: NSPoint) throws {
+            for step in 1...8 {
+                let x = start.x + (end.x - start.x) * CGFloat(step) / 8
+                NSApp.postEvent(try mouse(.leftMouseDragged, at: NSPoint(x: x, y: start.y)), atStart: false)
+            }
+            NSApp.postEvent(try mouse(.leftMouseUp, at: end), atStart: false)
+            window.sendEvent(try mouse(.leftMouseDown, at: start))
+        }
+        try drag(from: start, to: end)
+        let reorderDeadline = ContinuousClock.now + .seconds(2)
+        while workspace.tabs.last?.id != ids[0], ContinuousClock.now < reorderDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(workspace.tabs.map(\.id), [ids[1], ids[2], ids[0]])
+        XCTAssertEqual(window.frame, frameBeforeDrag)
+
         window.setContentSize(NSSize(width: 540, height: 32))
         for _ in 3..<20 { try addShell() }
         let lastID = try XCTUnwrap(workspace.tabs.last?.id)
@@ -160,5 +208,16 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
         try attachBar("mac-tab-narrow-overflow")
         try await click(x: strip.maxX - 50)
         XCTAssertEqual(activated, lastID)
+
+        // A drag in a scrolled strip must use the tabs at that visible position.
+        let previousID = workspace.tabs[workspace.tabs.count - 2].id
+        let compactWidth = document.bounds.width / CGFloat(workspace.tabs.count)
+        try drag(from: NSPoint(x: strip.maxX - compactWidth / 2, y: strip.midY),
+                 to: NSPoint(x: strip.maxX - compactWidth * 1.7, y: strip.midY))
+        let scrolledReorderDeadline = ContinuousClock.now + .seconds(2)
+        while workspace.tabs.last?.id != previousID, ContinuousClock.now < scrolledReorderDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(workspace.tabs.suffix(2).map(\.id), [lastID, previousID])
     }
 }

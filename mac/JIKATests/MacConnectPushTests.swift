@@ -99,7 +99,7 @@ final class MacConnectPushTests: XCTestCase {
                 XCTAssertFalse(window.workspace.hasTabs)
                 XCTAssertTrue(setup.pushProgress.attempts.isEmpty)
                 XCTAssertEqual(setup.phase, .idle)
-                window.navigation.showPreferences(.appearance)
+                window.navigation.showPreferences(.general)
                 await delegate.handleConnectionAction(UNNotificationDismissActionIdentifier, notice: notice)
                 XCTAssertEqual(window.navigation.page, .settings)
             }
@@ -123,6 +123,11 @@ final class MacConnectPushTests: XCTestCase {
         XCTAssertEqual(Set(hosts.map(\.id)), [pushHost.fingerprint, dualHost.fingerprint])
         XCTAssertEqual(hosts.count, 2)
         XCTAssertFalse(hosts.contains { $0.id == incomingPeer.fingerprint })
+        let connections = MacConnections(setup: setup)
+        XCTAssertEqual(Set(connections.pairedMacs.map(\.id)), [pushHost.fingerprint, dualHost.fingerprint])
+        setup.cloudPreferences.set(false, forKey: ConnectionRoute.apns.preferenceKey)
+        XCTAssertEqual(Set(connections.pairedMacs.map(\.id)), [pushHost.fingerprint, dualHost.fingerprint])
+        setup.cloudPreferences.set(true, forKey: ConnectionRoute.apns.preferenceKey)
         XCTAssertTrue(setup.canConnectUsingPush(to: pushHost.fingerprint))
         XCTAssertTrue(setup.canConnectUsingPush(to: dualHost.fingerprint))
         XCTAssertTrue(hosts.first { $0.id == dualHost.fingerprint }?.canConnectUsingCloud == true)
@@ -131,12 +136,12 @@ final class MacConnectPushTests: XCTestCase {
     }
 
     func testDebugLogIsLastInSettingsAndOpensTheNativeSavePanel() async throws {
-        XCTAssertEqual(MacPreferencesSection.allCases.last, .debugLog)
+        XCTAssertEqual(MacPreferencesSection.allCases, [.connection, .terminal, .screen, .mcp, .general, .debugLog])
         let local = try identity()
         let setup = SessionModel(role: .mac, identityProvider: { local }, cloudPreferences: try preferences(),
                                  pushRouteStore: TestPushRoutes())
         let navigation = MacWorkspaceNavigation()
-        navigation.showPreferences(.appearance)
+        navigation.showPreferences(.general)
         let root = MacUnifiedView(model: setup,
                                   connections: MacConnections(setup: setup), guestReception: MacGuestReception(),
                                   navigation: navigation, openTerminal: { _, _ in })
@@ -174,8 +179,10 @@ final class MacConnectPushTests: XCTestCase {
         let setup = SessionModel(role: .mac, identityProvider: { local }, cloudPreferences: try preferences(),
                                  pushRouteStore: TestPushRoutes())
         let connections = MacConnections(setup: setup)
+        let navigation = MacWorkspaceNavigation()
+        navigation.show(.macConnections)
         let root = MacUnifiedView(model: setup, connections: connections,
-                               guestReception: MacGuestReception(), navigation: MacWorkspaceNavigation(), openTerminal: { _, _ in })
+                               guestReception: MacGuestReception(), navigation: navigation, openTerminal: { _, _ in })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 820, height: 540),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -206,9 +213,271 @@ final class MacConnectPushTests: XCTestCase {
         XCTAssertTrue(setup.registeredPeerFingerprints.isEmpty)
     }
 
+    func testMacConnectionListOpensDeviceDetailsAtBothWindowWidths() async throws {
+        let local = try identity()
+        let studio = try identity()
+        try local.pair(with: studio.pairingCode)
+        let setup = SessionModel(role: .mac, identityProvider: { local }, cloudPreferences: try preferences(),
+                                 pushRouteStore: TestPushRoutes())
+        setup.personalDevices = [
+            PersonalDevice(id: studio.fingerprint, name: "Mac Studio", kind: .mac),
+            PersonalDevice(id: try identity().fingerprint, name: "MacBook Air", kind: .mac),
+            PersonalDevice(id: try identity().fingerprint, name: "Mac mini", kind: .mac)
+        ]
+        let navigation = MacWorkspaceNavigation()
+        let root = MacUnifiedView(model: setup, connections: MacConnections(setup: setup),
+                                  guestReception: MacGuestReception(), navigation: navigation, openTerminal: { _, _ in })
+        let sizes = [NSSize(width: 940, height: 540), NSSize(width: 540, height: 440)]
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: sizes[0]),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let controller = NSHostingController(rootView: root)
+        controller.sizingOptions = []
+        window.contentViewController = controller
+        window.setContentSize(sizes[0])
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(200))
+        try click(label(L("connection.connect.other.mac"), in: window), in: window)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(navigation.destination, .macConnections)
+
+        for (size, appearance) in zip(sizes, [NSAppearance.Name.aqua, .darkAqua]) {
+            window.appearance = NSAppearance(named: appearance)
+            window.setContentSize(size)
+            try await Task.sleep(for: .milliseconds(150))
+            _ = try label(L("pairing.add.mac"), in: window)
+            _ = try label("MacBook Air", in: window)
+            _ = try label("Mac mini", in: window)
+            if size == sizes[0] {
+                _ = try label(L("connection.state.disconnected"), in: window)
+                _ = try label(L("connection.state.unregistered"), in: window)
+            }
+            try attachImage(of: window, named: "mac-connections-\(Int(size.width))")
+
+            try click(label("Mac Studio", in: window), in: window)
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(navigation.destination, .device(studio.fingerprint))
+            _ = try label(L("mcp.list.expose"), in: window)
+            _ = try label(L("mcp.device.permissions"), in: window)
+            _ = try label(L("connection.connect.mac"), in: window)
+            _ = try label(L("mcp.destination.settings"), in: window)
+            try attachImage(of: window, named: "mac-paired-detail-\(Int(size.width))")
+            if size == sizes[0] {
+                try click(label(L("mcp.device.permissions"), in: window), in: window)
+                let deadline = ContinuousClock.now + .seconds(3)
+                while window.attachedSheet == nil && ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                let sheet = try XCTUnwrap(window.attachedSheet)
+                try await Task.sleep(for: .milliseconds(200))
+                try attachImage(of: sheet, named: "mac-mcp-device-permissions")
+                _ = try label(L("mcp.access.upload"), in: sheet)
+                _ = try label(L("mcp.access.terminalinput"), in: sheet)
+                try click(label(L("action.done"), in: sheet), in: sheet)
+                try await Task.sleep(for: .milliseconds(250))
+                XCTAssertNil(window.attachedSheet)
+            }
+            try click(label(L("connection.connect.other.mac"), in: window), in: window)
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertEqual(navigation.destination, .macConnections)
+        }
+    }
+
+    func testSidebarOpensTheSelectedDeviceAndInvitationMethod() async throws {
+        let owner = try identity()
+        let routes = TestPushRoutes()
+        let preferences = try preferences()
+        var roster: [PersonalDevice] = []
+        for name in ["hideden-duo", "hideden-ipad"] {
+            let phone = try identity()
+            try routes.save(register(client: phone, host: owner).incoming)
+            roster.append(PersonalDevice(id: phone.fingerprint, name: name, kind: .phone))
+        }
+        for name in ["hideden-macbook", "hideden-macmini", "hideden-work"] {
+            let mac = try identity()
+            try routes.save(register(client: owner, host: mac).outgoing)
+            roster.append(PersonalDevice(id: mac.fingerprint, name: name, kind: .mac))
+        }
+        let setup = SessionModel(role: .mac, identityProvider: { owner }, cloudPreferences: preferences, pushRouteStore: routes)
+        setup.personalDevices = roster
+        setup.updatePushDeviceToken(Data(repeating: 0x12, count: 32))
+        let connections = MacConnections(setup: setup)
+        let guests = MacGuestReception(preferences: preferences)
+        let navigation = MacWorkspaceNavigation()
+        let root = MacUnifiedView(model: setup, connections: connections, guestReception: guests,
+                                  navigation: navigation, openTerminal: { _, _ in })
+        let controller = NSHostingController(rootView: root)
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            for entry in guests.entries { guests.remove(entry) }
+            setup.cancelKeyRegistration()
+            window.close()
+        }
+        window.setContentSize(NSSize(width: 1040, height: 790))
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(200))
+        let sidebar = CGRect(x: 0, y: 0, width: 0.25, height: 1)
+        let detail = CGRect(x: 0.25, y: 0, width: 0.75, height: 1)
+        func select(_ name: String, region: CGRect) async throws {
+            try click(label(name, in: window, region: region), in: window)
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        XCTAssertEqual(connections.permissionDevices.count, 2)
+        XCTAssertEqual(connections.pairedMacs.count, 3)
+        try await select(roster[0].name, region: detail)
+        XCTAssertEqual(navigation.destination, .permissionDevice(roster[0].id))
+        _ = try label(L("pairing.fingerprint.title"), in: window, region: detail)
+        _ = try label(L("pairing.unpair"), in: window, region: detail)
+
+        let content = try XCTUnwrap(window.contentView)
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        let screenshot = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                      uniformTypeIdentifier: "public.png")
+        screenshot.name = "mac-sidebar-device-detail"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+
+        try await select(L("pairing.paired"), region: sidebar)
+        XCTAssertEqual(navigation.destination, .pairedMacs)
+        _ = try label(L("mcp.list.expose"), in: window, region: detail)
+        try attachImage(of: window, named: "paired-macs-mcp-exposure")
+        window.setContentSize(NSSize(width: 460, height: 560))
+        try await Task.sleep(for: .milliseconds(150))
+        _ = try label(roster[4].name, in: window)
+        _ = try label(L("device.search"), in: window)
+        try attachImage(of: window, named: "paired-macs-compact")
+        window.setContentSize(NSSize(width: 1040, height: 790))
+        try await Task.sleep(for: .milliseconds(150))
+        try await select(roster[4].name, region: detail)
+        XCTAssertEqual(navigation.destination, .device(roster[4].id))
+        _ = try label(L("mcp.device.permissions"), in: window, region: detail)
+        _ = try label(L("mcp.viewer.incoming"), in: window, region: detail)
+        _ = try label(L("connection.connect"), in: window, region: detail)
+        let guestSection = CGRect(x: 0, y: 0, width: sidebar.width, height: 0.65)
+        try await select(L("screen.share.this.mac"), region: guestSection)
+        try await select(L("exchange.manual.receive"), region: sidebar)
+        XCTAssertEqual(navigation.destination, .guestInvitation(.manual))
+        XCTAssertNotNil(guests.pending(.manual))
+        try await select(L("screen.share.this.mac"), region: guestSection)
+        try await select(L("device.add.new"), region: sidebar)
+        try await select(L("invitation.code.issue"), region: sidebar)
+        XCTAssertNotNil(window.attachedSheet)
+        XCTAssertNotNil(setup.registrationCode)
+        XCTAssertNil(setup.pushPairingQR)
+    }
+
+    func testSelectedDeviceDetailsFollowALiveMacConnection() async throws {
+        let cloud = TestCloudMailbox()
+        let stun = try LoopbackSTUN()
+        defer { stun.stop() }
+        let host = try identity()
+        let client = try identity()
+        let grants = try register(client: client, host: host)
+        let hostRoutes = TestPushRoutes()
+        try hostRoutes.save(grants.incoming)
+        let receiver = SessionModel(role: .mac, identityProvider: { host }, cloudStore: cloud,
+                                   cloudPollInterval: .milliseconds(25), cloudPreferences: try preferences(), pushRouteStore: hostRoutes)
+        let viewerPreferences = try preferences()
+        ConnectionRoute.lan.setEnabled(false, in: viewerPreferences)
+        let viewer = SessionModel(role: .mac, identityProvider: { client }, cloudStore: cloud,
+                                 cloudPollInterval: .milliseconds(25), cloudPreferences: viewerPreferences, pushRouteStore: TestPushRoutes())
+        receiver.stunAddress = stun.url
+        viewer.stunAddress = stun.url
+        receiver.personalDevices = [PersonalDevice(id: client.fingerprint, name: "Client Mac", kind: .mac)]
+        viewer.personalDevices = [PersonalDevice(id: host.fingerprint, name: "Host Mac", kind: .mac)]
+        func window(_ model: SessionModel, _ connections: MacConnections, at destination: MacDestination) -> NSWindow {
+            let navigation = MacWorkspaceNavigation()
+            navigation.show(destination)
+            let root = MacUnifiedView(model: model, connections: connections, guestReception: MacGuestReception(),
+                                      navigation: navigation, openTerminal: { _, _ in })
+            let controller = NSHostingController(rootView: root)
+            controller.sizingOptions = []
+            let window = NSWindow(contentViewController: controller)
+            window.isReleasedWhenClosed = false
+            window.setContentSize(NSSize(width: 940, height: 660))
+            window.orderFront(nil)
+            return window
+        }
+        let hostWindow = window(receiver, MacConnections(setup: receiver), at: .permissionDevice(client.fingerprint))
+        let connections = MacConnections(setup: viewer)
+        let viewerWindow = window(viewer, connections, at: .pairedMacs)
+        defer { receiver.stopCloudListening(); hostWindow.close(); viewerWindow.close() }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try receiver.setSharedFolder(folder, access: .readOnly, for: client.fingerprint)
+        receiver.setBrowserAllowed(true, for: client.fingerprint)
+        receiver.enableConcurrentRegisteredReception()
+        receiver.enableAutomaticCloudListening()
+        viewerWindow.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(200))
+        let device = try label("Host Mac", in: viewerWindow, region: CGRect(x: 0.25, y: 0, width: 0.75, height: 1))
+        let height = try XCTUnwrap(viewerWindow.contentView).bounds.height
+        let rowAction = CGRect(x: 0.8, y: (device.y - 26) / height, width: 0.2, height: 42 / height)
+        try click(label(L("connection.connect"), in: viewerWindow, region: rowAction), in: viewerWindow)
+        let startDeadline = ContinuousClock.now + .seconds(3)
+        while connections.registered.link(for: host.fingerprint) == nil && ContinuousClock.now < startDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let link = try XCTUnwrap(connections.registered.link(for: host.fingerprint))
+        let deadline = ContinuousClock.now + .seconds(20)
+        while link.model.phase != .connected || receiver.incomingRegisteredSession(for: client.fingerprint)?.registeredScreenPeer != client.fingerprint {
+            guard ContinuousClock.now < deadline else {
+                XCTFail(link.model.error ?? "The local test devices did not connect")
+                await connections.registered.disconnect(host.fingerprint)
+                return
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        let content = CGRect(x: 0.27, y: 0, width: 0.73, height: 1)
+        for window in [hostWindow, viewerWindow] {
+            _ = try label(L("connection.details.title"), in: window, region: content)
+            _ = try label(L("connection.disconnect"), in: window, region: content)
+        }
+        let workspace = connections.terminalWorkspace
+        let grantsDeadline = ContinuousClock.now + .seconds(4)
+        while workspace.toolDestinations.map(\.kind) != [.browser, .files], ContinuousClock.now < grantsDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(workspace.toolDestinations.map(\.kind), [.browser, .files])
+        XCTAssertTrue(workspace.remoteDestinations.isEmpty)
+        let visibleWindows = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+        workspace.showingNewTabDestinations = true
+        try await Task.sleep(for: .milliseconds(250))
+        let menu = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !visibleWindows.contains($0.windowNumber) })
+        _ = try label(L("browser.open.action"), in: menu)
+        try click(label(L("files.sharing.open"), in: menu), in: menu)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(workspace.selectedTab?.tool?.kind, .files)
+        XCTAssertEqual(workspace.toolDestinations.map(\.kind), [.browser])
+        let tab = try XCTUnwrap(workspace.selectedTabID)
+        workspace.closeTab(tab)
+        XCTAssertEqual(workspace.toolDestinations.map(\.kind), [.browser, .files])
+        await connections.registered.disconnect(host.fingerprint)
+        try await Task.sleep(for: .milliseconds(250))
+        _ = try label(L("connection.state.disconnected"), in: viewerWindow, region: content)
+    }
+
+    private func attachImage(of window: NSWindow, named name: String) throws {
+        let content = try XCTUnwrap(window.contentView)
+        let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: bitmap)
+        let attachment = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                      uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     // SwiftUI does not vend NSButton instances for plain sidebar or sheet buttons.
     // Locate the pixels rendered by this test window so that clicks track its actual layout.
-    private func label(_ title: String, in window: NSWindow) throws -> NSPoint {
+    private func label(_ title: String, in window: NSWindow, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) throws -> NSPoint {
         let content = try XCTUnwrap(window.contentView)
         content.layoutSubtreeIfNeeded()
         content.displayIfNeeded()
@@ -220,7 +489,9 @@ final class MacConnectPushTests: XCTestCase {
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["ja-JP", "en-US"]
         try VNImageRequestHandler(cgImage: image).perform([request])
-        let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first }
+        let lines = (request.results ?? []).filter {
+            region.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
+        }.compactMap { $0.topCandidates(1).first }
         let search = title.filter { !$0.isWhitespace }
         let match = try XCTUnwrap(lines.first { $0.string.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(search) },
                                   "Visible text: " + lines.map(\.string).joined(separator: " • "))

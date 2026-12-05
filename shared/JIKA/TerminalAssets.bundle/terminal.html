@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file:; style-src 'self' file: 'unsafe-inline'; font-src 'none'; connect-src 'none'; img-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; font-src 'none'; connect-src 'none'; img-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <title>JIKA Terminal</title>
 <link rel="stylesheet" href="xterm.css">
 <link rel="stylesheet" href="terminal.css">
@@ -16,16 +16,7 @@
     <div id="terminal-closed-keys" role="group" hidden></div>
 </div>
 <div id="keys" aria-label="keyboard.terminal.keys">
-    <button type="button" data-key="keyboard" data-icon="Hide" aria-label="keyboard.show" aria-pressed="false"></button>
-    <button type="button" data-key="OpenCustom" data-icon="OpenCustom" aria-label="keyboard.custom.open"></button>
-    <button type="button" data-key="Dictation" data-icon="Dictation" aria-label="keyboard.dictation"></button>
-    <button type="button" data-key="Paste" aria-hidden="true" inert></button>
-    <div class="shortcut-keys">
-        <button type="button" data-key="ctrl" aria-label="Control" aria-description="keyboard.control.hint" aria-controls="shortcut-list" aria-expanded="false" aria-pressed="false">Ctrl</button>
-        <button type="button" data-key="alt" aria-label="Alt" aria-description="keyboard.modifier.hint" aria-pressed="false">Alt</button>
-        <button type="button" data-key="shortcuts" aria-label="keyboard.shortcuts" aria-controls="shortcut-list" aria-expanded="false" hidden>⌘</button>
-    </div>
-    <button type="button" data-key="enter" data-icon="Enter" data-pinned aria-label="keyboard.return"></button>
+
 </div>
 <div id="shortcut-overlay" hidden>
     <div id="shortcut-backdrop" aria-hidden="true"></div>
@@ -35,10 +26,13 @@
 <script src="addon-fit.js"></script>
 <script src="addon-serialize.js"></script>
 <script src="addon-search.js"></script>
+<script src="addon-image.js"></script>
 <script src="keyboard-spec.js"></script>
 <script src="terminal-keyboard-layout.js"></script>
 <script src="terminal-keyboard-touch.js"></script>
+<script src="terminal-links.js"></script>
 <script src="terminal-selection.js"></script>
+<script src="terminal-accessory.js"></script>
 <script src="terminal.js"></script>
 </body>
 </html>

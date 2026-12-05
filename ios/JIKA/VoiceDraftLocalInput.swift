@@ -5,7 +5,7 @@ import UIKit
 final class VoiceDraftLocalInput {
     private var selectionAnchor: Int?
 
-    func apply(_ frame: GuestInputFrame, to editor: UITextView) {
+    func apply(_ frame: GuestInputFrame, to editor: UIView & UITextInput) {
         switch frame {
         case .text(let text):
             editor.insertText(text)
@@ -53,25 +53,32 @@ final class VoiceDraftLocalInput {
         }
     }
 
-    private func deleteForward(in editor: UITextView) {
+    private func contents(of editor: UIView & UITextInput) -> NSString {
+        guard let all = editor.textRange(from: editor.beginningOfDocument, to: editor.endOfDocument) else { return "" }
+        return (editor.text(in: all) ?? "") as NSString
+    }
+
+    private func deleteForward(in editor: UIView & UITextInput) {
         guard let selection = editor.selectedTextRange else { return }
         if selection.isEmpty {
-            let text = editor.text as NSString
-            let offset = editor.selectedRange.location
+            let text = contents(of: editor)
+            let offset = editor.offset(from: editor.beginningOfDocument, to: selection.start)
             guard offset < text.length else { return }
-            editor.selectedRange = text.rangeOfComposedCharacterSequence(at: offset)
+            let range = text.rangeOfComposedCharacterSequence(at: offset)
+            guard let end = editor.position(from: editor.beginningOfDocument, offset: NSMaxRange(range)) else { return }
+            editor.selectedTextRange = editor.textRange(from: selection.start, to: end)
         }
         editor.deleteBackward()
     }
 
-    private func move(_ key: GuestInputFrame.Key, extending: Bool, in editor: UITextView) {
+    private func move(_ key: GuestInputFrame.Key, extending: Bool, in editor: UIView & UITextInput) {
         guard let selection = editor.selectedTextRange else { return }
         let backward = [.leftArrow, .upArrow, .home, .pageUp].contains(key)
-        let selected = editor.selectedRange
-        let wasExtendingBackward = !selection.isEmpty && selectionAnchor == NSMaxRange(selected)
+        let end = editor.offset(from: editor.beginningOfDocument, to: selection.end)
+        let wasExtendingBackward = !selection.isEmpty && selectionAnchor == end
         let caret = (extending ? wasExtendingBackward : backward) ? selection.start : selection.end
         let offset = editor.offset(from: editor.beginningOfDocument, to: caret)
-        let text = editor.text as NSString
+        let text = contents(of: editor)
         let destination: UITextPosition?
         switch key {
         case .leftArrow, .rightArrow:
@@ -100,6 +107,6 @@ final class VoiceDraftLocalInput {
         editor.selectedTextRange = editor.textRange(from: movingBackward ? destination : anchor,
                                                     to: movingBackward ? anchor : destination)
         selectionAnchor = extending ? editor.offset(from: editor.beginningOfDocument, to: anchor) : nil
-        editor.scrollRangeToVisible(editor.selectedRange)
+        if let view = editor as? UITextView { view.scrollRangeToVisible(view.selectedRange) }
     }
 }

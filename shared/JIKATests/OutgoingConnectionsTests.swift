@@ -7,6 +7,7 @@ import XCTest
 final class OutgoingConnectionsTests: XCTestCase {
     func testLeavingRestoredPeerBeforeRouteAppearsCancelsReconnect() async throws {
         let (phone, preferences) = try device()
+        ConnectionRoute.lan.setEnabled(true, in: preferences)
         let (mac, _) = try device()
         try phone.pair(with: mac.pairingCode)
         let target = ViewerResumeTarget(fingerprint: mac.fingerprint, tool: .screen, source: Date(),
@@ -50,6 +51,29 @@ final class OutgoingConnectionsTests: XCTestCase {
         first.set(false, forKey: HotspotDirectConnectionPreference.key)
         XCTAssertFalse(HotspotDirectConnectionPreference.isEnabled(in: first))
         XCTAssertTrue(HotspotDirectConnectionPreference.isEnabled(in: second))
+    }
+
+    func testDisabledRoutesStayUnavailableWithCachedPeersAndLiveInterfaces() throws {
+        let (phone, preferences) = try device(), (mac, _) = try device()
+        let defaults = Set(ConnectionRoute.allCases.filter { $0.isEnabled(in: preferences) })
+        XCTAssertEqual(defaults, [.icloud, .apns, .guest, .hotspot])
+        try phone.pair(with: mac.pairingCode)
+        let setup = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: preferences, pushRouteStore: TestPushRoutes())
+        setup.personalDevices = [PersonalDevice(id: mac.fingerprint, name: "Host", kind: .mac)]
+        let home = OutgoingConnections(setup: setup, localDiscovery: .init(availableRoutes: { [.hotspot, .sameNetwork] },
+            connect: { _, _ in XCTFail("Disabled direct route"); return false }, shouldRecheckLAN: { true }))
+        XCTAssertEqual(home.availableLocalRoutes, [.hotspot])
+        for route in ConnectionRoute.allCases { route.setEnabled(false, in: preferences) }
+        XCTAssertTrue(home.availableLocalRoutes.isEmpty)
+        XCTAssertNil(home.connect(to: mac.fingerprint))
+        XCTAssertNil(home.connectUsingCloud(to: mac.fingerprint))
+        XCTAssertNil(home.connectUsingPush(to: mac.fingerprint))
+        XCTAssertFalse(home.canRegister)
+        XCTAssertEqual(setup.registeredPeerFingerprints, [mac.fingerprint])
+        ConnectionRoute.lan.setEnabled(true, in: preferences)
+        XCTAssertEqual(home.availableLocalRoutes, [.sameNetwork])
+        XCTAssertTrue(home.visibleTargets.contains { $0.id == mac.fingerprint })
     }
 
     func testRegisteredPeerWithOnlyAHotspotRouteIsAvailableUntilBridgeDisappears() async throws {

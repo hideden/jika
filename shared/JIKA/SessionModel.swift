@@ -124,7 +124,7 @@ final class SessionModel: ObservableObject {
     @Published private(set) var remoteTerminalAllowed = false
     @Published private(set) var remoteTerminalInputAllowed = false
     private var guestTerminalConsent = false
-    private(set) var guestTerminalInputConsent = true
+    private(set) var guestTerminalInputConsent = false
     var guestTerminalAllowed: Bool {
         isGuestTerminal && (isConnectingToPeer ? remoteTerminalAllowed : guestTerminalConsent)
     }
@@ -207,8 +207,15 @@ final class SessionModel: ObservableObject {
     @Published private(set) var incomingPushExchange: IncomingPushExchange?
     private(set) var pushProgress = PushProgressStore()
     private var activePushProgressID: UUID?
-    private(set) var usesPushSignaling = false
-    private(set) var localDirectRoute: LocalDirectRoute?
+    private(set) var registeredConnectionRoute: ConnectionRoute?
+    var usesPushSignaling: Bool { registeredConnectionRoute == .apns }
+    var localDirectRoute: LocalDirectRoute? {
+        switch registeredConnectionRoute {
+        case .hotspot: .hotspot
+        case .lan: .sameNetwork
+        default: nil
+        }
+    }
     var usesLocalSignaling: Bool { localDirectRoute != nil }
     private var localICEDeadline: Task<Void, Never>?
     private var pushRegistration: (token: String, environment: String)?
@@ -235,7 +242,7 @@ final class SessionModel: ObservableObject {
         if let notice { return try await KeyExchangeBridge.openMac(invite, notice: notice, identity: identity, stunURL: self?.configuredSTUN()) }
         return try await KeyExchangeBridge.openPhone(invite, stunURL: self?.configuredSTUN())
     }
-    private var registrationGeneration = UUID()
+    private(set) var registrationGeneration = UUID()
     private var pushOffersAwaitingRegistration: [(signal: String, receivedAt: Date, progressID: UUID)] = []
     private static let declinedPushOffersKey = "push.declinedOfferDigests.v1"
     private var pushSentAt: ContinuousClock.Instant?
@@ -269,23 +276,66 @@ final class SessionModel: ObservableObject {
     @Published var inbound = ""
     @Published var draft = ""
     @Published var useSTUN = true
-    @Published var stunAddress = "stun:stun.cloudflare.com:3478"
-    @Published private(set) var terminalState = TerminalState.idle
-    @Published private(set) var remoteTerminalAppearance: TerminalAppearance?
-    private struct RemoteTerminalSizeControl: Equatable {
-        let canResize: Bool
-        let shared: Bool
+    @Published var stunAddress = STUNPortObservation.primaryURL
+    private var primaryTerminalChanges: AnyCancellable?
+    private(set) lazy var primaryTerminal: RemoteTerminalAttachment = {
+        let attachment = makeTerminalAttachment()
+        primaryTerminalChanges = attachment.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        return attachment
+    }()
+    // Window viewers share the transport, but each visible shell owns its stream and renderer.
+    var workspaceManagesTerminalSelection = false
+    private var windowTerminals: [RemoteTerminalAttachment] = []
+    private(set) var remoteAttachmentLimit = 1
+    private var terminalAttachments: [RemoteTerminalAttachment] {
+        [primaryTerminal] + [secondaryTerminal].compactMap { $0 } + windowTerminals
     }
-    @Published private var remoteTerminalSizeControl: RemoteTerminalSizeControl?
-    var canFitTerminalToThisDevice: Bool {
-        guard terminalState == .active, remoteTerminalInputAllowed, let size = remoteTerminalSizeControl else { return false }
-        return size.shared || !size.canResize
+
+    func newWindowTerminal() -> RemoteTerminalAttachment? {
+        guard 1 + windowTerminals.count + (secondaryTerminal == nil ? 0 : 1) < remoteAttachmentLimit else { return nil }
+        let attachment = makeTerminalAttachment()
+        windowTerminals.append(attachment)
+        return attachment
     }
+
+    #if os(macOS)
+    func activeTerminalAttachment(for tabID: UUID) -> RemoteTerminalAttachment? {
+        terminalAttachments.first { $0.tabID == tabID && $0.state == .active }
+    }
+    #endif
+
+    func releaseWindowTerminal(_ attachment: RemoteTerminalAttachment) {
+        attachment.clear(sendClose: terminalChannelReady)
+        windowTerminals.removeAll { $0 === attachment }
+    }
+
+    private func clearWindowTerminals(sendClose: Bool) {
+        for attachment in windowTerminals { attachment.clear(sendClose: sendClose) }
+        windowTerminals.removeAll()
+    }
+
+    private var secondaryTerminalChanges: AnyCancellable?
+    @Published private(set) var secondaryTerminal: RemoteTerminalAttachment? {
+        didSet {
+            secondaryTerminalChanges = secondaryTerminal?.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        }
+    }
+    @Published private(set) var remoteTerminalSplitSupported = false
+    private(set) var terminalState: TerminalState {
+        get { primaryTerminal.state }
+        set { primaryTerminal.state = newValue }
+    }
+    var remoteTerminalAppearance: TerminalAppearance? { primaryTerminal.appearance }
+    var canFitTerminalToThisDevice: Bool { primaryTerminal.canFitToThisDevice }
     @Published private(set) var registeredScreen: GuestConnectionModel?
     #if os(iOS)
     let screenThumbnail = ScreenThumbnailStore()
     #endif
     @Published private var remoteScreenGrant: UUID?
+    var remoteScreenAvailability: AnyPublisher<Bool, Never> {
+        Publishers.CombineLatest3($phase, $isConnectingToPeer, $remoteScreenGrant)
+            .map { $0 == .connected && $1 && $2 != nil }.removeDuplicates().eraseToAnyPublisher()
+    }
     var pendingScreenReturn: PeerToolReturnPermission?
     @Published private(set) var authorizedScreenReturn: PeerToolReturnPermission?
     var remoteScreenAvailable: Bool { phase == .connected && isConnectingToPeer && remoteScreenGrant != nil }
@@ -304,19 +354,23 @@ final class SessionModel: ObservableObject {
     @Published private var tabsAwaitingClosure: Set<UUID> = []
     @Published private var tabCreationRequest: UUID?
     @Published private var remoteAllowsTabCreation = false
-    private var selectCreatedTabOnReply = false
+    private enum TabCreationDestination {
+        case primary, secondary
+        case workspace((UUID) -> Void)
+    }
+    private var createdTabDestination: TabCreationDestination?
     private var tabCreationTimeout: Task<Void, Never>?
     private static let maxCatalogTabs = 4096
     @Published private(set) var remoteTerminalTabsAvailable = false
     @Published private(set) var remoteTerminalTabs: [TerminalTabInfo] = []
-    @Published private(set) var selectedRemoteTerminalTabID: UUID?
+    var selectedRemoteTerminalTabID: UUID? { primaryTerminal.tabID }
     var preferredTerminalTabOnReconnect: UUID?
     var pendingTerminalReturn: PeerToolReturnPermission?
     @Published private(set) var authorizedTerminalReturn: PeerToolReturnPermission?
     var onConnectionInterrupted: (() -> Void)?
     var onTerminalChannelClosed: (() -> Void)?
     var onViewerToolDenied: ((ViewerResumeTarget.Tool) -> Void)?
-    let terminalDisplay = TerminalDisplay()
+    var terminalDisplay: TerminalDisplay { primaryTerminal.display }
     #if os(macOS)
     var onPrepareLocalTerminal: (() -> Void)?
     var onCreateLocalTerminal: (() -> UUID?)?
@@ -328,7 +382,7 @@ final class SessionModel: ObservableObject {
         terminalPeople.compactMap { person in
             var listed = person
             listed.devices.removeAll { $0.isListed != true }
-            listed.sharesAppleAccount = listed.devices.contains { confirmedOwnTerminalDevices.contains($0.id) }
+            listed.sharesAppleAccount = listed.devices.contains { confirmedOwnTerminalDevices[$0.id] != nil }
             return listed.devices.isEmpty ? nil : listed
         }
     }
@@ -341,8 +395,7 @@ final class SessionModel: ObservableObject {
     @Published private(set) var allowRemoteTerminal = false
     private(set) var allowRemoteTerminalInput = false
     @Published private(set) var remoteTerminalAttached = false
-    private lazy var terminalPeopleStore = TerminalPeopleStore(preferences: cloudPreferences)
-    private var confirmedOwnTerminalDevices: Set<String> = []
+    private var confirmedOwnTerminalDevices: [String: UUID] = [:]
     private var authenticatedIncomingTerminalPeer: String?
     private enum IncomingCloudAccount {
         case unrelated, checking, bound, revoked
@@ -350,14 +403,25 @@ final class SessionModel: ObservableObject {
     private var incomingCloudAccount = IncomingCloudAccount.unrelated
     private var localTerminals: [LocalTerminalSession] = []
     private var workspaceHasCapacity = true
-    private var attachedLocalTerminal: LocalTerminalSession?
     private let terminalProfiles: TerminalProfileStore
-    private var terminalProfileChanges: AnyCancellable?
-    private var localTerminalShareID: UUID?
-    private var localTerminalAttachmentID: UUID?
-    private var localTerminalUsesOutputFlow = false
-    private var localTerminalUnconsumedOutput = 0
-    private var localTerminalOutputPaused = false
+    private final class HostedTerminalAttachment {
+        let terminal: LocalTerminalSession
+        let attachmentID = UUID()
+        let usesOutputFlow: Bool
+        var profileChanges: AnyCancellable?
+        var ready = false
+        var unconsumedOutput = 0
+        var outputPaused = false
+        var queuedBytes = 0
+        var queuedFrames = 0
+        var outputDeadline: ContinuousClock.Instant?
+
+        init(terminal: LocalTerminalSession, usesOutputFlow: Bool) {
+            self.terminal = terminal
+            self.usesOutputFlow = usesOutputFlow
+        }
+    }
+    private var hostedTerminals: [UUID: HostedTerminalAttachment] = [:]
     private var remoteRequestedTerminalTabs = false
     private var lastPublishedTerminalTabs: [TerminalTabInfo]?
     #endif
@@ -380,14 +444,7 @@ final class SessionModel: ObservableObject {
             }
         }
     }
-    private var terminalID: UUID?
-    private var remoteTerminalUsesOutputFlow = false
     private var remoteTerminalRequested = false
-    private var remoteTerminalGrid = (columns: 80, rows: 24)
-    private var remoteTerminalStableGrid: (columns: Int, rows: Int)?
-    private var remoteTerminalAttachmentGrid: (columns: Int, rows: Int)?
-    private var lastSharedViewport: (columns: Int, rows: Int)?
-    private var sharedViewportResize: Task<Void, Never>?
     private var pendingRemoteTerminalTabs: [TerminalTabInfo] = []
     private var pendingRemoteTerminalTabIDs: Set<UUID> = []
     private var outbox = [TerminalFrame]()
@@ -395,7 +452,7 @@ final class SessionModel: ObservableObject {
     private var writer: Task<Void, Never>?
     private var openTimeout: Task<Void, Never>?
     private let injectedCloudStore: (any CloudSignalStore)?
-    private let cloudPreferences: UserDefaults
+    let cloudPreferences: UserDefaults
     private let cloudPollInterval: Duration?
     private var automaticCloudListeningEnabled = false
     private var cloudListener: Task<Void, Never>?
@@ -588,6 +645,13 @@ final class SessionModel: ObservableObject {
             }
             #endif
         } catch {
+            identity = nil
+            ownCode = ""
+            ownFingerprint = ""
+            peerFingerprint = nil
+            #if os(macOS)
+            invalidateCachedReceiverPermissions()
+            #endif
             identityError = error.localizedDescription
         }
     }
@@ -614,9 +678,28 @@ final class SessionModel: ObservableObject {
 
     var registeredPeerFingerprints: [String] { identity?.registeredPeerFingerprints ?? [] }
 
+    func mcpRegistration(for fingerprint: String) -> UUID? {
+        identity?.browserDataStoreIdentifier(for: fingerprint)
+    }
+
+    func registeredPeersForRemoval() throws -> [String] {
+        guard let identity else { throw CloudFailure(identityError ?? L("pairing.key.load.failed")) }
+        return try identity.registeredPeerDataStoreIdentifiers().keys.sorted()
+    }
+
+    var browserDataStoreIdentifier: UUID? {
+        guard let peer = peerPublicKeys?.fingerprint else { return nil }
+        return identity?.browserDataStoreIdentifier(for: peer)
+    }
+
     func makeBrowserBookmarks() -> BrowserBookmarks {
         guard let peer = peerPublicKeys?.fingerprint, let identity else { return BrowserBookmarks() }
         return identity.browserBookmarks(for: peer)
+    }
+
+    var browserTabStore: BrowserTabStore? {
+        guard let peer = peerPublicKeys?.fingerprint else { return nil }
+        return identity?.browserTabStore(for: peer)
     }
 
     func rememberedDisplayName(for fingerprint: String) -> String? {
@@ -651,10 +734,17 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    func forgetPeer() {
+    @discardableResult
+    func forgetPeer() -> Bool {
         guard outgoingPeerFingerprint == nil, phase == .idle, !cloudBusy, personalPairing == nil,
-              !personalDiscoveryBusy, let fingerprint = identity?.peerFingerprint else { return }
-        removeRegistration(fingerprint, announceToAccount: true)
+              !personalDiscoveryBusy, let fingerprint = peerFingerprint else { return false }
+        do {
+            try removeRegistration(fingerprint, announceToAccount: true)
+            return true
+        } catch {
+            self.error = error.localizedDescription
+            return false
+        }
     }
 
     private func hasActiveConnection(to fingerprint: String) -> Bool {
@@ -677,7 +767,8 @@ final class SessionModel: ObservableObject {
         await reset()
     }
 
-    func unregisterDevice(_ fingerprint: String) async {
+    @discardableResult
+    func unregisterDevice(_ fingerprint: String) async -> String? {
         await withdrawRegistration(fingerprint, announceToAccount: true)
     }
 
@@ -686,13 +777,21 @@ final class SessionModel: ObservableObject {
         await withdrawRegistration(fingerprint, announceToAccount: false)
     }
 
-    var personalPairingRevocations: [String: UUID] { identity?.personalRevocations ?? [:] }
+    var personalPairingRevocations: [String: UUID] {
+        get throws {
+            guard let identity else { throw PairingError.missingPeer }
+            return try identity.personalRevocations
+        }
+    }
 
-    private func withdrawRegistration(_ fingerprint: String, announceToAccount: Bool) async {
-        guard outgoingPeerFingerprint == nil, registeredPeerFingerprints.contains(fingerprint) else { return }
+    @discardableResult
+    private func withdrawRegistration(_ fingerprint: String, announceToAccount: Bool) async -> String? {
+        guard outgoingPeerFingerprint == nil else { return L("pairing.peer.required") }
         let active = hasActiveConnection(to: fingerprint)
-        // Remove the key before yielding so a racing Offer cannot authenticate.
-        removeRegistration(fingerprint, announceToAccount: announceToAccount)
+        // Commit the revocation before yielding. Stop the current connection even if saving fails.
+        var removalError: String?
+        do { try removeRegistration(fingerprint, announceToAccount: announceToAccount) }
+        catch { removalError = error.localizedDescription }
         #if os(macOS)
         if let session = incomingRegisteredSession(for: fingerprint) {
             await session.reset()
@@ -700,19 +799,21 @@ final class SessionModel: ObservableObject {
         }
         #endif
         if active { await reset() }
+        if let removalError { error = removalError }
+        return removalError
     }
 
-    private func removeRegistration(_ fingerprint: String, announceToAccount: Bool) {
-        guard let identity else { return }
+    private func removeRegistration(_ fingerprint: String, announceToAccount: Bool) throws {
+        guard let identity else { throw CloudFailure(L("pairing.key.load.failed")) }
+        try identity.forgetPeer(fingerprint, announceToAccount: announceToAccount)
         pauseCloudListener()
         invalidatePersonalPairing(with: fingerprint)
-        identity.forgetPeer(fingerprint, announceToAccount: announceToAccount)
         try? pushRouteStore.remove(for: fingerprint)
         clearPushPairingQR()
         cloudPreferences.removeObject(forKey: role.devicePreferencesKey + ".deviceName." + fingerprint)
         lastSeenCloudOffers.removeValue(forKey: "\(fingerprint)-\(ownFingerprint)")
         #if os(macOS)
-        confirmedOwnTerminalDevices.remove(fingerprint)
+        confirmedOwnTerminalDevices.removeValue(forKey: fingerprint)
         updateTerminalPeople { people in
             for index in people.indices { people[index].devices.removeAll { $0.id == fingerprint } }
             people.removeAll { $0.devices.isEmpty }
@@ -812,6 +913,7 @@ final class SessionModel: ObservableObject {
 
     /// Each local connection carries one registered PLS1 Offer and returns one PLS1 Answer.
     func answerLocalOffer(_ token: String, addresses: HotspotICEAddresses, route: LocalDirectRoute = .hotspot) async throws -> String {
+        guard isConnectionRouteEnabled(route.connectionRoute) else { throw CancellationError() }
         guard role == .mac, concurrentRegisteredReception,
               let verifier = identity?.makeSessionIdentity(isolatingSelection: true) else { throw PairingError.missingPeer }
         try Task.checkCancellation()
@@ -830,14 +932,15 @@ final class SessionModel: ObservableObject {
             return try verifier.makeConnectionRejection(id: offer.id, deadline: offer.deadline, reason: reason)
         case .success(let session):
             if incomingProtocolIssue?.peer == fingerprint { incomingProtocolIssue = nil }
-            session.localDirectRoute = route
+            session.registeredConnectionRoute = route.connectionRoute
             session.useSTUN = false
             session.incomingLocalOfferDigest = IncomingPushExchange.digest(token)
             do {
                 try await session.answerVerifiedOffer(sdp: offer.sdp, id: offer.id, identity: verifier,
                                                       stun: nil, authenticatedPeer: fingerprint, hotspotAddresses: addresses)
                 try Task.checkCancellation()
-                guard session.phase == .connecting, incomingRegisteredSession(for: fingerprint) === session else {
+                guard isConnectionRouteEnabled(route.connectionRoute), session.phase == .connecting,
+                      incomingRegisteredSession(for: fingerprint) === session else {
                     throw CancellationError()
                 }
                 session.startLocalICEDeadline()
@@ -848,6 +951,16 @@ final class SessionModel: ObservableObject {
                 }
                 throw error
             }
+        }
+    }
+
+    // For older pairings without a directory entry, the saved push grants distinguish hosts from incoming-only devices.
+    func hasIncomingOnlyRegistration(for fingerprint: String) -> Bool {
+        do {
+            guard try pushRouteStore.route(for: fingerprint, direction: .incoming) != nil else { return false }
+            return try pushRouteStore.route(for: fingerprint, direction: .outgoing) == nil
+        } catch {
+            return false
         }
     }
 
@@ -877,7 +990,8 @@ final class SessionModel: ObservableObject {
     #endif
 
     func canConnectUsingPersonalCloud(to fingerprint: String) -> Bool {
-        registeredPeerFingerprints.contains(fingerprint) && personalDevices.contains { $0.id == fingerprint && $0.kind == .mac }
+        isConnectionRouteEnabled(.icloud) && registeredPeerFingerprints.contains(fingerprint) &&
+            personalDevices.contains { $0.id == fingerprint && $0.kind == .mac }
     }
 
     private var canChangeCloudConnection: Bool {
@@ -919,6 +1033,7 @@ final class SessionModel: ObservableObject {
             guard attempt == generation, phase == .preparingOffer else { return }
             let offer = try identity.makeOffer(sdp: sdp, to: peerFingerprint, replacing: replacingConnectionID)
             offerID = offer.id
+            transport.recordConnectionDiagnostic("connection.signal.offer-prepared session=\(offer.id)")
             outbound = offer.token
             manualOfferDeadline = cloudBusy ? nil : offer.deadline
             phase = .awaitingAnswer
@@ -974,6 +1089,7 @@ final class SessionModel: ObservableObject {
         error = nil
         let answer = try await transport.createAnswer(sdp: sdp, stunURL: stun, hotspotAddresses: hotspotAddresses)
         guard attempt == generation, phase == .preparingAnswer else { return }
+        transport.recordConnectionDiagnostic("connection.signal.answer-prepared session=\(id)")
         outbound = try identity.makeAnswer(sdp: answer, for: id)
         inbound = ""
         phase = .connecting
@@ -985,7 +1101,7 @@ final class SessionModel: ObservableObject {
     }
 
     func acceptsPushAnswer(session: UUID) -> Bool {
-        awaitingBilateralAnswer && phase == .awaitingAnswer && session == offerID
+        isConnectionRouteEnabled(.apns) && awaitingBilateralAnswer && phase == .awaitingAnswer && session == offerID
     }
 
     func receivePushAnswer(_ signal: String, session: UUID) async -> Bool {
@@ -1044,6 +1160,10 @@ final class SessionModel: ObservableObject {
     }
 
     private func actionFailed(_ cause: Error, beganConnection: Bool) async {
+        let failure = cause as NSError
+        let session = offerID.map { " session=\($0)" } ?? ""
+        transport.recordConnectionDiagnostic("connection.action.failed phase=\(phase)\(session)",
+                                             detail: "\(failure.domain) (\(failure.code))\n\(failure.localizedDescription)")
         error = cause.localizedDescription
         if beganConnection {
             clearManualOfferExpiry()
@@ -1077,11 +1197,12 @@ final class SessionModel: ObservableObject {
     /// A false result permits the caller to start a new attempt over its usual signaling route.
     func connectUsingLocal(to fingerprint: String, addresses: HotspotICEAddresses, route: LocalDirectRoute = .hotspot,
                            exchange: @MainActor (String) async throws -> String) async -> Bool {
+        guard isConnectionRouteEnabled(route.connectionRoute) else { return false }
         guard !Task.isCancelled, role == .phone || route == .sameNetwork, canChangeCloudConnection, !isGuestTerminal,
               outgoingPeerFingerprint == fingerprint, let identity else { return true }
         guard registeredPeerFingerprints.contains(fingerprint) else { return true }
         let attempt = generation
-        localDirectRoute = route
+        registeredConnectionRoute = route.connectionRoute
         connectionProgress = ConnectionProgress(method: .local(route), usesSTUN: false)
         await prepareOffer(hotspotAddresses: addresses)
         guard attempt == generation, !Task.isCancelled else { return true }
@@ -1090,9 +1211,10 @@ final class SessionModel: ObservableObject {
             return false
         }
         do {
+            guard isConnectionRouteEnabled(route.connectionRoute) else { return false }
             advanceConnectionProgress(to: .sendingOffer)
             let answer = try await exchange(outbound)
-            guard attempt == generation, !Task.isCancelled else { return true }
+            guard attempt == generation, !Task.isCancelled, isConnectionRouteEnabled(route.connectionRoute) else { return true }
             guard phase == .awaitingAnswer else { return false }
             GuestDiagnostics.record("direct.answer.received session=\(offerID)")
             let sdp: String
@@ -1181,6 +1303,37 @@ final class SessionModel: ObservableObject {
         manualOfferDeadline = nil
     }
 
+    func isConnectionRouteEnabled(_ route: ConnectionRoute) -> Bool {
+        route.isEnabled(in: cloudPreferences)
+    }
+
+    func connectionRoutesDidChange() {
+        objectWillChange.send()
+        updatePersonalDiscoveryRoute()
+        updateCloudListener()
+        if !isConnectionRouteEnabled(.apns) {
+            pushRegistration = nil
+            pushDeviceTokenAvailable = false
+            if registrationInvite != nil || registrationBusy || lastEnrollmentReply != nil || pushPairingQR != nil {
+                cancelKeyRegistration()
+            }
+            for pending in pushOffersAwaitingRegistration { pushProgress.record(.cancelled, for: pending.progressID) }
+            pushOffersAwaitingRegistration.removeAll()
+            pushStatus = nil
+        }
+        #if os(macOS)
+        for session in incomingRegisteredSessions {
+            if let route = session.registeredConnectionRoute, !isConnectionRouteEnabled(route) {
+                releaseIncomingRegisteredSession(session)
+            }
+            session.connectionRoutesDidChange()
+        }
+        #endif
+        if let route = registeredConnectionRoute, !isConnectionRouteEnabled(route), phase != .ended, beginReset() {
+            Task { await finishReset() }
+        }
+    }
+
     func enableAutomaticCloudListening() {
         guard role == .mac else { return }
         automaticCloudListeningEnabled = true
@@ -1193,7 +1346,7 @@ final class SessionModel: ObservableObject {
     }
 
     private var canListenForCloudOffers: Bool {
-        automaticCloudListeningEnabled && identityError == nil && !pushBusy && !registrationBusy && !cloudBusy &&
+        isConnectionRouteEnabled(.icloud) && automaticCloudListeningEnabled && identityError == nil && !pushBusy && !registrationBusy && !cloudBusy &&
             personalPairing == nil && !personalDiscoveryBusy && (phase == .idle || phase == .ended)
     }
 
@@ -1346,6 +1499,7 @@ final class SessionModel: ObservableObject {
 
     private func sendRegisteredCloudRejection(_ token: String, for id: UUID, pair: String, store: any CloudSignalStore) {
         Task {
+            guard isConnectionRouteEnabled(.icloud) else { return }
             do {
                 try await store.putAnswer(token, for: id, pair: pair)
                 GuestDiagnostics.record("icloud.offer.rejection-sent session=\(id)")
@@ -1357,8 +1511,7 @@ final class SessionModel: ObservableObject {
     #endif
 
     func connectUsingCloud(fallbackFrom: LocalDirectRoute? = nil) {
-        guard canChangeCloudConnection, let peerFingerprint, !ownFingerprint.isEmpty else { return }
-        usesPushSignaling = false
+        guard isConnectionRouteEnabled(.icloud), canChangeCloudConnection, let peerFingerprint, !ownFingerprint.isEmpty else { return }
         let store = makeCloudStore()
         let pair = "\(ownFingerprint)-\(peerFingerprint)"
         pauseCloudListener()
@@ -1374,6 +1527,7 @@ final class SessionModel: ObservableObject {
     }
 
     private func beginCloudExchange(expiresAt: Date, outgoing: Bool, operation: @escaping @MainActor () async throws -> Void) {
+        registeredConnectionRoute = .icloud
         setConnectionDirection(outgoing: outgoing)
         cloudBusy = true
         error = nil
@@ -1629,15 +1783,19 @@ final class SessionModel: ObservableObject {
     }
 
     func reset() async {
-        guard phase != .resetting else { return }
+        guard beginReset() else { return }
+        await finishReset()
+    }
+
+    private func beginReset() -> Bool {
+        guard phase != .resetting else { return false }
         replacingConnectionID = nil
         if registrationInvite != nil || registrationBusy { cancelKeyRegistration() }
         if usesPushSignaling && phase == .awaitingAnswer {
             GuestDiagnostics.record("push.answer.wait-cancelled")
         }
-        usesPushSignaling = false
+        registeredConnectionRoute = nil
         pushStatus = nil
-        localDirectRoute = nil
         clearRegisteredScreenPermissions()
         generation = UUID()
         clearManualOfferExpiry()
@@ -1645,6 +1803,10 @@ final class SessionModel: ObservableObject {
         finishCloudExchange()
         clearTerminal()
         phase = .resetting
+        return true
+    }
+
+    private func finishReset() async {
         await transport.close()
         clearConnectionDetails()
         phase = .idle
@@ -1809,9 +1971,10 @@ final class SessionModel: ObservableObject {
         guard let device = terminalPerson(for: fingerprint)?.devices.first(where: { $0.id == fingerprint }) else {
             return ReceiverServices()
         }
-        let inherited = terminalAccessAllowed(for: fingerprint)
+        let inherited = device.groupTerminalAllowed == true
         return ReceiverServices(terminalEnabled: device.terminalEnabled ?? inherited,
                                 terminalInputAllowed: device.terminalInputAllowed ?? inherited,
+                                terminalImagePasteAllowed: device.terminalImagePasteAllowed == true,
                                 screenEnabled: device.screenDisplayUUID != nil,
                                 screenDisplayID: device.screenDisplayUUID.flatMap(resolveReceiverScreenDisplay),
                                 screenControlAllowed: device.screenControlAllowed == true)
@@ -1821,8 +1984,23 @@ final class SessionModel: ObservableObject {
         updateReceiverDevice(fingerprint) { $0.terminalEnabled = enabled }
     }
 
+    func setReceiverTerminalPermissions(enabled: Bool, allowsInput: Bool, for fingerprint: String) {
+        updateReceiverDevice(fingerprint) { device in
+            device.terminalEnabled = enabled
+            device.terminalInputAllowed = enabled && allowsInput
+        }
+    }
+
     func setReceiverTerminalInputAllowed(_ allowed: Bool, for fingerprint: String) {
         updateReceiverDevice(fingerprint) { $0.terminalInputAllowed = allowed }
+    }
+
+    func setReceiverTerminalImagePasteAllowed(_ allowed: Bool, for fingerprint: String) {
+        if incomingPeerFingerprint != nil, let deviceListOwner {
+            deviceListOwner.setReceiverTerminalImagePasteAllowed(allowed, for: fingerprint)
+            return
+        }
+        updateReceiverDevice(fingerprint) { $0.terminalImagePasteAllowed = allowed }
     }
 
     func setReceiverScreenDisplay(_ display: CGDirectDisplayID?, for fingerprint: String) {
@@ -1854,13 +2032,19 @@ final class SessionModel: ObservableObject {
         applyReceiverScreenPolicy(for: fingerprint)
     }
 
-    func updateReceiverDevice(_ fingerprint: String, change: (inout TerminalPerson.Device) -> Void) {
-        guard registeredPeerFingerprints.contains(fingerprint) else { return }
-        updateTerminalPeople { people in
+    @discardableResult
+    func updateReceiverDevice(_ fingerprint: String, change: (inout TerminalPerson.Device) -> Void) -> Bool {
+        if incomingPeerFingerprint != nil, let deviceListOwner {
+            return deviceListOwner.updateReceiverDevice(fingerprint, change: change)
+        }
+        var found = false
+        let saved = updateTerminalPeople { people in
             guard let person = people.firstIndex(where: { $0.devices.contains { $0.id == fingerprint } }),
                   let device = people[person].devices.firstIndex(where: { $0.id == fingerprint }) else { return }
             change(&people[person].devices[device])
+            found = true
         }
+        return saved && found
     }
 
     private func applyReceiverScreenPolicy(for fingerprint: String, initial: Bool = false) {
@@ -1942,11 +2126,22 @@ final class SessionModel: ObservableObject {
             remoteTerminalTabs.count < TerminalTabInfo.maximumOpenTabs
     }
 
-    func createRemoteTerminalTab() {
+    func createRemoteTerminalTab() { requestTerminalTab(destination: .primary) }
+
+    func createRemoteTerminalTab(onCreated: @escaping (UUID) -> Void) {
+        requestTerminalTab(destination: .workspace(onCreated))
+    }
+
+    func createSecondaryTerminalTab() {
+        guard remoteTerminalSplitSupported, primaryTerminal.tabID != nil else { return }
+        requestTerminalTab(destination: .secondary)
+    }
+
+    private func requestTerminalTab(destination: TabCreationDestination) {
         guard canCreateRemoteTerminalTab else { return }
         let requestID = UUID()
         tabCreationRequest = requestID
-        selectCreatedTabOnReply = true
+        createdTabDestination = destination
         remoteTabCreationError = nil
         enqueue(.createTab(requestID: requestID))
         tabCreationTimeout = Task { [weak self] in
@@ -1963,16 +2158,22 @@ final class SessionModel: ObservableObject {
             queuedBytes -= frameCost(outbox.remove(at: index))
         }
         tabCreationRequest = nil
-        selectCreatedTabOnReply = false
+        createdTabDestination = nil
         remoteTabCreationError = error
     }
 
+    func requestWorkspaceCatalogIfNeeded() {
+        if !remoteTerminalRequested || (!remoteTerminalTabsAvailable && terminalState != .opening) {
+            openTerminal(columns: 80, rows: 24)
+        }
+    }
+
     func openTerminal(columns: Int, rows: Int) {
-        guard canOpenRemoteTerminal, terminalChannelReady, terminalID == nil,
+        guard canOpenRemoteTerminal, terminalChannelReady, primaryTerminal.id == nil,
               !isGuestTerminal || guestTerminalAllowed,
               (1...500).contains(columns), (1...300).contains(rows) else { return }
         remoteTerminalRequested = true
-        remoteTerminalGrid = (columns, rows)
+        primaryTerminal.resize(columns: columns, rows: rows)
         if remoteTerminalTabsAvailable && !remoteTerminalTabs.isEmpty {
             openPreferredRemoteTerminalTab()
             return
@@ -1989,121 +2190,88 @@ final class SessionModel: ObservableObject {
         }
     }
 
+    private func makeTerminalAttachment() -> RemoteTerminalAttachment {
+        RemoteTerminalAttachment(session: self) { [weak self] frame in self?.enqueue(frame) }
+    }
+
+    func terminalAttachment(for display: TerminalDisplay) -> RemoteTerminalAttachment? {
+        terminalAttachments.first { $0.display === display }
+    }
+
+    func terminalAttachment(forRevision revision: UUID) -> RemoteTerminalAttachment? {
+        terminalAttachments.first { $0.display.revision == revision }
+    }
+
     func selectRemoteTerminalTab(_ id: UUID, userInitiated: Bool = true) {
-        guard canOpenRemoteTerminal, terminalChannelReady,
+        guard canOpenRemoteTerminal, terminalChannelReady, secondaryTerminal?.tabID != id,
+              !windowTerminals.contains(where: { $0.tabID == id }),
               remoteTerminalTabs.contains(where: { $0.id == id }) else { return }
-        if userInitiated { selectCreatedTabOnReply = false }
-        guard selectedRemoteTerminalTabID != id || terminalID == nil else { return }
+        if userInitiated, case .primary = createdTabDestination { createdTabDestination = nil }
         remoteTerminalRequested = true
-        closeRemoteTerminalAttachment()
-        selectedRemoteTerminalTabID = id
-        attachRemoteTerminal(tabID: id)
+        openTimeout?.cancel()
+        primaryTerminal.open(id)
+    }
+
+    func openSecondaryTerminal(tabID: UUID) {
+        guard remoteTerminalSplitSupported, canOpenRemoteTerminal, remoteTerminalRequested, terminalChannelReady,
+              remoteTerminalAllowed, let primaryTab = primaryTerminal.tabID, primaryTab != tabID,
+              remoteTerminalTabs.contains(where: { $0.id == tabID }) else { return }
+        if case .secondary = createdTabDestination { createdTabDestination = nil }
+        let attachment = secondaryTerminal ?? makeTerminalAttachment()
+        attachment.open(tabID)
+        if secondaryTerminal == nil { secondaryTerminal = attachment }
+    }
+
+    func closeSecondaryTerminal() {
+        if case .secondary = createdTabDestination { createdTabDestination = nil }
+        guard let secondary = secondaryTerminal else { return }
+        secondary.clear(sendClose: terminalChannelReady)
+        secondaryTerminal = nil
     }
 
     func selectAdjacentRemoteTerminalTab(forward: Bool) {
-        guard let selectedRemoteTerminalTabID,
-              let index = remoteTerminalTabs.firstIndex(where: { $0.id == selectedRemoteTerminalTabID }) else { return }
+        selectAdjacentRemoteTerminalTab(forward: forward, in: primaryTerminal)
+    }
+
+    func selectAdjacentRemoteTerminalTab(forward: Bool, in attachment: RemoteTerminalAttachment) {
+        guard attachment === primaryTerminal || attachment === secondaryTerminal else { return }
+        let primary = attachment === primaryTerminal
+        let otherTab = primary ? secondaryTerminal?.tabID : primaryTerminal.tabID
+        let available = remoteTerminalTabs.filter { $0.id != otherTab }
+        guard let index = available.firstIndex(where: { $0.id == attachment.tabID }) else { return }
         let adjacent = index + (forward ? 1 : -1)
-        guard remoteTerminalTabs.indices.contains(adjacent) else { return }
-        selectRemoteTerminalTab(remoteTerminalTabs[adjacent].id)
+        guard available.indices.contains(adjacent) else { return }
+        if primary { selectRemoteTerminalTab(available[adjacent].id) }
+        else { openSecondaryTerminal(tabID: available[adjacent].id) }
     }
 
-    private func attachRemoteTerminal(tabID: UUID) {
-        let id = UUID()
-        let (columns, rows) = remoteTerminalGrid
-        openTimeout?.cancel()
-        terminalDisplay.reset()
-        terminalDisplay.setGrid(columns: columns, rows: rows)
-        terminalID = id
-        terminalState = .opening
-        enqueue(.openTab(id: id, tabID: tabID, columns: columns, rows: rows,
-                         supportsSharedSize: true, supportsOutputFlow: true))
-        openTimeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(12))
-            guard !Task.isCancelled, let self, self.terminalID == id, self.terminalState == .opening else { return }
-            self.closeTerminal()
-            self.terminalState = .closed(L("terminal.mac.response.timeout"))
-        }
+    func sendTerminalInput(_ bytes: Data) {
+        sendTerminalInput(bytes, to: primaryTerminal)
     }
 
-    func sendTerminalInput(_ data: Data) {
-        guard terminalState == .active, remoteTerminalInputAllowed, let id = terminalID else { return }
-        enqueueBytes(data, id: id, outgoingFromHost: false)
+    func sendTerminalInput(_ bytes: Data, to attachment: RemoteTerminalAttachment) {
+        guard terminalAttachments.contains(where: { $0 === attachment }),
+              attachment.state == .active, remoteTerminalInputAllowed, let id = attachment.id else { return }
+        enqueueBytes(bytes, id: id, outgoingFromHost: false)
     }
 
     #if os(iOS)
     func sendTerminalCredential(_ text: String, into revision: UUID) -> Bool {
-        guard terminalDisplay.revision == revision, terminalChannelReady,
-              terminalState == .active, remoteTerminalInputAllowed, terminalID != nil,
+        guard let attachment = terminalAttachment(forRevision: revision), terminalChannelReady,
+              attachment.state == .active, remoteTerminalInputAllowed, attachment.id != nil,
               PasswordInputEditor.accepts(text) else { return false }
         var input = Data(text.utf8)
         input.append(0x0D)
-        sendTerminalInput(input)
+        sendTerminalInput(input, to: attachment)
         return terminalChannelReady
     }
     #endif
 
     func resizeTerminal(columns: Int, rows: Int, stableColumns: Int? = nil, stableRows: Int? = nil) {
-        guard (1...500).contains(columns), (1...300).contains(rows) else { return }
-        let stable = (columns: stableColumns ?? columns, rows: stableRows ?? rows)
-        guard (1...500).contains(stable.columns), (1...300).contains(stable.rows) else { return }
-        let stableChanged = remoteTerminalStableGrid.map { $0 != stable } ?? false
-        remoteTerminalGrid = (columns, rows)
-        remoteTerminalStableGrid = stable
-        // The initial grid was sent in open. The surface reports its current
-        // viewport once the Mac confirms the attachment.
-        guard terminalState == .active, remoteTerminalInputAllowed, let id = terminalID else { return }
-        if let size = remoteTerminalSizeControl {
-            guard size.canResize else { return }
-            if size.shared {
-                if stableChanged || lastSharedViewport == nil { scheduleSharedViewportResize(stable, attachment: id) }
-                return
-            }
-        }
-        enqueue(.resize(id: id, columns: columns, rows: rows))
+        primaryTerminal.resize(columns: columns, rows: rows, stableColumns: stableColumns, stableRows: stableRows)
     }
 
-    func fitTerminalToThisDevice() {
-        guard canFitTerminalToThisDevice, let id = terminalID else { return }
-        let size = terminalDisplay.measuredStableGrid ?? remoteTerminalStableGrid ?? remoteTerminalGrid
-        enqueue(.takeSizeControl(id: id, columns: size.columns, rows: size.rows))
-    }
-
-    private func scheduleSharedViewportResize(_ viewport: (columns: Int, rows: Int), attachment: UUID) {
-        sharedViewportResize?.cancel()
-        sharedViewportResize = nil
-        guard let lastSharedViewport else {
-            self.lastSharedViewport = viewport
-            return
-        }
-        guard viewport != lastSharedViewport else { return }
-        sharedViewportResize = Task { [weak self] in
-            // Ignore intermediate reports while the system keyboard or the
-            // window is animating. Resize only if the stable viewport changed.
-            do { try await Task.sleep(for: .milliseconds(400)) }
-            catch { return }
-            guard let self, self.terminalID == attachment, self.remoteTerminalInputAllowed,
-                  self.remoteTerminalSizeControl == RemoteTerminalSizeControl(canResize: true, shared: true),
-                  self.remoteTerminalStableGrid.map({ $0 == viewport }) == true else { return }
-            self.sharedViewportResize = nil
-            self.lastSharedViewport = viewport
-            self.enqueue(.resize(id: attachment, columns: viewport.columns, rows: viewport.rows))
-        }
-    }
-
-    private func renderRemoteTerminalGrid() {
-        guard let grid = remoteTerminalAttachmentGrid else { return }
-        let sharedViewport = remoteTerminalSizeControl.map { $0.shared || !$0.canResize } ?? false
-        terminalDisplay.setGrid(columns: grid.columns, rows: grid.rows, sharedViewport: sharedViewport)
-    }
-
-    private func clearRemoteTerminalSizing() {
-        remoteTerminalSizeControl = nil
-        remoteTerminalAttachmentGrid = nil
-        sharedViewportResize?.cancel()
-        sharedViewportResize = nil
-        lastSharedViewport = nil
-    }
+    func fitTerminalToThisDevice() { primaryTerminal.fitToThisDevice() }
 
     func closeTerminal() {
         guard remoteTerminalRequested else { return }
@@ -2111,32 +2279,25 @@ final class SessionModel: ObservableObject {
         tabsAwaitingClosure.removeAll()
         remoteTabClosureError = nil
         remoteTerminalRequested = false
-        closeRemoteTerminalAttachment()
+        openTimeout?.cancel()
+        openTimeout = nil
+        clearWindowTerminals(sendClose: terminalChannelReady)
+        closeSecondaryTerminal()
+        primaryTerminal.detach()
         terminalState = .closed(L("control.remote.ended"))
     }
 
-    private func closeRemoteTerminalAttachment() {
-        openTimeout?.cancel()
-        openTimeout = nil
-        remoteTerminalAppearance = nil
-        stopAcknowledgingTerminalOutput()
-        clearRemoteTerminalSizing()
-        if let id = terminalID {
-            terminalID = nil
-            enqueue(.close(id: id))
-        }
-    }
-
-    private func stopAcknowledgingTerminalOutput() {
-        remoteTerminalUsesOutputFlow = false
-        terminalDisplay.onOutputConsumed = nil
-    }
-
     private func openPreferredRemoteTerminalTab(fallbackIndex: Int = 0) {
-        let restored = remoteTerminalTabs.first { $0.id == preferredTerminalTabOnReconnect }
+        if remoteTerminalTabs.count == 1, remoteTerminalTabs.first?.id == secondaryTerminal?.tabID {
+            closeSecondaryTerminal()
+        }
+        let occupied = Set((windowTerminals + [secondaryTerminal].compactMap { $0 }).compactMap(\.tabID))
+        let available = remoteTerminalTabs.filter { !occupied.contains($0.id) }
+        let restored = available.first { $0.id == preferredTerminalTabOnReconnect }
         preferredTerminalTabOnReconnect = nil
-        if !remoteTerminalTabs.isEmpty {
-            let id = selectedRemoteTerminalTabID ?? restored?.id ?? remoteTerminalTabs[min(fallbackIndex, remoteTerminalTabs.count - 1)].id
+        if !available.isEmpty {
+            let selected = available.first { $0.id == selectedRemoteTerminalTabID }
+            let id = selected?.id ?? restored?.id ?? available[min(fallbackIndex, available.count - 1)].id
             selectRemoteTerminalTab(id, userInitiated: false)
         } else {
             terminalState = .closed(remoteTerminalAllowed ? L("terminal.mac.sessions.empty") :
@@ -2171,12 +2332,12 @@ final class SessionModel: ObservableObject {
         if !tabsAwaitingClosure.isEmpty { tabsAwaitingClosure.formIntersection(ids) }
         remoteAllowsTabCreation = allowsCreation
         remoteTerminalTabsAvailable = true
-        if let id = selectedRemoteTerminalTabID, !ids.contains(id) {
-            closeRemoteTerminalAttachment()
-            terminalDisplay.reset()
-            selectedRemoteTerminalTabID = nil
+        for attachment in windowTerminals where attachment.tabID.map({ !ids.contains($0) }) == true {
+            attachment.clear(sendClose: true)
         }
-        if remoteTerminalRequested && (isInitialCatalog || selectedRemoteTerminalTabID == nil) {
+        if let id = secondaryTerminal?.tabID, !ids.contains(id) { closeSecondaryTerminal() }
+        if let id = selectedRemoteTerminalTabID, !ids.contains(id) { primaryTerminal.clear(sendClose: true) }
+        if remoteTerminalRequested && (isInitialCatalog || (!workspaceManagesTerminalSelection && selectedRemoteTerminalTabID == nil)) {
             GuestDiagnostics.record("viewer.terminal.catalog")
             openTimeout?.cancel()
             openTimeout = nil
@@ -2185,8 +2346,15 @@ final class SessionModel: ObservableObject {
     }
 
     private func receiveTerminal(_ frame: TerminalFrame) {
+        if isConnectingToPeer, terminalAttachments.contains(where: { $0.receive(frame) }) { return }
         switch (isConnectingToPeer, frame) {
-        case let (true, .permission(allowed, allowsInput)):
+        case let (true, .permission(allowed, allowsInput, supportsSplit, maximumAttachments)):
+            remoteAttachmentLimit = allowed ? min(TerminalTabInfo.maximumOpenTabs, max(1, maximumAttachments ?? (supportsSplit == true ? 2 : 1))) : 1
+            let canSplit = allowed && supportsSplit == true
+            if remoteTerminalSplitSupported != canSplit {
+                remoteTerminalSplitSupported = canSplit
+                if !canSplit { closeSecondaryTerminal() }
+            }
             if let pending = pendingTerminalReturn {
                 pendingTerminalReturn = nil
                 if allowed, pending.isCurrent { authorizedTerminalReturn = pending }
@@ -2214,42 +2382,14 @@ final class SessionModel: ObservableObject {
                 finishTabCreation(error: L("terminal.tab.create.failed"))
                 return
             }
-            let select = selectCreatedTabOnReply
+            let destination = createdTabDestination
             finishTabCreation()
-            if select { selectRemoteTerminalTab(tabID, userInitiated: false) }
-        case let (true, .opened(id)) where id == terminalID && terminalState == .opening:
-            GuestDiagnostics.record("viewer.terminal.opened")
-            openTimeout?.cancel()
-            terminalState = .active
-        case let (true, .appearance(id, profile)) where id == terminalID && remoteTerminalAllowed:
-            if remoteTerminalAppearance != profile { remoteTerminalAppearance = profile }
-        case let (true, .outputFlow(id)) where id == terminalID && terminalState == .opening && !remoteTerminalUsesOutputFlow:
-            remoteTerminalUsesOutputFlow = true
-            terminalDisplay.onOutputConsumed = { [weak self] count in
-                guard let self, self.terminalID == id, self.remoteTerminalUsesOutputFlow else { return }
-                self.enqueue(.outputConsumed(id: id, bytes: count))
+            switch destination {
+            case .primary: selectRemoteTerminalTab(tabID, userInitiated: false)
+            case .secondary: openSecondaryTerminal(tabID: tabID)
+            case .workspace(let onCreated): onCreated(tabID)
+            case nil: break
             }
-        case let (true, .output(id, bytes)) where id == terminalID && terminalState == .active:
-            terminalDisplay.append(bytes)
-        case let (true, .grid(id, columns, rows)) where id == terminalID:
-            remoteTerminalAttachmentGrid = (columns, rows)
-            renderRemoteTerminalGrid()
-        case let (true, .sizeControl(id, canResize, shared)) where id == terminalID:
-            let size = RemoteTerminalSizeControl(canResize: canResize, shared: shared)
-            if remoteTerminalSizeControl != size {
-                remoteTerminalSizeControl = size
-                sharedViewportResize?.cancel()
-                sharedViewportResize = nil
-                lastSharedViewport = canResize && shared ? terminalDisplay.measuredStableGrid ?? remoteTerminalStableGrid : nil
-                renderRemoteTerminalGrid()
-            }
-        case let (true, .ended(id, reason)) where id == terminalID:
-            openTimeout?.cancel()
-            terminalID = nil
-            remoteTerminalAppearance = nil
-            stopAcknowledgingTerminalOutput()
-            clearRemoteTerminalSizing()
-            terminalState = .closed(TerminalFrame.localizedEndReason(reason))
         #if os(macOS)
         case (false, .requestPermission):
             publishTerminalPermission()
@@ -2273,20 +2413,24 @@ final class SessionModel: ObservableObject {
             GuestDiagnostics.record("host.terminal.attach-request")
             attachLocalTerminalPeer(id: id, tabID: tabID, columns: columns, rows: rows,
                                     supportsSharedSize: supportsSharedSize == true, supportsOutputFlow: supportsOutputFlow == true)
-        case let (false, .outputConsumed(id, bytes)) where id == localTerminalShareID && localTerminalUsesOutputFlow:
-            if bytes > 0 && bytes <= localTerminalUnconsumedOutput { localTerminalUnconsumedOutput -= bytes }
-        case let (false, .input(id, bytes)) where allowRemoteTerminalInput && id == localTerminalShareID && remoteTerminalAttached:
-            if let attachment = localTerminalAttachmentID { attachedLocalTerminal?.sendInput(bytes, from: attachment) }
-        case let (false, .resize(id, columns, rows)) where allowRemoteTerminalInput && id == localTerminalShareID && remoteTerminalAttached:
-            if let attachment = localTerminalAttachmentID {
-                attachedLocalTerminal?.resizeForPeer(id: attachment, columns: columns, rows: rows)
+        case let (false, .outputConsumed(id, bytes)):
+            if let stream = hostedTerminals[id], stream.usesOutputFlow, bytes > 0, bytes <= stream.unconsumedOutput {
+                stream.unconsumedOutput -= bytes
             }
-        case let (false, .takeSizeControl(id, columns, rows)) where allowRemoteTerminalInput && id == localTerminalShareID && remoteTerminalAttached:
-            if let attachment = localTerminalAttachmentID {
-                attachedLocalTerminal?.claimResize(id: attachment, columns: columns, rows: rows)
+        case let (false, .input(id, bytes)) where allowRemoteTerminalInput:
+            if let stream = hostedTerminals[id], stream.ready {
+                stream.terminal.sendInput(bytes, from: stream.attachmentID)
             }
-        case let (false, .close(id)) where id == localTerminalShareID:
-            detachLocalTerminalPeer()
+        case let (false, .resize(id, columns, rows)) where allowRemoteTerminalInput:
+            if let stream = hostedTerminals[id], stream.ready {
+                stream.terminal.resizeForPeer(id: stream.attachmentID, columns: columns, rows: rows)
+            }
+        case let (false, .takeSizeControl(id, columns, rows)) where allowRemoteTerminalInput:
+            if let stream = hostedTerminals[id], stream.ready {
+                stream.terminal.claimResize(id: stream.attachmentID, columns: columns, rows: rows)
+            }
+        case let (false, .close(id)):
+            detachLocalTerminalPeer(id)
         #endif
         default: break
         }
@@ -2300,16 +2444,13 @@ final class SessionModel: ObservableObject {
             allowRemoteTerminalInput && remoteRequestedTerminalTabs
     }
 
-    func setGuestTerminalAllowed(_ allowed: Bool) {
-        setGuestTerminalAllowed(allowed, acceptsInput: guestTerminalInputConsent)
-    }
-
     func setGuestTerminalAllowed(_ allowed: Bool, acceptsInput: Bool) {
+        let writable = allowed && acceptsInput
         guard isGuestTerminal, !isConnectingToPeer, phase == .connected, terminalChannelReady,
-              guestTerminalConsent != allowed || guestTerminalInputConsent != acceptsInput else { return }
+              guestTerminalConsent != allowed || guestTerminalInputConsent != writable else { return }
         let wasAllowed = guestTerminalConsent
         guestTerminalConsent = allowed
-        guestTerminalInputConsent = acceptsInput
+        guestTerminalInputConsent = writable
         updateRemoteTerminalAuthorization()
         if wasAllowed && !allowed { onEndGuestTerminals?() }
     }
@@ -2363,8 +2504,8 @@ final class SessionModel: ObservableObject {
             }
         }
         localTerminals = terminals
-        if let attachedLocalTerminal, !ids.contains(attachedLocalTerminal.id) {
-            endLocalTerminalAttachment("terminal.remote.closed")
+        for (id, stream) in hostedTerminals where !ids.contains(stream.terminal.id) {
+            endLocalTerminalAttachment(id, reason: "terminal.remote.closed")
         }
         publishLocalTerminalTabs(force: capacityChanged)
         for session in incomingRegisteredSessions {
@@ -2373,14 +2514,17 @@ final class SessionModel: ObservableObject {
     }
 
     func setRemoteTerminalAllowed(_ allowed: Bool) {
-        guard let peerFingerprint, let person = terminalPerson(for: peerFingerprint) else { return }
-        setTerminalAllowed(allowed, for: person.id)
+        guard let peerFingerprint else { return }
+        updateTerminalPeople { people in
+            guard let index = people.firstIndex(where: { $0.devices.contains { $0.id == peerFingerprint } }) else { return }
+            people[index].setTerminalAllowed(allowed)
+        }
     }
 
     func setTerminalAllowed(_ allowed: Bool, for personID: UUID) {
         updateTerminalPeople { people in
             guard let person = people.firstIndex(where: { $0.id == personID }) else { return }
-            people[person].permissionOverride = allowed
+            people[person].setTerminalAllowed(allowed)
         }
     }
 
@@ -2393,7 +2537,6 @@ final class SessionModel: ObservableObject {
     }
 
     func moveTerminalDevice(_ fingerprint: String, to personID: UUID?) {
-        guard identity?.registeredPeerFingerprints.contains(fingerprint) == true else { return }
         updateTerminalPeople { people in
             guard let source = people.firstIndex(where: { $0.devices.contains { $0.id == fingerprint } }),
                   let member = people[source].devices.firstIndex(where: { $0.id == fingerprint }) else { return }
@@ -2410,7 +2553,7 @@ final class SessionModel: ObservableObject {
                 people.append(TerminalPerson(device: device))
             }
             if people[source].devices.isEmpty { people.remove(at: source) }
-            confirmedOwnTerminalDevices.remove(fingerprint)
+            confirmedOwnTerminalDevices.removeValue(forKey: fingerprint)
         }
     }
 
@@ -2429,17 +2572,16 @@ final class SessionModel: ObservableObject {
             deviceListOwner.markTerminalDeviceAsSameAccount(fingerprint)
             return
         }
-        guard role == .mac, identity?.registeredPeerFingerprints.contains(fingerprint) == true,
-              confirmedOwnTerminalDevices.insert(fingerprint).inserted else { return }
+        guard role == .mac, let registration = identity?.browserDataStoreIdentifier(for: fingerprint),
+              confirmedOwnTerminalDevices[fingerprint] != registration else { return }
+        confirmedOwnTerminalDevices[fingerprint] = registration
         updateTerminalPeople { people in
-            TerminalPeopleStore.groupSameAccountDevice(fingerprint, confirmed: confirmedOwnTerminalDevices, in: &people)
+            TerminalPeopleStore.groupSameAccountDevice(fingerprint, confirmed: Set(confirmedOwnTerminalDevices.keys), in: &people)
         }
     }
 
     private func revokeTerminalAccountProof() {
-        let livePerson = authenticatedIncomingTerminalPeer.flatMap(terminalPerson(for:))
-        let dependsOnProof = livePerson?.sharesAppleAccount == true && livePerson?.permissionOverride == nil
-        if incomingCloudAccount == .bound || incomingCloudAccount == .checking || dependsOnProof {
+        if incomingCloudAccount == .bound || incomingCloudAccount == .checking {
             displayObserver = nil
             pendingDisplayCheck = nil
             if registeredScreenDisplayID != nil { setRegisteredScreenDisplay(nil) }
@@ -2485,45 +2627,66 @@ final class SessionModel: ObservableObject {
         }
     }
 
-    private func updateTerminalPeople(_ change: (inout [TerminalPerson]) -> Void) {
-        guard role == .mac else { return }
-        let registeredPeers = identity?.registeredPeerFingerprints ?? []
-        let registered = Set(registeredPeers)
-        confirmedOwnTerminalDevices.formIntersection(registered)
-        let people = terminalPeopleStore.update { people in
-            let knownDevices = Set(people.flatMap { $0.devices.map(\.id) })
-            for fingerprint in registeredPeers where !knownDevices.contains(fingerprint) {
-                let discoveredName = personalDevices.first(where: { $0.id == fingerprint })?.name
-                let name = discoveredName.flatMap(TerminalPerson.normalizedName) ?? ""
-                people.append(TerminalPerson(device: .init(id: fingerprint, name: name)))
+    @discardableResult
+    private func updateTerminalPeople(_ change: (inout [TerminalPerson]) -> Void) -> Bool {
+        guard role == .mac, let identity else { return false }
+        let people: [TerminalPerson]
+        do {
+            let registrations = try identity.registeredPeerDataStoreIdentifiers()
+            confirmedOwnTerminalDevices = confirmedOwnTerminalDevices.filter { registrations[$0.key] == $0.value }
+            let store = TerminalPeopleStore(identity: identity)
+            people = try store.update(registrations: registrations) { people in
+                let knownDevices = Set(people.flatMap { $0.devices.map(\.id) })
+                for (fingerprint, registration) in registrations.sorted(by: { $0.key < $1.key }) where !knownDevices.contains(fingerprint) {
+                    let discoveredName = personalDevices.first(where: { $0.id == fingerprint })?.name
+                    let name = discoveredName.flatMap(TerminalPerson.normalizedName) ?? ""
+                    people.append(TerminalPerson(device: .init(id: fingerprint, name: name, registrationID: registration,
+                                                              groupTerminalAllowed: false)))
+                }
+                change(&people)
             }
-            change(&people)
+        } catch {
+            self.error = error.localizedDescription
+            invalidateCachedReceiverPermissions()
+            return false
         }
-        let visiblePeople = people.compactMap { person -> TerminalPerson? in
+        let visiblePeople = people.map { person in
             var visible = person
-            visible.devices.removeAll { !registered.contains($0.id) }
-            visible.sharesAppleAccount = visible.devices.contains { confirmedOwnTerminalDevices.contains($0.id) }
-            return visible.devices.isEmpty ? nil : visible
+            visible.sharesAppleAccount = visible.devices.contains { confirmedOwnTerminalDevices[$0.id] != nil }
+            return visible
         }
         if terminalPeople != visiblePeople { terminalPeople = visiblePeople }
-        let preference = peerFingerprint.flatMap { peer in
-            terminalPerson(for: peer).map { person in
-                person.devices.first(where: { $0.id == peer })?.terminalEnabled ?? person.terminalAllowed
-            }
-        } ?? false
+        let preference = peerFingerprint.map { receiverServices(for: $0).terminalEnabled } ?? false
         if remoteTerminalPreference != preference { remoteTerminalPreference = preference }
         updateRemoteTerminalAuthorization()
         for session in incomingRegisteredSessions { session.updateRemoteTerminalAuthorization() }
+        return true
+    }
+
+    private func invalidateCachedReceiverPermissions() {
+        terminalPeople = []
+        remoteTerminalPreference = false
+        confirmedOwnTerminalDevices.removeAll()
+        for session in [self] + incomingRegisteredSessions {
+            session.updateRemoteTerminalAuthorization()
+            if session.localScreenGrant != nil || session.registeredScreenDisplayID != nil {
+                session.withdrawReceiverScreenGrant()
+            }
+            session.files.hostAuthorizationRevoked()
+            session.browser.refreshPermission()
+        }
     }
 
     func terminalPerson(for fingerprint: String) -> TerminalPerson? {
         if incomingPeerFingerprint != nil, let deviceListOwner {
             return deviceListOwner.terminalPerson(for: fingerprint)
         }
-        return terminalPeople.first { $0.devices.contains { $0.id == fingerprint } }
+        guard let registration = identity?.browserDataStoreIdentifier(for: fingerprint) else { return nil }
+        return terminalPeople.first { $0.devices.contains { $0.id == fingerprint && $0.registrationID == registration } }
     }
 
     private func updateRemoteTerminalAuthorization() {
+        defer { files.hostTerminalPermissionChanged() }
         let services = authenticatedIncomingTerminalPeer.map(receiverServices(for:)) ?? ReceiverServices()
         let available = phase == .connected && canShareLocalTerminal && incomingCloudAccount != .revoked
         let permitted = available && (isGuestTerminal ? guestTerminalAllowed : services.terminalEnabled)
@@ -2532,31 +2695,22 @@ final class SessionModel: ObservableObject {
         allowRemoteTerminal = permitted
         allowRemoteTerminalInput = writable
         if !isConnectingToPeer, terminalChannelReady { publishTerminalPermission() }
-        if !permitted { endLocalTerminalAttachment("control.remote.permission.revoked") }
-        else if let attachment = localTerminalAttachmentID {
-            attachedLocalTerminal?.setRemoteWritable(writable, for: attachment)
+        for (id, stream) in hostedTerminals {
+            if permitted { stream.terminal.setRemoteWritable(writable, for: stream.attachmentID) }
+            else { endLocalTerminalAttachment(id, reason: "control.remote.permission.revoked") }
         }
         publishLocalTerminalTabs(force: true)
     }
 
     private func publishTerminalPermission() {
-        enqueue(.permission(allowRemoteTerminal, allowsInput: allowRemoteTerminalInput))
-    }
-
-    func terminalDeviceAwaitsAccountConfirmation(_ fingerprint: String) -> Bool {
-        terminalPerson(for: fingerprint)?.terminalAllowed == true && !terminalAccessAllowed(for: fingerprint)
-    }
-
-    private func terminalAccessAllowed(for fingerprint: String) -> Bool {
-        guard let person = terminalPerson(for: fingerprint) else { return false }
-        if let choice = person.permissionOverride { return choice }
-        return confirmedOwnTerminalDevices.contains(fingerprint) ||
-            (person.sharesAppleAccount && person.devices.contains { $0.id == fingerprint && $0.manuallyAssigned })
+        enqueue(.permission(allowRemoteTerminal, allowsInput: allowRemoteTerminalInput, supportsSplit: true, maximumAttachments: TerminalTabInfo.maximumOpenTabs))
     }
 
     private func localTerminalChanged(id: UUID, state: TerminalState) {
-        if case let .closed(reason) = state, attachedLocalTerminal?.id == id {
-            endLocalTerminalAttachment(reason)
+        if case let .closed(reason) = state {
+            for (streamID, stream) in hostedTerminals where stream.terminal.id == id {
+                endLocalTerminalAttachment(streamID, reason: reason)
+            }
         }
         publishLocalTerminalTabs()
         for session in incomingRegisteredSessions { session.localTerminalChanged(id: id, state: state) }
@@ -2584,8 +2738,13 @@ final class SessionModel: ObservableObject {
 
     private func attachLocalTerminalPeer(id: UUID, tabID: UUID, columns: Int, rows: Int,
                                          supportsSharedSize: Bool, supportsOutputFlow: Bool) {
-        guard allowRemoteTerminal, canShareLocalTerminal, localTerminalShareID == nil else {
+        guard hostedTerminals[id] == nil else { return }
+        guard allowRemoteTerminal, canShareLocalTerminal else {
             enqueue(.ended(id: id, reason: "terminal.remote.control.permission.hint"))
+            return
+        }
+        guard hostedTerminals.count < TerminalTabInfo.maximumOpenTabs, !hostedTerminals.values.contains(where: { $0.terminal.id == tabID }) else {
+            enqueue(.ended(id: id, reason: "terminal.split.unavailable"))
             return
         }
         guard let terminal = localTerminals.first(where: { $0.state == .active && $0.id == tabID }) else {
@@ -2596,88 +2755,89 @@ final class SessionModel: ObservableObject {
             enqueue(.ended(id: id, reason: "terminal.tab.protocol.update"))
             return
         }
-        let attachment = UUID()
-        localTerminalAttachmentID = attachment
-        localTerminalShareID = id
-        localTerminalUsesOutputFlow = supportsOutputFlow
-        attachedLocalTerminal = terminal
-        let joined = terminal.attachRemote(id: attachment, writable: allowRemoteTerminalInput, columns: columns, rows: rows,
-                                           supportsSharedSize: supportsSharedSize) { [weak self] update in
-            guard let self, self.localTerminalAttachmentID == attachment else { return }
+        let stream = HostedTerminalAttachment(terminal: terminal, usesOutputFlow: supportsOutputFlow)
+        hostedTerminals[id] = stream
+        let joined = terminal.attachRemote(id: stream.attachmentID, writable: allowRemoteTerminalInput, columns: columns, rows: rows,
+                                           supportsSharedSize: supportsSharedSize) { [weak self, weak stream] update in
+            guard let self, let stream, self.hostedTerminals[id] === stream else { return }
             switch update {
             case let .grid(columns, rows):
                 self.enqueue(.grid(id: id, columns: columns, rows: rows))
             case let .ownership(canResize, shared):
                 if supportsSharedSize { self.enqueue(.sizeControl(id: id, canResize: canResize, shared: shared)) }
             case let .opened(snapshot):
+                stream.ready = true
                 self.remoteTerminalAttached = true
                 if supportsOutputFlow { self.enqueue(.outputFlow(id: id)) }
-                guard self.localTerminalAttachmentID == attachment else { return }
+                guard self.hostedTerminals[id] === stream else { return }
                 self.enqueue(.opened(id: id))
-                if self.localTerminalAttachmentID == attachment {
+                if self.hostedTerminals[id] === stream {
                     self.enqueueBytes(snapshot, id: id, outgoingFromHost: true)
                 }
             case let .output(bytes):
                 self.enqueueBytes(bytes, id: id, outgoingFromHost: true)
             case let .failed(reason):
-                self.endLocalTerminalAttachment(reason)
+                self.endLocalTerminalAttachment(id, reason: reason)
             }
         }
-        guard localTerminalAttachmentID == attachment else { return }
+        guard hostedTerminals[id] === stream else { return }
         guard joined else {
-            endLocalTerminalAttachment("terminal.mac.connect.failed")
+            endLocalTerminalAttachment(id, reason: "terminal.mac.connect.failed")
             return
         }
-        terminalProfileChanges = terminalProfiles.$profile.removeDuplicates().sink { [weak self] profile in
-            guard let self, self.localTerminalAttachmentID == attachment, self.allowRemoteTerminal else { return }
+        stream.profileChanges = terminalProfiles.$profile.removeDuplicates().sink { [weak self, weak stream] profile in
+            guard let self, let stream, self.hostedTerminals[id] === stream, self.allowRemoteTerminal else { return }
             self.enqueue(.appearance(id: id, profile: profile))
         }
     }
 
-    private func detachLocalTerminalPeer() {
-        terminalProfileChanges = nil
-        let terminal = attachedLocalTerminal
-        let attachment = localTerminalAttachmentID
-        attachedLocalTerminal = nil
-        localTerminalAttachmentID = nil
-        remoteTerminalAttached = false
-        localTerminalUsesOutputFlow = false
-        localTerminalUnconsumedOutput = 0
-        localTerminalOutputPaused = false
-        if let id = localTerminalShareID { discardQueuedTerminalOutput(for: id) }
-        localTerminalShareID = nil
-        if let attachment { terminal?.detachRemote(id: attachment) }
-    }
-
-    private func updateTerminalSenderPressure() {
-        guard let terminal = attachedLocalTerminal, let attachment = localTerminalAttachmentID else { return }
-        // Leave room for the current PTY read and for terminal control frames.
-        let paused = queuedBytes >= (localTerminalOutputPaused ? 384 : 640) * 1024 ||
-            outbox.count >= (localTerminalOutputPaused ? 768 : 1280)
-        guard localTerminalOutputPaused != paused else { return }
-        localTerminalOutputPaused = paused
-        terminal.setRemoteOutputPaused(paused, for: attachment)
-    }
-
-    private func discardQueuedTerminalOutput(for id: UUID) {
-        var discardedBytes = 0
+    private func detachLocalTerminalPeer(_ id: UUID) {
+        guard let stream = hostedTerminals.removeValue(forKey: id) else { return }
+        stream.profileChanges = nil
+        remoteTerminalAttached = hostedTerminals.values.contains(where: { $0.ready })
         outbox.removeAll { frame in
-            switch frame {
-            case let .output(attachmentID, _), let .grid(attachmentID, _, _), let .sizeControl(attachmentID, _, _),
-                 let .appearance(attachmentID, _), let .opened(attachmentID), let .outputFlow(attachmentID):
-                guard attachmentID == id else { return false }
-                discardedBytes += frameCost(frame)
-                return true
-            default: return false
-            }
+            guard frame.hostAttachmentID == id else { return false }
+            queuedBytes -= frameCost(frame)
+            return true
         }
-        queuedBytes -= discardedBytes
+        stream.terminal.detachRemote(id: stream.attachmentID)
     }
 
-    private func endLocalTerminalAttachment(_ reason: String) {
-        guard let id = localTerminalShareID else { return }
-        detachLocalTerminalPeer()
+    private func updateTerminalSenderPressure(_ stream: HostedTerminalAttachment) {
+        // Leave room for the current PTY read and for terminal control frames.
+        let paused = stream.queuedBytes >= (stream.outputPaused ? 384 : 640) * 1024 ||
+            stream.queuedFrames >= (stream.outputPaused ? 768 : 1280)
+        guard stream.outputPaused != paused else { return }
+        stream.outputPaused = paused
+        stream.terminal.setRemoteOutputPaused(paused, for: stream.attachmentID)
+    }
+
+    private func endLocalTerminalAttachment(_ id: UUID, reason: String) {
+        guard hostedTerminals[id] != nil else { return }
+        detachLocalTerminalPeer(id)
         enqueue(.ended(id: id, reason: reason))
+    }
+
+    /// An exhausted receive window may hold up its own pane only. Within each pane
+    /// output, resize and appearance frames retain their original order.
+    private func nextHostTerminalFrameIndex() -> Int? {
+        var stalled: Set<UUID> = []
+        for (index, frame) in outbox.enumerated() {
+            guard let id = frame.hostAttachmentID, let stream = hostedTerminals[id] else { return index }
+            if stalled.contains(id) { continue }
+            guard case let .output(_, bytes) = frame, stream.usesOutputFlow,
+                  bytes.count > TerminalFrame.outputWindow - stream.unconsumedOutput else {
+                stream.outputDeadline = nil
+                return index
+            }
+            if let deadline = stream.outputDeadline, ContinuousClock.now >= deadline {
+                endLocalTerminalAttachment(id, reason: "terminal.remote.display.timeout")
+                return nextHostTerminalFrameIndex()
+            }
+            if stream.outputDeadline == nil { stream.outputDeadline = .now + .seconds(30) }
+            stalled.insert(id)
+        }
+        return nil
     }
     #endif
 
@@ -2701,10 +2861,19 @@ final class SessionModel: ObservableObject {
 
     private func enqueue(_ frame: TerminalFrame) {
         guard terminalChannelReady else { return }
+        #if os(macOS)
+        let stream = frame.hostAttachmentID.flatMap { hostedTerminals[$0] }
+        if frame.hostAttachmentID != nil && stream == nil { return }
+        // Control and catalog traffic have their own budget when multiple PTYs are producing output.
+        let budgetBytes = stream?.queuedBytes ?? (queuedBytes - hostedTerminals.values.reduce(0) { $0 + $1.queuedBytes })
+        let budgetFrames = stream?.queuedFrames ?? (outbox.count - hostedTerminals.values.reduce(0) { $0 + $1.queuedFrames })
+        #else
+        let budgetBytes = queuedBytes
+        let budgetFrames = outbox.count
+        #endif
         let cost: Int
         if case let .output(id, bytes) = frame, case .output(id, var pending)? = outbox.last,
-           pending.count + bytes.count <= TerminalFrame.maxChunk, queuedBytes + bytes.count <= 1_048_576 {
-            // A line-buffered command can produce thousands of tiny reads.
+           pending.count + bytes.count <= TerminalFrame.maxChunk, budgetBytes + bytes.count <= 1_048_576 {
             // Batch adjacent output without moving it past a resize or any other control frame.
             outbox.removeLast()
             pending.append(bytes)
@@ -2712,55 +2881,62 @@ final class SessionModel: ObservableObject {
             cost = bytes.count
         } else {
             cost = frameCost(frame)
-            guard queuedBytes + cost <= 1_048_576, outbox.count < 2048 else {
+            guard budgetBytes + cost <= 1_048_576, budgetFrames < 2048 else {
+                #if os(macOS)
+                if let id = frame.hostAttachmentID {
+                    endLocalTerminalAttachment(id, reason: "screen.sharing.backpressure")
+                    return
+                }
+                #endif
                 failTerminal(L("screen.sharing.backpressure"), allowRecovery: true)
                 return
             }
             outbox.append(frame)
+            #if os(macOS)
+            stream?.queuedFrames += 1
+            #endif
         }
         queuedBytes += cost
         #if os(macOS)
-        updateTerminalSenderPressure()
+        if let stream {
+            stream.queuedBytes += cost
+            updateTerminalSenderPressure(stream)
+        }
         #endif
         guard writer == nil else { return }
         writer = Task { [weak self] in
             guard let self else { return }
             // One writer preserves byte order across the asynchronous WebKit bridge.
-            #if os(macOS)
-            var stalledOutput: (attachment: UUID, deadline: ContinuousClock.Instant)?
-            #endif
-            while !Task.isCancelled, let frame = self.outbox.first {
+            while !Task.isCancelled, !self.outbox.isEmpty {
                 #if os(macOS)
-                var reservedOutput: (attachment: UUID, count: Int)?
-                if case let .output(id, bytes) = frame, id == self.localTerminalShareID,
-                   self.localTerminalUsesOutputFlow, let attachment = self.localTerminalAttachmentID {
-                    if bytes.count > TerminalFrame.outputWindow - self.localTerminalUnconsumedOutput {
-                        if stalledOutput?.attachment != attachment {
-                            stalledOutput = (attachment, .now + .seconds(30))
-                        }
-                        if let stalledOutput, ContinuousClock.now >= stalledOutput.deadline {
-                            self.endLocalTerminalAttachment("terminal.remote.display.timeout")
-                            continue
-                        }
-                        do { try await Task.sleep(for: .milliseconds(20)) }
-                        catch { break }
-                        continue
-                    }
-                    self.localTerminalUnconsumedOutput += bytes.count
-                    reservedOutput = (attachment, bytes.count)
+                guard let index = self.nextHostTerminalFrameIndex() else {
+                    do { try await Task.sleep(for: .milliseconds(20)) }
+                    catch { break }
+                    continue
                 }
-                stalledOutput = nil
+                #else
+                let index = self.outbox.startIndex
                 #endif
-                self.outbox.removeFirst()
-                self.queuedBytes -= self.frameCost(frame)
+                let frame = self.outbox.remove(at: index)
+                let cost = self.frameCost(frame)
+                self.queuedBytes -= cost
                 #if os(macOS)
-                self.updateTerminalSenderPressure()
+                var reservedOutput: (stream: HostedTerminalAttachment, count: Int)?
+                if let id = frame.hostAttachmentID, let stream = self.hostedTerminals[id] {
+                    if case let .output(_, bytes) = frame, stream.usesOutputFlow {
+                        stream.unconsumedOutput += bytes.count
+                        reservedOutput = (stream, bytes.count)
+                    }
+                    stream.queuedBytes -= cost
+                    stream.queuedFrames -= 1
+                    self.updateTerminalSenderPressure(stream)
+                }
                 #endif
                 do {
                     let submitted = try await self.transport.sendTerminal(frame)
                     #if os(macOS)
-                    if !submitted, let reservedOutput, self.localTerminalAttachmentID == reservedOutput.attachment {
-                        self.localTerminalUnconsumedOutput = max(0, self.localTerminalUnconsumedOutput - reservedOutput.count)
+                    if !submitted, let reservedOutput {
+                        reservedOutput.stream.unconsumedOutput = max(0, reservedOutput.stream.unconsumedOutput - reservedOutput.count)
                     }
                     #endif
                     if !submitted, !Task.isCancelled, case let .createTab(requestID) = frame,
@@ -2802,7 +2978,7 @@ final class SessionModel: ObservableObject {
         remoteTerminalAllowed = false
         remoteTerminalInputAllowed = false
         guestTerminalConsent = false
-        guestTerminalInputConsent = true
+        guestTerminalInputConsent = false
         remoteAllowsTabCreation = false
         #if os(macOS)
         allowRemoteTerminal = false
@@ -2810,33 +2986,34 @@ final class SessionModel: ObservableObject {
         remoteRequestedTerminalTabs = false
         createdTabsByRequest.removeAll()
         lastPublishedTerminalTabs = nil
-        detachLocalTerminalPeer()
+        for id in hostedTerminals.keys { detachLocalTerminalPeer(id) }
         if isGuestTerminal { onEndGuestTerminals?() }
         #endif
-        terminalID = nil
-        stopAcknowledgingTerminalOutput()
         remoteTerminalRequested = false
-        remoteTerminalAppearance = nil
-        clearRemoteTerminalSizing()
-        remoteTerminalStableGrid = nil
+        remoteAttachmentLimit = 1
+        clearWindowTerminals(sendClose: false)
+        remoteTerminalSplitSupported = false
+        primaryTerminal.clear(sendClose: false)
+        secondaryTerminal?.clear(sendClose: false)
+        secondaryTerminal = nil
         remoteTerminalTabsAvailable = false
         remoteTerminalTabs = []
-        selectedRemoteTerminalTabID = nil
         pendingRemoteTerminalTabs.removeAll()
         preferredTerminalTabOnReconnect = nil
         pendingRemoteTerminalTabIDs.removeAll()
-        terminalState = .idle
-        terminalDisplay.reset()
     }
 }
 
 extension SessionModel {
-    var canSetUpPush: Bool {
+    var canStartRegistration: Bool {
         !isGuestTerminal && outgoingPeerFingerprint == nil && incomingPeerFingerprint == nil && (phase == .idle || phase == .ended) &&
             !registrationBusy && !cloudBusy && !pushBusy && personalPairing == nil && !personalDiscoveryBusy
     }
 
+    var canSetUpPush: Bool { isConnectionRouteEnabled(.apns) && canStartRegistration }
+
     func updatePushDeviceToken(_ data: Data, environment: String = "sandbox") {
+        guard isConnectionRouteEnabled(.apns) else { return }
         let token = APNSGateway.hexToken(data)
         guard !token.isEmpty, environment == "sandbox" || environment == "production" else {
             reportPushRegistrationFailure(APNSGatewayError.invalidToken)
@@ -2845,7 +3022,7 @@ extension SessionModel {
         guard token != pushRegistration?.token || environment != pushRegistration?.environment else { return }
         pushRegistration = (token, environment)
         pushDeviceTokenAvailable = true
-        if role == .mac && !joiningRegistration { clearPushPairingQR() }
+        if !joiningRegistration { clearPushPairingQR() }
         let directions: [APNSRoute.Direction] = role == .mac ? [.incoming, .outgoing] : [.outgoing]
         let stale = registeredPeerFingerprints.contains { fingerprint in
             directions.contains { direction in
@@ -2875,6 +3052,11 @@ extension SessionModel {
     }
 
     func reportPushRegistrationFailure(_ reason: Error) {
+        guard isConnectionRouteEnabled(.apns) else {
+            pushRegistration = nil
+            pushDeviceTokenAvailable = false
+            return
+        }
         pushProgress.recordRegistration(.failed(.registration))
         pushRegistration = nil
         for offer in pushOffersAwaitingRegistration {
@@ -2882,17 +3064,17 @@ extension SessionModel {
         }
         pushOffersAwaitingRegistration.removeAll()
         pushDeviceTokenAvailable = false
-        if role == .mac && !joiningRegistration { clearPushPairingQR() }
+        if !joiningRegistration { clearPushPairingQR() }
         pushStatus = L(.pushRegistrationFailed(reason.localizedDescription))
     }
 
     func usePushRegistration(from setup: SessionModel) {
-        pushRegistration = setup.pushRegistration
+        pushRegistration = isConnectionRouteEnabled(.apns) && setup.isConnectionRouteEnabled(.apns) ? setup.pushRegistration : nil
         pushDeviceTokenAvailable = pushRegistration != nil
     }
 
     func clearPushPairingQR() {
-        if registrationInvite != nil || registrationBusy { cancelKeyRegistration() }
+        if registrationInvite != nil || registrationBusy || lastEnrollmentReply != nil { cancelKeyRegistration() }
         pushPairingQR = nil
     }
 
@@ -2933,10 +3115,12 @@ extension SessionModel {
     }
 
     func makeGuestKeyInvite(guestCode: String, method: KeyRegistrationMethod = .qr) throws -> KeyExchangeInvite {
-        try makeKeyInvite(mode: .guest, guestCode: guestCode, method: method)
+        guard GuestExchangeMethod.qr.isEnabled(in: cloudPreferences) else { throw GuestExchangeMethod.Disabled() }
+        return try makeKeyInvite(mode: .guest, guestCode: guestCode, method: method)
     }
 
     func openGuestKeyChannel(_ invite: KeyExchangeInvite, notice: KeyExchangeNotice) async throws -> KeyExchangeChannel {
+        guard GuestExchangeMethod.qr.isEnabled(in: cloudPreferences) else { throw GuestExchangeMethod.Disabled() }
         guard role == .mac, !isGuestTerminal, outgoingPeerFingerprint == nil, let identity, invite.mode == .guest,
               invite.ownerCode == identity.pairingCode, invite.accepts(notice) else { throw APNSGatewayError.invalidQR }
         return try await KeyExchangeBridge.openMac(invite, notice: notice, identity: identity, stunURL: configuredSTUN())
@@ -2967,19 +3151,21 @@ extension SessionModel {
     }
 
     @discardableResult
-    func joinMacRegistrationCode(_ code: String) async -> Bool {
-        await joinMacRegistration(code.trimmingCharacters(in: .whitespacesAndNewlines), method: .code)
+    func joinMacRegistrationCode(_ code: String, onStart: ((UUID) -> Void)? = nil) async -> Bool {
+        await joinMacRegistration(code.trimmingCharacters(in: .whitespacesAndNewlines), method: .code, onStart: onStart)
     }
 
-    private func joinMacRegistration(_ value: String, method: KeyRegistrationMethod) async -> Bool {
+    private func joinMacRegistration(_ value: String, method: KeyRegistrationMethod, onStart: ((UUID) -> Void)? = nil) async -> Bool {
         guard canSetUpPush, let identity else { return false }
         cancelKeyRegistration()
         do {
+            onStart?(registrationGeneration)
             let invite = try KeyExchangeBridge.readInvite(value, mode: .registration, method: method)
             guard invite.ownerCode != identity.pairingCode else { throw APNSGatewayError.wrongDevice }
             guard invite.supportsBilateralPush || invite.supportsDirectChannel else {
                 throw APNSGatewayError.requiresReregistration
             }
+            guard pushRegistration != nil else { throw APNSGatewayError.invalidToken }
             scheduleRegistrationExpiry(invite)
             return await runRegistration(invite, identity: identity, notice: nil)
         } catch APNSGatewayError.invalidQR where method == .code {
@@ -3002,6 +3188,7 @@ extension SessionModel {
     }
 
     func receiveRegistrationNotice(_ notice: KeyExchangeNotice) async {
+        guard isConnectionRouteEnabled(.apns), pushRegistration != nil else { return }
         if let cached = lastEnrollmentReply, !registrationBusy, notice.isEnrollment, let frame = notice.frame, frame == cached.notice.frame,
            notice.attempt == cached.notice.attempt, cached.invite.accepts(notice), registeredPeerFingerprints.contains(cached.peer) {
             let current = registrationGeneration
@@ -3143,7 +3330,7 @@ extension SessionModel {
     }
 
     func receiveBilateralRegistration(_ info: [AnyHashable: Any]) async -> Bool {
-        guard let pending = pendingPushEnrollment, let identity,
+        guard isConnectionRouteEnabled(.apns), let pending = pendingPushEnrollment, let identity,
               info["kind"] as? String == "enrollment-reply", let session = info["session"] as? String,
               UUID(uuidString: session) == pending.attempt, let frame = info["s"] as? String,
               let response = try? identity.openEnrollment(frame, context: pending.invite.encryptionContext(attempt: pending.attempt, reply: true))
@@ -3250,6 +3437,7 @@ extension SessionModel {
     }
 
     private func commitRegistration(_ route: APNSRoute, code: String, identity: PairingIdentity, deadline: Date, name: String? = nil) throws {
+        guard isConnectionRouteEnabled(.apns) else { throw CancellationError() }
         guard deadline > .now else { throw APNSGatewayError.expired }
         let direction = try route.direction
         let previous = try pushRouteStore.route(for: route.peerFingerprint, direction: direction)
@@ -3314,7 +3502,7 @@ extension SessionModel {
     }
 
     private func storedPushRoute(to fingerprint: String, direction: APNSRoute.Direction) throws -> APNSRoute? {
-        guard registeredPeerFingerprints.contains(fingerprint) else { return nil }
+        guard isConnectionRouteEnabled(.apns), registeredPeerFingerprints.contains(fingerprint) else { return nil }
         guard let route = try pushRouteStore.route(for: fingerprint, direction: direction) else { return nil }
         guard route.peerFingerprint == fingerprint, try route.direction == direction else { throw APNSGatewayError.wrongDevice }
         if direction == .incoming {
@@ -3380,9 +3568,9 @@ extension SessionModel {
 
     func connectUsingPush(to fingerprint: String, startedAt: ContinuousClock.Instant = .now,
                           retryIntervals: [Duration] = [], fallbackFrom: LocalDirectRoute? = nil) async {
-        guard !isGuestTerminal, let identity, phase == .idle || phase == .ended else { return }
+        guard isConnectionRouteEnabled(.apns), !isGuestTerminal, let identity, phase == .idle || phase == .ended else { return }
         if phase == .ended { await reset() }
-        guard canChangeCloudConnection else { return }
+        guard isConnectionRouteEnabled(.apns), canChangeCloudConnection else { return }
         let attempt = generation
         let progressID = pushProgress.begin(.outgoing)
         activePushProgressID = progressID
@@ -3400,7 +3588,7 @@ extension SessionModel {
             peerFingerprint = fingerprint
             pauseCloudListener()
             pushBusy = true
-            usesPushSignaling = true
+            registeredConnectionRoute = .apns
             connectionProgress = ConnectionProgress(method: .push, usesSTUN: useSTUN, fallbackFrom: fallbackFrom)
             pushConnectStartedAt = startedAt
             pushStatus = L("connection.progress.preparing")
@@ -3458,13 +3646,14 @@ extension SessionModel {
     }
 
     private func sendRegisteredOffer(_ signal: String, expires: Date, route: APNSRoute, identity: PairingIdentity, progressID: UUID) async throws {
+        guard isConnectionRouteEnabled(.apns) else { throw CancellationError() }
         let receipt = try await sendPushSignal(signal, expires, route, identity)
         pushProgress.recordDeliveryID(receipt, for: progressID)
     }
 
     /// Only registered keys with current QR routes can start a session or hand off their previous one.
     func receivePushSignal(_ signal: String, receivedAt: Date = .now) async -> Bool {
-        guard role == .mac, !isGuestTerminal else { return false }
+        guard isConnectionRouteEnabled(.apns), role == .mac, !isGuestTerminal else { return false }
         let progressID = pushProgress.begin(.incoming, at: receivedAt)
         return await processPushOffer(signal, receivedAt: receivedAt, progressID: progressID)
     }
@@ -3487,7 +3676,7 @@ extension SessionModel {
     }
 
     func rejectIncomingPushOffer(matching signal: String) async {
-        guard role == .mac, !isGuestTerminal, signal.utf8.count <= 4096,
+        guard isConnectionRouteEnabled(.apns), role == .mac, !isGuestTerminal, signal.utf8.count <= 4096,
               signal.hasPrefix("PLS1.") else { return }
         let now = Date.now
         let digest = IncomingPushExchange.digest(signal).base64EncodedString()
@@ -3514,6 +3703,7 @@ extension SessionModel {
     }
 
     private func processPushOffer(_ signal: String, receivedAt: Date, progressID: UUID) async -> Bool {
+        guard isConnectionRouteEnabled(.apns) else { return false }
         guard signal.utf8.count <= 4096, signal.hasPrefix("PLS1.") else {
             pushProgress.record(.failed(.invalidOffer), for: progressID)
             GuestDiagnostics.record("push.offer.invalid-envelope")
@@ -3646,7 +3836,7 @@ extension SessionModel {
         activePushProgressID = progressID
         pushProgress.record(.offerVerified, for: progressID)
         pauseCloudListener()
-        usesPushSignaling = true
+        registeredConnectionRoute = .apns
         pushBusy = true
         incomingPushExchange = IncomingPushExchange(id: offer.id, peerFingerprint: fingerprint, receivedAt: receivedAt,
                                                     generation: attempt, signalDigest: digest)
@@ -3665,7 +3855,7 @@ extension SessionModel {
         do {
             try await answerVerifiedOffer(sdp: offer.sdp, id: offer.id, identity: identity, stun: configuredSTUN(),
                                           authenticatedPeer: fingerprint)
-            guard attempt == generation else { return false }
+            guard attempt == generation, isConnectionRouteEnabled(.apns) else { return false }
             guard phase == .connecting else {
                 pushProgress.record(.cancelled, for: progressID)
                 incomingPushExchange?.answer = .cancelled(at: .now)

@@ -2,6 +2,9 @@ import Combine
 import Foundation
 import Network
 import WebKit
+#if os(macOS)
+import SwiftUI
+#endif
 
 @MainActor
 final class RemoteBrowserTabs: ObservableObject {
@@ -10,52 +13,137 @@ final class RemoteBrowserTabs: ObservableObject {
 
     private let session: BrowserTunnelSession
     private let gateway: BrowserLocalGateway
+    private let tabStore: BrowserTabStore?
+    private let browserID = UUID()
+    private let inSplitPane: Bool
     private var permissionObserver: AnyCancellable?
     private var stopped = false
 
-    init(session: BrowserTunnelSession) {
+    init(session: BrowserTunnelSession, initialURL: URL? = nil, inSplitPane: Bool = false) {
+        self.inSplitPane = inSplitPane
         self.session = session
-        gateway = BrowserLocalGateway(tunnel: session)
-        let first = RemoteBrowserTab(session: session, gateway: gateway)
-        tabs = [first]
-        selectedTab = first
-        configure(first)
+        let gateway = BrowserLocalGateway.shared(for: session)
+        self.gateway = gateway
+        tabStore = session.tabStore
+        if let saved = tabStore?.read()?.pinnedOnly {
+            let restored = saved.pages.map { RemoteBrowserTab(session: session, gateway: gateway, inSplitPane: inSplitPane, page: $0) }
+            tabs = restored
+            selectedTab = restored[saved.selectedIndex]
+        } else {
+            let first = RemoteBrowserTab(session: session, gateway: gateway, inSplitPane: inSplitPane)
+            tabs = [first]
+            selectedTab = first
+        }
+        for tab in tabs { configure(tab) }
         permissionObserver = session.$allowed.dropFirst().sink { [weak self] allowed in
             if !allowed { self?.stop() }
         }
-        gateway.onFailure = { [weak self] error in self?.stop(error: error) }
+        gateway.attach(browserID) { [weak self] error in self?.stop(error: error) }
+        if let initialURL { openTerminalLink(initialURL) }
+    }
+
+    #if os(iOS)
+    func sendKeyboardInput(_ frame: GuestInputFrame) { selectedTab.splitKeyboard?.send(frame) }
+    func dismissKeyboardInput() { selectedTab.splitKeyboard?.dismiss() }
+
+    private func accessoryTarget(_ tabID: UUID) -> BrowserKeyboardInput? {
+        guard !stopped, session.allowed, selectedTab.id == tabID,
+              let target = selectedTab.splitKeyboard, target.requestKeyboard != nil else { return nil }
+        return target
+    }
+
+    @discardableResult
+    func sendAccessoryInput(_ frame: GuestInputFrame, to tabID: UUID) -> Bool {
+        accessoryTarget(tabID)?.sendAccessoryInput(frame) ?? false
+    }
+
+    func performAccessoryKey(_ key: String, in tabID: UUID) {
+        accessoryTarget(tabID)?.performAccessoryKey(key)
+    }
+
+    func focusAccessoryEditor(in tabID: UUID) {
+        guard let target = accessoryTarget(tabID), !target.hasEditor else { return }
+        selectedTab.addressFocusRequest += 1
+    }
+    #endif
+
+    func openTerminalLink(_ url: URL) {
+        guard !stopped, session.allowed, BrowserAddress.isWebURL(url) else { return }
+        let tab = selectedTab.isBlank ? selectedTab : addTab()
+        tab.navigate(url)
+    }
+
+    func clearWebsiteData(_ data: BrowserWebsiteData) async {
+        await gateway.clearWebsiteData(data)
     }
 
     func start() async { await selectedTab.start() }
 
     func select(_ tab: RemoteBrowserTab) {
-        guard !stopped, tabs.contains(where: { $0 === tab }) else { return }
+        guard !stopped, tab !== selectedTab, tabs.contains(where: { $0 === tab }) else { return }
+        #if os(iOS)
+        selectedTab.splitKeyboard?.requestKeyboard = nil
+        selectedTab.splitKeyboard?.dismiss()
+        #endif
+        selectedTab.siteDialogs.setAvailable(false)
         selectedTab = tab
+        saveTabs()
+        Task { await tab.start() }
     }
 
     @discardableResult
     func addTab() -> RemoteBrowserTab {
         guard !stopped else { return selectedTab }
-        let tab = RemoteBrowserTab(session: session, gateway: gateway)
+        let tab = RemoteBrowserTab(session: session, gateway: gateway, inSplitPane: inSplitPane)
         configure(tab)
         tabs.append(tab)
-        selectedTab = tab
-        Task { await tab.start() }
+        select(tab)
         return tab
     }
 
+    func togglePinned(_ tab: RemoteBrowserTab) {
+        guard !stopped, tab.url != nil, tabs.contains(where: { $0 === tab }) else { return }
+        tab.isPinned.toggle()
+        saveTabs()
+    }
+
+    #if os(macOS)
+    func moveTab(_ id: UUID, toOffset offset: Int) {
+        guard !stopped, (0...tabs.count).contains(offset), let source = tabs.firstIndex(where: { $0.id == id }),
+              offset != source, offset != source + 1 else { return }
+        tabs.move(fromOffsets: IndexSet(integer: source), toOffset: offset)
+        saveTabs()
+    }
+    #endif
+
     func close(_ tab: RemoteBrowserTab) {
         guard !stopped, let index = tabs.firstIndex(where: { $0 === tab }) else { return }
-        if tabs.count == 1 { addTab() }
         tabs.remove(at: index)
-        if selectedTab === tab { selectedTab = tabs[min(index, tabs.count - 1)] }
         tab.stop()
+        if tabs.isEmpty {
+            addTab()
+        } else if selectedTab === tab {
+            select(tabs[min(index, tabs.count - 1)])
+        } else {
+            saveTabs()
+        }
     }
 
     private func configure(_ tab: RemoteBrowserTab) {
+        tab.pageDidChange = { [weak self] in self?.saveTabs() }
         tab.openLinkInNewTab = { [weak self] request in
             guard let self, !stopped else { return }
             addTab().load(request)
+        }
+    }
+
+    private func saveTabs() {
+        guard !stopped, let tabStore, let index = tabs.firstIndex(where: { $0 === selectedTab }) else { return }
+        let pages = tabs.map { BrowserTabSession.Page(url: $0.url, title: $0.title, pinned: $0.isPinned) }
+        if let saved = BrowserTabSession(pages: pages, selectedIndex: index).pinnedOnly {
+            tabStore.save(saved)
+        } else {
+            tabStore.forget()
         }
     }
 
@@ -64,57 +152,129 @@ final class RemoteBrowserTabs: ObservableObject {
         stopped = true
         permissionObserver = nil
         for tab in tabs { tab.stop(error: error) }
-        gateway.stop()
+        gateway.detach(browserID)
     }
 }
 
 /// Each tab owns its WebView, content rules and navigation history. WebKit's data
-/// store and proxy are shared only with sibling tabs on the same connection.
+/// store belongs to the peer registration and its proxy to the active connection.
 @MainActor
 final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate {
     let id = UUID()
+    let siteDialogs = BrowserSiteDialogs()
+    #if os(iOS)
+    let splitKeyboard: BrowserKeyboardInput?
+    @Published fileprivate(set) var addressFocusRequest = 0
+    #endif
+    @Published fileprivate(set) var isPinned = false
     @Published private(set) var webView: WKWebView?
     @Published private(set) var url: URL?
+    @Published private(set) var retryURL: URL?
     @Published private(set) var title: String?
+    @Published private(set) var detectedPorts: [UInt16] = []
+    private lazy var portDiscovery = BrowserPortDiscovery { [weak self] ports in
+        if self?.detectedPorts != ports { self?.detectedPorts = ports }
+    }
     @Published private(set) var loading = false
     @Published private(set) var progress = 0.0
     @Published private(set) var canGoBack = false
     @Published private(set) var canGoForward = false
-    @Published private(set) var errorText: String?
+    struct PageError: Identifiable {
+        let id = UUID()
+        let message: String
+        var certificate: BrowserCertificate? = nil
+    }
+
+    @Published private(set) var pageError: PageError?
+    var errorText: String? { pageError?.message }
+    private var currentNavigation: WKNavigation?
 
     private let session: BrowserTunnelSession
     private let gateway: BrowserLocalGateway
     fileprivate var openLinkInNewTab: ((URLRequest) -> Void)?
+    fileprivate var pageDidChange: (() -> Void)?
     private var startup: Task<Void, Never>?
     private var pendingRequest: URLRequest?
+    private var requestedGETURL: URL?
     private let ruleID = "JIKA-browser-" + UUID().uuidString
     private var defaultRules: WKContentRuleList?
     private var localRules: WKContentRuleList?
     private var selected: BrowserLoopbackOrigin?
+    private var pagePortHolder: UUID?
+    @Published private(set) var additionalPorts: [UInt16] = []
+    @Published private(set) var updatingPorts = false
+    private var portHolders: [UInt16: UUID] = [:]
+    private let portRequests = BrowserPortRequests()
+
+    var portSettingsOrigin: BrowserLoopbackOrigin? {
+        guard let selected, let current = webView?.url, (try? origin(for: current)) == selected else { return nil }
+        return selected
+    }
+
+    var suggestedPorts: [UInt16] { detectedPorts.filter { !additionalPorts.contains($0) } }
+
+    var addressURL: URL? {
+        if loading { return webView?.url.map(displayURL) ?? requestedGETURL ?? url }
+        return retryURL ?? url
+    }
+
     private var navigationTask: Task<Void, Never>?
+    fileprivate var isBlank: Bool { url == nil && retryURL == nil && pendingRequest == nil && !loading }
     private var generation = 0
     private var stopped = false
     private var observations: [NSKeyValueObservation] = []
 
-    fileprivate init(session: BrowserTunnelSession, gateway: BrowserLocalGateway) {
+    fileprivate init(session: BrowserTunnelSession, gateway: BrowserLocalGateway, inSplitPane: Bool, page: BrowserTabSession.Page? = nil) {
+        #if os(iOS)
+        splitKeyboard = inSplitPane ? BrowserKeyboardInput() : nil
+        #endif
         self.session = session
         self.gateway = gateway
         super.init()
+        if let destination = page?.url, BrowserAddress.isWebURL(destination) {
+            url = destination
+            title = page?.title
+            isPinned = page?.pinned == true
+            // A restored tab performs a fresh navigation when first selected.
+            pendingRequest = URLRequest(url: destination)
+        }
     }
 
     func start() async {
         guard session.allowed, !stopped, webView == nil else { return }
         if let startup { return await startup.value }
-        let task = Task {
+        if pendingRequest != nil { loading = true }
+        let task = Task { [self] in
             do {
                 try await gateway.startProxy()
                 try checkActive()
                 let rules = try await compileRules(origin: nil)
                 try checkActive()
                 let configuration = Self.configuration(store: gateway.store, rules: rules)
+                portDiscovery.install(in: configuration.userContentController)
                 defaultRules = rules
+                #if os(iOS)
+                let view: WKWebView
+                if let splitKeyboard {
+                    splitKeyboard.install(in: configuration.userContentController)
+                    let page = BrowserKeyboardWebView(frame: .zero, configuration: configuration)
+                    page.usesJIKAKeyboard = splitKeyboard.usesJIKAKeyboard
+                    splitKeyboard.webView = page
+                    view = page
+                } else {
+                    view = WKWebView(frame: .zero, configuration: configuration)
+                }
+                #else
                 let view = WKWebView(frame: .zero, configuration: configuration)
+                #endif
+                portRequests.attach(to: view) { [weak self] ticketID, source, destination, method, path in
+                    guard let self, let page = portSettingsOrigin, page == source, destination.host == page.host,
+                          additionalPorts.contains(destination.port), let holder = portHolders[destination.port] else { return }
+                    gateway.register(BrowserPortTicket(id: ticketID, holder: holder, source: page.webOrigin,
+                                                       path: path, method: method), for: destination)
+                }
                 view.navigationDelegate = self
+                view.uiDelegate = siteDialogs
                 webView = view
                 observe(view)
                 if let request = pendingRequest {
@@ -122,7 +282,10 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
                     load(request)
                 }
             } catch {
-                if !stopped { errorText = error.localizedDescription }
+                if !stopped {
+                    loading = false
+                    pageError = PageError(message: error.localizedDescription)
+                }
             }
         }
         startup = task
@@ -142,13 +305,22 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
     }
 
     fileprivate func stop(error: Error? = nil) {
+        #if os(iOS)
+        splitKeyboard?.requestKeyboard = nil
+        splitKeyboard?.dismiss()
+        #endif
         guard !stopped else { return }
         stopped = true
-        if let error { errorText = error.localizedDescription }
+        siteDialogs.setAvailable(false)
+        portDiscovery.reset()
+        pageError = error.map { PageError(message: $0.localizedDescription) }
         openLinkInNewTab = nil
         startup?.cancel()
         startup = nil
         pendingRequest = nil
+        requestedGETURL = nil
+        retryURL = nil
+        loading = false
         generation += 1
         navigationTask?.cancel()
         navigationTask = nil
@@ -156,10 +328,10 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
         observations.removeAll()
         webView?.stopLoading()
         webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
         webView?.loadHTMLString("", baseURL: nil)
         webView = nil
-        gateway.releaseLoopback(for: id)
-        for suffix in ["-default", "-local"] {
+        for suffix in ["-default", "-local", "-local-extra"] {
             WKContentRuleListStore.default().removeContentRuleList(forIdentifier: ruleID + suffix) { _ in }
         }
     }
@@ -170,7 +342,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     func navigate(_ destination: URL?) {
         guard let destination, BrowserAddress.isWebURL(destination) else {
-            errorText = L("browser.url.invalid")
+            pageError = PageError(message: L("browser.url.invalid"))
             return
         }
         load(URLRequest(url: destination))
@@ -178,8 +350,12 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     fileprivate func load(_ request: URLRequest) {
         guard !stopped, let destination = request.url else { return }
+        requestedGETURL = request.httpMethod == "GET" ? destination : nil
+        retryURL = nil
         guard webView != nil else {
             pendingRequest = request
+            progress = 0
+            loading = true
             return
         }
         prepare(destination) { $0.load(request) }
@@ -192,30 +368,53 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
     }
 
     func reload() {
-        guard let destination = webView?.url else { return }
-        prepare(destination) { $0.reload() }
+        guard let current = webView?.backForwardList.currentItem else {
+            if let destination = retryURL ?? url { load(URLRequest(url: destination)) }
+            return
+        }
+        prepare(Self.restoringLocalPort(in: current.url)) { $0.reload() }
     }
 
-    private func prepare(_ destination: URL, action: @escaping (WKWebView) -> Void) {
+    func stopLoading() {
+        guard !stopped, loading || webView?.isLoading == true else { return }
+        // A first navigation can be stopped before WebKit has a history item.
+        if webView?.backForwardList.currentItem == nil { retryURL = requestedGETURL }
+        pendingRequest = nil
+        requestedGETURL = nil
+        navigationTask?.cancel()
+        webView?.stopLoading()
+        loading = false
+    }
+
+    private func prepare(_ destination: URL, action: @escaping (WKWebView) -> WKNavigation?) {
         guard let view = webView, !stopped else { return }
         let previous = navigationTask
         previous?.cancel()
         generation += 1
         let sequence = generation
-        errorText = nil
+        pageError = nil
+        progress = 0
+        loading = true
         navigationTask = Task {
             await previous?.value
+            defer {
+                if sequence == generation {
+                    navigationTask = nil
+                    loading = view.isLoading
+                }
+            }
             do {
                 let next = try origin(for: destination)
                 try await select(next, sequence: sequence)
                 try checkActive(sequence: sequence)
-                action(view)
+                currentNavigation = action(view)
             } catch {
-                if !stopped, sequence == generation, !(error is CancellationError) {
+                if !stopped, !Task.isCancelled, sequence == generation, !(error is CancellationError) {
+                    if view.backForwardList.currentItem == nil { retryURL = requestedGETURL }
                     if let port = destination.port, let failure = error as? NWError, case .posix(.EADDRINUSE) = failure {
-                        errorText = L(.browserPortInUse(port))
+                        pageError = PageError(message: L(.browserPortInUse(port)))
                     } else {
-                        errorText = error.localizedDescription
+                        pageError = PageError(message: error.localizedDescription)
                     }
                 }
             }
@@ -228,19 +427,78 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     private func select(_ next: BrowserLoopbackOrigin?, sequence: Int) async throws {
         try checkActive(sequence: sequence)
-        if let next, next == selected { return }
-        // Install the deny rules before retiring the listener that owned the old port.
-        restoreDefaultRules()
-        try await gateway.prepareLoopback(next, for: id)
-        try checkActive(sequence: sequence)
-        guard let next, let view = webView, let defaultRules else { return }
-        let rules = try await compileRules(origin: next)
-        try checkActive(sequence: sequence)
-        let controller = view.configuration.userContentController
-        controller.add(rules)
-        controller.remove(defaultRules)
-        localRules = rules
-        selected = next
+        guard next != selected else { return }
+        guard let next, let view = webView, let defaultRules else {
+            restoreDefaultRules()
+            return
+        }
+        // Keep the displayed page's grants while preparing the next port. A stop
+        // during the asynchronous bind or rule compilation leaves that page usable.
+        let holder = UUID()
+        do {
+            try await gateway.prepareLoopback(next, for: holder)
+            try checkActive(sequence: sequence)
+            let rules = try await compileRules(origin: next)
+            try checkActive(sequence: sequence)
+            restoreDefaultRules()
+            let controller = view.configuration.userContentController
+            controller.add(rules)
+            controller.remove(defaultRules)
+            localRules = rules
+            selected = next
+            pagePortHolder = holder
+        } catch {
+            gateway.releaseLoopback(for: holder)
+            throw error
+        }
+    }
+
+    func setPort(_ port: UInt16, allowed: Bool, on page: BrowserLoopbackOrigin) async throws {
+        guard portSettingsOrigin == page, port > 0, port != page.port, !updatingPorts,
+              let view = webView, let oldRules = localRules else { throw CancellationError() }
+        if additionalPorts.contains(port) == allowed { return }
+        let sequence = generation
+        let holder = portHolders[port] ?? UUID()
+        var next = Set(additionalPorts)
+        updatingPorts = true
+        defer { updatingPorts = false }
+        do {
+            if allowed {
+                next.insert(port)
+                portHolders[port] = holder
+                try await gateway.prepareLoopback(page.replacingPort(with: port), for: holder)
+            } else {
+                next.remove(port)
+            }
+            try checkActive(sequence: sequence)
+            let ports = next.sorted()
+            let rules = try await compileRules(origin: page, ports: ports)
+            try checkActive(sequence: sequence)
+            guard portSettingsOrigin == page else { throw CancellationError() }
+            let controller = view.configuration.userContentController
+            controller.add(rules)
+            controller.remove(oldRules)
+            localRules = rules
+            additionalPorts = ports
+            await portRequests.update(page: page, ports: ports, in: view)
+            if !allowed, portHolders[port] == holder {
+                portHolders.removeValue(forKey: port)
+                gateway.releaseLoopback(for: holder)
+                // Cookie-authenticated WebSockets and resource loads can share a
+                // listener across tabs. Replacing this document closes its own clients.
+                if portSettingsOrigin == page { view.reload() }
+            }
+        } catch {
+            if allowed, portHolders[port] == holder {
+                portHolders.removeValue(forKey: port)
+                gateway.releaseLoopback(for: holder)
+            }
+            if let failure = error as? NWError, case .posix(.EADDRINUSE) = failure {
+                throw NSError(domain: NSURLErrorDomain, code: URLError.cannotConnectToHost.rawValue,
+                              userInfo: [NSLocalizedDescriptionKey: L(.browserPortInUse(Int(port)))])
+            }
+            throw error
+        }
     }
 
     private func restoreDefaultRules() {
@@ -250,6 +508,12 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
         }
         localRules = nil
         selected = nil
+        if let pagePortHolder { gateway.releaseLoopback(for: pagePortHolder) }
+        pagePortHolder = nil
+        if let view = webView { portRequests.reset(in: view) }
+        additionalPorts = []
+        for holder in portHolders.values { gateway.releaseLoopback(for: holder) }
+        portHolders.removeAll()
     }
 
     private func checkActive(sequence: Int? = nil) throws {
@@ -257,10 +521,11 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
         guard session.allowed, !stopped, sequence == nil || sequence == generation else { throw CancellationError() }
     }
 
-    private func compileRules(origin: BrowserLoopbackOrigin?) async throws -> WKContentRuleList {
-        let id = ruleID + (origin == nil ? "-default" : "-local")
+    private func compileRules(origin: BrowserLoopbackOrigin?, ports: [UInt16] = []) async throws -> WKContentRuleList {
+        let suffix = localRules?.identifier == ruleID + "-local" ? "-local-extra" : "-local"
+        let id = ruleID + (origin == nil ? "-default" : suffix)
         let list = try await WKContentRuleListStore.default().compileContentRuleList(
-            forIdentifier: id, encodedContentRuleList: try BrowserContentRules.encoded(allow: origin))
+            forIdentifier: id, encodedContentRuleList: try BrowserContentRules.encoded(allow: origin, ports: ports))
         if stopped {
             try? await WKContentRuleListStore.default().removeContentRuleList(forIdentifier: id)
             throw CancellationError()
@@ -282,10 +547,15 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     private func updatePageState() {
         guard let view = webView, !stopped else { return }
-        url = view.url.map(displayURL)
-        title = view.title
-        loading = view.isLoading
-        progress = view.estimatedProgress
+        if let destination = view.backForwardList.currentItem.map({ displayURL($0.url) }),
+           url != destination || title != view.title {
+            url = destination
+            title = view.title
+            pageDidChange?()
+        }
+        let preparing = navigationTask?.isCancelled == false
+        loading = view.isLoading || preparing
+        progress = preparing ? 0 : view.estimatedProgress
         canGoBack = view.canGoBack
         canGoForward = view.canGoForward
     }
@@ -298,7 +568,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     // WebKit drops :80 from localhost URLs. Bookmarks, history and new tabs
     // must retain the explicit port required to authorize their own forward.
-    private static func restoringLocalPort(in url: URL) -> URL {
+    static func restoringLocalPort(in url: URL) -> URL {
         guard url.port == nil, url.scheme?.lowercased() == "http",
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
         parts.port = 80
@@ -313,9 +583,13 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
            ["about", "blob", "data"].contains(target.scheme?.lowercased()) { return .allow }
         guard BrowserAddress.isWebURL(target) else { return .cancel }
         do {
-            if let requested = try origin(for: target), requested != selected {
+            let subframe = action.targetFrame?.isMainFrame == false
+            let destination = subframe && additionalPorts.contains(80) ? Self.restoringLocalPort(in: target) : target
+            if let requested = try origin(for: destination), requested != selected,
+               !(subframe && requested.host == portSettingsOrigin?.host &&
+                    additionalPorts.contains(requested.port)) {
                 if action.targetFrame?.isMainFrame != false {
-                    errorText = L("browser.localhost.port.hint")
+                    pageError = PageError(message: L("browser.localhost.port.hint"))
                 }
                 return .cancel
             }
@@ -325,7 +599,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
                 try await select(nil, sequence: generation)
             }
         } catch {
-            if action.targetFrame?.isMainFrame != false { errorText = error.localizedDescription }
+            if action.targetFrame?.isMainFrame != false { pageError = PageError(message: error.localizedDescription) }
             return .cancel
         }
         if action.targetFrame == nil {
@@ -339,27 +613,44 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
         return .allow
     }
 
+    func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        guard view === webView, !stopped else { return }
+        currentNavigation = navigation
+        pageError = nil
+    }
+
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        report(error)
+        report(error, in: view, navigation: navigation)
+    }
+
+    func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
+        guard view === webView, !stopped, currentNavigation == nil || navigation === currentNavigation else { return }
+        pageError = nil
+        requestedGETURL = nil
+        retryURL = nil
+        updatePageState()
+        portDiscovery.committed(in: view)
     }
 
     func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        report(error)
+        report(error, in: view, navigation: navigation)
     }
 
-    private func report(_ error: Error) {
+    private func report(_ error: Error, in view: WKWebView, navigation: WKNavigation?) {
         let reason = error as NSError
-        guard !stopped, !(reason.domain == NSURLErrorDomain && reason.code == NSURLErrorCancelled),
+        guard !stopped, view === webView, currentNavigation == nil || currentNavigation === navigation,
+              !(reason.domain == NSURLErrorDomain && reason.code == NSURLErrorCancelled),
               !(reason.domain == "WebKitErrorDomain" && reason.code == 102) else { return }
-        errorText = error.localizedDescription
+        if webView?.backForwardList.currentItem == nil { retryURL = requestedGETURL }
+        pageError = PageError(message: reason.localizedDescription, certificate: BrowserCertificate(error: reason))
     }
 }
 
 /// WebKit's proxy bypasses loopback URLs. Block such subresources as well as navigations,
-/// opening only the typed HTTP origin and its ws: counterpart for its own top-level page.
+/// allowing the typed top-level origin and the exact HTTP/WS ports granted to that page.
 /// WebKit's URL parser canonicalizes non-decimal, short and IPv4-in-IPv6 literals.
 enum BrowserContentRules {
-    static func encoded(allow origin: BrowserLoopbackOrigin?) throws -> String {
+    static func encoded(allow origin: BrowserLoopbackOrigin?, ports: [UInt16] = []) throws -> String {
         let prefix = #"^[a-z][a-z0-9+.-]*://([^/@]*@)?"#
         let hosts = [
             #"([^/?@:]+\.)?localhost\.?"#, #"localhost\.localdomain\.?"#,
@@ -372,11 +663,14 @@ enum BrowserContentRules {
         }
         if let origin {
             let host = origin.host == "::1" ? #"\[::1\]"# : origin.host.replacingOccurrences(of: ".", with: #"\."#)
-            let authority = host + (origin.port == 80 ? "(:80)?" : ":\(origin.port)") + "/"
-            for scheme in ["http", "ws"] {
-                rules.append(["trigger": ["url-filter": "^" + scheme + "://" + authority,
-                                          "if-top-url": ["^http://" + authority]],
-                              "action": ["type": "ignore-previous-rules"]])
+            func authority(_ port: UInt16) -> String { host + (port == 80 ? "(:80)?" : ":\(port)") + "/" }
+            let top = "^http://" + authority(origin.port)
+            for port in [origin.port] + ports {
+                for scheme in ["http", "ws"] {
+                    rules.append(["trigger": ["url-filter": "^" + scheme + "://" + authority(port),
+                                              "if-top-url": [top]],
+                                  "action": ["type": "ignore-previous-rules"]])
+                }
             }
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: rules), as: UTF8.self)

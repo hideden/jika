@@ -4,6 +4,8 @@
 <dict>
     <key>JIKACloudKitContainerIdentifier</key>
     <string>$(JIKA_CLOUDKIT_CONTAINER)</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>JIKA uses Face ID to unlock the app when App Lock is on.</string>
     <key>NSLocationWhenInUseUsageDescription</key>
     <string>JIKA needs Precise Location to read the Wi-Fi name (SSID) and connect directly on the networks you allow.</string>
     <key>NSLocationTemporaryUsageDescriptionDictionary</key>

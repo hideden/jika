@@ -11,6 +11,15 @@ struct PushRegistrationForm: View {
     @State private var submission: Submission?
     @State private var failure: String?
 
+    init(model: SessionModel, cameraHeight: CGFloat, initialMethod: KeyRegistrationMethod? = nil,
+         didRegister: @escaping () -> Void) {
+        self.model = model
+        self.cameraHeight = cameraHeight
+        self.didRegister = didRegister
+        _method = State(initialValue: initialMethod ?? .qr)
+        _typingCode = State(initialValue: initialMethod == .code)
+    }
+
     private struct Submission: Equatable {
         let method: KeyRegistrationMethod
         let token: String

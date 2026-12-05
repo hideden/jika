@@ -17,6 +17,8 @@
         <true/>
     </dict>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>This app captures the display you choose to share it directly with your guest.</string>
+    <string>JIKA shares the selected display and can send Mac audio when the viewer turns it on.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>JIKA sends sound from this Mac to the viewer when they turn on audio during screen sharing.</string>
 </dict>
 </plist>

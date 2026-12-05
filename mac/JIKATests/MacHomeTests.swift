@@ -32,11 +32,8 @@ final class MacHomeTests: XCTestCase {
             func visibleSwitches() -> [NSSwitch] {
                 views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }
             }
-            try await waitUntil { visibleSwitches().count == 2 }
-            // Screen-control protection sits above the display-awake switch.
-            let toggle = try XCTUnwrap(visibleSwitches().max {
-                $0.convert($0.bounds, to: nil).midY < $1.convert($1.bounds, to: nil).midY
-            })
+            try await waitUntil { visibleSwitches().count == 1 }
+            let toggle = try XCTUnwrap(visibleSwitches().first)
             XCTAssertEqual(toggle.state, expected ? .on : .off)
             XCTAssertEqual(defaults.bool(forKey: key), expected)
             try click(toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil), in: window)
@@ -109,6 +106,129 @@ final class MacHomeTests: XCTestCase {
         }
     }
 
+    func testGuestInvitationQRStaysScannableWhenTheSidebarAppears() async throws {
+        let suite = "JIKA.GuestInvitationLayout." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = try identity(defaults: defaults)
+        let model = SessionModel(role: .mac, identityProvider: { host }, cloudPreferences: defaults,
+                                 pushRouteStore: TestPushRoutes())
+        let reception = MacGuestReception()
+        let entry = try reception.open(.qr, stunURL: { nil })
+        defer { reception.remove(entry) }
+        try entry.model.issueGuestKeyInvitation { code in
+            try KeyExchangeBridge.makeInvite(identity: host, token: String(repeating: "42", count: 32),
+                                             environment: "sandbox", gatewayURL: "https://example.invalid",
+                                             mode: .guest, guestCode: code)
+        }
+        let qr = try XCTUnwrap(entry.model.keyInvitation?.qr)
+        let frames = try SignalQR.frames(for: qr, kind: .keyGuest)
+        let connections = MacConnections(setup: model)
+        let navigation = MacWorkspaceNavigation()
+        navigation.show(.inviteGuest)
+        let window = UnifiedWorkspaceWindow(workspace: connections.terminalWorkspace, navigation: navigation,
+                                            autosaveName: suite, appearancePreferences: defaults) {
+            MacUnifiedView(model: model, connections: connections, guestReception: reception,
+                           navigation: navigation, openTerminal: { _, _ in })
+        }
+        defer {
+            window.orderOut(nil)
+            window.setFrameAutosaveName("")
+            window.close()
+            NSWindow.removeFrame(usingName: suite + ".v2")
+        }
+        let compactSize = NSSize(width: 540, height: 380)
+        window.setContentSize(compactSize)
+        window.orderBack(nil)
+        try await Task.sleep(for: .milliseconds(350))
+        // The first action in the compact invitation card continues the existing QR invitation.
+        try click(NSPoint(x: 90, y: 130), in: window)
+        let content = try XCTUnwrap(window.contentView)
+        for size in [compactSize, NSSize(width: 600, height: 480), NSSize(width: 980, height: 620)] {
+            window.setContentSize(size)
+            try await Task.sleep(for: .milliseconds(250))
+            var visibleFrames = Set<String>()
+            try await waitUntil {
+                content.layoutSubtreeIfNeeded()
+                content.displayIfNeeded()
+                guard let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return false }
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                guard let image = bitmap.cgImage else { return false }
+                let request = makeQRBarcodeRequest()
+                try? VNImageRequestHandler(cgImage: image).perform([request])
+                visibleFrames.formUnion((request.results ?? []).compactMap(\.payloadStringValue))
+                return frames.allSatisfy(visibleFrames.contains)
+            }
+        }
+    }
+
+    func testPairedListTogglesOnlyExposureWithoutOpeningDetails() async throws {
+        let suite = "JIKA.PairedMCP." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = try identity(defaults: defaults)
+        let first = try identity(defaults: defaults), second = try identity(defaults: defaults)
+        for peer in [first, second] { try owner.pair(with: peer.pairingCode) }
+        let model = SessionModel(role: .mac, identityProvider: { owner }, cloudPreferences: defaults)
+        model.personalDevices = [PersonalDevice(id: first.fingerprint, name: "A Studio", kind: .mac),
+                                 PersonalDevice(id: second.fingerprint, name: "B Air", kind: .mac)]
+        let connections = OutgoingConnections(setup: model, localDiscovery: nil)
+        let settings = MCPSettings(defaults: defaults)
+        let firstID = try XCTUnwrap(model.mcpRegistration(for: first.fingerprint))
+        let secondID = try XCTUnwrap(model.mcpRegistration(for: second.fingerprint))
+        settings.set(.upload, enabled: true, for: firstID)
+        var opened: String?
+        let list = MacPairedDeviceList(connections: connections, settings: settings) { opened = $0 }
+        let controller = NSHostingController(rootView: list)
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 820, height: 650))
+        window.makeKeyAndOrderFront(nil)
+
+        try await waitUntil {
+            window.contentView?.layoutSubtreeIfNeeded()
+            let toggles = self.views(of: NSSwitch.self, in: window)
+            return toggles.count == 2 && toggles.allSatisfy { $0.convert($0.bounds, to: nil).midX > 500 }
+        }
+        XCTAssertTrue(views(of: NSSegmentedControl.self, in: window).isEmpty)
+        XCTAssertFalse(views(of: NSButton.self, in: window).contains { $0.accessibilityRole() == .checkBox })
+        let toggle = try XCTUnwrap(views(of: NSSwitch.self, in: window).max {
+            $0.convert($0.bounds, to: nil).midY < $1.convert($1.bounds, to: nil).midY
+        })
+        try click(toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil), in: window)
+        try await waitUntil { settings.config.enabledDevices.contains(firstID.uuidString) }
+        XCTAssertEqual(settings.permissions(firstID), [.upload])
+        XCTAssertEqual(settings.config.enabledDevices, [firstID.uuidString])
+        XCTAssertTrue(settings.permissions(secondID).isEmpty)
+        XCTAssertFalse(settings.config.enabled)
+        XCTAssertNil(opened)
+
+        func search(for text: String) async throws {
+            let field: NSTextField = try await control(in: window) {
+                $0.placeholderString == L("device.search") && window.makeFirstResponder($0) && $0.currentEditor() is NSTextView
+            }
+            let editor = try XCTUnwrap(field.currentEditor() as? NSTextView)
+            editor.selectAll(nil)
+            editor.insertText(text, replacementRange: editor.selectedRange())
+        }
+        try await search(for: "  b AIR  ")
+        try await waitUntil { self.views(of: NSSwitch.self, in: window).count == 1 }
+        let filtered = try XCTUnwrap(views(of: NSSwitch.self, in: window).first)
+        XCTAssertEqual(filtered.state, .off)
+        try click(filtered.convert(NSPoint(x: filtered.bounds.midX, y: filtered.bounds.midY), to: nil), in: window)
+        try await waitUntil { settings.config.enabledDevices.contains(secondID.uuidString) }
+        XCTAssertNil(opened)
+        try await search(for: "no matching devices")
+        try await waitUntil { self.views(of: NSSwitch.self, in: window).isEmpty }
+        window.setContentSize(NSSize(width: 420, height: 480))
+        try await search(for: first.fingerprint)
+        try await waitUntil { self.views(of: NSSwitch.self, in: window).count == 1 }
+        try await search(for: " ")
+        try await waitUntil { self.views(of: NSSwitch.self, in: window).count == 2 }
+    }
+
     func testPermissionSegmentsChangeRegisteredServicesWithoutCreatingAnOutgoingTarget() async throws {
         let suite = "JIKA.MacHome.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -154,6 +274,17 @@ final class MacHomeTests: XCTestCase {
         XCTAssertEqual(terminal.label(forSegment: 0), L("setting.off"))
         XCTAssertEqual(terminal.label(forSegment: 1), L("control.view"))
         XCTAssertEqual(terminal.selectedSegment, 1)
+        func imageSwitch(enabled: Bool) async throws -> NSSwitch {
+            try await control(in: window) { toggle in
+                let segment = terminal.convert(terminal.bounds, to: nil)
+                let frame = toggle.convert(toggle.bounds, to: nil)
+                return toggle.isEnabled == enabled && frame.midX >= segment.minX && frame.midX <= segment.maxX &&
+                    (0..<42).contains(segment.minY - frame.midY)
+            }
+        }
+        let disabled = try await imageSwitch(enabled: false)
+        XCTAssertEqual(disabled.state, .off)
+        XCTAssertFalse(model.receiverServices(for: phone.fingerprint).terminalImagePasteAllowed)
         let screen = try await picker(L("control.title"))
         XCTAssertEqual(screen.selectedSegment, 0)
         window.makeKey()
@@ -161,6 +292,10 @@ final class MacHomeTests: XCTestCase {
         let input = NSPoint(x: terminal.bounds.maxX - terminal.bounds.width / 6, y: terminal.bounds.midY)
         try click(terminal.convert(input, to: nil), in: window)
         try await waitUntil { model.receiverServices(for: phone.fingerprint).terminalInputAllowed }
+        let enabled = try await imageSwitch(enabled: true)
+        try click(enabled.convert(NSPoint(x: enabled.bounds.midX, y: enabled.bounds.midY), to: nil), in: window)
+        try await waitUntil { model.receiverServices(for: phone.fingerprint).terminalImagePasteAllowed }
+        XCTAssertFalse(model.receiverServices(for: studio.fingerprint).terminalImagePasteAllowed)
         window.makeFirstResponder(nil)
         let appAppearance = NSApp.appearance
         defer { NSApp.appearance = appAppearance }
@@ -227,9 +362,17 @@ final class MacHomeTests: XCTestCase {
             screenshot.lifetime = .keepAlways
             add(screenshot)
         }
+        var publishedLevels: [MacServiceLevel] = []
+        let updates = model.$terminalPeople.dropFirst().sink { people in
+            guard let device = people.flatMap(\.devices).first(where: { $0.id == phone.fingerprint }) else { return }
+            publishedLevels.append(MacServiceLevel(enabled: device.terminalEnabled == true, input: device.terminalInputAllowed == true))
+        }
         terminal.selectedSegment = 0
         XCTAssertTrue(terminal.sendAction(terminal.action, to: terminal.target))
         try await waitUntil { !model.receiverServices(for: phone.fingerprint).terminalEnabled }
+        updates.cancel()
+        XCTAssertEqual(publishedLevels, [.off])
+        XCTAssertFalse(model.receiverServices(for: phone.fingerprint).terminalInputAllowed)
         XCTAssertFalse(model.receiverServices(for: phone.fingerprint).screenEnabled)
 
         let files = try await picker("DL/UL")
@@ -275,7 +418,7 @@ final class MacHomeTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let owner = try identity(defaults: defaults)
         let model = SessionModel(role: .mac, identityProvider: { owner }, cloudPreferences: defaults)
-        let preferences = MacPreferencesView(section: .constant(.appearance), connections: OutgoingConnections(setup: model))
+        let preferences = MacPreferencesView(section: .constant(.general), connections: OutgoingConnections(setup: model))
         let controller = NSHostingController(rootView: preferences.defaultAppStorage(defaults))
         controller.sizingOptions = []
         let window = NSWindow(contentViewController: controller)
@@ -289,6 +432,59 @@ final class MacHomeTests: XCTestCase {
             let footer = try visibleText(in: window, rect: NSRect(x: 0, y: 0, width: width, height: 46))
             XCTAssertTrue(footer.contains(version), footer)
             XCTAssertTrue(footer.contains(build), footer)
+        }
+    }
+
+    func testConnectionSettingsProvideIndependentRouteSwitches() async throws {
+        let suite = "JIKA.MacRouteSettings." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let owner = try identity(defaults: defaults)
+        let model = SessionModel(role: .mac, identityProvider: { owner }, cloudPreferences: defaults)
+        let connections = OutgoingConnections(setup: model, localDiscovery: nil)
+        let controller = NSHostingController(rootView: MacPreferencesView(section: .constant(.connection), connections: connections)
+            .defaultAppStorage(defaults))
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 760, height: 740))
+        window.makeKeyAndOrderFront(nil)
+        func switches() -> [NSSwitch] {
+            views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }.sorted {
+                $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY
+            }
+        }
+        try await waitUntil { switches().count == 5 }
+        for (index, route) in [ConnectionRoute.icloud, .apns, .guest, .hotspot].enumerated() {
+            let toggle = switches()[index]
+            XCTAssertEqual(toggle.state, .on)
+            try click(toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil), in: window)
+            try await waitUntil { !route.isEnabled(in: defaults) }
+        }
+    }
+
+    func testLANSettingsShowBothListsAndAnEntryPicker() async throws {
+        let controller = NSHostingController(rootView: Form {
+            LANConnectionSettings { EmptyView() }
+        }.formStyle(.grouped))
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let size = NSSize(width: 660, height: 620)
+        window.setContentSize(size)
+        window.makeKeyAndOrderFront(nil)
+
+        try await waitUntil { !self.views(of: NSSwitch.self, in: window).isEmpty }
+        let bounds = NSRect(origin: .zero, size: size)
+        let text = try visibleText(in: window, rect: bounds)
+        func normalized(_ text: String) -> String {
+            text.folding(options: [.widthInsensitive, .caseInsensitive], locale: nil)
+                .filter { $0.isLetter || $0.isNumber }
+        }
+        for label in [L("lan.ssid.name"), L("lan.gateway.name"), L("lan.entry.type")] {
+            XCTAssertTrue(normalized(text).contains(normalized(label)), text)
         }
     }
 
@@ -324,7 +520,7 @@ final class MacHomeTests: XCTestCase {
         let model = SessionModel(role: .mac, identityProvider: { host }, cloudPreferences: defaults)
         let connections = MacConnections(setup: model)
         let navigation = MacWorkspaceNavigation()
-        navigation.showPreferences(.appearance)
+        navigation.showPreferences(.general)
         let preferences = UnifiedWorkspaceWindow(workspace: connections.terminalWorkspace, navigation: navigation,
                                                  autosaveName: suite, appearancePreferences: defaults) {
             MacUnifiedView(model: model, connections: connections,
@@ -416,13 +612,15 @@ final class MacHomeTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let host = try identity(defaults: defaults)
-        let people = try (1...20).map { number in
-            let peer = try identity(defaults: defaults)
-            try host.pair(with: peer.pairingCode)
-            return TerminalPerson(device: .init(id: peer.fingerprint, name: "iPhone \(number)", isListed: true))
-        }
-        _ = TerminalPeopleStore(preferences: defaults).update { $0 = people }
         let model = SessionModel(role: .mac, identityProvider: { host }, cloudPreferences: defaults)
+        for number in 1...20 {
+            let peer = try identity(defaults: defaults)
+            try model.savePairingCode(peer.pairingCode)
+            XCTAssertTrue(model.updateReceiverDevice(peer.fingerprint) {
+                $0.name = "iPhone \(number)"
+                $0.isListed = true
+            })
+        }
         let size = NSSize(width: 760, height: 480)
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
@@ -430,7 +628,6 @@ final class MacHomeTests: XCTestCase {
         defer { window.close() }
         let hosting = NSHostingController(rootView: MacReceiveTab(model: model, connections: MacConnections(setup: model),
                                                                    guests: MacGuestReception(),
-                                                                   openTerminal: { _, _ in },
                                                                    expanded: .constant(nil)))
         hosting.sizingOptions = []
         window.contentViewController = hosting
@@ -485,6 +682,61 @@ final class MacHomeTests: XCTestCase {
         add(screenshot)
     }
 
+    func testDevicePermissionCardsWrapWithoutClippingControls() async throws {
+        let suite = "JIKA.DevicePermissionCards.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let host = try identity(defaults: defaults)
+        let peer = try identity(defaults: defaults)
+        let model = SessionModel(role: .mac, identityProvider: { host }, cloudPreferences: defaults)
+        try model.savePairingCode(peer.pairingCode)
+        XCTAssertTrue(model.updateReceiverDevice(peer.fingerprint) {
+            $0.name = "iPhone Duo"
+            $0.isListed = true
+        })
+        model.setReceiverTerminalPermissions(enabled: true, allowsInput: true, for: peer.fingerprint)
+        model.setReceiverTerminalImagePasteAllowed(true, for: peer.fingerprint)
+        model.setBrowserAllowed(true, for: peer.fingerprint)
+
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1_180, height: 650),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.appearance = NSAppearance(named: .darkAqua)
+        defer { window.close() }
+        let hosting = NSHostingController(rootView: MacReceiveTab(model: model, connections: MacConnections(setup: model),
+                                                                   guests: MacGuestReception(), focusedID: peer.fingerprint,
+                                                                   expanded: .constant(nil)))
+        hosting.sizingOptions = []
+        window.contentViewController = hosting
+        window.makeKeyAndOrderFront(nil)
+        let content = try XCTUnwrap(window.contentView)
+
+        func permissionFrames() -> [NSRect] {
+            content.layoutSubtreeIfNeeded()
+            return views(of: NSSegmentedControl.self, in: window)
+                .filter { $0.segmentCount == 2 || $0.segmentCount == 3 }
+                .map { $0.convert($0.bounds, to: content) }
+        }
+
+        for (width, columns, name) in [(1_180.0, 2, "wide"), (390.0, 1, "compact")] {
+            window.setContentSize(NSSize(width: width, height: 650))
+            try await waitUntil {
+                let frames = permissionFrames()
+                return frames.count == 4 && Set(frames.map { Int($0.midX.rounded()) }).count == columns
+            }
+            XCTAssertTrue(permissionFrames().allSatisfy(content.bounds.contains))
+
+            content.displayIfNeeded()
+            let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            let screenshot = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                           uniformTypeIdentifier: "public.png")
+            screenshot.name = "device-permission-cards-\(name)"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+        }
+    }
+
     func testPendingGuestOffersAreScopedByMethodAndCanBeCancelledIndependently() throws {
         let guests = MacGuestReception()
         let qr = try guests.open(.qr) { nil }
@@ -523,7 +775,6 @@ final class MacHomeTests: XCTestCase {
         defer { guests.remove(manual); guests.remove(entry); viewer.stop(); window.close() }
         window.contentViewController = NSHostingController(rootView:
             MacReceiveTab(model: setup, connections: connections, guests: guests,
-                          openTerminal: { _, _ in },
                           expanded: .constant(entry.rowID))
                 .background {
                     ZStack {

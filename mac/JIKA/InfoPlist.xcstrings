@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "NSAudioCaptureUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA sends sound from this Mac to the viewer when they turn on audio during screen sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面共有中に見る側が音声をオンにすると、このMacで再生している音を相手に送ります。"
+          }
+        }
+      }
+    },
     "NSCameraUsageDescription": {
       "extractionState": "manual",
       "localizations": {
@@ -58,13 +75,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This app captures the display you choose to share it directly with your guest."
+            "value": "JIKA shares the selected display and can send Mac audio when the viewer turns it on."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ゲストに画面を共有するとき、選んだディスプレイの画面全体を直接送信します。"
+            "value": "選んだディスプレイの画面を共有します。見る側が音声をオンにすると、このMacで再生している音も相手に送ります。"
           }
         }
       }

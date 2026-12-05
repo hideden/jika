@@ -34,6 +34,52 @@ final class ExchangePasteButtonTests: XCTestCase {
     }
 
     @MainActor
+    func testSystemPasteFitsAtMaximumTypeWhenWidthChanges() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let received = expectation(description: "The compact system control delivers text")
+        let button = ExchangePasteButton(identifier: "guest.code.paste") { value in
+            XCTAssertEqual(value, "test-invitation")
+            received.fulfill()
+        }
+        func root(width: CGFloat) -> some View {
+            button.frame(width: width).environment(\.dynamicTypeSize, .accessibility5)
+        }
+        let host = UIHostingController(rootView: root(width: 360))
+        host.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func renderedControl(width: CGFloat, mode: UIPasteControl.DisplayMode) async throws -> UIPasteControl {
+            host.rootView = root(width: width)
+            let deadline = ContinuousClock.now + .seconds(3)
+            repeat {
+                host.view.layoutIfNeeded()
+                if let control = pasteControl(in: host.view),
+                   control.configuration.displayMode == mode, abs(control.bounds.width - width) < 1,
+                   control.traitCollection.preferredContentSizeCategory == .accessibilityExtraExtraExtraLarge,
+                   control.intrinsicContentSize.height >= UIFont.preferredFont(forTextStyle: .body, compatibleWith: control.traitCollection).lineHeight {
+                    return control
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            } while ContinuousClock.now < deadline
+            XCTFail("Expected paste control mode \(mode.rawValue) at width \(width)")
+            throw CocoaError(.coderInvalidValue)
+        }
+
+        let wide = try await renderedControl(width: 440, mode: .iconAndLabel)
+        XCTAssertGreaterThanOrEqual(wide.bounds.height, wide.intrinsicContentSize.height)
+        let narrowWidth = floor(wide.intrinsicContentSize.width) - 10
+        let compact = try await renderedControl(width: narrowWidth, mode: .iconOnly)
+        XCTAssertGreaterThanOrEqual(compact.bounds.width, compact.intrinsicContentSize.width)
+        XCTAssertGreaterThanOrEqual(compact.bounds.height, compact.intrinsicContentSize.height)
+        try XCTUnwrap(compact.target).paste?(itemProviders: [NSItemProvider(object: "test-invitation" as NSString)])
+        _ = try await renderedControl(width: 440, mode: .iconAndLabel)
+        await fulfillment(of: [received], timeout: 3)
+    }
+
+    @MainActor
     func testSystemPasteColorsFollowTheAppThemeWhilePresented() throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -67,6 +113,7 @@ final class ExchangePasteButtonTests: XCTestCase {
 
     @MainActor
     private func pasteControl(in view: UIView) -> UIPasteControl? {
+        guard !view.isHidden else { return nil }
         if let control = view as? UIPasteControl { return control }
         return view.subviews.lazy.compactMap { self.pasteControl(in: $0) }.first
     }

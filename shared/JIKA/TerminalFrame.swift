@@ -34,7 +34,7 @@ struct TerminalTabInfo: Codable, Equatable, Identifiable {
 // This protocol lives on the reliable peerlink.terminal.v1 channel. Every
 // stream frame carries an attachment ID so data from an old selection is ignored.
 enum TerminalFrame: Codable, Equatable {
-    case permission(Bool, allowsInput: Bool? = nil)
+    case permission(Bool, allowsInput: Bool? = nil, supportsSplit: Bool? = nil, maximumAttachments: Int? = nil)
     case requestPermission
     case requestTabs
     case tabs([TerminalTabInfo], more: Bool = false, allowsCreation: Bool = false)
@@ -61,6 +61,16 @@ enum TerminalFrame: Codable, Equatable {
     static let maxChunk = 8192
     static let maxTabsPerFrame = 48
     static let outputWindow = 256 * 1024
+
+    /// Frames queued on the host which must retain their order within one attachment.
+    var hostAttachmentID: UUID? {
+        switch self {
+        case let .output(id, _), let .grid(id, _, _), let .sizeControl(id, _, _),
+             let .appearance(id, _), let .opened(id), let .outputFlow(id):
+            return id
+        default: return nil
+        }
+    }
 
     var isValid: Bool {
         switch self {
