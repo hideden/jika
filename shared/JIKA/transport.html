@@ -73,6 +73,7 @@
                 token: session.token, event, value, screenID: session.registeredScreenID || "", networkInterrupted
             };
             if (event === "guestControlGrant") {
+                message.definitionInput = !!value && session.guestDefinitionInput === true;
                 message.directTrackpad = !!value && session.guestDirectTrackpad === true;
                 message.threeFingerTrackpad = message.directTrackpad && session.guestThreeFingerTrackpad === true;
             }
@@ -324,7 +325,7 @@
             channel: null, route: "", pending: [], checking: false, routeGeneration: 0, recovery: null,
             guestVideoSequence: 0, guestVideoNeedsKeyframe: true,
             guestControlGrant: "", guestAdvertisedGrant: "", guestInputSequence: 0,
-            guestDirectTrackpad: false, advertisedDirectTrackpad: false, guestThreeFingerTrackpad: false,
+            guestDefinitionInput: false, guestDirectTrackpad: false, advertisedDirectTrackpad: false, guestThreeFingerTrackpad: false,
             takeInputCredit: packetBudget(guestInputBurst, guestInputsPerSecond),
             takeOutputCredit: packetBudget(8, 60)
         };
@@ -2257,6 +2258,7 @@
         session.guestControlGrant = "";
         session.guestAdvertisedGrant = "";
         session.guestDirectTrackpad = session.advertisedDirectTrackpad = false;
+        session.guestDefinitionInput = false;
         session.guestThreeFingerTrackpad = false;
         session.guestControlAvailable = false;
         session.guestUsedGrants = undefined;
@@ -2405,7 +2407,7 @@
         if (channel.bufferedAmount > maxGuestControlBufferedBytes) return;
         try {
             sendData(session, channel, JSON.stringify({ type: "grant", grant: session.guestControlGrant, inputAcks: true,
-                systemActions: true, directTrackpad: session.guestDirectTrackpad, threeFingerTrackpad: session.guestDirectTrackpad }));
+                definitionInput: true, systemActions: true, directTrackpad: session.guestDirectTrackpad, threeFingerTrackpad: session.guestDirectTrackpad }));
             session.guestAdvertisedGrant = session.guestControlGrant;
             session.advertisedDirectTrackpad = session.guestDirectTrackpad;
         } catch (error) {
@@ -2461,10 +2463,12 @@
                     return;
                 }
                 const directTrackpad = !!packet.grant && packet.directTrackpad === true;
+                const definitionInput = !!packet.grant && packet.definitionInput === true;
                 const threeFingerTrackpad = directTrackpad && packet.threeFingerTrackpad === true;
                 if (packet.grant === session.guestControlGrant) {
-                    if ((session.guestDirectTrackpad && !directTrackpad) ||
+                    if ((session.guestDefinitionInput && !definitionInput) || (session.guestDirectTrackpad && !directTrackpad) ||
                         (session.guestThreeFingerTrackpad && !threeFingerTrackpad)) {
+                        session.guestDefinitionInput &&= definitionInput;
                         session.guestDirectTrackpad &&= directTrackpad;
                         session.guestThreeFingerTrackpad &&= threeFingerTrackpad;
                         if (session.guestControlAvailable && session.route) emit(session, "guestControlGrant", packet.grant);
@@ -2475,6 +2479,7 @@
                     session.acknowledgedGuestInput = 0;
                     session.guestInputAcks = packet.inputAcks === true;
                     session.guestSystemActions = packet.systemActions === true;
+                    session.guestDefinitionInput = definitionInput;
                     session.guestDirectTrackpad = directTrackpad;
                     session.guestThreeFingerTrackpad = threeFingerTrackpad;
                     guestDiagnostic(session, packet.grant ? "control.granted" : "control.revoked");

@@ -8,7 +8,7 @@ function terminalKeyboardTouches(root, {enabled, send, modifiersChanged, repeatD
     const contacts = new Map();
     const modifiers = new Set(["Shift", "Ctrl", "Alt", "Command"]);
     const repeatable = new Set(["Space", "Backspace", "Delete", "Left", "Down", "Up", "Right",
-        "Home", "End", "PageUp", "PageDown", "Esc", "Tab"]);
+        "Home", "End", "PageUp", "PageDown", "Esc", "Tab", "Enter"]);
     const pageActions = {Left: "Home", Right: "End", Up: "PageUp", Down: "PageDown"};
     const previewOwners = new WeakMap();
     function held(markUsed = false) {

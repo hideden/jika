@@ -61,7 +61,8 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
     enum Key: String, Codable, CaseIterable, Sendable {
         case returnKey, tab, escape, backspace, delete, space
         case leftArrow, rightArrow, upArrow, downArrow
-        case home, end, pageUp, pageDown
+        case home, end, pageUp, pageDown, insert
+        case shiftLeft, shiftRight, controlLeft, controlRight, altLeft, altRight, metaLeft, metaRight
         case a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x, y, z
         case zero = "0", one = "1", two = "2", three = "3", four = "4", five = "5"
         case six = "6", seven = "7", eight = "8", nine = "9"
@@ -78,6 +79,58 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
             "!@#$%^&*()_+{}|:\"<>?~",
             "1234567890-=[]\\;',./\u{60}"
         ))
+
+        private static let physicalCodes: [String: Self] = {
+            var result: [String: Self] = [
+                "Enter": .returnKey, "Escape": .escape, "Backspace": .backspace, "Space": .space,
+                "Tab": .tab, "Delete": .delete, "Insert": .insert, "Home": .home, "End": .end,
+                "PageUp": .pageUp, "PageDown": .pageDown, "ArrowLeft": .leftArrow, "ArrowRight": .rightArrow,
+                "ArrowUp": .upArrow, "ArrowDown": .downArrow, "Minus": .minus, "Equal": .equal,
+                "BracketLeft": .leftBracket, "BracketRight": .rightBracket, "Backslash": .backslash,
+                "Semicolon": .semicolon, "Quote": .quote, "Comma": .comma, "Period": .period,
+                "Slash": .slash, "Backquote": .grave, "IntlBackslash": .isoSection, "IntlYen": .jisYen,
+                "IntlRo": .jisUnderscore, "Lang2": .jisEisu, "Lang1": .jisKana, "NumpadComma": .jisKeypadComma,
+                "NumpadDecimal": .keypadDecimal, "NumpadMultiply": .keypadMultiply, "NumpadAdd": .keypadPlus,
+                "NumLock": .keypadClear, "NumpadDivide": .keypadDivide, "NumpadEnter": .keypadEnter,
+                "NumpadSubtract": .keypadMinus, "NumpadEqual": .keypadEquals,
+                "ShiftLeft": .shiftLeft, "ShiftRight": .shiftRight, "ControlLeft": .controlLeft,
+                "ControlRight": .controlRight, "AltLeft": .altLeft, "AltRight": .altRight,
+                "MetaLeft": .metaLeft, "MetaRight": .metaRight
+            ]
+            for key in allCases {
+                let raw = key.rawValue
+                if raw.count == 1, raw.first?.isLetter == true { result["Key" + raw.uppercased()] = key }
+                if raw.count == 1, raw.first?.isNumber == true {
+                    result["Digit" + raw] = key
+                    result["Numpad" + raw] = Self(rawValue: "keypad" + raw)
+                }
+                if raw.first == "F" { result[raw] = key }
+            }
+            return result
+        }()
+
+        init?(keyboardCode: String) {
+            guard let key = Self.physicalCodes[keyboardCode] else { return nil }
+            self = key
+        }
+
+        var modifier: Modifier? {
+            switch self {
+            case .shiftLeft, .shiftRight: .shift
+            case .controlLeft, .controlRight: .control
+            case .altLeft, .altRight: .option
+            case .metaLeft, .metaRight: .command
+            default: nil
+            }
+        }
+
+        var legacyDefinitionKey: Bool {
+            switch self {
+            case .returnKey, .tab, .escape, .backspace, .delete, .space, .leftArrow, .rightArrow,
+                 .upArrow, .downArrow, .home, .end, .pageUp, .pageDown: true
+            default: rawValue.utf8.count == 1
+            }
+        }
 
         /// Physical ANSI keys for shortcuts, independent of the viewer's input source.
         static func fromASCII(_ text: String) -> (key: Key, shifted: Bool)? {
@@ -99,6 +152,33 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
 
     enum Modifier: String, Codable, CaseIterable, Sendable {
         case shift, control, option, command
+
+        var physicalKey: Key {
+            switch self {
+            case .shift: .shiftLeft
+            case .control: .controlLeft
+            case .option: .altLeft
+            case .command: .metaLeft
+            }
+        }
+
+        init?(keyboardCode: String) {
+            guard let modifier = Key(keyboardCode: keyboardCode)?.modifier else { return nil }
+            self = modifier
+        }
+    }
+
+    enum MouseButton: String, Codable, CaseIterable, Sendable { case primary, secondary }
+
+    struct HeldControls: Codable, Equatable, Sendable {
+        var keys: [Key] = []
+        var mouse: [MouseButton] = []
+
+        var isEmpty: Bool { keys.isEmpty && mouse.isEmpty }
+        var isValid: Bool {
+            keys.count <= 16 && Set(keys).count == keys.count &&
+                mouse.count <= MouseButton.allCases.count && Set(mouse).count == mouse.count
+        }
     }
 
     enum PointerPress: String, Codable, Sendable {
@@ -107,6 +187,7 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
 
     case wakeDisplay
     case heldModifiers([Modifier])
+    case heldControls(HeldControls)
     case modifiedPointer(PointerPress, x: Double, y: Double, modifiers: [Modifier])
     case movePointer(x: Double, y: Double)
     case click(x: Double, y: Double)
@@ -127,9 +208,14 @@ enum GuestInputFrame: Codable, Equatable, Sendable {
     static let maximumTextBytes = 256
     static let maximumScrollDelta = 120.0
 
+    var releasesHeldInput: Bool {
+        self == .heldModifiers([]) || self == .heldControls(HeldControls())
+    }
+
     var isValid: Bool {
         switch self {
         case .wakeDisplay, .systemAction: return true
+        case .heldControls(let held): return held.isValid
         case let .trackpad(frame): return frame.isValid
         case let .modifiedPointer(_, x, y, modifiers): return Self.validPosition(x, y) && Self.validModifiers(modifiers)
         case let .movePointer(x, y), let .click(x, y), let .doubleClick(x, y), let .secondaryClick(x, y), let .beginDrag(x, y),

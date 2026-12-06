@@ -26,7 +26,7 @@ final class BrowserPortRequests: NSObject, WKScriptMessageHandler {
         var source = URLComponents()
         source.scheme = frameOrigin.protocol
         source.host = frameOrigin.host == "::1" ? "[::1]" : frameOrigin.host
-        source.port = frameOrigin.port == 0 ? 80 : frameOrigin.port
+        source.port = frameOrigin.port == 0 ? (frameOrigin.protocol == "https" ? 443 : 80) : frameOrigin.port
         guard let address = source.url, let page = try? BrowserLoopbackOrigin(address) else { return }
         let path = (parts.percentEncodedPath.isEmpty ? "/" : parts.percentEncodedPath) + (parts.percentEncodedQuery.map { "?" + $0 } ?? "")
         register?(id, page, destination, method, path)
@@ -65,7 +65,7 @@ final class BrowserPortRequests: NSObject, WKScriptMessageHandler {
         let portList = ports.map(String.init).joined(separator: ",")
         return """
         (() => {
-            if (location.origin !== new URL("http://\(page.authority)").origin) return;
+            if (location.origin !== "\(page.webOrigin)") return;
             if (window.\(name)) { window.\(name)([\(portList)]); return; }
             let ports = new Set([\(portList)]);
             Object.defineProperty(window, "\(name)", {value: items => { ports = new Set(items); }});
@@ -86,8 +86,8 @@ final class BrowserPortRequests: NSObject, WKScriptMessageHandler {
             function route(input, method) {
                 let url;
                 try { url = new URL(input, document.baseURI); } catch { return; }
-                if (url.protocol !== "http:" || url.hostname !== location.hostname ||
-                    url.username || url.password || !ports.has(Number(url.port || 80))) return;
+                if (url.protocol !== location.protocol || url.hostname !== location.hostname ||
+                    url.username || url.password || !ports.has(Number(url.port || \(page.defaultPort)))) return;
                 const id = crypto.randomUUID();
                 url.hash = "";
                 const original = url.href;

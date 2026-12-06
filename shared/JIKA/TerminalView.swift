@@ -235,7 +235,7 @@ final class TerminalDisplay: ObservableObject {
             arguments: ["key": key], in: nil, in: .page, completionHandler: nil)
     }
 
-    func sendKeyboardInput(_ frame: GuestInputFrame) {
+    func sendKeyboardInput(_ frame: GuestInputFrame, fromDefinition: Bool) {
         guard let surface = storedSurface, surface.acceptsSharedKeyboardInput else { return }
         let name: String
         let literal: String?
@@ -251,8 +251,9 @@ final class TerminalDisplay: ObservableObject {
             modifiers = flags
         default: return
         }
-        surface.webView.callAsyncJavaScript("peerTerminal.sendSharedKeyboardKey(name, literal, flags)",
-            arguments: ["name": name, "literal": literal as Any? ?? NSNull(), "flags": modifiers.map(\.rawValue)],
+        surface.webView.callAsyncJavaScript("peerTerminal.sendSharedKeyboardKey(name, literal, flags, fromDefinition)",
+            arguments: ["name": name, "literal": literal as Any? ?? NSNull(), "flags": modifiers.map(\.rawValue),
+                        "fromDefinition": fromDefinition],
             in: nil, in: .page, completionHandler: nil)
     }
 
@@ -509,7 +510,8 @@ enum TerminalKeyboardLocalization {
     static let script: WKUserScript = {
         let keys = [
             "keyboard.backspace", "keyboard.command", "keyboard.control.hint", "keyboard.cursor.pad",
-            "keyboard.custom.open", "keyboard.custom.title", "keyboard.dictation", "keyboard.down",
+            "keyboard.custom.open", "keyboard.custom.title", "keyboard.definition.unavailable",
+            "keyboard.definition.host.unsupported", "keyboard.dictation", "keyboard.down",
             "keyboard.escape", "keyboard.hide", "keyboard.left", "keyboard.menu",
             "keyboard.modifier.hint", "keyboard.modifier.locked.suffix",
             "keyboard.modifier.once.suffix", "keyboard.number.row", "keyboard.page.pad",
@@ -602,9 +604,12 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     private var sharedKeyboardMode: TerminalPhoneKeyboardMode?
     private var usesSharedKeyboard = false
     private var portraitFull = TerminalKeyboardPreferences.portraitFull
+    private var keyboardChoice: KeyboardLayoutChoice?
+    private var keyboardRevision: Data?
+    private var keyboardDefinition: [String: Any]?
     private var landscapeFull = TerminalKeyboardPreferences.landscapeFull
     private var repeatDelayMilliseconds = TerminalKeyboardPreferences.repeatDelayMilliseconds(for: .terminal)
-    private var keyboardGeometry: (dimensions: [CGFloat], isPad: Bool)?
+    private var keyboardGeometry: (dimensions: [CGFloat], display: KeyboardLayoutDisplay)?
     private var unobscuredViewport: (height: CGFloat, bottomInset: CGFloat)?
     private var accessoryObservation: AnyCancellable?
     #else
@@ -742,6 +747,7 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             webView.evaluateJavaScript("peerTerminal.setPaneFocused(\(paneFocused), \(usesSharedKeyboard)); peerTerminal.setKeyboardVisible(\(keyboardVisible))")
             applyAccessoryLayout(TerminalAccessoryPreferences.shared.layout)
             applyCustomKeyboardPreferences()
+            applyKeyboardDefinition()
             applyUnobscuredViewport()
             updateKeyboardGeometry()
             #endif
@@ -1029,6 +1035,25 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         webView.evaluateJavaScript("peerTerminal.setCustomKeyboardPreferences(\(portraitFull), \(landscapeFull), \(repeatDelayMilliseconds))")
     }
 
+    func setKeyboardLayout(_ layout: ActiveKeyboardLayout) {
+        if keyboardChoice == layout.choice, keyboardRevision == layout.revision {
+            if layout.revision != nil || (keyboardDefinition == nil && layout.definition == nil) { return }
+            if let previous = keyboardDefinition, let next = layout.definition,
+               (previous as NSDictionary).isEqual(to: next) { return }
+        }
+        keyboardChoice = layout.choice
+        keyboardRevision = layout.revision
+        keyboardDefinition = layout.definition
+        if ready { applyKeyboardDefinition() }
+    }
+
+    private func applyKeyboardDefinition() {
+        webView.callAsyncJavaScript("peerTerminal.setKeyboardDefinition(definition, id)",
+                                    arguments: ["definition": keyboardDefinition as Any? ?? NSNull(),
+                                                "id": keyboardChoice?.fileID.uuidString as Any? ?? NSNull()],
+                                    in: nil, in: .page, completionHandler: nil)
+    }
+
     func updateUnobscuredViewport(height: CGFloat, bottomInset: CGFloat) {
         guard valid, height.isFinite, height > 0, bottomInset.isFinite, (0..<height).contains(bottomInset),
               unobscuredViewport.map({ $0 != (height, bottomInset) }) ?? true else { return }
@@ -1078,11 +1103,11 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
         // that selects a keyboard layout that actually fits its own viewport.
         let width = bounds.width < window.safeAreaLayoutGuide.layoutFrame.width - 1 ? bounds.width : window.bounds.width
         let values = [width, window.bounds.height, safe.left, safe.right, safe.bottom]
-        let isPad = window.traitCollection.userInterfaceIdiom == .pad
-        if let geometry = keyboardGeometry, geometry.dimensions == values, geometry.isPad == isPad { return }
-        keyboardGeometry = (values, isPad)
-        webView.callAsyncJavaScript("peerTerminal.setKeyboardGeometry(...dimensions, isPad)",
-                                    arguments: ["dimensions": values.map { Double($0) }, "isPad": isPad],
+        let device = KeyboardLayoutDisplay(window: window, availableHeight: bounds.height)
+        if let geometry = keyboardGeometry, geometry.dimensions == values, geometry.display == device { return }
+        keyboardGeometry = (values, device)
+        webView.callAsyncJavaScript("peerTerminal.setKeyboardGeometry(...dimensions, isPad, display)",
+                                    arguments: ["dimensions": values.map { Double($0) }, "isPad": device.isPad, "display": device.json],
                                     in: nil, in: .page, completionHandler: nil)
     }
 
@@ -1384,6 +1409,7 @@ private struct TerminalWebView: UIViewControllerRepresentable {
     var usesSharedKeyboard = false
     var onKeyboardModeChange: ((TerminalPhoneKeyboardMode) -> Void)?
     @Environment(\.splitKeyboardHeight) private var splitKeyboardHeight
+    @Environment(\.activeKeyboardLayout) private var activeKeyboardLayout
     @AppStorage(TerminalKeyboardPreferences.portraitFullKey) private var portraitFull = false
     @AppStorage(TerminalKeyboardPreferences.landscapeFullKey) private var landscapeFull = false
     @AppStorage(TerminalKeyboardPreferences.Scope.terminal.repeatDelayTenthsKey)
@@ -1517,6 +1543,7 @@ private struct TerminalWebView: UIViewControllerRepresentable {
                                                usesSharedKeyboard: usesSharedKeyboard, reportsViewport:
             !paneFocused && model.remoteTerminalInputAllowed && model.terminalAttachment(for: display)?.state == .active)
         controller.surface.setActive(inputEnabled)
+        controller.surface.setKeyboardLayout(activeKeyboardLayout)
         controller.surface.setCustomKeyboardPreferences(
             portraitFull: portraitFull, landscapeFull: landscapeFull,
             repeatDelayMilliseconds: TerminalKeyboardPreferences.repeatDelayMilliseconds(forTenths: repeatDelayTenths)
@@ -1709,12 +1736,14 @@ struct PhoneTerminalPane: View {
                 .modifier(TerminalImagePasteFeedback(display: display))
                 .overlay {
                     if paneFocused {
-                        MovableViewerMenuButton(label: "keyboard.menu", identifier: "terminal.tabs.menu",
-                                                avoidsDisplayOcclusions: !cameraEdge.isEmpty, open: openMenu) { button in
-                            button.popover(isPresented: $showsMenu) { menu }
+                        GeometryReader { area in
+                            MovableViewerMenuButton(label: "keyboard.menu", identifier: "terminal.tabs.menu",
+                                                    avoidsDisplayOcclusions: !cameraEdge.isEmpty, open: openMenu) { button in
+                                button.popover(isPresented: $showsMenu) { menu }
+                            }
+                            .frame(height: max(ViewerMenuPlacement.targetSize, area.size.height - display.keyboardControlsHeight))
+                            .environment(\.colorScheme, .dark)
                         }
-                        .padding(.bottom, display.keyboardControlsHeight)
-                        .environment(\.colorScheme, .dark)
                     }
                 }
         }
@@ -1753,6 +1782,7 @@ struct PhoneTerminalPane: View {
         .onChange(of: display.menuRequests) { _, _ in
             if paneFocused { openMenu() }
         }
+        .modifier(SessionKeyboardLayout(model.terminalKeyboardLayout))
     }
 
     @ViewBuilder
@@ -1813,7 +1843,7 @@ struct PhoneTerminalPane: View {
 
     var menu: some View {
         let layout: ViewerMenuLayout = switch menuPage {
-        case .main: .menu(title: "terminal.title", height: 224 + (attachment.canFitToThisDevice ? 44 : 0) + (canPaste ? 88 : 0))
+        case .main: .menu(title: "terminal.title", height: 224 + (attachment.canFitToThisDevice ? 44 : 0) + (canPaste ? ViewerMenuPasteActions.idealHeight : 0))
         case .settings: .menu(title: "terminal.settings.title", height: 460)
         case .pasteHistory: .pasteHistory
         }
@@ -1832,7 +1862,7 @@ struct PhoneTerminalPane: View {
                     showsMenu = false
                 }
             case .settings:
-                CustomKeyboardSettings(scope: .terminal)
+                CustomKeyboardSettings(scope: .terminal, session: model.terminalKeyboardLayout)
                 Divider()
                 ViewerMenuAction("keyboard.accessory.customize", icon: "keyboard", id: "terminal.settings.accessory") {
                     showsAccessorySettings = true
@@ -1856,14 +1886,13 @@ struct PhoneTerminalPane: View {
                     menuPage = .settings
                 }
                 if canPaste {
-                    ViewerMenuPasteButton(identifier: "terminal.menu.paste",
-                                          onPasteImage: imagePasteHandler(inMenu: true)) { [presentation = menuPresentationID, revision = display.revision] text in
+                    ViewerMenuPasteActions(menuID: "terminal.menu",
+                                           onPasteImage: imagePasteHandler(inMenu: true)) { [presentation = menuPresentationID, revision = display.revision] text in
                         guard showsMenu, menuPresentationID == presentation, menuPage == .main,
                               canPaste, display.paste(text, into: revision) else { return }
                         RemotePasteHistory.shared.record(text)
                         showsMenu = false
-                    }
-                    ViewerMenuAction("paste.history.title", icon: "clock.arrow.circlepath", id: "terminal.menu.pasteHistory") {
+                    } openHistory: {
                         menuPage = .pasteHistory(display.revision)
                     }
                 }

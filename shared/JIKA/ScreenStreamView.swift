@@ -206,6 +206,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
     private struct StreamState: Equatable {
         var hasControlGrant = false
         var directSwipeFingerCounts: Set<Int> = []
+        var supportsDefinitionInput = false
         var displayIsAsleep = false
         var imageSize: CGSize?
         var inputTarget: UUID?
@@ -221,10 +222,11 @@ struct PhoneScreenViewerLayout<Content: View>: View {
         }.removeDuplicates()
         return screen.$canSendRemoteControl
             .combineLatest(screen.$isRemoteDisplayAsleep, sizes, screen.$directSwipeFingerCounts)
-            .combineLatest(screen.$inputTargetRevision)
-            .map { video, revision in
+            .combineLatest(screen.$inputTargetRevision, screen.$supportsDefinitionInput)
+            .map { video, revision, supportsDefinitionInput in
                 let (allowed, asleep, size, direct) = video
                 return StreamState(hasControlGrant: allowed, directSwipeFingerCounts: direct,
+                                   supportsDefinitionInput: supportsDefinitionInput,
                                    displayIsAsleep: asleep, imageSize: asleep ? nil : size,
                                    inputTarget: allowed && !asleep && size != nil ? revision : nil)
             }
@@ -248,16 +250,18 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                         if draft == nil, password == nil {
                             ScreenFloatingMenu(page: $menuPage, screen: screen, receivedSize: stream.imageSize,
                                                directSwipeFingerCounts: stream.allowsInput ? stream.directSwipeFingerCounts : nil,
-                                               inputTarget: scenePhase == .active ? stream.inputTarget : nil,
+                                               inputTarget: scenePhase == .background ? nil : stream.inputTarget,
                                                onReturn: { if let onReturn { onReturn() } else { dismiss() } })
                         }
                     }
             }
             .environment(\.colorScheme, .dark)
-            if stream.allowsInput, let input = screen?.accessoryInput {
+            if stream.allowsInput, let currentScreen = screen {
+                let input = currentScreen.accessoryInput
                 let grant = screen?.draftInputGrant
                 GuestRemoteControlBar(controlEnabled: stream.allowsInput, hasControlGrant: stream.hasControlGrant,
                                       input: input, menuPresented: menuPage != nil,
+                                      supportsDefinitionInput: stream.supportsDefinitionInput,
                                       supportsDirectThreeFingerSwipes: { [weak screen] in screen?.directSwipeFingerCounts.contains(3) == true },
                                       draftPresented: draft != nil || password != nil, inputGrant: grant,
                                       isCurrentGrant: { [weak screen] in screen?.draftInputGrant == $0 },
@@ -270,6 +274,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                                           password = PasswordRequest(screen: screen, target: target)
                                           return true
                                       })
+                    .modifier(SessionKeyboardLayout(currentScreen.keyboardLayout))
                     .id(grant)
                     .fixedSize(horizontal: false, vertical: true)
                     // The draft's local controls overlay the viewer. Reserve their space
@@ -299,6 +304,7 @@ struct PhoneScreenViewerLayout<Content: View>: View {
                 }) {
                     draft = nil
                 }
+                .modifier(SessionKeyboardLayout(request.screen.keyboardLayout))
             }
         }
         .ignoresSafeArea(.container, edges: .bottom)
@@ -319,7 +325,8 @@ struct PhoneScreenViewerLayout<Content: View>: View {
         }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
-                menuPage = nil
+                // The system paste permission alert can temporarily make the scene inactive.
+                if phase == .background || menuPage != .main { menuPage = nil }
                 screen?.accessoryInput.releaseAll()
             }
         }

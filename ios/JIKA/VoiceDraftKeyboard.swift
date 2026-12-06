@@ -307,8 +307,10 @@ final class VoiceDraftTextView: UITextView, UITextViewDelegate {
 
 @MainActor
 struct VoiceDraftInlineKeyboard: UIViewRepresentable {
+    @Environment(\.activeKeyboardLayout) private var layout
     let target: VoiceDraftKeyboardTarget
     let scope: TerminalKeyboardPreferences.Scope
+    let maximumHeight: CGFloat
     let identifier: String
     let showSystem: () -> Void
     let hide: () -> Void
@@ -326,9 +328,11 @@ struct VoiceDraftInlineKeyboard: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ScreenRepeatKeyboard, context: Context) {
+        view.maximumLayoutHeight = maximumHeight
         view.heightChanged = heightChanged
         view.showLocalEditingCommands = showCommands
         view.updateControls(input: target.input, showSystemKeyboard: showSystem, hideKeyboard: hide)
+        view.setKeyboardDefinition(layout.definition, target: "browser")
         view.resume()
     }
 

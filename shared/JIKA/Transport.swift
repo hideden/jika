@@ -78,6 +78,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             if oldValue != registeredScreenID {
                 resetScreenAudio()
                 directTrackpadGrant = nil
+                definitionInputGrant = nil
                 guestVideoViewerPaused = false
                 requestedVideoCodec = .h264
                 requestedVideoViewport = nil
@@ -108,6 +109,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var onGuestControlAvailable: ((Bool) -> Void)?
     var onGuestControlGrant: ((UUID?) -> Void)?
     private var directTrackpadGrant: (id: UUID, fingerCounts: Set<Int>)?
+    private(set) var definitionInputGrant: UUID?
 
     func directSwipeFingerCounts(for grant: UUID?) -> Set<Int> {
         guard let directTrackpadGrant, directTrackpadGrant.id == grant else { return [] }
@@ -135,6 +137,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             hotspotAddresses = nil
             resetScreenAudio()
             directTrackpadGrant = nil
+            definitionInputGrant = nil
             connectionWasEstablished = false
             connectionWasInterrupted = false
             guestVideoViewerPaused = false
@@ -331,6 +334,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         case "guestControlAvailable": onGuestControlAvailable?(value == "1")
         case "guestControlGrant":
             let grant = UUID(uuidString: value)
+            definitionInputGrant = payload["definitionInput"] as? Bool == true ? grant : nil
             if let grant, payload["directTrackpad"] as? Bool == true {
                 directTrackpadGrant = (grant, payload["threeFingerTrackpad"] as? Bool == true ? [3, 4] : [4])
             } else {
@@ -628,6 +632,13 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func guestInputDelivery(_ frame: GuestInputFrame, grant: UUID, screenID: UUID?) async throws -> GuestInputDelivery {
         guard frame.isValid else { throw TransportError(message: L("control.input.invalid")) }
+        if definitionInputGrant != grant {
+            switch frame {
+            case .heldControls: return .discarded
+            case .key(let key, _) where key.modifier != nil || key == .insert: return .discarded
+            default: break
+            }
+        }
         let data = try JSONEncoder().encode(frame)
         guard data.count <= GuestInputFrame.maximumBytes else { throw TransportError(message: L("control.input.too.long")) }
         var options = ["grant": grant.uuidString, "input": String(decoding: data, as: UTF8.self)]

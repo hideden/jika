@@ -215,11 +215,19 @@ final class ScreenKeyboardInputTests: XCTestCase {
                     }
                     host.rootView = AnyView(content.id(name).defaultAppStorage(defaults).environment(\.scenePhase, .active))
                     let deadline = ContinuousClock.now + .seconds(5)
+                    var settledSince: ContinuousClock.Instant?
                     while ContinuousClock.now < deadline {
                         host.view.layoutIfNeeded()
                         let keyboardUp = host.view.keyboardLayoutGuide.layoutFrame.height > window.safeAreaInsets.bottom + 80
-                        if keyboardUp == open, control(micID, in: host.view)?.bounds.width ?? 0 > 10,
-                           (control(pasteID, in: host.view) as? UIPasteControl)?.target != nil { break }
+                        // The keyboard guide reaches its final model position before the system
+                        // animation finishes. Crop only once the painted icons reach those coordinates.
+                        if keyboardUp == open, let mic = control(micID, in: host.view), mic.bounds.width > 10,
+                           let painted = mic.layer.presentation(), let root = host.view.layer.presentation(),
+                           abs(painted.convert(painted.bounds, to: root).midY - mic.convert(mic.bounds, to: host.view).midY) < 0.5,
+                           (control(pasteID, in: host.view) as? UIPasteControl)?.target != nil {
+                            if let settledSince, ContinuousClock.now - settledSince >= .milliseconds(75) { break }
+                            if settledSince == nil { settledSince = .now }
+                        } else { settledSince = nil }
                         try await Task.sleep(for: .milliseconds(25))
                     }
                     let mic = try XCTUnwrap(control(micID, in: host.view), name)
@@ -1120,6 +1128,43 @@ final class ScreenKeyboardInputTests: XCTestCase {
         XCTAssertEqual(sent.suffix(3), [.heldModifiers([.command]), .key(.tab, modifiers: []), .heldModifiers([])])
     }
 
+    func testOldKeyboardPanelCannotReleaseNewPanelsControls() {
+        var sent = [GuestInputFrame]()
+        let input = ScreenAccessoryInput { sent.append($0) }
+        let first = UUID(), second = UUID()
+        input.setHeldControls(.init(keys: [.w]), owner: first)
+        input.setHeldControls(.init(keys: [.d]), owner: second)
+        input.releaseAll(from: first)
+        input.setHeldControls(.init(), owner: first)
+        input.releaseAll(from: second)
+        XCTAssertEqual(sent, [.heldControls(.init(keys: [.w])), .heldControls(.init()),
+                              .heldControls(.init(keys: [.d])), .heldControls(.init())])
+    }
+
+    func testImportedScreenLayoutSendsJISPhysicalKeysAndReleasesPressedKeysOnSwitch() async throws {
+        var sent = [GuestInputFrame]()
+        let keyboard = try RepeatKeyboardWindow { sent.append($0) }
+        defer { keyboard.close() }
+        try await keyboard.waitUntilReady()
+        let currentSlot = try await keyboard.run("""
+            return {device:custom.dataset.device, orientation:custom.dataset.orientation === 'portrait' ? 'vertical' : 'horizontal',
+                compact:{startPage:'keys'}, full:{startPage:'keys'}, pages:{keys:{heightPercent:25,size:[3,1],keys:[
+                    {id:'eisu',label:'Eisu',rect:[0,0,1,1],tap:{key:'Lang2'},longPress:{app:'hideKeyboard'}},
+                    {id:'kana',label:'Kana',rect:[1,0,1,1],tap:{key:'Lang1'}},
+                    {id:'forward',label:'W',rect:[2,0,1,1],press:{key:'KeyW'}}]}}};
+            """)
+        let data = try JSONSerialization.data(withJSONObject: ["version": 1, "name": "Test", "layouts": [try XCTUnwrap(currentSlot as? [String: Any])]])
+        keyboard.view.setKeyboardDefinition(try KeyboardLayoutFile(data: data).definition, supportsDefinitionInput: true)
+        try await keyboard.run("""
+            for (const id of ['eisu','kana']) custom.querySelector('[data-definition-key="'+id+'"]').click();
+            const w = custom.querySelector('[data-definition-key="forward"]');
+            w.dispatchEvent(new PointerEvent('pointerdown', {pointerId:1, pointerType:'touch', bubbles:true, cancelable:true}));
+            """)
+        XCTAssertEqual(sent, [.key(.jisEisu, modifiers: []), .key(.jisKana, modifiers: []), .heldControls(.init(keys: [.w]))])
+        keyboard.view.setKeyboardDefinition(nil)
+        XCTAssertEqual(sent.last, .heldControls(.init()))
+    }
+
     func testRepeatKeyboardSendsHostInputSourceShortcutAndRomajiAsKeystrokes() async throws {
         var sent = [GuestInputFrame]()
         let keyboard = try RepeatKeyboardWindow { sent.append($0) }
@@ -1429,7 +1474,8 @@ final class ScreenKeyboardInputTests: XCTestCase {
         try await keyboard.waitUntilReady()
         for (name, code, stop) in [("a", GuestInputFrame.Key.a, "pointerup"),
                                    ("Backspace", .backspace, "pointercancel"),
-                                   ("Tab", .tab, "pointerup")] {
+                                   ("Tab", .tab, "pointerup"),
+                                   ("Enter", .returnKey, "pointerup")] {
             sent.removeAll()
             _ = try await keyboard.run("pointer(name, 'pointerdown');", arguments: ["name": name])
             let deadline = ContinuousClock.now + .seconds(3)
@@ -1761,7 +1807,8 @@ private final class RepeatKeyboardWindow {
     private(set) var hideRequests = 0
 
     init(viewportWidth: CGFloat? = nil, send: @escaping (GuestInputFrame) -> Void) throws {
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = try XCTUnwrap(scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first)
         previous = scene.keyWindow
         window = UIWindow(windowScene: scene)
         let controller = UIViewController()
@@ -1788,8 +1835,8 @@ private final class RepeatKeyboardWindow {
                             hideKeyboard: { [weak self] in self?.hideRequests += 1 })
     }
 
-    func waitUntilReady() async throws {
-        let deadline = ContinuousClock.now + .seconds(6)
+    func waitUntilReady(timeout: Duration = .seconds(6)) async throws {
+        let deadline = ContinuousClock.now + timeout
         while !view.isReady && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(view.isReady)
     }
@@ -1820,6 +1867,210 @@ private final class RepeatKeyboardWindow {
     func close() {
         window.isHidden = true
         previous?.makeKey()
+    }
+}
+
+@MainActor
+final class ScreenKeyboardSetDisplayTests: XCTestCase {
+    private func install(_ slots: [[String: Any]], on keyboard: RepeatKeyboardWindow) throws {
+        let data = try JSONSerialization.data(withJSONObject: ["version": 1, "name": "Display test", "layouts": slots])
+        keyboard.view.setKeyboardDefinition(try KeyboardLayoutFile(data: data).definition, supportsDefinitionInput: true)
+    }
+
+    private func waitFor(_ keyboard: RepeatKeyboardWindow, _ condition: String,
+                         arguments: [String: Any] = [:], file: StaticString = #filePath, line: UInt = #line) async throws {
+        let ready = try await keyboard.run("""
+            for (let i = 0; i < 160; ++i) {
+                if (\(condition)) return true;
+                await new Promise(resolve => setTimeout(resolve, 25));
+            }
+            return false;
+            """, arguments: arguments)
+        XCTAssertEqual(ready as? Bool, true, condition, file: file, line: line)
+    }
+
+    func testPageHeightUsesWindowAndLayoutUsesPaneWidth() async throws {
+        let keyboard = try RepeatKeyboardWindow(viewportWidth: 310) { _ in }
+        defer { keyboard.close() }
+        let scene = try XCTUnwrap(keyboard.window.windowScene)
+        let screen = scene.screen
+        let horizontal = scene.effectiveGeometry.interfaceOrientation.isLandscape
+        try await keyboard.waitUntilReady(timeout: .seconds(15))
+        let rawDevice = try await keyboard.run("return custom.dataset.device;")
+        let device = try XCTUnwrap(rawDevice as? String)
+        let geometry = "device=\(device), UIDevice idiom=\(UIDevice.current.userInterfaceIdiom.rawValue), window idiom=\(keyboard.window.traitCollection.userInterfaceIdiom.rawValue), screen=\(screen.bounds.size), native=\(screen.nativeBounds.size), window=\(keyboard.window.bounds.size), pane=\(keyboard.view.bounds.width)"
+        let measurement = XCTAttachment(string: geometry)
+        measurement.name = "Keyboard display measurements"
+        measurement.lifetime = .keepAlways
+        add(measurement)
+        let nativeSize = Set([screen.nativeBounds.width, screen.nativeBounds.height])
+        if nativeSize == [1398, 2034] {
+            XCTAssertEqual(device, "duo-outer", geometry)
+        } else if nativeSize == [2007, 2853] {
+            XCTAssertEqual(device, "duo-inner", geometry)
+        } else if UIDevice.current.userInterfaceIdiom == .pad {
+            XCTAssertEqual(device, "ipad", geometry)
+        }
+
+        let modeKey = horizontal ? TerminalKeyboardPreferences.landscapeFullKey : TerminalKeyboardPreferences.portraitFullKey
+        let old = UserDefaults.standard.object(forKey: modeKey)
+        defer { UserDefaults.standard.set(old, forKey: modeKey) }
+        func setFull(_ full: Bool) {
+            UserDefaults.standard.set(full, forKey: modeKey)
+            keyboard.view.setNeedsLayout()
+            keyboard.view.layoutIfNeeded()
+        }
+        setFull(true)
+        try await waitFor(keyboard, "custom.dataset.full === 'true' && key('a') != null")
+        let builtinKeys = try await keyboard.run("return Array.from(custom.querySelectorAll('button'), b => b.dataset.key);") as? [String]
+        let baseline = try XCTUnwrap(builtinKeys)
+        let orientation = horizontal ? "horizontal" : "vertical"
+        let compact: [String: Any] = ["size": [4, 1], "keys": [
+            ["id": "left", "label": "A", "rect": [0, 0, 1, 1], "tap": ["key": "KeyA"], "longPress": ["app": "hideKeyboard"]],
+            ["id": "right", "label": "B", "rect": [1, 0, 3, 1], "tap": ["key": "KeyB"]]
+        ], "heightPercent": 22]
+        let slot: [String: Any] = ["device": device, "orientation": orientation,
+                                   "compact": ["startPage": "compact"], "pages": ["compact": compact]]
+        try install([slot], on: keyboard)
+        func checkHeight(_ percent: CGFloat) async throws {
+            let expected = keyboard.window.bounds.height * percent / 100
+            try await waitFor(keyboard, "Math.abs(custom.parentElement.getBoundingClientRect().height - expected) <= 1.1",
+                              arguments: ["expected": expected])
+            let end = ContinuousClock.now + .seconds(2)
+            while abs(keyboard.view.bounds.height - expected) > 1.1, ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            XCTAssertEqual(keyboard.view.bounds.height, expected, accuracy: 1.1)
+        }
+        try await waitFor(keyboard, "custom.dataset.standardSet === 'jika-standard-desktop' && key('a') != null")
+        let afterHeightOverride = try await keyboard.run("return Array.from(custom.querySelectorAll('button'), b => b.dataset.key);")
+        XCTAssertEqual(afterHeightOverride as? [String], baseline)
+
+        setFull(false)
+        try await waitFor(keyboard, "custom.querySelector('[data-definition-key=left]') != null")
+        try await checkHeight(22)
+        let widths = try await keyboard.run("""
+            const board = custom.querySelector('.definition-board');
+            return [custom.parentElement.clientWidth, board.clientWidth, ...Array.from(board.children, b => b.getBoundingClientRect().width)];
+            """) as? [Double]
+        let sizes = try XCTUnwrap(widths)
+        XCTAssertEqual(sizes.count, 4)
+        if sizes.count == 4 {
+            XCTAssertEqual(sizes[0], 310, accuracy: 1)
+            XCTAssertEqual(sizes[2] * 4, sizes[1], accuracy: 1)
+            XCTAssertEqual(sizes[3], sizes[2] * 3, accuracy: 1)
+        }
+        setFull(true)
+        try await waitFor(keyboard, "key('a') != null")
+        var otherDevice = slot
+        otherDevice["device"] = device == "iphone" ? "ipad" : "iphone"
+        try install([otherDevice], on: keyboard)
+        try await waitFor(keyboard, "custom.dataset.standardSet === 'jika-standard-desktop' && key('a') && !custom.style.getPropertyValue('--key-height')")
+        let fallbackKeys = try await keyboard.run("return Array.from(custom.querySelectorAll('button'), b => b.dataset.key);")
+        XCTAssertEqual(fallbackKeys as? [String], baseline)
+    }
+
+    func testPageNavigationRestoresHeightAndSendsResolvedShiftAndShortcutStrokes() async throws {
+        var frames: [GuestInputFrame] = []
+        let keyboard = try RepeatKeyboardWindow { frames.append($0) }
+        defer { keyboard.close() }
+        try await keyboard.waitUntilReady()
+        let slot = try await keyboard.run("""
+            const menu = {heightPercent:12,size:[1,1],keys:[
+                {id:'open',label:'Open',rect:[0,0,1,1],tap:{page:'symbols'},longPress:{app:'hideKeyboard'}}]};
+            const symbols = {heightPercent:38,size:[5,1],keys:[
+                {id:'shift',label:'Shift',rect:[0,0,1,1],tap:{modifier:'shift'}},
+                {id:'at',label:'2',rect:[1,0,1,1],tap:{key:'Digit2'},shift:{text:'@'},flick:{up:{key:'Digit1'}}},
+                {id:'cmd',label:'⌘',rect:[2,0,1,1],tap:{modifier:'command'}},
+                {id:'slash',label:'/',rect:[3,0,1,1],tap:{text:'/',shortcut:{key:'Slash'}}},
+                {id:'text',label:'OK',rect:[4,0,1,1],tap:{text:'確認',after:{app:'goBack'}}}]};
+            return {device:custom.dataset.device,orientation:custom.dataset.orientation === 'portrait' ? 'vertical' : 'horizontal',
+                full:{startPage:'menu'},compact:{startPage:'menu'},pages:{menu,symbols}};
+            """)
+        keyboard.input.tap(.shift)
+        try install([try XCTUnwrap(slot as? [String: Any])], on: keyboard)
+        XCTAssertEqual(keyboard.input.state(of: .shift), .off)
+        try await waitFor(keyboard, "custom.dataset.page === 'menu'")
+        try await keyboard.run("custom.querySelector('[data-definition-key=open]').click()")
+        try await waitFor(keyboard, "custom.dataset.heightPercent === '38'")
+        keyboard.view.cancelRepeating()
+        keyboard.view.resume()
+        try await waitFor(keyboard, "custom.dataset.page === 'symbols'")
+        let legend = try await keyboard.run("""
+            const find = id => custom.querySelector('[data-definition-key=' + id + ']');
+            find('shift').click();
+            const legend = find('at').getAttribute('aria-label');
+            find('at').click();
+            find('at').click();
+            find('shift').click();
+            for (const [type,y] of [['pointerdown',80],['pointerup',30]]) {
+                find('at').dispatchEvent(new PointerEvent(type, {bubbles:true,button:0,pointerId:5,clientY:y}));
+            }
+            find('cmd').click();
+            find('slash').click();
+            find('text').click();
+            return legend;
+            """)
+        XCTAssertEqual(legend as? String, "@")
+        try await waitFor(keyboard, "custom.dataset.page === 'menu' && custom.dataset.heightPercent === '12'")
+        XCTAssertEqual(frames, [.text("@"), .key(.two, modifiers: []), .key(.one, modifiers: []),
+                                .key(.slash, modifiers: [.command]), .text("確認")])
+    }
+
+    func testSceneRotationReleasesSimultaneousKeyAndMouseBeforeUsingOtherSlot() async throws {
+        var sent: [GuestInputFrame] = []
+        let keyboard = try RepeatKeyboardWindow { sent.append($0) }
+        defer { keyboard.close() }
+        try await keyboard.waitUntilReady(timeout: .seconds(15))
+        let scene = try XCTUnwrap(keyboard.window.windowScene)
+        let initial = scene.effectiveGeometry.interfaceOrientation
+        let rawDevice = try await keyboard.run("return custom.dataset.device;")
+        let device = try XCTUnwrap(rawDevice as? String)
+        let initialSlot = initial.isLandscape ? "horizontal" : "vertical"
+        let game: [String: Any] = ["heightPercent": 32, "size": [3, 1], "keys": [
+            ["id": "walk", "label": "W", "rect": [0, 0, 1, 1], "press": ["key": "KeyW"]],
+            ["id": "place", "label": "Place", "rect": [1, 0, 1, 1], "press": ["mouse": "secondary"]],
+            ["id": "close", "label": "Close", "rect": [2, 0, 1, 1], "tap": ["app": "hideKeyboard"]]
+        ]]
+        try install([["device": device, "orientation": initialSlot, "full": ["startPage": "game"],
+                      "compact": ["startPage": "game"], "pages": ["game": game]]], on: keyboard)
+        try await waitFor(keyboard, "custom.querySelector('[data-definition-key=place]') != null")
+        try await keyboard.run("""
+            for (const [id, name] of [[1, 'walk'], [2, 'place']]) {
+                custom.querySelector('[data-definition-key=' + name + ']').dispatchEvent(
+                    new PointerEvent('pointerdown', {bubbles:true, pointerType:'touch', pointerId:id, button:0}));
+            }
+            """)
+        XCTAssertEqual(sent.last, .heldControls(.init(keys: [.w], mouse: [.secondary])))
+        func rotate(_ mask: UIInterfaceOrientationMask, landscape: Bool) async throws {
+            var error: NSError?
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { error = $0 as NSError }
+            let end = ContinuousClock.now + .seconds(5)
+            while error == nil, scene.effectiveGeometry.interfaceOrientation.isLandscape != landscape, ContinuousClock.now < end {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            if let error {
+                if error.domain == UISceneErrorDomain, error.code == UISceneError.Code.geometryRequestDenied.rawValue {
+                    throw XCTSkip("UIKit denied programmatic rotation in this windowing mode: \(error.localizedDescription)")
+                }
+                throw error
+            }
+            XCTAssertEqual(scene.effectiveGeometry.interfaceOrientation.isLandscape, landscape)
+        }
+        let restore = UIInterfaceOrientationMask(rawValue: 1 << initial.rawValue)
+        defer {
+            if scene.effectiveGeometry.interfaceOrientation != initial {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: restore))
+            }
+        }
+        try await rotate(initial.isLandscape ? .portrait : .landscapeRight, landscape: !initial.isLandscape)
+        try await waitFor(keyboard, "custom.dataset.orientation === orientation && key('a') != null",
+                          arguments: ["orientation": initial.isLandscape ? "portrait" : "landscape"])
+        XCTAssertNotEqual(scene.effectiveGeometry.interfaceOrientation.isLandscape, initial.isLandscape)
+        XCTAssertEqual(sent.last, .heldControls(.init()))
+        try await rotate(restore, landscape: initial.isLandscape)
+        try await waitFor(keyboard, "custom.querySelector('[data-definition-key=walk]') != null")
+        XCTAssertEqual(sent.last, .heldControls(.init()))
     }
 }
 #endif

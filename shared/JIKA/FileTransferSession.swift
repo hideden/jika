@@ -70,7 +70,11 @@ enum FileTransferFrame: Codable {
     static let bridgeBatchSize = 16
     // Leave room for two PATH_MAX-length paths per folder, JSON escaping and the other permission fields.
     static let maximumSharedFolders = 12
-    case presentationSupported
+    case presentationSupported(offeredFiles: Bool? = nil, secureLocalhost: Bool? = nil)
+    case cancelPresentation(id: UUID)
+    #if os(macOS)
+    case fileReturn(MacFileReturnFrame)
+    #endif
     case present(id: UUID, content: PeerPresentation)
     case presentationResult(id: UUID, state: PeerPresentationState)
     case permission(grant: UUID, access: FileTransferAccess, name: String, terminalImageGrant: UUID? = nil,
@@ -162,6 +166,7 @@ final class FileTransferSession: ObservableObject {
     private var waiting: PendingBatch?
     private var requestTask: Task<Void, Never>?
     #if os(macOS)
+    private(set) lazy var fileReturns = MacFileReturns(session: session)
     private var host: MacFileTransferHost?
     private var hostGrant: UUID?
     private var hostFolders: [(token: UUID, folder: MacSharedFolderGrant)] = []
@@ -177,6 +182,10 @@ final class FileTransferSession: ObservableObject {
     #endif
 
     private(set) var canRequestPresentation = false
+    private(set) var supportsOfferedPreviews = false
+    private(set) var viewerSupportsSecureLocalhost = false
+    private weak var viewerPresentation: PeerPresentationRequest?
+    private var previewDownload: UUID?
     private(set) var presentations: [UUID: PeerPresentationState] = [:]
     private var presentationOrder: [UUID] = []
 
@@ -193,9 +202,8 @@ final class FileTransferSession: ObservableObject {
         return .preview(folder: match.0, path: match.1)
     }
 
-    func requestPresentation(_ content: PeerPresentation) async throws -> UUID {
+    func requestPresentation(_ content: PeerPresentation, id: UUID = UUID()) async throws -> UUID {
         guard let session, session.registeredScreenPeer != nil, canRequestPresentation else { throw FileTransferError.unavailable }
-        let id = UUID()
         if presentationOrder.count >= 32 { presentations[presentationOrder.removeFirst()] = nil }
         presentations[id] = .requested
         presentationOrder.append(id)
@@ -227,7 +235,15 @@ final class FileTransferSession: ObservableObject {
     }
 
     func disconnected() {
+        #if os(macOS)
+        fileReturns.disconnect()
+        #endif
         canRequestPresentation = false
+        supportsOfferedPreviews = false
+        viewerSupportsSecureLocalhost = false
+        viewerPresentation?.cancelled = true
+        viewerPresentation = nil
+        previewDownload = nil
         presentationOrder.removeAll()
         presentations.removeAll()
         grant = nil
@@ -248,17 +264,28 @@ final class FileTransferSession: ObservableObject {
 
     func receive(_ frame: FileTransferFrame) {
         switch frame {
-        case .presentationSupported:
+        #if os(macOS)
+        case .fileReturn(let message):
+            fileReturns.receive(message, isViewer: isViewer)
+        #endif
+        case .presentationSupported(let offeredFiles, let secureLocalhost):
             #if os(macOS)
-            if session?.registeredScreenPeer != nil { canRequestPresentation = true }
+            if session?.registeredScreenPeer != nil {
+                canRequestPresentation = true
+                supportsOfferedPreviews = offeredFiles == true
+                viewerSupportsSecureLocalhost = secureLocalhost == true
+            }
             #endif
+        case .cancelPresentation(let id):
+            if isViewer, viewerPresentation?.id == id { viewerPresentation?.cancelled = true }
         case let .present(id, content):
             guard isViewer, let session else { return }
             let request = PeerPresentationRequest(id: id, content: content, model: session)
             guard content.allowed(in: session) else { request.report(.unavailable); return }
             guard request.policy != .deny else { request.report(.declined); return }
             NotificationCenter.default.post(name: PeerPresentationRequest.received, object: request)
-            if !request.claimed { request.report(.unavailable) }
+            if request.claimed { viewerPresentation = request }
+            else { request.report(.unavailable) }
         case let .presentationResult(id, state):
             if presentations[id] == .requested, state != .requested { presentations[id] = state }
         case let .permission(newGrant, level, name, imageGrant, pathRoots, additional, home):
@@ -268,7 +295,12 @@ final class FileTransferSession: ObservableObject {
             if grant == nil, let session {
                 Task { [weak self] in
                     guard self?.isViewer == true else { return }
-                    try? await session.transport.sendFileFrame(.presentationSupported)
+                    try? await session.transport.sendFileFrame(.presentationSupported(offeredFiles: true, secureLocalhost: true))
+                    #if os(macOS)
+                    if self?.isViewer == true, session.role == .mac {
+                        try? await session.transport.sendFileFrame(.fileReturn(.supported))
+                    }
+                    #endif
                 }
             }
             var seen = Set<UUID>()
@@ -279,7 +311,8 @@ final class FileTransferSession: ObservableObject {
                 let paths = (folder.terminalPaths ?? []).prefix(4).filter { Self.absolutePathComponents($0) != nil }
                 return SharedFileRoot(grant: folder.grant, name: String(folder.name.prefix(255)), terminalPaths: paths)
             }
-            if let operationGrant, operationGrant != imageGrant, !folders.contains(where: { $0.grant == operationGrant }) { cancel() }
+            if let operationGrant, operationGrant != imageGrant, !isReturnDownload(operationGrant),
+               !folders.contains(where: { $0.grant == operationGrant }) { cancel() }
             grant = newGrant
             access = folders.isEmpty ? .off : level
             terminalImageGrant = imageGrant
@@ -341,7 +374,8 @@ final class FileTransferSession: ObservableObject {
 
     private func publishPermission() {
         guard let host, let session else { return }
-        if !hostIsUploadingTerminalImage || !host.terminalImageAllowed { stopHostOperation() }
+        let returning = hostOperationGrant != nil && hostOperationGrant == fileReturns.sending?.id
+        if !returning && (!hostIsUploadingTerminalImage || !host.terminalImageAllowed) { stopHostOperation() }
         let token = UUID()
         hostGrant = token
         let folders = session.registeredScreenPeer.map { host.sharedFolders(for: $0) } ?? []
@@ -380,16 +414,18 @@ final class FileTransferSession: ObservableObject {
     private func serve(token: UUID, operation op: UUID, id: UUID, request: FileTransferRequest) {
         guard let session, let peer = session.registeredScreenPeer, let host else { return }
         let image = token == hostImageGrant
+        let returned = fileReturns.sending?.id == token
         let folder = hostFolders.first { $0.token == token }?.folder
-        guard image || folder != nil || token == hostGrant else { return }
+        guard returned || image || folder != nil || token == hostGrant else { return }
         let level = folder?.access ?? .off
         let permitted: Bool
         switch request {
         case .openTerminalImage: permitted = image && host.terminalImageAllowed
         case .openWrite: permitted = !image && level == .readWrite
-        case .openRead, .list, .read: permitted = !image && level != .off
+        case .list: permitted = !image && level != .off
+        case .openRead, .read: permitted = returned || (!image && level != .off)
         case .write: permitted = image ? host.terminalImageAllowed : level == .readWrite
-        case .finish, .cancel: permitted = image ? host.terminalImageAllowed : level != .off
+        case .finish, .cancel: permitted = returned || (image ? host.terminalImageAllowed : level != .off)
         }
         guard permitted else {
             rejectHostRequest(id)
@@ -433,7 +469,15 @@ final class FileTransferSession: ObservableObject {
             while !ended, !queuedRequests.isEmpty, frames.count < FileTransferFrame.bridgeBatchSize {
                 let next = queuedRequests.removeFirst()
                 var response: FileTransferResponse
-                do { response = try await host.handle(next.request, peer: peer, folder: folder) }
+                do {
+                    if let offered = fileReturns.sending, offered.id == token {
+                        response = try offered.read(next.request, operation: operation)
+                    } else if token == hostImageGrant || folder != nil {
+                        response = try await host.handle(next.request, peer: peer, folder: folder)
+                    } else {
+                        throw FileTransferError.unavailable
+                    }
+                }
                 catch { response = .failure(error.localizedDescription) }
                 guard !Task.isCancelled, hostOperation == operation, hostOperationGrant == token,
                       session.registeredScreenPeer == peer else { return }
@@ -494,13 +538,33 @@ final class FileTransferSession: ObservableObject {
 
     private enum OperationAccess { case read, write, terminalImage }
 
+    private func isReturnDownload(_ token: UUID) -> Bool {
+        if previewDownload == token { return true }
+        #if os(macOS)
+        return fileReturns.receivingID == token
+        #else
+        return false
+        #endif
+    }
+
+    func downloadPreview(id: UUID, name: String, size: Int64, to destination: URL) async throws {
+        guard viewerPresentation?.id == id, previewDownload == nil,
+              viewerPresentation?.content == .offeredFile(name: name, size: size),
+              viewerPresentation?.current == true else { throw FileTransferError.unavailable }
+        previewDownload = id
+        defer { if previewDownload == id { previewDownload = nil } }
+        try await download([name], to: destination, maximumSize: size, folder: id)
+        guard let length = try destination.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              Int64(length) == size else { throw FileTransferError.invalidResponse }
+    }
+
     private func start(_ purpose: OperationAccess = .read, folder: UUID? = nil) throws -> UUID {
         try Task.checkCancellation()
         guard operation == nil else { throw FileTransferError.busy }
         guard isViewer else { throw FileTransferError.unavailable }
         switch purpose {
         case .read, .write:
-            guard let token = folder ?? sharedFolders.first?.grant, hasFolder(token),
+            guard let token = folder ?? sharedFolders.first?.grant, hasFolder(token) || (purpose == .read && isReturnDownload(token)),
                   purpose != .write || access == .readWrite else { throw FileTransferError.unavailable }
             operationGrant = token
         case .terminalImage:

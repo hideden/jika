@@ -79,14 +79,14 @@ private extension PeerPresentationPolicy {
 
 @MainActor
 struct PeerPresentationView<BrowserContent: View>: View {
-    let request: PeerPresentationRequest
+    @ObservedObject var request: PeerPresentationRequest
     let close: () -> Void
     private let browserContent: (URL) -> BrowserContent
     @ObservedObject private var model: SessionModel
     @ObservedObject private var files: FileTransferSession
     @ObservedObject private var browser: BrowserTunnelSession
     @State private var accepted = false
-    @State private var copy: URL?
+    @State private var copy: PresentationFileCopy?
     @State private var failure: String?
     @State private var reported = false
 
@@ -111,6 +111,7 @@ struct PeerPresentationView<BrowserContent: View>: View {
         switch request.content {
         case .browser(let url): return url
         case let .preview(_, path): return path.joined(separator: "/")
+        case .offeredFile(let name, _): return name
         }
     }
 
@@ -132,7 +133,7 @@ struct PeerPresentationView<BrowserContent: View>: View {
                     .onAppear { report(.opened) }
             } else if let copy {
                 HStack { Spacer(); Button("action.close", action: close).padding(.horizontal) }
-                PresentationPreview(url: copy).onAppear { report(.opened) }
+                PresentationPreview(url: copy.url).onAppear { report(.opened) }
             } else {
                 ProgressView("mcp.receiving")
                 Button("action.cancel", action: close)
@@ -141,26 +142,20 @@ struct PeerPresentationView<BrowserContent: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onChange(of: request.current, initial: true) { _, valid in if !valid { close() } }
         .task(id: accepted) {
-            guard accepted, case let .preview(folder, path) = request.content, let name = path.last else { return }
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            guard accepted, request.content.webURL == nil else { return }
             do {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
-                let url = directory.appendingPathComponent(name)
-                try await files.download(path, to: url, maximumSize: 64 * 1024 * 1024, folder: folder)
-                try Task.checkCancellation()
-                guard request.current else { throw CancellationError() }
+                let preview = try await request.temporaryPreview()
                 #if os(iOS)
-                guard QLPreviewController.canPreview(url as NSURL) else { throw FileTransferError.invalidResponse }
+                guard QLPreviewController.canPreview(preview.url as NSURL) else { throw FileTransferError.invalidResponse }
                 #endif
-                copy = url
+                copy = preview
             } catch {
-                try? FileManager.default.removeItem(at: directory)
                 failure = error.localizedDescription
                 report(.unavailable)
             }
         }
         .onDisappear {
-            if let copy { try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+            copy = nil
             report(.declined)
         }
     }
@@ -299,6 +294,10 @@ final class MacPeerPresenter: NSObject, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
     }
-    func windowWillClose(_ notification: Notification) { window = nil }
+    func windowWillClose(_ notification: Notification) {
+        // AppKit may retain the closed window. Release its preview and temporary file now.
+        window?.contentViewController = nil
+        window = nil
+    }
 }
 #endif

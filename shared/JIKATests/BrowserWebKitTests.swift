@@ -245,8 +245,7 @@ final class BrowserPageTestServer {
     var receivedPortTicket = false
     var html = "<!doctype html><title>Test Page</title>"
 
-    init(host: NWEndpoint.Host = .ipv4(.loopback)) throws {
-        let parameters = NWParameters.tcp
+    init(host: NWEndpoint.Host = .ipv4(.loopback), parameters: NWParameters = .tcp) throws {
         parameters.requiredLocalEndpoint = .hostPort(host: host, port: .any)
         listener = try NWListener(using: parameters)
     }

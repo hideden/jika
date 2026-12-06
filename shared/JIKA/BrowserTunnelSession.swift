@@ -1,13 +1,15 @@
 import Combine
 import Foundation
+import Network
 
 // The channel is ordered and reliable. Each stream may have only a small window
 // of unread data in either direction; a read returns one unit of credit.
 enum BrowserTunnelFrame: Codable {
     static let maximumBytes = 20 * 1024
 
-    case permission(grant: UUID?)
+    case permission(grant: UUID?, secureLoopback: Bool? = nil)
     case open(id: UUID, grant: UUID, host: String, port: UInt16)
+    case openSecureLoopback(id: UUID, grant: UUID, host: String, port: UInt16)
     case opened(id: UUID)
     case data(id: UUID, bytes: Data)
     case consumed(id: UUID)
@@ -171,14 +173,15 @@ final class BrowserTunnelSession: ObservableObject {
     private var channelID: UUID?
     private var viewerRegistration: UUID?
     private var grant: UUID?
+    private(set) var supportsSecureLoopback = false
     private var streams: [UUID: BrowserTunnelStream] = [:]
     private var opening: [UUID: Task<Void, Never>] = [:]
     #if os(macOS)
     private var permissionObserver: AnyCancellable?
-    private let dial: @MainActor (String, UInt16, BrowserTunnelStream) async throws -> Void
+    private let dial: @MainActor (String, UInt16, BrowserTunnelStream, Bool) async throws -> Void
 
-    init(session: SessionModel, dial: @escaping @MainActor (String, UInt16, BrowserTunnelStream) async throws -> Void = {
-        try await BrowserHostConnection.connect(host: $0, port: $1, stream: $2)
+    init(session: SessionModel, dial: @escaping @MainActor (String, UInt16, BrowserTunnelStream, Bool) async throws -> Void = {
+        try await BrowserHostConnection.connect(host: $0, port: $1, stream: $2, tls: $3 ? NWProtocolTLS.Options() : nil)
     }) {
         self.session = session
         self.dial = dial
@@ -230,6 +233,7 @@ final class BrowserTunnelSession: ObservableObject {
         channelID = nil
         viewerRegistration = nil
         grant = nil
+        supportsSecureLoopback = false
         allowed = false
         #if os(macOS)
         permissionObserver = nil
@@ -262,11 +266,12 @@ final class BrowserTunnelSession: ObservableObject {
             }
     }
 
-    func open(host: String, port: UInt16) async throws -> BrowserTunnelStream {
+    func open(host: String, port: UInt16, secureLoopback: Bool = false) async throws -> BrowserTunnelStream {
         guard isViewer, let channelID, let grant, let session, streams.count < Self.maximumStreams else {
             throw URLError(.cannotConnectToHost)
         }
         guard Self.validTarget(host: host, port: port) else { throw URLError(.badURL) }
+        if secureLoopback, !supportsSecureLoopback { throw URLError(.unsupportedURL) }
         let id = UUID()
         let stream = createStream(id: id, channel: channelID)
         let timeout = Task { [weak stream] in
@@ -277,7 +282,9 @@ final class BrowserTunnelSession: ObservableObject {
         do {
             return try await withTaskCancellationHandler {
                 try Task.checkCancellation()
-                try await session.transport.sendBrowserFrame(.open(id: id, grant: grant, host: host, port: port))
+                let frame: BrowserTunnelFrame = secureLoopback ? .openSecureLoopback(id: id, grant: grant, host: host, port: port)
+                                                              : .open(id: id, grant: grant, host: host, port: port)
+                try await session.transport.sendBrowserFrame(frame)
                 try await stream.waitUntilReady()
                 try Task.checkCancellation()
                 return stream
@@ -293,12 +300,13 @@ final class BrowserTunnelSession: ObservableObject {
     func receive(_ frame: BrowserTunnelFrame) {
         guard let channelID else { return }
         switch frame {
-        case .permission(let token):
+        case .permission(let token, let secureLoopback):
             guard isViewer else { return }
             if token != grant { stopStreams() }
             grant = token
+            supportsSecureLoopback = token != nil && secureLoopback == true
             allowed = token != nil
-        case let .open(id, token, host, port):
+        case let .open(id, token, host, port), let .openSecureLoopback(id, token, host, port):
             #if os(macOS)
             guard !isViewer, let session, let peer = session.registeredScreenPeer,
                   token == grant, session.browserAllowed(for: peer) else { return }
@@ -311,7 +319,12 @@ final class BrowserTunnelSession: ObservableObject {
             opening[id] = Task { [weak self] in
                 do {
                     guard let self else { stream.close(); return }
-                    try await dial(host, port, stream)
+                    let secure: Bool
+                    if case .openSecureLoopback = frame {
+                        guard ["localhost", "127.0.0.1", "::1"].contains(host) else { throw URLError(.badURL) }
+                        secure = true
+                    } else { secure = false }
+                    try await dial(host, port, stream, secure)
                     guard streams[id] === stream, grant == token,
                           session.registeredScreenPeer == peer, session.browserAllowed(for: peer) else {
                         stream.close()
@@ -348,7 +361,7 @@ final class BrowserTunnelSession: ObservableObject {
         grant = token
         Task { [weak self] in
             guard let self, self.channelID == channelID, grant == token else { return }
-            do { try await session.transport.sendBrowserFrame(.permission(grant: token)) }
+            do { try await session.transport.sendBrowserFrame(.permission(grant: token, secureLoopback: true)) }
             catch { if self.channelID == channelID { disconnected() } }
         }
     }

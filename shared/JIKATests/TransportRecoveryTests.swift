@@ -1225,6 +1225,7 @@ final class TransportRecoveryTests: XCTestCase {
             api.setGuestControlGrant(token, {grant});
             const ordinary = JSON.parse(host.sent.at(-1));
             check(!ordinary.directTrackpad && !ordinary.threeFingerTrackpad, "ordinary host advertised a trackpad");
+            check(ordinary.definitionInput === true, "host failed to advertise held keyboard input");
             api.setGuestControlGrant(token, {grant: next, directTrackpad: "1"});
             const enabled = host.sent.at(-1);
             const capable = JSON.parse(enabled);
@@ -1237,11 +1238,13 @@ final class TransportRecoveryTests: XCTestCase {
             const viewer = channels.get("jika-guest-control-v1");
             viewer.onmessage({data: enabled});
             const latest = () => seen("guestControlGrant").at(-1);
+            check(latest()?.definitionInput === true, "viewer lost the host's keyboard capability");
             check(latest()?.directTrackpad && latest()?.threeFingerTrackpad, "viewer lost advertised capability");
             viewer.onmessage({data: withdrawn});
             check(latest()?.value === next && !latest().directTrackpad && !latest().threeFingerTrackpad,
                   "device failure did not preserve ordinary control");
             viewer.onmessage({data: JSON.stringify({type: "grant", grant, directTrackpad: true})});
+            check(latest()?.definitionInput === false, "legacy host inherited the previous keyboard capability");
             check(latest()?.value === grant && latest().directTrackpad && !latest().threeFingerTrackpad,
                   "legacy trackpad host should support only four contacts");
             viewer.onmessage({data: JSON.stringify({type: "grant", grant: ""})});

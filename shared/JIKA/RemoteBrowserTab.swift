@@ -268,7 +268,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
                 let view = WKWebView(frame: .zero, configuration: configuration)
                 #endif
                 portRequests.attach(to: view) { [weak self] ticketID, source, destination, method, path in
-                    guard let self, let page = portSettingsOrigin, page == source, destination.host == page.host,
+                    guard let self, let page = portSettingsOrigin, page == source, destination.host == page.host, destination.secure == page.secure,
                           additionalPorts.contains(destination.port), let holder = portHolders[destination.port] else { return }
                     gateway.register(BrowserPortTicket(id: ticketID, holder: holder, source: page.webOrigin,
                                                        path: path, method: method), for: destination)
@@ -561,17 +561,17 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
     }
 
     private func displayURL(_ url: URL) -> URL {
-        guard let selected, selected.port == 80 else { return url }
+        guard let selected, selected.port == selected.defaultPort else { return url }
         let qualified = Self.restoringLocalPort(in: url)
         return (try? BrowserLoopbackOrigin(qualified)) == selected ? qualified : url
     }
 
-    // WebKit drops :80 from localhost URLs. Bookmarks, history and new tabs
+    // WebKit drops default ports from localhost URLs. Bookmarks, history and new tabs
     // must retain the explicit port required to authorize their own forward.
     static func restoringLocalPort(in url: URL) -> URL {
-        guard url.port == nil, url.scheme?.lowercased() == "http",
+        guard url.port == nil, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
               var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        parts.port = 80
+        parts.port = scheme == "https" ? 443 : 80
         guard let qualified = parts.url, (try? BrowserLoopbackOrigin(qualified)) != nil else { return url }
         return qualified
     }
@@ -584,9 +584,10 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
         guard BrowserAddress.isWebURL(target) else { return .cancel }
         do {
             let subframe = action.targetFrame?.isMainFrame == false
-            let destination = subframe && additionalPorts.contains(80) ? Self.restoringLocalPort(in: target) : target
+            let defaultPort = target.scheme?.lowercased() == "https" ? UInt16(443) : 80
+            let destination = subframe && additionalPorts.contains(defaultPort) ? Self.restoringLocalPort(in: target) : target
             if let requested = try origin(for: destination), requested != selected,
-               !(subframe && requested.host == portSettingsOrigin?.host &&
+               !(subframe && requested.host == portSettingsOrigin?.host && requested.secure == portSettingsOrigin?.secure &&
                     additionalPorts.contains(requested.port)) {
                 if action.targetFrame?.isMainFrame != false {
                     pageError = PageError(message: L("browser.localhost.port.hint"))
@@ -611,6 +612,23 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
             return .cancel
         }
         return .allow
+    }
+
+    func webView(_ view: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let space = challenge.protectionSpace
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let selected, selected.secure,
+              let port = UInt16(exactly: space.port), port == selected.port || additionalPorts.contains(port),
+              space.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased() == selected.host else {
+            return (.performDefaultHandling, nil)
+        }
+        guard view === webView, !stopped, session.allowed,
+              let pinned = gateway.pinnedLoopbackCertificate(for: selected.replacingPort(with: port)),
+              let trust = space.serverTrust, let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
+              SecCertificateCopyData(leaf) as Data == SecCertificateCopyData(pinned) as Data else { return (.cancelAuthenticationChallenge, nil) }
+        guard SecTrustSetAnchorCertificates(trust, [pinned] as CFArray) == errSecSuccess,
+              SecTrustSetAnchorCertificatesOnly(trust, true) == errSecSuccess,
+              SecTrustEvaluateWithError(trust, nil) else { return (.cancelAuthenticationChallenge, nil) }
+        return (.useCredential, URLCredential(trust: trust))
     }
 
     func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -663,10 +681,10 @@ enum BrowserContentRules {
         }
         if let origin {
             let host = origin.host == "::1" ? #"\[::1\]"# : origin.host.replacingOccurrences(of: ".", with: #"\."#)
-            func authority(_ port: UInt16) -> String { host + (port == 80 ? "(:80)?" : ":\(port)") + "/" }
-            let top = "^http://" + authority(origin.port)
+            func authority(_ port: UInt16) -> String { host + (port == origin.defaultPort ? "(:\(port))?" : ":\(port)") + "/" }
+            let top = "^" + origin.scheme + "://" + authority(origin.port)
             for port in [origin.port] + ports {
-                for scheme in ["http", "ws"] {
+                for scheme in [origin.scheme, origin.secure ? "wss" : "ws"] {
                     rules.append(["trigger": ["url-filter": "^" + scheme + "://" + authority(port),
                                               "if-top-url": [top]],
                                   "action": ["type": "ignore-previous-rules"]])

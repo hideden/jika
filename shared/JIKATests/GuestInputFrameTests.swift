@@ -4,6 +4,7 @@ import XCTest
 final class GuestInputFrameTests: XCTestCase {
     func testSupportedInputRoundTrips() throws {
         let inputs: [GuestInputFrame] = [
+            .heldControls(.init(keys: [.w, .shiftLeft], mouse: [.primary, .secondary])), .heldControls(.init()),
             .wakeDisplay, .movePointer(x: 0, y: 1), .heldModifiers([]), .heldModifiers([.command, .option]),
             .systemAction(.missionControl), .systemAction(.previousDesktop), .systemAction(.nextDesktop),
             .modifiedPointer(.click, x: 0.5, y: 1, modifiers: [.command, .shift]),
@@ -18,6 +19,17 @@ final class GuestInputFrameTests: XCTestCase {
             XCTAssertTrue(input.isValid)
             XCTAssertEqual(GuestInputFrame.decode(try encode(input)), input)
         }
+    }
+
+    func testDefinitionPhysicalCodesAndInvalidHeldSnapshots() throws {
+        XCTAssertEqual(GuestInputFrame.Key(keyboardCode: "Lang2"), .jisEisu)
+        XCTAssertEqual(GuestInputFrame.Key(keyboardCode: "Lang1"), .jisKana)
+        XCTAssertEqual(GuestInputFrame.Key(keyboardCode: "Numpad1"), .keypad1)
+        XCTAssertEqual(GuestInputFrame.Key(keyboardCode: "KeyW"), .w)
+        XCTAssertEqual(GuestInputFrame.Modifier(keyboardCode: "ControlRight"), .control)
+        XCTAssertNil(GuestInputFrame.Key(keyboardCode: "SwitchApplication"))
+        XCTAssertNil(GuestInputFrame.decode(try encode(.heldControls(.init(keys: [.w, .w])))))
+        XCTAssertNil(GuestInputFrame.decode(try encode(.heldControls(.init(mouse: [.primary, .primary])))))
     }
 
     func testTrackpadSamplesValidateThreeOrFourStableContactsAndCoalesceOnlyMotion() throws {

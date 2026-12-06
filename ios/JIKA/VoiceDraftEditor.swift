@@ -106,10 +106,12 @@ struct VoiceDraftEditor: View {
                     .padding(cameraEdge, max(0, geometry.size.width - panelSafeWidth))
                 VStack(spacing: 0) {
                     if keyboard == .custom {
-                        VoiceDraftInlineKeyboard(target: input, scope: keyboardScope, identifier: identifierPrefix + ".customKeyboard",
+                        let maximumHeight = geometry.size.height * 0.75
+                        VoiceDraftInlineKeyboard(target: input, scope: keyboardScope, maximumHeight: maximumHeight,
+                            identifier: identifierPrefix + ".customKeyboard",
                             showSystem: { edit(using: .system) }, hide: { edit(using: .closed) },
                             showCommands: { showsEditingCommands = true }, heightChanged: { keyboardHeight = $0 })
-                            .frame(height: min(keyboardHeight, geometry.size.height * 0.75))
+                            .frame(height: min(keyboardHeight, maximumHeight))
                     } else {
                         VoiceDraftControlsRow(scope: keyboardScope, input: input.input, keyboardMode: keyboard,
                                               terminalLayout: terminalClosedRowLayout, paste: input.paste,

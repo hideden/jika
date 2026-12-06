@@ -11,28 +11,35 @@ struct SplitKeyboardBar: View {
     @ObservedObject var display: TerminalDisplay
     let browser: RemoteBrowserTabs?
     let terminalWritable: Bool
+    let visible: Bool
+    let maximumHeight: CGFloat
     let setMode: (TerminalPhoneKeyboardMode) -> Void
 
     @State private var height = ScreenRepeatKeyboard.initialHeight
     @State private var browserTabID: UUID?
     @State private var showsEditingCommands = false
+    @State private var hasOpened = false
 
     var body: some View {
         let targetID = browser.map { browserTabID ?? $0.selectedTab.id } ?? display.revision
         VStack(spacing: 0) {
-            if browser != nil || (terminalWritable && !display.hasInputDraft) {
-                SplitKeyboard(targetID: targetID, send: { frame in
+            if (visible || hasOpened) && (browser != nil || (terminalWritable && !display.hasInputDraft)) {
+                SplitKeyboard(targetID: targetID, browsing: browser != nil, visible: visible, maximumHeight: maximumHeight, send: { frame, fromDefinition in
                     if let browser {
                         if browser.selectedTab.id == targetID { browser.sendKeyboardInput(frame) }
                     } else if display.revision == targetID {
-                        display.sendKeyboardInput(frame)
+                        display.sendKeyboardInput(frame, fromDefinition: fromDefinition)
                     }
                 }, showCommands: {
                     if browser != nil { showsEditingCommands = true }
                     else { display.showKeyboardShortcuts() }
                 }, setMode: setMode, heightChanged: { height = $0 })
                 .frame(maxWidth: .infinity)
-                .frame(height: height)
+                // Keep the loaded page and its history while the closed or system row is in use.
+                .frame(height: visible ? height : 0)
+                .allowsHitTesting(visible)
+                .accessibilityHidden(!visible)
+                .onAppear { hasOpened = true }
                 .confirmationDialog("keyboard.shortcuts", isPresented: $showsEditingCommands) {
                     Button("action.select.all") { edit(.a) }
                     Button("action.cut") { edit(.x) }
@@ -47,6 +54,7 @@ struct SplitKeyboardBar: View {
             if browserTabID != id { browserTabID = id }
         }
         .onChange(of: targetID) { showsEditingCommands = false }
+        .onChange(of: visible) { if !visible { showsEditingCommands = false } }
     }
 
     private func edit(_ key: GuestInputFrame.Key, shift: Bool = false) {
@@ -57,8 +65,12 @@ struct SplitKeyboardBar: View {
 
 @MainActor
 private struct SplitKeyboard: UIViewRepresentable {
+    @Environment(\.activeKeyboardLayout) private var layout
     let targetID: UUID
-    let send: (GuestInputFrame) -> Void
+    var browsing: Bool
+    let visible: Bool
+    let maximumHeight: CGFloat
+    let send: (GuestInputFrame, Bool) -> Void
     let showCommands: () -> Void
     let setMode: (TerminalPhoneKeyboardMode) -> Void
     let heightChanged: (CGFloat) -> Void
@@ -98,12 +110,18 @@ private struct SplitKeyboard: UIViewRepresentable {
     }
 
     func updateUIView(_ keyboard: ScreenRepeatKeyboard, context: Context) {
-        context.coordinator.updateTarget(targetID, send: send)
+        // ScreenRepeatKeyboard cancels held inputs on hide and rejects queued actions while hidden.
+        keyboard.isHidden = !visible
+        context.coordinator.updateTarget(targetID) { [weak keyboard] frame in
+            send(frame, keyboard?.sendingDefinitionAction == true)
+        }
         keyboard.heightChanged = heightChanged
+        keyboard.maximumLayoutHeight = maximumHeight
         keyboard.showLocalEditingCommands = showCommands
         // Replacing the input invalidates pending repeats and locked modifiers from the previous pane.
         keyboard.updateControls(input: context.coordinator.input,
                                 showSystemKeyboard: { setMode(.system) }, hideKeyboard: { setMode(.closed) })
+        keyboard.setKeyboardDefinition(layout.definition, target: browsing ? "browser" : "terminal")
     }
 
     static func dismantleUIView(_ keyboard: ScreenRepeatKeyboard, coordinator: Coordinator) {

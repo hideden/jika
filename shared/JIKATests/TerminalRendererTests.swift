@@ -31,7 +31,7 @@ private final class TerminalTestEvents: NSObject, WKScriptMessageHandler {
 
 final class TerminalRendererTests: XCTestCase {
     @MainActor
-    private func withBundledTerminal(makeKeyWindow: Bool = false, inspectOptions: Bool = false,
+    private func withBundledTerminal(makeKeyWindow: Bool = false, inspectOptions: Bool = false, screenKeyboard: Bool = false,
                                      _ test: (WKWebView, TerminalTestEvents) async throws -> Void) async throws {
         let assets = try XCTUnwrap(Bundle.main.url(forResource: "TerminalAssets", withExtension: "bundle"))
         let loaded = expectation(description: "Terminal and fit addon loaded from app bundle")
@@ -55,7 +55,7 @@ final class TerminalRendererTests: XCTestCase {
                 });
                 """, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        config.userContentController.add(events, name: "terminalEvents")
+        config.userContentController.add(events, name: screenKeyboard ? "screenKeyboard" : "terminalEvents")
         let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 360, height: 500), configuration: config)
         #if os(macOS)
         let window = NSWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
@@ -77,7 +77,7 @@ final class TerminalRendererTests: XCTestCase {
         }
         #endif
 
-        web.loadFileURL(assets.appendingPathComponent("terminal.html"), allowingReadAccessTo: assets)
+        web.loadFileURL(assets.appendingPathComponent(screenKeyboard ? "screen-keyboard.html" : "terminal.html"), allowingReadAccessTo: assets)
         await fulfillment(of: [loaded], timeout: 30)
         try await test(web, events)
     }
@@ -493,6 +493,544 @@ final class TerminalRendererTests: XCTestCase {
     #endif
 
     @MainActor
+    func testStandardKeyboardSetsCoverEveryDisplayOrientationAndMode() async throws {
+        try await withBundledTerminal { web, _ in
+            let issues = try await web.callAsyncJavaScript(#"""
+                const root = document.getElementById('terminal-custom-keys');
+                const spec = window.jikaKeyboardSpec;
+                const issues = [];
+                for (const sharing of [false,true]) {
+                    const id = sharing ? 'jika-standard-desktop' : 'jika-standard-terminal';
+                    const slots = spec.standardSets[id].layouts;
+                    if (new Set(slots.map(s => s.device + '/' + s.orientation)).size !== 8) issues.push(id);
+                    for (const screen of spec.screens) {
+                        const {width,height} = screen;
+                        const device = screen.id.replace(/-(portrait|landscape)$/, '');
+                        for (const full of [false,true]) {
+                            TerminalKeyboardLayout.render(root,null,{width,height,isPad:device === 'ipad',full,
+                                screenSharing:sharing});
+                            const count = name => root.querySelectorAll('[data-key="' + name + '"]').length;
+                            if (root.dataset.standardSet !== id || root.dataset.device !== device ||
+                                root.hasAttribute('data-definition') || root.dataset.full !== String(full) ||
+                                root.dataset.family !== screen.family || count('Command') !== Number(sharing) ||
+                                count('q') !== 1 || !count('Space') || (full && !count('1')) || (!full && count('1'))) {
+                                issues.push([id,screen.id,full].join('/'));
+                            }
+                        }
+                    }
+                }
+                return issues;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            XCTAssertEqual(issues as? [String], [])
+        }
+    }
+
+    @MainActor
+    func testScreenKeyboardSetResolvesModesHeightsAndCancelsHeldKeys() async throws {
+        try await withBundledTerminal(screenKeyboard: true) { web, events in
+            var held = [[String]]()
+            let finished = expectation(description: "Screen keyboard finished changing layouts")
+            events.receive = {
+                if $0["type"] as? String == "definitionHeld" { held.append($0["keys"] as? [String] ?? []) }
+                if $0["type"] as? String == "done" { finished.fulfill() }
+            }
+            let issues = try await web.callAsyncJavaScript(#"""
+                const deck = document.getElementById('terminal-keyboard');
+                const root = document.getElementById('terminal-custom-keys');
+                const board = (id, heightPercent) => ({heightPercent,size:[3,2],keys:[
+                    {id,label:id,rect:[0,0,3,1],press:{key:'KeyW'}},
+                    {id:'close',label:'Close',rect:[0,1,1,1],tap:{app:'hideKeyboard'}}]});
+                const full = {startPage:'full'}, compact = {startPage:'compact'};
+                const definition = {version:1,name:'My layouts',layouts:[
+                    {device:'iphone',orientation:'vertical',full,compact,pages:{full:board('full',72),compact:board('common',42)}},
+                    {device:'iphone',orientation:'horizontal',compact,pages:{compact:board('game',50)}},
+                    {device:'duo-outer',orientation:'horizontal',compact,full:compact,pages:{compact:board('same',40)}},
+                    {device:'ipad',orientation:'horizontal',compact,full,pages:{compact:board('pad',75),full:board('tiny',.001)}}
+                ]};
+                const opts = {session:1,width:400,height:840,viewportWidth:310,safeInsets:{left:0,right:12,bottom:16},
+                    enabled:true,screenSharing:true,definitionTarget:'screen',supportsDefinitionHolds:true,definition};
+                deck.style.width = '310px';
+                const issues = [], check = (ok,text) => { if (!ok) issues.push(text); };
+                const height = () => deck.getBoundingClientRect().height;
+                const matchesHeight = n => Math.abs(height() - n) <= 1;
+                const key = id => root.querySelector('[data-definition-key="' + id + '"]');
+                const event = (target,type) => target.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:4}));
+                screenKeyboard.configure(opts);
+                check(!!key('common') && matchesHeight(840*.42), 'common board with compact height');
+                const frame = key('common').getBoundingClientRect();
+                check(frame.left === 0 && Math.abs(frame.right - 298) < 1, 'compact spans zero left and asymmetric right inset');
+                check(parseInt(document.body.style.paddingTop) > 0,'imported preview headroom');
+                const stale = key('common');
+                event(stale,'pointerdown');
+                screenKeyboard.configure({...opts,portraitFull:true,safeInsets:{left:1,right:0,bottom:16}});
+                event(stale,'pointerup');
+                check(!stale.isConnected && !!key('full') && matchesHeight(840*.72), 'full board exceeds automatic height cap');
+                const fullFrame = key('full').getBoundingClientRect();
+                check(fullFrame.left === 1 && Math.abs(fullFrame.right - 310) < 1, 'full spans asymmetric left and zero right inset');
+                screenKeyboard.configure({...opts,portraitFull:true,display:{availableHeight:490}});
+                check(matchesHeight(490),'available editor area limits total percentage height');
+                const landscape = {...opts,width:840,height:400};
+                screenKeyboard.configure(landscape);
+                check(!!key('game') && matchesHeight(200),'landscape page height');
+                event(key('game'),'pointerdown');
+                screenKeyboard.configure({...landscape,landscapeFull:true});
+                check(!!root.querySelector('[data-key="Command"]') && !root.hasAttribute('data-definition') &&
+                    parseInt(document.body.style.paddingTop) > 0 && parseInt(getComputedStyle(root).paddingLeft) === 4,
+                    'missing mode uses desktop standard and standard margin');
+                screenKeyboard.configure({...landscape,isPad:true});
+                check(root.dataset.device === 'ipad' && !!key('pad') &&
+                    matchesHeight(300) && parseInt(document.body.style.paddingTop) <= 100,'75% page');
+                screenKeyboard.configure({...landscape,isPad:true,landscapeFull:true});
+                check(height() > 16 && height() < 70,'tiny percentage preserves bottom inset and positive keys');
+                const outer = {...opts,width:678,height:466};
+                screenKeyboard.configure(outer);
+                const common = key('same');
+                event(common,'pointerdown');
+                screenKeyboard.configure({...outer,landscapeFull:true});
+                check(!common.isConnected && !!key('same'),'mode switch invalidates the identical common board');
+                const inner = {...opts,width:669,height:951};
+                screenKeyboard.configure(inner);
+                check(root.dataset.device === 'duo-inner' && !key('common') && !!root.querySelector('[data-key="Command"]'),
+                    'narrow pane keeps display identity');
+                screenKeyboard.configure({...inner,screenSharing:false,definitionTarget:'browser'});
+                check(!root.querySelector('[data-key="Command"]') && !!root.querySelector('[data-key="q"]'),
+                    'missing slot in other scope uses terminal standard');
+                window.webkit.messageHandlers.screenKeyboard.postMessage({type:'done'});
+                return issues;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 3)
+            XCTAssertEqual(issues as? [String], [])
+            XCTAssertEqual(held, [["KeyW"], [], ["KeyW"], [], ["KeyW"], []])
+        }
+    }
+
+    @MainActor
+    func testImportedNumberRowTapsSwitchModesAndRestoreTheSavedPreference() async throws {
+        for screenPanel in [false, true] {
+            try await withBundledTerminal(screenKeyboard: screenPanel) { web, events in
+                var bytes = Data()
+                events.input = { bytes.append($0) }
+                let finished = expectation(description: "Mode switch taps delivered")
+                events.receive = { if $0["type"] as? String == "done" { finished.fulfill() } }
+                let failures = try await web.callAsyncJavaScript(#"""
+                    const root = document.getElementById('terminal-custom-keys'), failures = [];
+                    const compact = {heightPercent:30,size:[4,1],keys:[
+                        {id:'mode',label:'123',rect:[0,0,1,1],tap:{app:'toggleFullCompact'}},
+                        {id:'ctrl',label:'Ctrl',rect:[1,0,1,1],tap:{modifier:'control'}},
+                        {id:'pad',label:'↔',rect:[2,0,1,1],flick:{left:{key:'ArrowLeft'}}},
+                        {id:'a',label:'A',rect:[3,0,1,1],tap:{key:'KeyA'},longPress:{app:'hideKeyboard'}}]};
+                    const slot = {device:'iphone',orientation:'vertical',compact:{startPage:'letters'},pages:{letters:compact}};
+                    const set = {version:1,name:'Modes',layouts:[slot]};
+                    const full = {heightPercent:40,size:[1,1],keys:[{id:'fullMode',label:'123',rect:[0,0,1,1],
+                        tap:{app:'toggleFullCompact'},flick:{down:{app:'hideKeyboard'}}}]};
+                    const both = {...set,layouts:[{...slot,full:{startPage:'full'},pages:{letters:compact,full}}]};
+                    const key = id => root.querySelector('[data-definition-key="' + id + '"]');
+                    const check = (ok, detail) => { if (!ok) failures.push(detail); };
+                    const tap = button => {
+                        for (const type of ['pointerdown','pointerup']) {
+                            button.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:5}));
+                        }
+                    };
+                    function switchToFull(scope) {
+                        const mode = key('mode');
+                        check(mode?.getAttribute('aria-pressed') === 'false',scope + ' compact');
+                        tap(mode);
+                        const standard = root.querySelector('[data-key="NumberRow"]');
+                        check(!mode.isConnected && standard?.getAttribute('aria-pressed') === 'true',scope + ' full fallback');
+                        return standard;
+                    }
+                    function checkBothModes(scope) {
+                        tap(key('mode'));
+                        const fullKey = key('fullMode');
+                        check(fullKey?.getAttribute('aria-pressed') === 'true',scope + ' imported full');
+                        tap(fullKey);
+                        check(key('mode')?.getAttribute('aria-pressed') === 'false',scope + ' imported compact');
+                    }
+                    if (!screenPanel) {
+                        peerTerminal.setHost(false,true);
+                        peerTerminal.setActive(true);
+                        peerTerminal.setViewportActive(true);
+                        peerTerminal.setKeyboardGeometry(390,844,0,0,34);
+                        peerTerminal.setKeyboardDefinition(set);
+                        peerTerminal.restorePhoneKeyboard('custom');
+                        tap(switchToFull('terminal'));
+                        key('ctrl').click();
+                        key('pad').click();
+                        key('a').click();
+                        switchToFull('terminal');
+                        peerTerminal.restorePhoneKeyboard('closed');
+                        peerTerminal.restorePhoneKeyboard('custom');
+                        check(root.dataset.full === 'true','same session resumes full');
+                        tap(root.querySelector('[data-key="NumberRow"]'));
+                        peerTerminal.setKeyboardDefinition(both);
+                        checkBothModes('terminal');
+                        window.webkit.messageHandlers.terminalEvents.postMessage({type:'done'});
+                    } else {
+                        let session = 0;
+                        for (const [target,sharing] of [['screen',true],['terminal',false],['browser',false],['browser',true]]) {
+                            const config = {session:++session,definitionSession:session,width:390,height:844,enabled:true,definition:set,
+                                definitionTarget:target,screenSharing:sharing,portraitFull:false};
+                            screenKeyboard.configure(config);
+                            tap(switchToFull(target));
+                            switchToFull(target);
+                            screenKeyboard.cancel();
+                            check(root.dataset.full === 'true',target + ' retains full on hide');
+                            tap(root.querySelector('[data-key="NumberRow"]'));
+                            screenKeyboard.configure({...config,definition:both});
+                            checkBothModes(target);
+                        }
+                        window.webkit.messageHandlers.screenKeyboard.postMessage({type:'done'});
+                    }
+                    return failures;
+                    """#, arguments: ["screenPanel": screenPanel], in: nil, contentWorld: .page)
+                await fulfillment(of: [finished], timeout: 3)
+                XCTAssertEqual(failures as? [String], [])
+                XCTAssertEqual(bytes, screenPanel ? Data() : Data([1]))
+            }
+        }
+    }
+
+    @MainActor
+    func testTerminalKeyboardSetUsesPhysicalDisplayAndEffectiveSharedBindings() async throws {
+        try await withBundledTerminal { web, events in
+            var bytes = Data()
+            let finished = expectation(description: "Split terminal input delivered")
+            events.input = { bytes.append($0) }
+            events.receive = { if $0["type"] as? String == "done" { finished.fulfill() } }
+            let issues = try await web.callAsyncJavaScript(#"""
+                const root = document.getElementById('terminal-custom-keys');
+                const closed = document.getElementById('terminal-closed-keys');
+                const height = () => closed.getBoundingClientRect().height;
+                const check = (ok,text) => { if (!ok) issues.push(text); }, issues = [];
+                peerTerminal.setHost(false,true);
+                peerTerminal.setActive(true);
+                peerTerminal.setViewportActive(true);
+                const display = {width:466,height:678,aspectRatio:678/466,horizontal:false,windowHeight:700};
+                const geometry = d => peerTerminal.setKeyboardGeometry(340,700,0,1,16,false,d);
+                geometry(display);
+                const initial = height();
+                const initialPadding = getComputedStyle(closed).paddingLeft;
+                const board = {heightPercent:75,size:[1,1],keys:[{id:'a',label:'A',rect:[0,0,1,1],
+                    tap:{key:'KeyA'},flick:{down:{app:'hideKeyboard'}}}]};
+                peerTerminal.setKeyboardDefinition({version:1,name:'short',layouts:[
+                    {device:'duo-outer',orientation:'vertical',compact:{startPage:'a'},pages:{a:board}},
+                    {device:'duo-outer',orientation:'horizontal',full:{startPage:'a'},pages:{a:board}}
+                ]});
+                check(height() === initial && initial > 0 && getComputedStyle(closed).paddingLeft === initialPadding &&
+                    initialPadding === '4px' && getComputedStyle(root).paddingLeft === '0px', 'independent closed bar height and margins');
+                peerTerminal.setPaneFocused(true,true);
+                peerTerminal.restorePhoneKeyboard('custom');
+                const send = fromDefinition => peerTerminal.sendSharedKeyboardKey('upArrow',null,['shift'],fromDefinition);
+                check(root.dataset.device === 'duo-outer' && root.hasAttribute('data-definition'),'display identity in narrow pane');
+                send(true);
+                geometry({...display,horizontal:true});
+                check(!root.hasAttribute('data-definition') && root.dataset.full === 'false','terminal fallback');
+                send(false);
+                peerTerminal.setCustomKeyboardPreferences(false,true);
+                check(root.hasAttribute('data-definition') && root.dataset.full === 'true','physical orientation preferences');
+                send(true);
+                geometry({...display,width:466,height:678,aspectRatio:2.17,horizontal:false});
+                check(root.dataset.device === 'iphone' && !root.hasAttribute('data-definition'),'display zoom on iPhone');
+                // A split panel has its own temporary number-row selection. Its visible
+                // board determines key semantics even when this terminal has the other mode.
+                send(true);
+                geometry(display);
+                send(false);
+                window.webkit.messageHandlers.terminalEvents.postMessage({type:'done'});
+                return issues;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 3)
+            XCTAssertEqual(issues as? [String], [])
+            XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "\u{1b}[1;2A\u{1b}[A\u{1b}[1;2A\u{1b}[1;2A\u{1b}[A")
+        }
+    }
+
+    @MainActor
+    func testImportedKeyboardUsesItsRectanglesAndTerminalActionsAndCanReturnToBuiltIn() async throws {
+        try await withBundledTerminal { web, events in
+            var bytes = Data()
+            let finished = expectation(description: "Imported keyboard events received")
+            events.input = { bytes.append($0) }
+            events.receive = {
+                if $0["type"] as? String == "definitionDone" { finished.fulfill() }
+            }
+            let result = try await web.callAsyncJavaScript(#"""
+                peerTerminal.setHost(false, true);
+                peerTerminal.setActive(true);
+                peerTerminal.setViewportActive(true);
+                peerTerminal.setKeyboardGeometry(390, 844, 0, 0, 34);
+                peerTerminal.restorePhoneKeyboard('custom');
+                const root = document.getElementById('terminal-custom-keys');
+                const board = {heightPercent:30,size:[4,2], keys:[
+                    {id:'a', label:'<A>', rect:[.5,0,2,1], tap:{key:'KeyA',modifiers:['control']},
+                     flick:{left:{text:'日本語'},right:{key:'F5'},down:{app:'hideKeyboard'}}},
+                    {id:'hold', label:'W', rect:[2,1,1,1], press:{key:'KeyW'}}
+                ]};
+                const def = {version:1,name:'Coding',layouts:[{device:'iphone',orientation:'vertical',
+                    compact:{startPage:'editor'},pages:{editor:board}}]};
+                const key = id => root.querySelector('[data-definition-key="' + id + '"]');
+                function touch(key, type, x) {
+                    key.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:11,clientX:x,clientY:40}));
+                }
+                peerTerminal.setKeyboardDefinition(def);
+                const a = key('a'), frame = root.firstElementChild.getBoundingClientRect(), rect = a.getBoundingClientRect();
+                const geometry = Math.abs(rect.left - frame.left - frame.width / 8) < 1 &&
+                    Math.abs(rect.width - frame.width / 2) < 1 && !a.querySelector('a') &&
+                    Math.abs(frame.left - root.getBoundingClientRect().left) < 1;
+                for (const end of [100,60,140]) { touch(a,'pointerdown',100); touch(a,'pointerup',end); }
+                peerTerminal.setActive(false);
+                peerTerminal.setActive(true);
+                const unavailable = key('hold').disabled && !!key('hold').getAttribute('aria-description');
+                touch(a,'pointerdown',100);
+                board.keys[0].tap = {key:'Digit1',modifiers:['shift']};
+                peerTerminal.setKeyboardDefinition(def);
+                touch(a,'pointerup',100);
+                key('a').click();
+                peerTerminal.setKeyboardDefinition(null);
+                window.webkit.messageHandlers.terminalEvents.postMessage({type:'definitionDone'});
+                return [geometry, unavailable, !!root.querySelector('[data-key="q"]') && !key('a')];
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 3)
+            XCTAssertEqual(result as? [Bool], [true, true, true])
+            XCTAssertEqual(bytes, Data("\u{1}日本語\u{1b}[15~!".utf8))
+        }
+    }
+
+    @MainActor
+    func testStandardDefinitionFilesRenderAllPagesAndSendTheirKeys() async throws {
+        for sharing in [false, true] {
+            let name = sharing ? "jika-standard-desktop" : "jika-standard-terminal"
+            let url = try XCTUnwrap(Bundle(for: type(of: self)).url(forResource: name + ".jikakey", withExtension: "json"))
+            let definition = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            try await withBundledTerminal(screenKeyboard: sharing) { web, events in
+                var bytes = Data()
+                var outputs = [String]()
+                let done = expectation(description: "Standard file input received")
+                events.input = { bytes.append($0) }
+                events.receive = { message in
+                    if let action = message["action"] as? [String: Any] {
+                        if let key = action["key"] as? String {
+                            outputs.append(((action["modifiers"] as? [String] ?? []) + [key]).joined(separator: "+"))
+                        } else if let text = action["text"] as? String { outputs.append(text) }
+                    }
+                    if message["type"] as? String == "done" { done.fulfill() }
+                }
+                let failures = try await web.callAsyncJavaScript(#"""
+                    const root = document.getElementById('terminal-custom-keys'), failures = [];
+                    const key = id => root.querySelector('[data-definition-key="' + id + '"]');
+                    if (!sharing) {
+                        peerTerminal.setHost(false,true);peerTerminal.setActive(true);peerTerminal.setViewportActive(true);
+                        peerTerminal.restorePhoneKeyboard('custom');
+                    }
+                    function configure(screen,full) {
+                        const {width,height}=screen, isPad=screen.id.startsWith('ipad');
+                        if (sharing) {
+                            screenKeyboard.configure({session:1,definitionSession:screen.id+'/'+full,width,height,isPad,viewportWidth:width,enabled:true,
+                                definition,definitionTarget:'screen',screenSharing:true,portraitFull:full,landscapeFull:full,
+                                supportsDefinitionHolds:true,supportsDefinitionJIS:true,repeatDelayMs:100});
+                        } else {
+                            peerTerminal.setKeyboardGeometry(width,height,0,0,0,isPad);
+                            peerTerminal.setCustomKeyboardPreferences(full,full,100);
+                            peerTerminal.setKeyboardDefinition(definition,screen.id+'/'+full);
+                        }
+                    }
+                    const screens = window.jikaKeyboardSpec.screens;
+                    for (const screen of screens) for (const full of [false,true]) {
+                        configure(screen,full);
+                        const device=screen.id.replace(/-(portrait|landscape)$/,'');
+                        const slot=definition.layouts.find(s => s.device===device &&
+                            s.orientation===(screen.orientation==='portrait'?'vertical':'horizontal'));
+                        const page=slot[full?'full':'compact'].startPage;
+                        if (root.dataset.page!==page || root.querySelectorAll('[data-definition-key]').length!==slot.pages[page].keys.length ||
+                            !key('space') || !!root.querySelector('[data-definition-modifier="command"]')!==sharing || !key('q')) {
+                            failures.push(screen.id+'/'+page);
+                        }
+                    }
+                    const phone=screens.find(s=>s.id==='iphone-portrait');
+                    configure(phone,true);
+                    key('space').click();key('a').click();key('digit-2').click();key('shift').click();key('digit-2').click();
+                    if (sharing) { key('command').click();key('slash').click(); }
+                    key('number-row').click();
+                    const w=key('w'), r=w.getBoundingClientRect();
+                    const pointer=(type,dy)=>w.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,button:0,
+                        pointerId:3,clientX:r.x+r.width/2,clientY:r.y+r.height/2+dy}));
+                    pointer('pointerdown',0);pointer('pointermove',-30);
+                    if (w.dataset.preview!=='2' || !root.querySelector('.key-flick-preview')) failures.push('flick preview');
+                    pointer('pointerup',-30);
+                    if (root.querySelector('.key-flick-preview')) failures.push('stale preview');
+                    configure(screens.find(s => s.id === 'ipad-landscape'),true);
+                    const backtab = key('shift-tab');
+                    const event = type => backtab.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:4,button:0}));
+                    event('pointerdown');
+                    await new Promise(resolve => setTimeout(resolve,350));
+                    event('pointerup');
+                    window.webkit.messageHandlers[sharing?'screenKeyboard':'terminalEvents'].postMessage({type:'done'});
+                    return failures;
+                    """#, arguments: ["sharing": sharing, "definition": definition], in: nil, contentWorld: .page)
+                await fulfillment(of: [done], timeout: 3)
+                XCTAssertEqual(failures as? [String], [], name)
+                if sharing { XCTAssertEqual(outputs, ["Space", "KeyA", "2", "@", "command+Slash", "2", "shift+Tab"]) }
+                else { XCTAssertEqual(bytes, Data(" a2@2\u{1b}[Z".utf8)) }
+            }
+        }
+    }
+
+    @MainActor
+    func testDefinitionPagesSendTerminalBytesAndResumeReachablePages() async throws {
+        try await withBundledTerminal { web, events in
+            var bytes = Data()
+            let finished = expectation(description: "Page gestures delivered to the terminal")
+            events.input = { bytes.append($0) }
+            events.receive = { if $0["type"] as? String == "pagesDone" { finished.fulfill() } }
+            let issues = try await web.callAsyncJavaScript(#"""
+                peerTerminal.setHost(false,true);
+                peerTerminal.setActive(true);
+                peerTerminal.setViewportActive(true);
+                peerTerminal.setKeyboardGeometry(390,844,0,0,34);
+                peerTerminal.setCustomKeyboardPreferences(false,false,100);
+                peerTerminal.restorePhoneKeyboard('custom');
+                const root = document.getElementById('terminal-custom-keys');
+                const key = id => root.querySelector('[data-definition-key="' + id + '"]');
+                const row = (id,x,tap,extra={}) => ({id,label:id,rect:[x,0,1,1],tap,...extra});
+                const close = {app:'hideKeyboard'};
+                const home = {heightPercent:15,size:[2,1],keys:[
+                    row('menu',0,{page:'write'}),row('hide',1,close)]};
+                const write = {heightPercent:35,size:[7,1],keys:[
+                    row('s',0,{modifier:'shift'}),row('c',1,{modifier:'control'}),
+                    row('two',2,{key:'Digit2'},{shift:{text:'@'},flick:{up:{key:'Digit2'}}}),
+                    row('chord',3,{text:'literal',shortcut:{key:'KeyC'}}),
+                    row('send',4,{text:'ok',after:{app:'goBack'}}),
+                    row('enter',5,{key:'Enter'},{longPress:{app:'showShortcuts'}}),
+                    row('empty',6,{text:'',after:{app:'goBack'}})]};
+                const slot = {device:'iphone',orientation:'vertical',compact:{startPage:'home'},pages:{home,write}};
+                const set = {version:1,name:'Pages',layouts:[slot]};
+                peerTerminal.setKeyboardDefinition(set);
+                const failures = [];
+                const check = (ok,text) => { if (!ok) failures.push(text); };
+                const touch = (button,type,id,dy=0) => {
+                    const r=button.getBoundingClientRect();
+                    button.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id,
+                        clientX:r.x+r.width/2,clientY:r.y+r.height/2+dy}));
+                };
+                const clone = value => JSON.parse(JSON.stringify(value));
+                key('menu').click();
+                check(root.dataset.page === 'write' && root.dataset.heightPercent === '35','page and height');
+                key('s').click();
+                key('empty').click();
+                check(root.dataset.page === 'write','empty input keeps the page');
+                key('two').click();
+                key('s').click();
+                touch(key('two'),'pointerdown',1);touch(key('two'),'pointerup',1,-35);
+                const control = key('c'), chord = key('chord');
+                touch(control,'pointerdown',2);touch(chord,'pointerdown',3);
+                touch(control,'pointerup',2);touch(chord,'pointerup',3);
+                peerTerminal.restorePhoneKeyboard('closed');
+                peerTerminal.restorePhoneKeyboard('custom');
+                check(root.dataset.page === 'write','resumes after hiding');
+                peerTerminal.setKeyboardDefinition(clone(set));
+                check(root.dataset.page === 'write','resumes after reimport');
+                key('s').click();
+                const held = key('two');
+                touch(held,'pointerdown',6);
+                await new Promise(resolve => setTimeout(resolve,330));
+                touch(held,'pointerup',6);
+                const menu = key('enter');
+                touch(menu,'pointerdown',7);
+                await new Promise(resolve => setTimeout(resolve,520));
+                check(!document.getElementById('shortcut-list').hidden,'long press opens shortcuts');
+                touch(menu,'pointerup',7);
+                document.getElementById('shortcut-backdrop').click();
+                key('send').click();
+                check(root.dataset.page === 'home','after returns to previous page');
+                key('menu').click();
+                const previous = key('two');
+                touch(previous,'pointerdown',4);
+                const replacement = clone(set);
+                replacement.layouts[0].pages.home.keys[0].tap = close;
+                peerTerminal.setKeyboardDefinition(replacement);
+                touch(previous,'pointerup',4);
+                check(root.dataset.page === 'home','unreachable page discarded');
+                window.webkit.messageHandlers.terminalEvents.postMessage({type:'pagesDone'});
+                return failures;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 3)
+            XCTAssertEqual(issues as? [String], [])
+            let text = String(decoding: bytes, as: UTF8.self)
+            XCTAssertTrue(text.hasPrefix("@2\u{3}"), text)
+            XCTAssertTrue(text.hasSuffix("ok"), text)
+            let repeated = text.dropFirst(3).dropLast(2)
+            XCTAssertGreaterThanOrEqual(repeated.count, 2)
+            XCTAssertTrue(repeated.allSatisfy { $0 == "@" }, text)
+        }
+    }
+
+    @MainActor
+    func testImportedScreenKeyboardCoalescesContactsAndReleasesOnReplacement() async throws {
+        try await withBundledTerminal(screenKeyboard: true) { web, events in
+            let finished = expectation(description: "All hold snapshots and taps received")
+            var snapshots = [[String]]()
+            var actions = [String]()
+            events.receive = { event in
+                switch event["type"] as? String {
+                case "definitionHeld":
+                    snapshots.append((event["keys"] as? [String] ?? []) + (event["mouse"] as? [String] ?? []))
+                case "definitionAction":
+                    if let action = event["action"] as? [String: Any], let key = action["key"] as? String { actions.append(key) }
+                case "definitionDone": finished.fulfill()
+                default: break
+                }
+            }
+            let state = try await web.callAsyncJavaScript(#"""
+                const def = {version:1,name:'Game',layouts:[{device:'iphone',orientation:'horizontal',full:{startPage:'game'},compact:{startPage:'game'},pages:{game:{heightPercent:50,size:[4,20],keys:[
+                    {id:'w',label:'W',rect:[0,0,1,1],press:{key:'KeyW'}},
+                    {id:'mouse',label:'Click',rect:[1,0,1,1],press:{mouse:'primary'}},
+                    {id:'kana',label:'かな',rect:[2,1,2,1],tap:{key:'Lang1'}},
+                    {id:'mixed',label:'E',rect:[0,2,2,1],tap:{key:'KeyE'},flick:{right:{key:'Lang2'},up:{key:'KeyB'}}},
+                    {id:'mixedTap',label:'英数',rect:[2,2,2,1],tap:{key:'Lang2'},flick:{left:{key:'KeyF'}},longPress:{app:'hideKeyboard'}}
+                ]}}}]};
+                const opts = {session:1,width:780,height:360,viewportWidth:360,enabled:true,definition:def,
+                    definitionTarget:'screen',supportsDefinitionHolds:true,supportsDefinitionJIS:true};
+                const key = id => document.querySelector('[data-definition-key="' + id + '"]');
+                const touch = (name,type,id) => key(name).dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:id}));
+                screenKeyboard.configure(opts);
+                const fits = document.getElementById('terminal-keyboard').getBoundingClientRect().height <= opts.height * .65 + 1;
+                touch('w','pointerdown',1);
+                touch('w','pointerdown',2);
+                touch('mouse','pointerdown',3);
+                key('kana').click();
+                touch('w','pointerup',1);
+                touch('mouse','pointercancel',3);
+                screenKeyboard.configure({...opts, definition:{...def,name:'Changed'}});
+                touch('w','pointerup',2);
+                screenKeyboard.configure({...opts, supportsDefinitionHolds:false,supportsDefinitionJIS:false});
+                const unavailable = key('w').disabled && key('kana').disabled;
+                // The same set in the local editor can still send its supported gestures.
+                screenKeyboard.configure({...opts, definitionTarget:'screen'});
+                const remote = !key('w').disabled && !key('kana').disabled;
+                screenKeyboard.configure({...opts, definitionTarget:'browser'});
+                const partial = key('w').disabled && key('kana').disabled && !key('mixed').disabled &&
+                    !key('mixedTap').disabled && key('mixed').title.includes('Lang2');
+                key('mixed').click();
+                key('mixedTap').click();
+                function flick(id, dx, dy) {
+                    const el = key(id);
+                    for (const [type,x,y] of [['pointerdown',50,50],['pointerup',50+dx,50+dy]]) {
+                        el.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:12,clientX:x,clientY:y}));
+                    }
+                }
+                flick('mixed',65,0); flick('mixed',0,-65); flick('mixedTap',-65,0);
+                screenKeyboard.configure({...opts, definition:null});
+                window.webkit.messageHandlers.screenKeyboard.postMessage({type:'definitionDone'});
+                return [fits, unavailable, remote, partial, !!document.querySelector('[data-key="q"]')];
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 3)
+            XCTAssertEqual(state as? [Bool], [true, true, true, true, true])
+            XCTAssertEqual(snapshots, [["KeyW"], ["KeyW", "primary"], ["KeyW"], []])
+            XCTAssertEqual(actions, ["Lang1", "KeyE", "KeyB", "KeyF"])
+        }
+    }
+
+    @MainActor
     func testSharedKeyboardUsesFocusedTerminalModesAndShortcuts() async throws {
         try await withBundledTerminal { web, events in
             var input = Data()
@@ -505,7 +1043,7 @@ final class TerminalRendererTests: XCTestCase {
                 peerTerminal.setViewportActive(true);
                 peerTerminal.setPaneFocused(true, true);
                 peerTerminal.restorePhoneKeyboard('custom');
-                const key = peerTerminal.sendSharedKeyboardKey;
+                const key = (name, literal, flags) => peerTerminal.sendSharedKeyboardKey(name, literal, flags, false);
                 key('d', 'd', ['control']);
                 key('leftArrow', null, []);
                 await peerTerminal.write(btoa('\x1b[?1h'));
@@ -1146,7 +1684,7 @@ final class TerminalRendererTests: XCTestCase {
                 pointer('Shift', 'pointerup', 4);
                 await pause(180); pointer('a', 'pointerup'); mark('releasedShift');
                 pointer('Enter', 'pointerdown'); await pause(470); pointer('Enter', 'pointerup');
-                mark('single');
+                mark('enterRepeat');
                 pointer('Ctrl', 'pointerdown'); pointer('a', 'pointerdown', 2);
                 peerTerminal.setActive(false); peerTerminal.setActive(true);
                 await pause(460); pointer('Ctrl', 'pointerup'); pointer('a', 'pointerup', 2);
@@ -1166,7 +1704,9 @@ final class TerminalRendererTests: XCTestCase {
                 XCTAssertFalse(inputs.isEmpty, stage)
                 XCTAssertTrue(inputs.allSatisfy { $0 == byte }, stage)
             }
-            XCTAssertEqual(stages["single"], Data([0x0d]))
+            let returns = try XCTUnwrap(stages["enterRepeat"])
+            XCTAssertGreaterThan(returns.count, 1)
+            XCTAssertTrue(returns.allSatisfy { $0 == 0x0d })
             XCTAssertEqual(stages["end"], Data([0x61]))
             #if os(macOS)
             await fulfillment(of: [gesturesPrinted], timeout: 5)
@@ -2501,6 +3041,131 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testTerminalDefaultSetChangesFullAndCompactOnTheMountedKeyboard() async throws {
+        let name = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { prefs.removePersistentDomain(forName: name) }
+        let library = KeyboardLayoutLibrary.shared
+        let original = library.defaultChoice(for: .terminal)
+        let layouts = ["iphone", "duo-outer", "duo-inner", "ipad"].flatMap { device in
+            ["vertical", "horizontal"].map { orientation -> [String: Any] in
+                ["device": device, "orientation": orientation, "full": ["startPage": "wide"],
+                 "compact": ["startPage": "small"], "pages": [
+                    "small": ["heightPercent": 22, "size": [1, 1], "keys": [
+                        ["id": "custom", "label": device, "rect": [0, 0, 1, 1], "tap": ["text": "ok"],
+                         "flick": ["down": ["app": "hideKeyboard"]]]
+                    ]],
+                    "wide": ["heightPercent": 36, "size": [1, 1], "keys": [
+                        ["id": "space", "label": "Space", "rect": [0, 0, 1, 1], "tap": ["key": "Space"],
+                         "flick": ["down": ["app": "hideKeyboard"]]]
+                    ]]
+                 ]]
+            }
+        }
+        let set = try library.add(JSONSerialization.data(withJSONObject: ["version": 1, "name": name, "layouts": layouts]))
+        defer { library.setDefault(original, for: .terminal); try? library.remove(set.id) }
+        library.setDefault(try XCTUnwrap(library.choice(fileID: set.id)), for: .terminal)
+        let model = try await openingTerminal(using: prefs)
+        _ = try await acknowledgeInitialTab(in: model)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: PhoneTerminalPane(model: model, attachment: model.primaryTerminal, paneFocused: true)
+            .defaultAppStorage(prefs))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        try await waitForWebKit { findWebView(in: host.view) != nil }
+        let web = try XCTUnwrap(findWebView(in: host.view))
+        try await waitForWebKit {
+            (try? await web.evaluateJavaScript("document.querySelector('#terminal-closed-keys [data-key=OpenCustom]:enabled')?.offsetWidth > 0")) as? Bool == true
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('#terminal-closed-keys [data-key=OpenCustom]').click()")
+        func check(_ key: String, percent: Double) async throws {
+            try await waitForWebKit {
+                (try? await web.callAsyncJavaScript("""
+                    const panel = document.querySelector('#terminal-keyboard');
+                    return !!panel.querySelector('#terminal-custom-keys ' + key)?.offsetWidth &&
+                        Math.abs(panel.getBoundingClientRect().height - height) < 2;
+                    """, arguments: ["key": key, "height": window.bounds.height * percent / 100],
+                    in: nil, contentWorld: .page)) as? Bool == true
+            }
+        }
+        try await check("[data-definition-key=custom]", percent: 22)
+        let mode = KeyboardLayoutDisplay(window: window).horizontal ? TerminalKeyboardPreferences.landscapeFullKey : TerminalKeyboardPreferences.portraitFullKey
+        prefs.set(true, forKey: mode)
+        try await check("[data-definition-key=space]", percent: 36)
+        let hasCommand = try await web.evaluateJavaScript("!!document.querySelector('#terminal-custom-keys [data-key=Command]')")
+        XCTAssertEqual(hasCommand as? Bool, false)
+        prefs.set(false, forKey: mode)
+        try await check("[data-definition-key=custom]", percent: 22)
+        await model.reset()
+    }
+
+    @MainActor
+    func testTerminalPaneImportsSwitchesAndRestoresSessionKeyboardUsingNativeSurface() async throws {
+        let name = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { preferences.removePersistentDomain(forName: name) }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name + ".jikakey.json")
+        let model = try await openingTerminal(using: preferences)
+        let attachment = try await acknowledgeInitialTab(in: model)
+        let selection = model.terminalKeyboardLayout
+        selection.selection = .builtIn
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: PhoneTerminalPane(model: model, attachment: model.primaryTerminal, paneFocused: true)
+            .defaultAppStorage(preferences))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        try await waitForWebKit { findWebView(in: host.view) != nil }
+        let renderer = try XCTUnwrap(findWebView(in: host.view))
+        try await waitForWebKit {
+            (try? await renderer.evaluateJavaScript("""
+                document.querySelector('#terminal-closed-keys [data-key="OpenCustom"]:enabled')?.offsetWidth > 0
+                """)) as? Bool == true
+        }
+        _ = try await renderer.evaluateJavaScript("document.querySelector('#terminal-closed-keys [data-key=OpenCustom]').click()")
+        let currentSlot = try await renderer.evaluateJavaScript("""
+            (() => {
+                const {device, orientation} = document.querySelector('#terminal-custom-keys').dataset;
+                return {device,orientation:orientation === 'portrait' ? 'vertical' : 'horizontal',
+                    compact:{startPage:'symbols'},full:{startPage:'symbols'},pages:{
+                        symbols:{heightPercent:28,size:[2,1],keys:[{id:'braces',label:'{}',rect:[0,0,2,1],
+                            tap:{text:'{}'},flick:{down:{app:'hideKeyboard'}}}]}
+                    }};
+            })()
+            """)
+        let data = try JSONSerialization.data(withJSONObject: ["version": 1, "name": name, "layouts": [try XCTUnwrap(currentSlot as? [String: Any])]])
+        try data.write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let library = KeyboardLayoutLibrary.shared
+        let file = try await library.importFile(at: url)
+        defer { try? library.remove(file.id) }
+        selection.selection = .imported(try XCTUnwrap(library.choice(fileID: file.id)))
+        try await waitForWebKit {
+            (try? await renderer.evaluateJavaScript("document.querySelector('[data-definition-key=braces]')?.offsetWidth > 0")) as? Bool == true
+        }
+        _ = try await renderer.evaluateJavaScript("document.querySelector('[data-definition-key=braces]').click()")
+        let transport = model.transport.webView
+        try await waitForWebKit {
+            (try? await transport.evaluateJavaScript("window.terminalTestInputs?.length === 1")) as? Bool == true
+        }
+        let frame = try await transport.evaluateJavaScript("window.terminalTestInputs[0]") as? String
+        XCTAssertEqual(TerminalFrame.decode(try XCTUnwrap(frame)), .input(id: attachment, bytes: Data("{}".utf8)))
+        selection.selection = .builtIn
+        try await waitForWebKit {
+            (try? await renderer.evaluateJavaScript("""
+                !document.querySelector('[data-definition-key]') && document.querySelector('#terminal-custom-keys [data-key=q]')?.offsetWidth > 0
+                """)) as? Bool == true
+        }
+        XCTAssertTrue(findWebView(in: host.view) === renderer)
+        await model.reset()
+    }
+
+    @MainActor
     func testOpeningTerminalEnablesInputWhenPeerAcknowledgesTab() async throws {
         let suite = "JIKA.terminal.renderer." + UUID().uuidString
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -3199,6 +3864,32 @@ final class TerminalRendererTests: XCTestCase {
         try await assertTerminalKeyboardIcons(in: deck, row: "terminal-custom-keys", host: page.view, label: "Two terminals")
         XCTAssertNil(initialRow.window)
         XCTAssertEqual(deck.bounds.width, page.view.bounds.width, accuracy: 1)
+        // The largest permitted shared deck fits below the strip and keeps the pane menu reachable.
+        let rawSlot = try await deck.evaluateJavaScript("""
+            (() => {
+                const {device, orientation} = document.querySelector('#terminal-custom-keys').dataset;
+                return {device,orientation:orientation === 'portrait' ? 'vertical' : 'horizontal',
+                    full:{startPage:'large'},compact:{startPage:'large'},pages:{large:{
+                        heightPercent:75,size:[1,1],keys:[{id:'close',label:'Close',rect:[0,0,1,1],tap:{app:'hideKeyboard'}}]
+                    }}};
+            })()
+            """)
+        let slot = try XCTUnwrap(rawSlot as? [String: Any])
+        let library = KeyboardLayoutLibrary.shared
+        let file = try library.add(JSONSerialization.data(withJSONObject: ["version": 1, "name": suite, "layouts": [slot]]))
+        defer { try? library.remove(file.id) }
+        model.terminalKeyboardLayout.selection = .imported(try XCTUnwrap(library.choice(fileID: file.id)))
+        try await waitForWebKit {
+            let height = try? await deck.evaluateJavaScript("document.querySelector('#terminal-custom-keys').offsetHeight") as? CGFloat
+            guard let height, height > page.view.bounds.height / 2 else { return false }
+            let actual = panes[0].bounds.height
+            let expected = min(window.bounds.height * 0.75, actual + height - ViewerMenuPlacement.targetSize)
+            return abs(height - expected) < 2 && panes.allSatisfy { $0.bounds.height >= ViewerMenuPlacement.targetSize - 1 }
+        }
+        model.terminalKeyboardLayout.selection = .useDefault
+        try await waitForWebKit {
+            (try? await deck.evaluateJavaScript("!!document.querySelector('#terminal-custom-keys [data-key=a]')")) as? Bool == true
+        }
         for pane in panes {
             let hidden = try await pane.evaluateJavaScript("document.getElementById('terminal-keyboard').hidden")
             XCTAssertEqual(hidden as? Bool, true)
@@ -3471,8 +4162,7 @@ final class TerminalRendererTests: XCTestCase {
         let model = try await openingTerminal(using: preferences)
         _ = try await acknowledgeInitialTab(in: model)
         let terminal = TerminalPage(model: model)
-        let rows = try await renderedRows(terminal.menu, height: 360, named: "Writable terminal menu")
-        XCTAssertTrue(rows.contains { $0.localizedCaseInsensitiveContains("Paste History") }, rows.description)
+        try await assertPasteButtonsSideBySide(in: terminal.menu, height: 276, named: "Writable terminal menu")
         await model.reset()
     }
 
@@ -3520,6 +4210,53 @@ final class TerminalRendererTests: XCTestCase {
         tabs.sendAccessoryInput(.text("unfocused pane"), to: current.id)
         XCTAssertEqual(field.text, "on")
         await model.reset()
+    }
+
+    @MainActor
+    func testSplitCustomPageSurvivesHidingOnlyForTheSameTarget() async throws {
+        let first = TerminalDisplay(), second = TerminalDisplay()
+        func page(_ destination: String) -> [String: Any] {
+            ["heightPercent": 18, "size": [2, 1], "keys": [
+                ["id": "change", "label": destination, "rect": [0, 0, 1, 1], "tap": ["page": destination]],
+                ["id": "close", "label": "Close", "rect": [1, 0, 1, 1], "tap": ["app": "hideKeyboard"]]
+            ]]
+        }
+        let pages = ["menu": page("symbols"), "symbols": page("menu")]
+        let layouts: [[String: Any]] = ["iphone", "ipad", "duo-outer", "duo-inner"].flatMap { device in
+            ["vertical", "horizontal"].map { orientation in
+                ["device": device, "orientation": orientation, "full": ["startPage": "menu"],
+                 "compact": ["startPage": "menu"], "pages": pages]
+            }
+        }
+        let definition: [String: Any] = ["version": 1, "name": "Split test", "layouts": layouts]
+        func bar(visible: Bool, target: TerminalDisplay) -> some View {
+            SplitKeyboardBar(display: target, browser: nil, terminalWritable: true, visible: visible,
+                             maximumHeight: 400, setMode: { _ in })
+                .environment(\.activeKeyboardLayout, ActiveKeyboardLayout(definition: definition))
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: bar(visible: true, target: first))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        try await waitForWebKit { descendants(ScreenRepeatKeyboard.self, in: host.view).first?.isReady == true }
+        let keyboard = try XCTUnwrap(descendants(ScreenRepeatKeyboard.self, in: host.view).first)
+        let web = try XCTUnwrap(findWebView(in: keyboard))
+        let current = "document.getElementById('terminal-custom-keys').dataset.page"
+        let change = "document.querySelector('[data-definition-key=change]').click(); true"
+        _ = try await web.evaluateJavaScript(change)
+        try await waitForWebKit { (try? await web.evaluateJavaScript(current)) as? String == "symbols" }
+        host.rootView = bar(visible: false, target: first)
+        try await waitForWebKit { keyboard.isHidden }
+        _ = try await web.evaluateJavaScript(change)
+        host.rootView = bar(visible: true, target: first)
+        try await waitForWebKit { !keyboard.isHidden && keyboard.window != nil }
+        let reopened = try await web.evaluateJavaScript(current)
+        XCTAssertEqual(reopened as? String, "symbols")
+        host.rootView = bar(visible: true, target: second)
+        try await waitForWebKit { (try? await web.evaluateJavaScript(current)) as? String == "menu" }
     }
 
     @MainActor
@@ -3619,12 +4356,15 @@ final class TerminalRendererTests: XCTestCase {
         try await waitForWebKit { tab.splitKeyboard?.field?.isFirstResponder == true }
         XCTAssertNil(tab.splitKeyboard?.field?.inputView)
         // Hardware-keyboard sessions keep the closed row while the address field has focus.
-        let systemRow = try await row.evaluateJavaScript("document.getElementById('keys').offsetHeight > 0") as? Bool
-        if systemRow == true {
+        var visibleRow: String?
+        try await waitForWebKit {
+            visibleRow = (try? await row.evaluateJavaScript("""
+                ['keys', 'terminal-closed-keys'].find(id => document.getElementById(id).offsetHeight > 0) ?? ''
+                """)) as? String
+            return visibleRow == "keys" || visibleRow == "terminal-closed-keys"
+        }
+        if visibleRow == "keys" {
             try await assertTerminalKeyboardIcons(in: row, row: "keys", host: controller.view, label: "Browser", browser: true)
-        } else {
-            let visible = try await row.evaluateJavaScript("document.getElementById('terminal-closed-keys').offsetHeight > 0")
-            XCTAssertEqual(visible as? Bool, true)
         }
         _ = try await row.evaluateJavaScript("Array.from(document.querySelectorAll('[data-key=OpenCustom]')).find(b => b.offsetHeight > 0).click(); true")
         try await waitForWebKit {
@@ -3634,7 +4374,13 @@ final class TerminalRendererTests: XCTestCase {
         XCTAssertEqual(shellInputsAfterReopening, 0)
 
         model.browser.receive(.permission(grant: nil))
-        try await waitForWebKit {
+        try await waitForWebKit(diagnostic: """
+            grant=\(model.browser.allowed) browserAttached=\(browser.window != nil) \
+            keyboardAttached=\(keyboard.window != nil) terminalAttached=\(terminal.window != nil) \
+            expectedWidth=\(width) terminalBounds=\(terminal.bounds) hostBounds=\(controller.view.bounds) \
+            inputEnabled=\(model.terminalDisplay.canInsertImagePath) inputAllowed=\(model.remoteTerminalInputAllowed) \
+            shell=\(model.primaryTerminal.state) draft=\(model.terminalDisplay.hasInputDraft)
+            """) {
             browser.window == nil && terminal.bounds.width == width && model.terminalDisplay.canInsertImagePath
         }
         XCTAssertEqual(model.primaryTerminal.id, attachment)
@@ -3709,12 +4455,12 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
-    private func waitForWebKit(_ condition: () async -> Bool,
+    private func waitForWebKit(diagnostic: @autoclosure () -> String = "", _ condition: () async -> Bool,
                                file: StaticString = #filePath, line: UInt = #line) async throws {
         let deadline = ContinuousClock.now + .seconds(8)
         while !(await condition()) {
             guard ContinuousClock.now < deadline else {
-                XCTFail("Timed out waiting for WebKit to update", file: file, line: line)
+                XCTFail("Timed out waiting for WebKit to update. " + diagnostic(), file: file, line: line)
                 throw CocoaError(.userCancelled)
             }
             try await Task.sleep(for: .milliseconds(25))

@@ -36,12 +36,14 @@ enum TerminalKeyboardPreferences {
 
 struct CustomKeyboardSettings: View {
     let scope: TerminalKeyboardPreferences.Scope
+    var session: KeyboardLayoutSession?
     @AppStorage(TerminalKeyboardPreferences.portraitFullKey) private var portraitFull = false
     @AppStorage(TerminalKeyboardPreferences.landscapeFullKey) private var landscapeFull = false
     @AppStorage private var storedTenths: Int
 
-    init(scope: TerminalKeyboardPreferences.Scope) {
+    init(scope: TerminalKeyboardPreferences.Scope, session: KeyboardLayoutSession? = nil) {
         self.scope = scope
+        self.session = session
         _storedTenths = AppStorage(wrappedValue: TerminalKeyboardPreferences.defaultRepeatDelayTenths,
                                    scope.repeatDelayTenthsKey)
     }
@@ -49,15 +51,25 @@ struct CustomKeyboardSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("keyboard.custom.title").font(.headline).accessibilityAddTraits(.isHeader)
-            modePicker("orientation.portrait", selection: $portraitFull, id: "\(scope.rawValue).settings.keyboard.portrait")
-            modePicker("orientation.landscape", selection: $landscapeFull, id: "\(scope.rawValue).settings.keyboard.landscape")
-            Text("keyboard.layout.number.row.hint")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            repeatDelayStepper
+            if let session {
+                SessionKeyboardLayoutSettings(session: session) { isBuiltIn in modeControls(isBuiltIn: isBuiltIn) }
+            } else {
+                modeControls(isBuiltIn: true)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+    }
+
+    @ViewBuilder private func modeControls(isBuiltIn: Bool) -> some View {
+        modePicker("orientation.portrait", selection: $portraitFull, id: "\(scope.rawValue).settings.keyboard.portrait")
+        modePicker("orientation.landscape", selection: $landscapeFull, id: "\(scope.rawValue).settings.keyboard.landscape")
+        if isBuiltIn {
+            Text("keyboard.layout.number.row.hint")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        repeatDelayStepper
     }
 
     private var repeatDelayStepper: some View {

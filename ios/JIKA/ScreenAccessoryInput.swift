@@ -1,4 +1,5 @@
 import Combine
+import Foundation
 
 enum ScreenClosedRowAction {
     case key(GuestInputFrame.Key)
@@ -29,7 +30,7 @@ enum ScreenClosedRowAction {
     }
 
     var repeats: Bool {
-        if case .key(let key) = self { return key != .returnKey }
+        if case .key = self { return true }
         return false
     }
 
@@ -55,6 +56,8 @@ final class ScreenAccessoryInput: ObservableObject {
     @Published private(set) var showsCommands = false
     let pressedModifiersConsumed = PassthroughSubject<Void, Never>()
     private var pressedModifiers = Set<Modifier>()
+    private var heldControls = GuestInputFrame.HeldControls()
+    private var controlsOwner: UUID?
     private let emit: (GuestInputFrame) -> Void
 
     init(send: @escaping (GuestInputFrame) -> Void) { emit = send }
@@ -96,6 +99,21 @@ final class ScreenAccessoryInput: ObservableObject {
         updateHeldModifiers(from: previous)
     }
 
+    func setHeldControls(_ controls: GuestInputFrame.HeldControls, owner: UUID) {
+        guard controls.isValid, !controls.isEmpty || controlsOwner == owner else { return }
+        if let previous = controlsOwner, previous != owner { clearHeldControls() }
+        guard controls != heldControls else { return }
+        controlsOwner = controls.isEmpty ? nil : owner
+        heldControls = controls
+        emit(.heldControls(controls))
+    }
+
+    private func clearHeldControls() {
+        if !heldControls.isEmpty { emit(.heldControls(.init())) }
+        heldControls = .init()
+        controlsOwner = nil
+    }
+
     private func updateHeldModifiers(from previous: [Modifier]) {
         let next = heldModifiers
         if next != previous { emit(.heldModifiers(next)) }
@@ -110,7 +128,7 @@ final class ScreenAccessoryInput: ObservableObject {
     }
 
     /// A named action has its own chord, even when a modifier is armed on the viewer.
-    func performCommand(_ frame: GuestInputFrame) {
+    func performCommand(_ frame: GuestInputFrame, consuming: Bool = true) {
         let modifiers: [Modifier]
         switch frame {
         case let .key(_, flags): modifiers = flags
@@ -119,18 +137,22 @@ final class ScreenAccessoryInput: ObservableObject {
         }
         let held = heldModifiers
         let needed = held.filter { modifiers.contains($0) }
+        let controls = heldControls
+        let keptKeys = controls.keys.filter { key in key.modifier.map(modifiers.contains) ?? true }
+        if keptKeys != controls.keys { emit(.heldControls(.init(keys: keptKeys, mouse: controls.mouse))) }
         if needed != held { emit(.heldModifiers(needed)) }
         emit(frame)
         if needed != held { emit(.heldModifiers(held)) }
-        didSendInput()
+        if keptKeys != controls.keys { emit(.heldControls(controls)) }
+        if consuming { didSendInput() }
     }
 
     /// The custom layout already resolved a symbol from Shift or a flick.
-    func sendLiteral(_ text: String) {
+    func sendLiteral(_ text: String, local: Bool = false, consuming: Bool = true) {
         let frame = GuestInputFrame.text(text)
-        guard frame.isValid else { return }
+        guard local || frame.isValid else { return }
         emit(frame)
-        didSendInput()
+        if consuming { didSendInput() }
     }
 
     func send(_ frame: GuestInputFrame) {
@@ -167,14 +189,22 @@ final class ScreenAccessoryInput: ObservableObject {
         didSendInput()
     }
 
+    func releaseAll(from owner: UUID) {
+        guard controlsOwner == nil || controlsOwner == owner else { return }
+        releaseAll()
+    }
+
     func releaseAll() {
         let wasHolding = !heldModifiers.isEmpty
+        clearHeldControls()
         grantEnded()
         if wasHolding { emit(.heldModifiers([])) }
     }
 
     /// The receiver releases its keys when the grant ends, including on transport loss.
     func grantEnded() {
+        controlsOwner = nil
+        heldControls = .init()
         pressedModifiers.removeAll()
         if !modes.isEmpty { modes = [:] }
         dismissCommands()

@@ -5,8 +5,13 @@ import JIKACommandChannel
 
 let usage = """
 Usage: jika mcp
-       jika send FILE --to DEVICE [--folder NAME_OR_ID]
-DEVICE is the paired Mac's name or full peer ID. JIKA confirms each send.
+       jika list
+       jika send FILE [--to DEVICE] [--folder NAME_OR_ID]
+       jika open FILE [--to DEVICE]
+       jika browser URL [--to DEVICE]
+Use 'jika list' to see connections and full peer IDs. Omit --to with one available
+destination, or specify its name or full ID. On a work Mac, 'return' sends the file
+back over the existing connection. Choose where to save it on the controlling Mac.
 """
 
 struct CommandError: LocalizedError {
@@ -69,42 +74,53 @@ func relay(_ source: Int32, to destination: Int32) {
     }
 }
 
-func send(_ args: ArraySlice<String>) throws {
-    guard let path = args.first else { throw CommandError(usage) }
+func runPeerCommand(_ command: String, args: ArraySlice<String>) throws {
+    guard let value = args.first else { throw CommandError(usage) }
+    let flags = command == "send" ? ["--to", "--folder"] : ["--to"]
     var fields: [String: String] = [:]
     var options = args.dropFirst().makeIterator()
     while let flag = options.next() {
-        guard ["--to", "--folder"].contains(flag), fields[flag] == nil, let value = options.next(),
+        guard flags.contains(flag), fields[flag] == nil, let value = options.next(),
               !value.isEmpty else { throw CommandError(usage) }
         fields[flag] = value
     }
-    guard let target = fields["--to"] else { throw CommandError(usage) }
+    var request = [String: String]()
+    request["target"] = fields["--to"]
+    if command == "browser" {
+        request["url"] = value
+        print(try commandReply(Int8(JikaBrowser), request: request, expecting: "opened"))
+        return
+    }
+    let path = value
     let file = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
     guard file >= 0 else { throw CommandError("Cannot open \(path): \(String(cString: strerror(errno)))") }
     defer { close(file) }
     var info = stat()
     guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw CommandError("Choose a regular file. Package an app as a ZIP first.") }
-    var request = ["target": target]
     request["folder"] = fields["--folder"]
+    let sending = command == "send"
+    print(try commandReply(Int8(sending ? JikaSend : JikaOpen), request: request, file: file, expecting: sending ? "saved" : "opened"))
+}
+
+func commandReply(_ mode: Int8, request: [String: String] = [:], file: Int32 = -1, expecting key: String) throws -> String {
     var data = try JSONEncoder().encode(request)
     data.append(10)
     guard data.count <= 65536 else { throw CommandError("Request too large.") }
     let fd = try connectToApp()
     defer { close(fd) }
-    guard jika_send_mode(fd, Int8(JikaSend), file) == 0, MCPSocket.writeAll(data, to: fd) else { throw POSIXError(.EPIPE) }
+    guard jika_send_mode(fd, mode, file) == 0, MCPSocket.writeAll(data, to: fd) else { throw POSIXError(.EPIPE) }
     var response = Data()
     var buffer = [UInt8](repeating: 0, count: 4096)
     while response.count <= 65536 {
         let n = Darwin.read(fd, &buffer, buffer.count)
         if n < 0 && errno == EINTR { continue }
-        guard n > 0 else { throw CommandError("JIKA closed the connection before confirming delivery.") }
+        guard n > 0 else { throw CommandError("JIKA closed the connection before replying.") }
         response.append(contentsOf: buffer.prefix(n))
         if let end = response.firstIndex(of: 10) {
             let result = try JSONDecoder().decode([String: String].self, from: response.prefix(upTo: end))
             if let message = result["error"] { throw CommandError(message) }
-            guard let saved = result["saved"] else { throw CommandError("Invalid reply from JIKA.") }
-            print(saved)
-            return
+            guard let value = result[key] else { throw CommandError("Invalid reply from JIKA.") }
+            return value
         }
     }
     throw CommandError("Invalid reply from JIKA.")
@@ -120,7 +136,8 @@ do {
         guard jika_send_mode(fd, Int8(JikaMCP), -1) == 0 else { throw POSIXError(.EPIPE) }
         DispatchQueue.global().async { relay(STDIN_FILENO, to: fd); shutdown(fd, SHUT_WR) }
         relay(fd, to: STDOUT_FILENO)
-    case "send": try send(args.dropFirst())
+    case "list" where args.count == 1: print(try commandReply(Int8(JikaList), expecting: "devices"))
+    case let command? where ["send", "open", "browser"].contains(command): try runPeerCommand(command, args: args.dropFirst())
     default: throw CommandError(usage)
     }
 } catch {

@@ -38,6 +38,8 @@ struct ScreenInlineKeyboard: UIViewRepresentable {
     let hideKeyboard: () -> Void
     let updateHeight: (CGFloat) -> Void
     var showRenderedKeys: (Bool) -> Void = { _ in }
+    var definition: [String: Any]?
+    var supportsDefinitionInput = false
 
     func makeUIView(context: Context) -> ScreenRepeatKeyboard {
         let view: ScreenRepeatKeyboard
@@ -62,6 +64,7 @@ struct ScreenInlineKeyboard: UIViewRepresentable {
         view.heightChanged = updateHeight
         view.renderedKeysChanged = showRenderedKeys
         view.updateControls(input: input, showSystemKeyboard: showSystemKeyboard, hideKeyboard: hideKeyboard)
+        view.setKeyboardDefinition(definition, supportsDefinitionInput: supportsDefinitionInput)
     }
 
     static func dismantleUIView(_ view: ScreenRepeatKeyboard, coordinator: ()) {
@@ -86,8 +89,16 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
     private var subscriptions = Set<AnyCancellable>()
     private var showSystem: () -> Void = {}
     private var hide: () -> Void = {}
+    private var definition: [String: Any]?
+    private var definitionTarget = "screen"
+    private(set) var sendingDefinitionAction = false
+    private var supportsDefinitionInput = false
+    private let controlsOwner = UUID()
     var acceptsInput: () -> Bool = { true }
     var heightChanged: (CGFloat) -> Void = { _ in }
+    var maximumLayoutHeight: CGFloat? {
+        didSet { if maximumLayoutHeight != oldValue { setNeedsLayout() } }
+    }
     var renderedKeysChanged: (Bool) -> Void = { _ in }
     var afterPendingPaste: (@escaping () -> Void) -> Void = { $0() }
     var showLocalEditingCommands: (() -> Void)?
@@ -95,6 +106,9 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
 
     private var loadingStarted = false
     private var documentReady = false
+    // A visibility or geometry change invalidates pending input, but keeps page history.
+    private var definitionSession = 0
+    private weak var pageOwner: ScreenAccessoryInput?
     private var session = 0
     private var suspended = false
     private var foreground = true
@@ -102,6 +116,14 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
     private var height = ScreenRepeatKeyboard.initialHeight
     private var previewHeadroom: CGFloat = 0
     private var lastConfiguration: NSDictionary?
+    private struct InputGeometry: Equatable {
+        var display: KeyboardLayoutDisplay
+        var windowSize: CGSize
+        var viewportWidth: CGFloat
+        var safeInsets: UIEdgeInsets
+        var full: Bool
+    }
+    private var lastInputGeometry: InputGeometry?
     private var lastModes: [String: String]?
     private var canAct: Bool {
         foreground && !suspended && window != nil && !isHidden && isUserInteractionEnabled && acceptsInput()
@@ -222,11 +244,23 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         resume()
     }
 
-    private func invalidateSession() {
+    private func invalidateSession(enteringDefinition: Bool = false) {
         session += 1
         lastConfiguration = nil
         lastModes = nil
-        input.setPressedModifiers([])
+        if definition != nil || enteringDefinition { input.releaseAll(from: controlsOwner) }
+        else { input.setPressedModifiers([]) }
+    }
+
+    func setKeyboardDefinition(_ definition: [String: Any]?, target: String = "screen", supportsDefinitionInput: Bool = false) {
+        let available = scope == .screen && target == "screen" && supportsDefinitionInput
+        let sameDefinition = (self.definition as NSDictionary?) == (definition as NSDictionary?)
+        guard !sameDefinition || definitionTarget != target || self.supportsDefinitionInput != available else { return }
+        invalidateSession(enteringDefinition: definition != nil)
+        self.definition = definition
+        definitionTarget = target
+        self.supportsDefinitionInput = available
+        configurePage()
     }
 
     func cancelRepeating() {
@@ -247,6 +281,10 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
         hide = hideKeyboard
         if accessoryInput !== input {
             invalidateSession()
+            if let input, pageOwner !== input {
+                definitionSession += 1
+                pageOwner = input
+            }
             accessoryInput = input
             observeInput()
         }
@@ -295,21 +333,33 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
     private func configurePage() {
         guard documentReady, let window, bounds.width > 0 else { return }
         let safe = TerminalKeyboardInsets.inWindow(window, keyboard: convert(bounds, to: window))
+        let display = KeyboardLayoutDisplay(window: window, availableHeight: maximumLayoutHeight)
+        let full = display.horizontal ? TerminalKeyboardPreferences.landscapeFull : TerminalKeyboardPreferences.portraitFull
+        let geometry = InputGeometry(display: display, windowSize: window.bounds.size, viewportWidth: bounds.width,
+                                     safeInsets: safe, full: full)
+        if definition != nil, let lastInputGeometry, geometry != lastInputGeometry {
+            // Discard old presses, including those queued behind an asynchronous paste.
+            invalidateSession()
+        }
+        lastInputGeometry = geometry
         let insets: [String: CGFloat] = [
             "left": safe.left, "right": safe.right, "bottom": safe.bottom
         ]
         var values: [String: Any] = [
             "width": window.bounds.width, "height": window.bounds.height, "viewportWidth": bounds.width,
-            "isPad": window.traitCollection.userInterfaceIdiom == .pad,
-            "safeInsets": insets, "enabled": canAct, "session": session,
+            "isPad": display.isPad, "display": display.json,
+            "safeInsets": insets, "enabled": canAct, "session": session, "definitionSession": definitionSession,
             "portraitFull": TerminalKeyboardPreferences.portraitFull,
             "landscapeFull": TerminalKeyboardPreferences.landscapeFull,
             "screenSharing": scope == .screen,
+            "definitionTarget": definitionTarget, "supportsDefinitionHolds": supportsDefinitionInput,
+            "supportsDefinitionJIS": supportsDefinitionInput,
             "repeatDelayMs": TerminalKeyboardPreferences.repeatDelayMilliseconds(for: scope)
         ]
-        let geometry = values as NSDictionary
-        guard geometry != lastConfiguration else { return }
-        lastConfiguration = geometry
+        values["definition"] = definition
+        let configuration = values as NSDictionary
+        guard configuration != lastConfiguration else { return }
+        lastConfiguration = configuration
         let modes = self.modes
         values["modifiers"] = modes
         lastModes = modes
@@ -379,6 +429,39 @@ final class ScreenRepeatKeyboard: UIView, WKNavigationDelegate {
 
     private func receiveInput(_ type: String, _ payload: [String: Any]) {
         switch type {
+        case "definitionAction":
+            guard definition != nil, let action = payload["action"] as? [String: Any] else { return }
+            // A split terminal receives input in a separate web view. Identify the board
+            // the user actually touched, including a temporary number-row selection.
+            sendingDefinitionAction = true
+            defer { sendingDefinitionAction = false }
+            let consuming = payload["continued"] as? Bool != true
+            if let text = action["text"] as? String {
+                if definitionTarget == "screen" {
+                    for frame in ScreenKeyboardResponder.frames(forCommittedText: text) {
+                        if case .text(let literal) = frame { input.sendLiteral(literal, consuming: consuming) }
+                        else { input.performCommand(frame, consuming: consuming) }
+                    }
+                } else {
+                    input.sendLiteral(text, local: true, consuming: consuming)
+                }
+            } else if let code = action["key"] as? String, let key = GuestInputFrame.Key(keyboardCode: code) {
+                guard definitionTarget != "screen" || supportsDefinitionInput || key.legacyDefinitionKey else { return }
+                if definitionTarget != "screen", key == .jisEisu || key == .jisKana { return }
+                let flags = modifiers(action["modifiers"])
+                input.performCommand(.key(key, modifiers: flags), consuming: consuming)
+            }
+            refreshModes(acknowledging: payload["tapID"] as? Int)
+        case "definitionReset":
+            input.releaseAll(from: controlsOwner)
+            refreshModes(acknowledging: payload["tapID"] as? Int)
+        case "definitionHeld":
+            guard definition != nil, supportsDefinitionInput,
+                  let codes = payload["keys"] as? [String], let buttons = payload["mouse"] as? [String] else { return }
+            let keys = codes.compactMap(GuestInputFrame.Key.init(keyboardCode:))
+            let mouse = buttons.compactMap(GuestInputFrame.MouseButton.init(rawValue:))
+            guard keys.count == codes.count, mouse.count == buttons.count else { return }
+            input.setHeldControls(.init(keys: keys, mouse: mouse), owner: controlsOwner)
         case "key":
             guard let key = payload["key"] as? String else { return }
             sendKey(key, shifted: payload["shifted"] as? String, held: modifiers(payload["held"]))

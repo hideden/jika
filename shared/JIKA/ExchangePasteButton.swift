@@ -20,42 +20,24 @@ struct ExchangePasteButton: View {
 }
 
 #if os(iOS)
-struct ViewerMenuPasteButton: View {
-    let identifier: String
-    var onPasteImage: RemotePasteImageHandler? = nil
-    let onPaste: (String) -> Void
-
-    var body: some View {
-        PhonePasteButton(identifier: identifier, menuStyle: true, onPasteImage: onPasteImage, onPaste: onPaste)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 12)
-    }
-}
-
 private struct PhonePasteButton: UIViewRepresentable {
     let identifier: String
-    var menuStyle = false
-    var onPasteImage: RemotePasteImageHandler? = nil
     let onPaste: (String) -> Void
 
     final class PasteTarget: UIView {
-        private let labeledControl: UIPasteControl
+        private let labeledControl = control(displayMode: .iconAndLabel)
         private lazy var compactControl: UIPasteControl = {
-            let control = Self.control(menuStyle: menuStyle, displayMode: .iconOnly)
+            let control = Self.control(displayMode: .iconOnly)
             addSubview(control)
             return control
         }()
-        private let menuStyle: Bool
         private var showsCompactControl = false
         var onPaste: ((String) -> Void)?
-        var onPasteImage: RemotePasteImageHandler?
         var identifier = ""
         var showsBorder = false
 
-        init(menuStyle: Bool) {
-            self.menuStyle = menuStyle
-            labeledControl = Self.control(menuStyle: menuStyle, displayMode: .iconAndLabel)
-            super.init(frame: .zero)
+        override init(frame: CGRect) {
+            super.init(frame: frame)
             pasteConfiguration = UIPasteConfiguration(forAccepting: NSString.self)
             labeledControl.translatesAutoresizingMaskIntoConstraints = false
             labeledControl.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -70,13 +52,13 @@ private struct PhonePasteButton: UIViewRepresentable {
 
         required init?(coder: NSCoder) { nil }
 
-        private static func control(menuStyle: Bool, displayMode: UIPasteControl.DisplayMode) -> UIPasteControl {
+        private static func control(displayMode: UIPasteControl.DisplayMode) -> UIPasteControl {
             let configuration = UIPasteControl.Configuration()
             configuration.displayMode = displayMode
             configuration.cornerStyle = .fixed
             configuration.cornerRadius = JIKAStyle.buttonRadius
-            configuration.baseForegroundColor = menuStyle ? .label : UIColor(JIKAStyle.primaryButtonInk)
-            configuration.baseBackgroundColor = menuStyle ? .secondarySystemFill : UIColor(JIKAStyle.primaryButtonFill)
+            configuration.baseForegroundColor = UIColor(JIKAStyle.primaryButtonInk)
+            configuration.baseBackgroundColor = UIColor(JIKAStyle.primaryButtonFill)
             let control = UIPasteControl(configuration: configuration)
             control.layer.cornerRadius = JIKAStyle.buttonRadius
             control.layer.cornerCurve = .continuous
@@ -104,27 +86,24 @@ private struct PhonePasteButton: UIViewRepresentable {
 
         override func paste(itemProviders: [NSItemProvider]) {
             guard let onPaste else { return }
-            receiveRemotePaste(itemProviders, onPasteImage: onPasteImage, onPasteText: onPaste)
+            receiveRemotePaste(itemProviders, onPasteImage: nil, onPasteText: onPaste)
         }
     }
 
-    func makeUIView(context: Context) -> PasteTarget { PasteTarget(menuStyle: menuStyle) }
+    func makeUIView(context: Context) -> PasteTarget { PasteTarget(frame: .zero) }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: PasteTarget, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
         let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(context.environment.dynamicTypeSize))
         let lineHeight = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).lineHeight
-        let minimumHeight: CGFloat = menuStyle ? 44 : 52
-        return CGSize(width: width, height: max(minimumHeight, ceil(lineHeight) + 20))
+        return CGSize(width: width, height: max(52, ceil(lineHeight) + 20))
     }
 
     func updateUIView(_ view: PasteTarget, context: Context) {
         let light = context.environment.colorScheme == .light
         view.overrideUserInterfaceStyle = light ? .light : .dark
-        view.showsBorder = light && !menuStyle
+        view.showsBorder = light
         view.onPaste = onPaste
-        view.onPasteImage = onPasteImage
-        view.acceptsRemotePasteImages(onPasteImage != nil)
         view.identifier = identifier
         view.isUserInteractionEnabled = context.environment.isEnabled
         view.setNeedsLayout()

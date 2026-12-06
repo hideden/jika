@@ -94,25 +94,41 @@ final class PhoneViewerMenuTests: XCTestCase {
     func testControllableScreenMenuShowsClipboardAndHistoryActions() async throws {
         let screen = ScreenFloatingMenu(page: .constant(.main), screen: GuestConnectionModel(),
                                         receivedSize: CGSize(width: 1280, height: 800), inputTarget: UUID(), onReturn: {})
-        let rows = try await renderedRows(screen.menu, height: 444, named: "Screen sharing paste menu") { view in
-            // UIKit can omit the system paste button from rendered images.
-            let control = try XCTUnwrap(self.findView(UIPasteControl.self, in: view))
-            XCTAssertNotNil(control.window)
-            XCTAssertNotNil(control.target)
-            XCTAssertFalse(control.isHidden)
-            XCTAssertGreaterThan(control.bounds.width, 0)
-            XCTAssertGreaterThan(control.bounds.height, 0)
-        }
-        try assertOrder(["Screen sharing settings", "Paste History", "Incoming video bitrate"], in: rows)
+        try await assertPasteButtonsSideBySide(in: screen.menu, height: 354, named: "Screen sharing paste menu")
     }
 
     private func findView<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
         if let control = view as? T { return control }
         return view.subviews.lazy.compactMap { self.findView(type, in: $0) }.first
     }
+}
 
-    private func assertOrder(_ labels: [String], in lines: [String], file: StaticString = #filePath,
-                             line: UInt = #line) throws {
+@MainActor
+extension XCTestCase {
+    func assertPasteButtonsSideBySide(in menu: some View, height: CGFloat, named name: String,
+                                      file: StaticString = #filePath, line: UInt = #line) async throws {
+        for (language, paste, history) in [("en", "Paste", "Paste History"), ("ja", "ペースト", "貼り付け履歴")] {
+            let image = try await capture(menu, height: height, named: name, language: language)
+            let cgImage = try XCTUnwrap(image.cgImage)
+            func labelBounds(_ label: String, inHalfStartingAt x: CGFloat) throws -> CGRect {
+                let request = VNRecognizeTextRequest()
+                request.recognitionLanguages = [language == "ja" ? "ja-JP" : "en-US"]
+                request.regionOfInterest = CGRect(x: x, y: 0, width: 0.5, height: 1)
+                try VNImageRequestHandler(cgImage: cgImage).perform([request])
+                let match = request.results?.first {
+                    let text = $0.topCandidates(1).first?.string.filter { !$0.isWhitespace } ?? ""
+                    return text.contains(label.filter { !$0.isWhitespace })
+                }
+                return try XCTUnwrap(match?.boundingBox, "Missing \(label) in \(name)", file: file, line: line)
+            }
+            let left = try labelBounds(paste, inHalfStartingAt: 0)
+            let right = try labelBounds(history, inHalfStartingAt: 0.5)
+            XCTAssertEqual(left.midY, right.midY, accuracy: min(left.height, right.height) / 2, file: file, line: line)
+        }
+    }
+
+    func assertOrder(_ labels: [String], in lines: [String], file: StaticString = #filePath,
+                     line: UInt = #line) throws {
         var remaining = lines[...]
         for label in labels {
             let index = try XCTUnwrap(remaining.firstIndex { $0.localizedCaseInsensitiveContains(label) },
@@ -120,10 +136,7 @@ final class PhoneViewerMenuTests: XCTestCase {
             remaining = remaining.suffix(from: remaining.index(after: index))
         }
     }
-}
 
-@MainActor
-extension XCTestCase {
     func renderedRows(_ menu: some View, height: CGFloat, named name: String,
                       inspect: (@MainActor (UIView) throws -> Void)? = nil) async throws -> [String] {
         let image = try await capture(menu, height: height, named: name, language: "en", inspect: inspect)

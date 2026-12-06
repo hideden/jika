@@ -5,17 +5,21 @@ import WebKit
 struct BrowserLoopbackOrigin: Hashable {
     let host: String
     let port: UInt16
+    let secure: Bool
+    var scheme: String { secure ? "https" : "http" }
+    var defaultPort: UInt16 { secure ? 443 : 80 }
     private var urlHost: String { host == "::1" ? "[::1]" : host }
     var authority: String { urlHost + ":" + String(port) }
-    var webOrigin: String { "http://" + (port == 80 ? urlHost : authority) }
+    var webOrigin: String { scheme + "://" + (port == defaultPort ? urlHost : authority) }
 
     func replacingPort(with port: UInt16) -> BrowserLoopbackOrigin {
-        BrowserLoopbackOrigin(host: host, port: port)
+        BrowserLoopbackOrigin(host: host, port: port, secure: secure)
     }
 
-    private init(host: String, port: UInt16) {
+    private init(host: String, port: UInt16, secure: Bool) {
         self.host = host
         self.port = port
+        self.secure = secure
     }
 
     /// nil is a regular proxied origin. Reject alternate WebKit loopback
@@ -44,10 +48,11 @@ struct BrowserLoopbackOrigin: Hashable {
             }
             return nil
         }
-        guard url.scheme?.lowercased() == "http", let number = url.port,
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), let number = url.port,
               let port = UInt16(exactly: number), port != 0 else { throw URLError(.unsupportedURL) }
         self.host = name
         self.port = port
+        secure = scheme == "https"
     }
 }
 
@@ -79,9 +84,9 @@ final class BrowserLoopbackGrant {
     }
 
     func installCookie(in store: WKHTTPCookieStore) async throws {
-        let url = URL(string: "http://" + origin.authority + "/")!
+        let url = URL(string: origin.webOrigin + "/")!
         let cookies = HTTPCookie.cookies(withResponseHeaderFields: [
-            "Set-Cookie": "\(name)=\(token); Path=/; HttpOnly; SameSite=Lax"
+            "Set-Cookie": "\(name)=\(token); Path=/; HttpOnly; SameSite=Lax" + (origin.secure ? "; Secure" : "")
         ], for: url)
         guard let cookie = cookies.first, cookie.isHTTPOnly else { throw URLError(.cannotCreateFile) }
         self.store = store
@@ -214,7 +219,7 @@ struct BrowserForwardedRequest {
             authenticated = true
         }
         let defaultHost = origin.host == "::1" ? "[::1]" : origin.host
-        guard authenticated, hosts == [origin.authority] || (origin.port == 80 && hosts == [defaultHost]) else {
+        guard authenticated, hosts == [origin.authority] || (origin.port == origin.defaultPort && hosts == [defaultHost]) else {
             throw URLError(.userAuthenticationRequired)
         }
         if webSocket && upgrade && lengths.isEmpty && transfers.isEmpty {

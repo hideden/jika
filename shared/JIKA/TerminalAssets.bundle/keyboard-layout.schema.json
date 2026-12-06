@@ -1,0 +1,245 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "JIKA keyboard layout set",
+  "description": "端末・向きごとにページを定義し、フルとコンパクトそれぞれの開始ページを指定する .jikakey.json ファイル。ページを開くと、そのページの高さとキー配置を使う。省略した端末・向き・表示モードには用途別の標準配列を使う。",
+  "$comment": "startPage、page、after.page は同じ端末・向きの pages を参照する。各枠にタップ、フリック、長押しのいずれかで使える hideKeyboard を置き、表示するページから閉じられることを読み込み時に検査する。このほか最大2 MiB、枠とキーIDの重複、キーの境界と重なり、対応する物理キーコードを検査する。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "layouts"],
+  "properties": {
+    "$schema": { "$ref": "#/$defs/nonemptyString" },
+    "version": { "const": 1 },
+    "name": { "$ref": "#/$defs/nonemptyString", "description": "設定に表示するセット名。同じnameのユーザー定義は検証後に上書きし、別のnameは新規登録する。" },
+    "layouts": {
+      "type": "array", "minItems": 1, "maxItems": 8,
+      "items": { "$ref": "#/$defs/layout" },
+      "allOf": [
+        { "minContains": 0, "maxContains": 1, "contains": { "type": "object", "properties": { "device": { "const": "iphone" }, "orientation": { "const": "vertical" } } } },
+        { "minContains": 0, "maxContains": 1, "contains": { "type": "object", "properties": { "device": { "const": "iphone" }, "orientation": { "const": "horizontal" } } } },
+        { "minContains": 0, "maxContains": 1, "contains": { "type": "object", "properties": { "device": { "const": "ipad" }, "orientation": { "const": "vertical" } } } },
+        { "minContains": 0, "maxContains": 1, "contains": { "type": "object", "properties": { "device": { "const": "ipad" }, "orientation": { "const": "horizontal" } } } },
+        { "minContains": 0, "maxContains": 1, "contains": { "type": "object", "properties": { "device": { "const": "duo-outer" }, "orientation": { "const": "vertical" } } } },
+        { "minContains": 0, "maxContains": 1, "contains": { "type": "object", "properties": { "device": { "const": "duo-outer" }, "orientation": { "const": "horizontal" } } } },
+        { "minContains": 0, "maxContains": 1, "contains": { "type": "object", "properties": { "device": { "const": "duo-inner" }, "orientation": { "const": "vertical" } } } },
+        { "minContains": 0, "maxContains": 1, "contains": { "type": "object", "properties": { "device": { "const": "duo-inner" }, "orientation": { "const": "horizontal" } } } }
+      ]
+    }
+  },
+  "$defs": {
+    "nonemptyString": { "type": "string", "minLength": 1 },
+    "positiveNumber": { "type": "number", "exclusiveMinimum": 0 },
+    "coordinate": { "type": "number", "minimum": 0 },
+    "heightPercent": {
+      "description": "アプリの表示領域全体に対するキーボードの高さの割合（パーセント）。下端の安全領域など、キーボードの余白を含む。",
+      "type": "number", "exclusiveMinimum": 0, "maximum": 75
+    },
+    "modifier": { "enum": ["shift", "control", "option", "command"] },
+    "modifiers": {
+      "type": "array", "minItems": 1, "uniqueItems": true,
+      "items": { "$ref": "#/$defs/modifier" }
+    },
+    "layout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device", "orientation", "pages"],
+      "anyOf": [{ "required": ["full"] }, { "required": ["compact"] }],
+      "properties": {
+        "device": { "enum": ["iphone", "ipad", "duo-outer", "duo-inner"] },
+        "orientation": { "enum": ["vertical", "horizontal"] },
+        "full": { "$ref": "#/$defs/mode", "description": "フルの開始ページ。" },
+        "compact": { "$ref": "#/$defs/mode", "description": "コンパクトの開始ページ。" },
+        "pages": {
+          "description": "この端末・向きで使うページを名前ごとに定義する。複数のキーや表示モードから同じページを参照できる。",
+          "type": "object", "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/nonemptyString" },
+          "additionalProperties": { "$ref": "#/$defs/page" }
+        }
+      }
+    },
+    "mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["startPage"],
+      "properties": {
+        "startPage": { "$ref": "#/$defs/nonemptyString", "description": "このモードで最初に開くページ名。" }
+      }
+    },
+    "page": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["heightPercent", "size", "keys"],
+      "properties": {
+        "size": { "$ref": "#/$defs/size" },
+        "keys": { "$ref": "#/$defs/keys" },
+        "heightPercent": { "$ref": "#/$defs/heightPercent" }
+      }
+    },
+    "size": {
+      "description": "盤面の論理サイズ [幅, 高さ]。",
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": { "$ref": "#/$defs/positiveNumber" }
+    },
+    "keys": {
+      "type": "array", "minItems": 1, "maxItems": 1024,
+      "items": { "$ref": "#/$defs/key" }
+    },
+    "hexColor": {
+      "type": "string", "pattern": "^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6})$",
+      "description": "RGBの16進表記。たとえば #3A8 または #33AA88。"
+    },
+    "keyColor": {
+      "oneOf": [
+        { "$ref": "#/$defs/hexColor" },
+        {
+          "type": "object", "required": ["light", "dark"], "additionalProperties": false,
+          "properties": { "light": { "$ref": "#/$defs/hexColor" }, "dark": { "$ref": "#/$defs/hexColor" } }
+        }
+      ]
+    },
+    "keyColors": {
+      "type": "object", "minProperties": 1, "additionalProperties": false,
+      "properties": {
+        "background": { "$ref": "#/$defs/keyColor" }, "foreground": { "$ref": "#/$defs/keyColor" },
+        "activeBackground": { "$ref": "#/$defs/keyColor" }, "activeForeground": { "$ref": "#/$defs/keyColor" }
+      }
+    },
+    "builtinIcon": {
+      "enum": ["hideKeyboard", "openSystemKeyboard", "shift", "enter", "backspace", "cursorPad", "pagePad", "showShortcuts"]
+    },
+    "customIcon": {
+      "type": "object", "required": ["svg"], "additionalProperties": false,
+      "properties": {
+        "svg": { "$ref": "#/$defs/nonemptyString", "description": "自己完結する静的なSVGのXML文字列。ルートは svg。透明度をマスクにしてキーの前景色で描画する。" }
+      }
+    },
+    "key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "rect"],
+      "oneOf": [
+        { "required": ["press"] },
+        { "anyOf": [{ "required": ["tap"] }, { "required": ["flick"] }] }
+      ],
+      "if": { "not": { "required": ["tap"] } },
+      "then": { "properties": { "flick": { "type": "object", "minProperties": 1 } } },
+      "dependentRequired": { "shift": ["tap"], "longPress": ["tap"] },
+      "properties": {
+        "id": { "$ref": "#/$defs/nonemptyString" },
+        "label": { "type": "string" },
+        "style": { "enum": ["character", "function", "switch"], "default": "character", "description": "キーの基本配色。省略時は文字キーの配色を使う。" },
+        "colors": { "$ref": "#/$defs/keyColors" },
+        "icon": { "oneOf": [{ "$ref": "#/$defs/builtinIcon" }, { "$ref": "#/$defs/customIcon" }] },
+        "rect": {
+          "description": "盤面の左上を原点とするタッチ領域 [左, 上, 幅, 高さ]。小数も指定できる。",
+          "type": "array", "minItems": 4, "maxItems": 4,
+          "prefixItems": [
+            { "$ref": "#/$defs/coordinate" }, { "$ref": "#/$defs/coordinate" },
+            { "$ref": "#/$defs/positiveNumber" }, { "$ref": "#/$defs/positiveNumber" }
+          ],
+          "items": false
+        },
+        "tap": { "$ref": "#/$defs/action", "description": "タップで実行する操作。longPress を省略すると key と text は長押しでリピートする。repeat: false で1回にできる。" },
+        "longPress": {
+          "$ref": "#/$defs/action", "type": "object", "properties": { "repeat": false },
+          "description": "長押しで tap の代わりに1回だけ実行する操作。"
+        },
+        "shift": {
+          "description": "Shift単独のタップ入力と刻印。Ctrl・Option・Commandも有効な物理キーは通常のtap.keyと修飾キーを送る。labelだけを指定した場合は通常のtapにShiftを適用する。",
+          "type": "object", "anyOf": [{"required": ["text"]}, {"required": ["label"]}], "additionalProperties": false,
+          "properties": {
+            "when": { "const": "shiftOnly", "default": "shiftOnly", "description": "Shift単独で適用することを明示する。" },
+            "text": { "type": "string", "description": "Shift中のタップで入力する文字列。labelを省略すると、この文字列を刻印にも使う。" },
+            "label": { "type": "string", "description": "Shift中に表示する刻印。空文字を指定すると刻印を表示しない。" }
+          }
+        },
+        "flick": {
+          "description": "フリックした方向の操作を実行する。現在のShift状態は無視し、その操作に明示した修飾キーを適用する。tap を省略して1方向以上を割り当てるとフリック専用キーになり、中央をタップしても入力しない。",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "up": { "$ref": "#/$defs/flickAction" }, "down": { "$ref": "#/$defs/flickAction" },
+            "left": { "$ref": "#/$defs/flickAction" }, "right": { "$ref": "#/$defs/flickAction" }
+          }
+        },
+        "press": {
+          "description": "対応するMacへの画面共有で、指が触れている間だけ物理キーかマウスボタンを押す。",
+          "type": "object",
+          "additionalProperties": false,
+          "oneOf": [{ "required": ["key"] }, { "required": ["mouse"] }],
+          "properties": {
+            "key": { "$ref": "#/$defs/nonemptyString" },
+            "mouse": { "enum": ["primary", "secondary"] }
+          }
+        }
+      }
+    },
+    "action": {
+      "type": "object",
+      "$ref": "#/$defs/actionFields",
+      "unevaluatedProperties": false
+    },
+    "repeat": {
+      "type": "boolean", "default": true,
+      "description": "長押しで入力を繰り返す。false は1回だけ入力する。修飾キー自体と入力後にページを移動する操作は1回だけ実行する。"
+    },
+    "after": {
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{ "required": ["page"] }, { "required": ["app"] }],
+      "description": "入力が成功した後に1回だけ指定ページまたは呼び出し元へ移動する。省略するとそのページに留まる。",
+      "properties": {
+        "page": { "$ref": "#/$defs/nonemptyString" },
+        "app": { "const": "goBack" }
+      }
+    },
+    "flickAction": {
+      "type": "object",
+      "$ref": "#/$defs/actionFields",
+      "properties": {
+        "label": { "type": "string", "description": "この方向のフリックに表示するラベル。空文字も指定できる。" }
+      },
+      "unevaluatedProperties": false
+    },
+    "actionFields": {
+      "type": "object",
+      "oneOf": [
+        {
+          "required": ["key"],
+          "properties": {
+            "key": { "$ref": "#/$defs/nonemptyString", "description": "JIKAが対応するW3Cの物理キーコード。英数はLang2、かなはLang1。" },
+            "repeat": { "$ref": "#/$defs/repeat" },
+            "after": { "$ref": "#/$defs/after" },
+            "modifiers": { "$ref": "#/$defs/modifiers" }
+          }
+        },
+        {
+          "required": ["text"],
+          "properties": {
+            "text": { "type": "string" },
+            "shortcut": {
+              "description": "Control、Option、Command のいずれかが有効なときに送る物理キー。modifiers は押している修飾キーに追加する。",
+              "type": "object", "required": ["key"], "additionalProperties": false,
+              "properties": {
+                "key": { "$ref": "#/$defs/nonemptyString" },
+                "modifiers": { "$ref": "#/$defs/modifiers" }
+              }
+            },
+            "repeat": { "$ref": "#/$defs/repeat" },
+            "after": { "$ref": "#/$defs/after" }
+          }
+        },
+        {
+          "required": ["modifier"],
+          "properties": { "modifier": { "$ref": "#/$defs/modifier" } }
+        },
+        {
+          "required": ["page"],
+          "properties": { "page": { "$ref": "#/$defs/nonemptyString", "description": "現在の表示モードを保ち、同じ端末・向きの指定ページを開く。" } }
+        },
+        {
+          "required": ["app"],
+          "properties": { "app": { "enum": ["hideKeyboard", "openSystemKeyboard", "showShortcuts", "toggleFullCompact", "goToStartPage", "goBack"], "description": "goBack は1つ前のページを開く。履歴が空なら現在のモードの開始ページを開く。goToStartPage は履歴をクリアして開始ページを開く。toggleFullCompact はフルとコンパクトを切り替えて開始ページを開く。" } }
+        }
+      ]
+    }
+  }
+}

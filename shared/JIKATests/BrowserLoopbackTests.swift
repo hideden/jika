@@ -12,7 +12,8 @@ final class BrowserLoopbackTests: XCTestCase {
         }
         let regular = try BrowserLoopbackOrigin(URL(string: "https://example.invalid")!)
         XCTAssertNil(regular)
-        for url in ["https://localhost:4321", "http://localhost", "http://localhost:0", "http://localhost:65536",
+        XCTAssertEqual(try BrowserLoopbackOrigin(URL(string: "https://localhost:2345/")!)?.webOrigin, "https://localhost:2345")
+        for url in ["https://localhost", "http://localhost", "http://localhost:0", "http://localhost:65536",
                     "http://127.1:123", "http://127.0.0.2:123", "http://2130706433:123",
                     "http://localhost.:80", "http://a.localhost:80", "http://0.0.0.0:80",
                     "http://[::]:80", "http://[::ffff:127.0.0.1]:80", "http://[0:0:0:0:0:0:0:1]:80"] {

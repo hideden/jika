@@ -206,3 +206,88 @@
 }
 #terminal-custom-keys .key-flick-preview[data-side="Left"]::before { left: calc(100% - 1px); }
 #terminal-custom-keys .key-flick-preview[data-side="Right"]::before { right: calc(100% - 1px); }
+
+/* The whole rectangle receives touches. Only the painted key face is inset. */
+#terminal-custom-keys .definition-board { position: relative; width: 100%; }
+#terminal-custom-keys .definition-board > .key-flick-preview {
+    --flick-fill: var(--kb-preview);
+    --flick-border: var(--kb-preview-edge);
+    z-index: 3;
+    box-sizing: border-box;
+    border-radius: 7px;
+}
+#terminal-custom-keys .definition-board button {
+    --def-bg: var(--def-bg-dark, var(--key-fill));
+    --def-fg: var(--def-fg-dark, var(--def-default-ink, var(--kb-ink)));
+    --def-active-bg: var(--def-active-bg-dark, var(--def-state-bg));
+    --def-active-fg: var(--def-active-fg-dark, var(--def-state-fg));
+    --def-state-bg: color-mix(in srgb, var(--def-fg) 20%, var(--def-bg));
+    --def-state-fg: var(--def-fg);
+    --def-icon-size: max(0px, min(30px, calc(var(--definition-key-height) * .72), calc(100cqw - 4px)));
+    position: absolute;
+    box-sizing: border-box;
+    isolation: isolate;
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    background: transparent;
+    color: var(--def-fg);
+    border: 0;
+    border-radius: 0;
+    padding: 2px;
+    font-size: min(19px, calc(var(--definition-row-height) * .45));
+}
+@media (prefers-color-scheme: light) {
+    #terminal-custom-keys .definition-board button {
+        --def-bg: var(--def-bg-light, var(--key-fill));
+        --def-fg: var(--def-fg-light, var(--def-default-ink, var(--kb-ink)));
+        --def-active-bg: var(--def-active-bg-light, var(--def-state-bg));
+        --def-active-fg: var(--def-active-fg-light, var(--def-state-fg));
+    }
+}
+#terminal-custom-keys .definition-board button.keyboard-switch { --def-default-ink: var(--kb-switch-ink); }
+#terminal-custom-keys .definition-board button[aria-pressed="true"] {
+    --def-state-bg: var(--kb-accent);
+    --def-state-fg: var(--kb-on-accent);
+}
+#terminal-custom-keys .definition-board button[data-definition-size-toggle][aria-pressed="true"] {
+    --def-state-bg: var(--def-bg);
+    --def-state-fg: var(--kb-accent-text);
+}
+#terminal-custom-keys .definition-board button::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: min(2px, 3%);
+    background: var(--def-bg);
+    border: 1px solid var(--kb-border);
+    border-radius: 7px;
+    pointer-events: none;
+}
+#terminal-custom-keys .definition-board button:is([data-finger-down], [aria-pressed="true"])::before { background: var(--def-active-bg); }
+#terminal-custom-keys .definition-board button:is([data-finger-down], [aria-pressed="true"]) { color: var(--def-active-fg); }
+.definition-face { width: 100%; overflow-wrap: anywhere; text-align: center; }
+.definition-face > svg, .definition-mask { display: block; width: var(--def-icon-size); margin: 0 auto; pointer-events: none; }
+.definition-face > svg { height: auto; }
+[data-definition-icon="openSystemKeyboard"] .definition-face > svg { width: min(21px, var(--def-icon-size)); }
+.definition-mask {
+    height: var(--def-icon-size);
+    background: currentColor;
+    -webkit-mask: var(--definition-image) center / contain no-repeat;
+    mask: var(--definition-image) center / contain no-repeat;
+}
+.definition-shortcut-badge { position: absolute; left: 4px; bottom: 3px; }
+.definition-shortcut-badge svg { display: block; width: 11px; height: 10px; }
+button:has(.definition-shortcut-badge) .definition-face { transform: translateY(-1px); }
+.definition-corner { position:absolute; right:4px; top:3px; max-width:90%; overflow:hidden; white-space:nowrap; font:600 8px/1.05 system-ui; opacity:.72; }
+.definition-corner.bottom { top:auto; bottom:3px; }
+.definition-corner.left { right:auto; left:4px; }
+.definition-corner.right { right:auto; left:4px; top:auto; bottom:3px; }
+.definition-corner[data-active="true"] { color:var(--kb-accent-text); opacity:1; }
+button[aria-pressed="true"] .definition-corner[data-active="true"] { color:var(--def-active-fg); }
+.definition-corner[data-locked="true"] { text-decoration:underline; }
+.definition-reason { max-width: 100%; overflow: hidden; font-size: 10px; line-height: 1.1; }
+@container (max-width: 54px) {
+    .definition-face { font-size: min(14px, calc(var(--definition-row-height) * .43)); }
+}

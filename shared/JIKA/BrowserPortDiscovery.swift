@@ -53,7 +53,7 @@ final class BrowserPortDiscovery: NSObject, WKScriptMessageHandler {
     }
 
     private static let localPage = """
-    location.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+    ['http:', 'https:'].includes(location.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
     """
 
     private static let candidateFunction = """
@@ -61,8 +61,9 @@ final class BrowserPortDiscovery: NSObject, WKScriptMessageHandler {
         if (!value) return 0;
         try {
             const url = new URL(value, document.baseURI);
-            return url.hostname === location.hostname && ['http:', 'ws:'].includes(url.protocol) &&
-                !url.username && !url.password ? Number(url.port || 80) : 0;
+            const secure = location.protocol === 'https:';
+            return url.hostname === location.hostname && [location.protocol, secure ? 'wss:' : 'ws:'].includes(url.protocol) &&
+                !url.username && !url.password ? Number(url.port || (secure ? 443 : 80)) : 0;
         } catch { return 0; }
     }
     """
@@ -72,7 +73,7 @@ final class BrowserPortDiscovery: NSObject, WKScriptMessageHandler {
         if (!(\(localPage))) return;
         const ports = new Set();
         const limit = \(limit);
-        const current = Number(location.port || 80);
+        const current = Number(location.port || (location.protocol === 'https:' ? 443 : 80));
         globalThis.jikaLocalPorts = () => [...ports];
         let pending = false;
         \(candidateFunction)
@@ -139,7 +140,7 @@ final class BrowserPortDiscovery: NSObject, WKScriptMessageHandler {
                 const value = typeof input === 'string' ? input :
                     input instanceof URL ? input.href : input instanceof Request ? input.url : null;
                 const port = candidate(value);
-                if (!port || port === Number(location.port || 80) || reported.has(port)) return;
+                if (!port || port === Number(location.port || (location.protocol === 'https:' ? 443 : 80)) || reported.has(port)) return;
                 reported.add(port);
                 document.dispatchEvent(new CustomEvent('jikaLocalPort', {detail: port}));
             } catch {}

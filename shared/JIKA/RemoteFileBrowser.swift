@@ -34,7 +34,7 @@ struct RemoteFileBrowser: View {
     @State private var downloaded: TransferFileCopy?
     @State private var previewCopy: TransferFileCopy?
     @State private var previewURL: URL?
-    @State private var errorMessage: String?
+    @State private var transferMessage: String?
 
     private struct UploadTarget {
         let grant: UUID
@@ -115,10 +115,10 @@ struct RemoteFileBrowser: View {
         .onChange(of: previewURL) { _, url in
             if url == nil { previewCopy = nil }
         }
-        .alert("files.transfer.title", isPresented: Binding(get: { isSelected && errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+        .alert("files.transfer.title", isPresented: Binding(get: { isSelected && transferMessage != nil }, set: { if !$0 { transferMessage = nil } })) {
             Button("action.close", role: .cancel) {}
         } message: {
-            Text(verbatim: errorMessage ?? "")
+            Text(verbatim: transferMessage ?? "")
         }
         .onDisappear { if !keepOnDisappear() { cancel() } }
     }
@@ -262,6 +262,13 @@ struct RemoteFileBrowser: View {
                         }
                         .buttonStyle(.borderless)
                     }
+                    #if os(iOS)
+                    if entry.isKeyboardLayoutFile {
+                        Button("keyboard.library.import") { importKeyboardLayout(entry) }
+                            .buttonStyle(.borderless)
+                            .accessibilityIdentifier("files.import.keyboard")
+                    }
+                    #endif
                 }
                 .listRowBackground(revealedFile == entry.name ? Color.accentColor.opacity(0.16) : Color.clear)
                 .id(entry.name)
@@ -464,6 +471,20 @@ struct RemoteFileBrowser: View {
         }
     }
 
+    #if os(iOS)
+    private func importKeyboardLayout(_ entry: FileTransferEntry) {
+        guard let root = folderGrant else { return }
+        let source = path + [entry.name]
+        run(L(.filesDownloading(entry.name))) {
+            let layout = try await entry.importKeyboardLayout(into: .shared) { destination, limit in
+                try await files.download(source, to: destination, maximumSize: limit, folder: root)
+                guard files.hasFolder(root) else { throw CancellationError() }
+            }
+            transferMessage = L("keyboard.library.imported") + "\n" + KeyboardLayoutLibrary.shared.title(for: layout)
+        }
+    }
+    #endif
+
     private func upload(_ sources: [URL], target: UploadTarget) {
         guard let first = sources.first else { return }
         run(L(.filesUploading(first.lastPathComponent))) {
@@ -476,7 +497,7 @@ struct RemoteFileBrowser: View {
                 try Task.checkCancellation()
                 entries = contents
             }
-            if !failures.isEmpty { errorMessage = failures.joined(separator: "\n") }
+            if !failures.isEmpty { transferMessage = failures.joined(separator: "\n") }
         }
     }
 
@@ -502,9 +523,31 @@ struct RemoteFileBrowser: View {
 
     private func report(_ error: Error) {
         guard (error as? CocoaError)?.code != .userCancelled, !(error is CancellationError) else { return }
-        errorMessage = error.localizedDescription
+        transferMessage = error.localizedDescription
     }
 }
+
+#if os(iOS)
+extension FileTransferEntry {
+    var isKeyboardLayoutFile: Bool {
+        !isDirectory && FileTransferSession.validComponent(name) && KeyboardLayoutLibrary.accepts(URL(fileURLWithPath: name))
+    }
+
+    @MainActor
+    func importKeyboardLayout(into library: KeyboardLayoutLibrary,
+                              download: (URL, Int64) async throws -> Void) async throws -> KeyboardLayoutFile {
+        guard isKeyboardLayoutFile else { throw CocoaError(.fileReadUnsupportedScheme) }
+        let limit = Int64(KeyboardLayoutFile.maximumBytes)
+        guard size <= limit else { throw KeyboardLayoutError.limit }
+        let copy = try TransferFileCopy(name: name)
+        defer { withExtendedLifetime(copy) {} }
+        do { try await download(copy.url, limit) }
+        catch FileTransferError.previewTooLarge { throw KeyboardLayoutError.limit }
+        try Task.checkCancellation()
+        return try await library.importFile(at: copy.url)
+    }
+}
+#endif
 
 extension FileTransferSession {
     /// The picker and Finder share the same ordered queue and permission checks.

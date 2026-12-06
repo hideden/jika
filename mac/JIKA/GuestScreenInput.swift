@@ -7,6 +7,7 @@ import WebKit
 final class GuestScreenInput {
     enum PointerAction {
         case move, click, doubleClick, secondaryClick, middleClick, backClick, forwardClick, down, drag, up
+        case rightDown, rightDrag, rightUp
     }
 
     enum Event {
@@ -14,6 +15,7 @@ final class GuestScreenInput {
         case scroll(CGPoint, horizontal: Int32, vertical: Int32, modifiers: [GuestInputFrame.Modifier])
         case text(String, pid_t?)
         case key(GuestInputFrame.Key, [GuestInputFrame.Modifier], pid_t?)
+        case physicalKey(GuestInputFrame.Key, down: Bool, flags: [GuestInputFrame.Modifier], focusedPID: pid_t?)
         case systemShortcut(MacScreenShortcut, focusedPID: pid_t?)
         case modifier(GuestInputFrame.Modifier, down: Bool, flags: [GuestInputFrame.Modifier])
     }
@@ -105,10 +107,16 @@ final class GuestScreenInput {
     // A held drag, modifier, or trackpad gesture belongs to one viewer until released.
     private static weak var heldInputOwner: GuestScreenInput?
     private var heldModifiers = Set<GuestInputFrame.Modifier>()
+    private var heldKeys = Set<GuestInputFrame.Key>()
+    private var heldMouse: [GuestInputFrame.MouseButton: CGPoint] = [:]
+    private var heldDestination: Destination?
+    private var focusWatch: Task<Void, Never>?
+    private var requiresNeutralControls = false
 
     var hasGrant: Bool { display != nil }
     var supportsDirectSwipes: Bool { trackpad != nil && grantStillValid }
     var hasHeldModifiers: Bool { !heldModifiers.isEmpty }
+    var hasHeldControls: Bool { !heldKeys.isEmpty || !heldMouse.isEmpty }
     private var anotherPeerHoldsInput: Bool {
         Self.heldInputOwner.map { $0 !== self } ?? false
     }
@@ -175,8 +183,10 @@ final class GuestScreenInput {
     }
 
     func releaseAllInput() {
+        requiresNeutralControls = false
         if hasTrackpadContacts { _ = sendTrackpadContacts([]) }
         releasePointer()
+        releaseControls(except: .init())
         releaseModifiers(except: [])
     }
 
@@ -190,17 +200,104 @@ final class GuestScreenInput {
     static func releaseHeldInput() { heldInputOwner?.releaseAllInput() }
 
     private func releaseOwnershipIfIdle() {
-        if heldModifiers.isEmpty, drag == nil, !hasTrackpadContacts, Self.heldInputOwner === self { Self.heldInputOwner = nil }
+        if heldModifiers.isEmpty, !hasHeldControls, drag == nil, !hasTrackpadContacts, Self.heldInputOwner === self { Self.heldInputOwner = nil }
     }
 
     private func flags(with extra: [GuestInputFrame.Modifier]) -> [GuestInputFrame.Modifier] {
-        GuestInputFrame.Modifier.allCases.filter { heldModifiers.contains($0) || extra.contains($0) }
+        let physical = Set(heldKeys.compactMap(\.modifier))
+        return GuestInputFrame.Modifier.allCases.filter { heldModifiers.contains($0) || physical.contains($0) || extra.contains($0) }
+    }
+
+    private func releaseControls(except wanted: GuestInputFrame.HeldControls) {
+        for button in GuestInputFrame.MouseButton.allCases where !wanted.mouse.contains(button) {
+            guard let lastPoint = heldMouse.removeValue(forKey: button) else { continue }
+            let action: PointerAction = button == .primary ? .up : .rightUp
+            _ = environment.post(.pointer(action, environment.cursorLocation() ?? lastPoint, modifiers: flags(with: [])), .desktop)
+        }
+        for key in heldKeys.sorted(by: { ($0.modifier == nil ? 0 : 1) < ($1.modifier == nil ? 0 : 1) })
+            where !wanted.keys.contains(key) {
+            heldKeys.remove(key)
+            if heldModifiers.contains(where: { $0.physicalKey == key }) { continue }
+            _ = environment.post(.physicalKey(key, down: false, flags: flags(with: []), focusedPID: heldDestination?.keyboardPID), .desktop)
+        }
+        if !hasHeldControls {
+            heldDestination = nil
+            focusWatch?.cancel()
+            focusWatch = nil
+            releaseOwnershipIfIdle()
+        }
+    }
+
+    /// A stationary finger sends no more packets. Recheck focus even if the viewer stays idle.
+    private func watchHeldDestination(_ destination: Destination) {
+        heldDestination = destination
+        guard focusWatch == nil else { return }
+        focusWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self, let display = self.display else { return }
+                if self.grantRejection(for: display) != nil || self.environment.keyboardDestination(display.bounds) != destination ||
+                    self.blocksKeyboard(to: destination) || !self.heldMouse.isEmpty && !self.canHoldPointer(on: display) {
+                    self.releaseAllInput()
+                    self.requiresNeutralControls = true
+                    return
+                }
+            }
+        }
+    }
+
+    private func canHoldPointer(on display: GuestScreenDisplay) -> Bool {
+        guard let point = environment.cursorLocation(), display.normalizedCursorPosition(point) != nil else { return false }
+        return !blocksPointer(at: point)
+    }
+
+    private func applyControls(_ wanted: GuestInputFrame.HeldControls, on display: GuestScreenDisplay) -> HandlingResult {
+        if wanted.isEmpty {
+            releaseControls(except: wanted)
+            requiresNeutralControls = false
+            return .applied
+        }
+        guard !requiresNeutralControls else { return .applied }
+        guard let destination = environment.keyboardDestination(display.bounds) else { return reject(.focusUnavailable) }
+        if blocksKeyboard(to: destination) { return reject(.jikaControlBlocked) }
+        if !wanted.mouse.isEmpty, drag != nil { return reject(.invalidGestureState) }
+        let mousePoint = wanted.mouse.isEmpty ? nil : environment.cursorLocation()
+        if !wanted.mouse.isEmpty {
+            guard let mousePoint, display.normalizedCursorPosition(mousePoint) != nil else { return reject(.focusUnavailable) }
+            if blocksPointer(at: mousePoint) { return reject(.jikaControlBlocked) }
+        }
+        releaseControls(except: wanted)
+        heldDestination = destination
+        // Press modifiers before keys so a simultaneous chord has the intended flags.
+        for key in wanted.keys.sorted(by: { ($0.modifier == nil ? 1 : 0) < ($1.modifier == nil ? 1 : 0) })
+            where !heldKeys.contains(key) {
+            if !heldModifiers.contains(where: { $0.physicalKey == key }) {
+                let flags = flags(with: key.modifier.map { [$0] } ?? [])
+                if let failure = environment.post(.physicalKey(key, down: true, flags: flags, focusedPID: destination.keyboardPID), .desktop) {
+                    return reject(failure)
+                }
+            }
+            heldKeys.insert(key)
+        }
+        if let mousePoint {
+            for button in wanted.mouse where heldMouse[button] == nil {
+                let action: PointerAction = button == .primary ? .down : .rightDown
+                if let failure = environment.post(.pointer(action, mousePoint, modifiers: flags(with: [])), .desktop) {
+                    return reject(failure)
+                }
+                heldMouse[button] = mousePoint
+            }
+        }
+        Self.heldInputOwner = self
+        watchHeldDestination(destination)
+        return .applied
     }
 
     private func releaseModifiers(except keep: Set<GuestInputFrame.Modifier>) {
         for modifier in GuestInputFrame.Modifier.allCases.reversed()
         where heldModifiers.contains(modifier) && !keep.contains(modifier) {
             heldModifiers.remove(modifier)
+            if heldKeys.contains(modifier.physicalKey) { continue }
             _ = environment.post(.modifier(modifier, down: false, flags: flags(with: [])), .desktop)
         }
         releaseOwnershipIfIdle()
@@ -209,7 +306,8 @@ final class GuestScreenInput {
     private func applyHeldModifiers(_ desired: Set<GuestInputFrame.Modifier>) -> Rejection? {
         releaseModifiers(except: desired)
         for modifier in GuestInputFrame.Modifier.allCases where desired.contains(modifier) && !heldModifiers.contains(modifier) {
-            if let reason = environment.post(.modifier(modifier, down: true, flags: flags(with: [modifier])), .desktop) {
+            if !heldKeys.contains(modifier.physicalKey),
+               let reason = environment.post(.modifier(modifier, down: true, flags: flags(with: [modifier])), .desktop) {
                 return reason
             }
             heldModifiers.insert(modifier)
@@ -222,6 +320,7 @@ final class GuestScreenInput {
     func handle(_ frame: GuestInputFrame) -> HandlingResult {
         guard let display else { return .revoked(.missingGrant) }
         guard frame.isValid else { return reject(.invalidFrame) }
+        if case .heldControls(let wanted) = frame, wanted.isEmpty { return applyControls(wanted, on: display) }
         if case .heldModifiers(let requested) = frame, Set(requested).isSubset(of: heldModifiers) {
             releaseModifiers(except: Set(requested))
             if hasTrackpadContacts, let reason = grantRejection(for: display) { return reject(reason) }
@@ -229,11 +328,17 @@ final class GuestScreenInput {
         }
         if let reason = grantRejection(for: display) { return reject(reason) }
         if anotherPeerHoldsInput { return reject(.inputInUse) }
+        if let heldDestination, environment.keyboardDestination(display.bounds) != heldDestination {
+            let result = reject(.focusUnavailable)
+            requiresNeutralControls = true
+            return result
+        }
         if hasTrackpadContacts {
             guard case .trackpad = frame else { return reject(.invalidGestureState) }
         }
 
         switch frame {
+        case .heldControls(let wanted): return applyControls(wanted, on: display)
         case .trackpad(let sample): return handleTrackpad(sample, on: display)
         case .wakeDisplay:
             return reject(.invalidFrame) // The capture session handles wake requests without posting input.
@@ -254,13 +359,16 @@ final class GuestScreenInput {
             guard let point = display.point(x: x, y: y) else { return reject(.displayGeometry) }
             let action: PointerAction
             switch frame {
-            case .movePointer: action = .move
+            case .movePointer: action = heldMouse[.primary] != nil ? .drag : heldMouse[.secondary] != nil ? .rightDrag : .move
             case .doubleClick, .modifiedPointer(.doubleClick, _, _, _): action = .doubleClick
             case .secondaryClick, .modifiedPointer(.secondaryClick, _, _, _): action = .secondaryClick
             case .modifiedPointer(.middleClick, _, _, _): action = .middleClick
             case .modifiedPointer(.backClick, _, _, _): action = .backClick
             case .modifiedPointer(.forwardClick, _, _, _): action = .forwardClick
             default: action = .click
+            }
+            if !heldMouse.isEmpty {
+                guard case .movePointer = frame else { return reject(.invalidGestureState) }
             }
             var modifiers = flags(with: [])
             if case .modifiedPointer(_, _, _, let momentary) = frame { modifiers = flags(with: momentary) }
@@ -298,8 +406,16 @@ final class GuestScreenInput {
             if let reason = applyHeldModifiers(previous) { return reject(reason) }
             return .applied
         case .key(let key, let modifiers):
+            if heldKeys.contains(key) || heldModifiers.contains(where: { $0.physicalKey == key }) { return .applied }
             guard let destination = environment.keyboardDestination(display.bounds) else { return reject(.focusUnavailable) }
             let effective = flags(with: modifiers)
+            if let modifier = key.modifier {
+                if blocksKeyboard(to: destination) { return reject(.jikaControlBlocked) }
+                let down = Event.physicalKey(key, down: true, flags: flags(with: modifiers + [modifier]), focusedPID: destination.keyboardPID)
+                let result = dispatch(down, to: .desktop)
+                guard result == .applied else { return result }
+                return dispatch(.physicalKey(key, down: false, flags: effective, focusedPID: destination.keyboardPID), to: .desktop)
+            }
             if Self.isSystemShortcut(key, modifiers: effective) {
                 let previous = heldModifiers
                 if let reason = applyHeldModifiers(Set(effective)) { return reject(reason) }
@@ -319,7 +435,7 @@ final class GuestScreenInput {
         case .began, .moved:
             let expectedPhase: TrackpadContactFrame.Phase = hasTrackpadContacts ? .moved : .began
             guard sample.phase == expectedPhase, !hasTrackpadContacts || sample.contacts.count == trackpadContactCount,
-                  drag == nil, heldModifiers.isEmpty else {
+                  drag == nil, heldModifiers.isEmpty, !hasHeldControls else {
                 return reject(.invalidGestureState)
             }
             guard let cursor = environment.cursorLocation(), display.normalizedCursorPosition(cursor) != nil else {
@@ -357,6 +473,7 @@ final class GuestScreenInput {
 
     private func handleDrag(_ action: PointerAction, x: Double, y: Double, display: GuestScreenDisplay,
                             modifiers: [GuestInputFrame.Modifier] = []) -> HandlingResult {
+        if !heldMouse.isEmpty { return reject(.invalidGestureState) }
         if action != .down && drag == nil { return .applied }
         if action == .down && drag != nil { return reject(.invalidGestureState) }
         guard let point = display.point(x: x, y: y) else { return reject(.displayGeometry) }
@@ -633,6 +750,15 @@ final class GuestScreenInput {
         if case .modifier(let modifier, false, let remaining) = event {
             return postModifier(modifier, down: false, flags: remaining, source: source) ? nil : .eventCreationFailed
         }
+        if case .physicalKey(let key, false, let flags, _) = event {
+            return postPhysicalKey(key, down: false, flags: flags, source: source)
+        }
+        if case .pointer(let action, let point, let flags) = event, action == .up || action == .rightUp {
+            guard let releases = pointerEvents(for: action, at: point, source: source, flags: modifierFlags(flags))
+            else { return .eventCreationFailed }
+            for release in releases { release.post(tap: .cghidEventTap) }
+            return nil
+        }
         guard GuestScreenSystemSession.isActive else { return .inactiveSession }
         // Only JIKA's own editor needs its local input adapter. External input
         // goes through Quartz so macOS decides where and whether to deliver it.
@@ -667,6 +793,10 @@ final class GuestScreenInput {
             guard destination == .desktop ? isSystemShortcut(key, modifiers: modifiers) : destination.keyboardPID == pid
             else { return .focusUnavailable }
             return postKey(key.virtualCode, flags: modifierFlags(modifiers), focusedPID: pid, source: source)
+        case .physicalKey(let key, let down, let flags, let pid):
+            guard destination == .desktop, NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            else { return .focusUnavailable }
+            return postPhysicalKey(key, down: down, flags: flags, source: source)
         case .systemShortcut(let shortcut, let pid):
             guard destination == .desktop else { return .focusUnavailable }
             return postKey(shortcut.keyCode, flags: shortcut.flags, focusedPID: pid, source: source)
@@ -762,6 +892,15 @@ final class GuestScreenInput {
         case .up:
             sequence = [(.leftMouseUp, 1)]
             button = .left
+        case .rightDown:
+            sequence = [(.rightMouseDown, 1)]
+            button = .right
+        case .rightDrag:
+            sequence = [(.rightMouseDragged, 1)]
+            button = .right
+        case .rightUp:
+            sequence = [(.rightMouseUp, 1)]
+            button = .right
         }
         let events = sequence.compactMap { step -> CGEvent? in
             guard let event = CGEvent(mouseEventSource: source, mouseType: step.type,
@@ -805,6 +944,17 @@ final class GuestScreenInput {
             }
             event.post(tap: .cghidEventTap)
         }
+        return nil
+    }
+
+    private static func postPhysicalKey(_ key: GuestInputFrame.Key, down: Bool, flags: [GuestInputFrame.Modifier],
+                                        source: CGEventSource) -> Rejection? {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: key.virtualCode, keyDown: down) else {
+            return .eventCreationFailed
+        }
+        if key.modifier != nil { event.type = .flagsChanged }
+        event.flags = modifierFlags(flags).union(event.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
+        event.post(tap: .cghidEventTap)
         return nil
     }
 
@@ -881,7 +1031,8 @@ extension GuestScreenInput.Environment {
 }
 
 extension GuestInputFrame.Key {
-    private static let keysByVirtualCode = Dictionary(uniqueKeysWithValues: allCases.map { ($0.virtualCode, $0) })
+    // The hardware viewer forwards modifier transitions separately from physical key strokes.
+    private static let keysByVirtualCode = Dictionary(uniqueKeysWithValues: allCases.filter { $0.modifier == nil }.map { ($0.virtualCode, $0) })
 
     init?(virtualCode: CGKeyCode) {
         guard let key = Self.keysByVirtualCode[virtualCode] else { return nil }
@@ -904,6 +1055,15 @@ extension GuestInputFrame.Key {
         case .end: return CGKeyCode(kVK_End)
         case .pageUp: return CGKeyCode(kVK_PageUp)
         case .pageDown: return CGKeyCode(kVK_PageDown)
+        case .insert: return CGKeyCode(kVK_Help)
+        case .shiftLeft: return CGKeyCode(kVK_Shift)
+        case .shiftRight: return CGKeyCode(kVK_RightShift)
+        case .controlLeft: return CGKeyCode(kVK_Control)
+        case .controlRight: return CGKeyCode(kVK_RightControl)
+        case .altLeft: return CGKeyCode(kVK_Option)
+        case .altRight: return CGKeyCode(kVK_RightOption)
+        case .metaLeft: return CGKeyCode(kVK_Command)
+        case .metaRight: return CGKeyCode(kVK_RightCommand)
         case .a: return CGKeyCode(kVK_ANSI_A)
         case .c: return CGKeyCode(kVK_ANSI_C)
         case .d: return CGKeyCode(kVK_ANSI_D)

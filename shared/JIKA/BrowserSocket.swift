@@ -144,13 +144,17 @@ enum BrowserSocketBridge {
 #if os(macOS)
 @MainActor
 enum BrowserHostConnection {
-    static func connect(host: String, port: UInt16, stream: BrowserTunnelStream) async throws {
+    static func connect(host: String, port: UInt16, stream: BrowserTunnelStream, tls: NWProtocolTLS.Options? = nil) async throws {
         guard !host.isEmpty, let port = NWEndpoint.Port(rawValue: port), port != .any else {
             throw URLError(.badURL)
         }
         let options = NWProtocolTCP.Options()
         options.connectionTimeout = 15
-        let params = NWParameters(tls: nil, tcp: options)
+        if let tls {
+            sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, host)
+            sec_protocol_options_add_tls_application_protocol(tls.securityProtocolOptions, "http/1.1")
+        }
+        let params = NWParameters(tls: tls, tcp: options)
         let socket = BrowserSocket(NWConnection(host: NWEndpoint.Host(host), port: port, using: params))
         stream.onClose = { socket.close() }
         do {

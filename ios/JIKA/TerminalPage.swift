@@ -48,48 +48,8 @@ struct TerminalPage: View {
                                       splitControl: showsSplitControl ? splitMenu : nil)
                     .environment(\.colorScheme, .dark)
             }
-            let layout = presentationOnly ? AnyLayout(ZStackLayout()) : AnyLayout(HStackLayout(spacing: 0))
-            layout {
-                terminal(primary, side: .left)
-                    .opacity(presentationOnly ? 0 : 1)
-                    .allowsHitTesting(!presentationOnly)
-                    .accessibilityHidden(presentationOnly)
-                if isSplit { Rectangle().fill(JIKAStyle.separator).frame(width: 1) }
-                if right != nil || presentation != nil {
-                    ZStack {
-                        if let right {
-                            rightPane(right)
-                                .opacity(presentation == nil ? 1 : 0)
-                                .allowsHitTesting(presentation == nil)
-                                .accessibilityHidden(presentation != nil)
-                        }
-                        if let presentation {
-                            PeerPresentationView(request: presentation, close: { closePresentation(presentation) }) { url in
-                                browserPane(url: url, close: { closePresentation(presentation) })
-                            }
-                            .id(presentation.id)
-                        }
-                    }
-                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
-                    .clipped()
-                }
-            }
-            .environment(\.splitKeyboardHeight, isSplit ? sharedKeyboardHeight : 0)
-            .ignoresSafeArea(.container, edges: cameraEdge)
-            if isSplit {
-                let display = (focusedTerminal ?? primary).display
-                let writable = focusedTerminal?.state == .active && model.remoteTerminalInputAllowed
-                Group {
-                    if keyboardMode == .custom {
-                        SplitKeyboardBar(display: display, browser: focusedBrowser, terminalWritable: writable,
-                                         setMode: setSharedKeyboardMode)
-                    } else {
-                        SplitAccessoryBar(display: display, browser: focusedBrowser, terminalWritable: writable,
-                                          mode: keyboardMode, setMode: setSharedKeyboardMode)
-                    }
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sharedKeyboardHeight = $0 }
-                .ignoresSafeArea(.container, edges: cameraEdge)
+            GeometryReader { area in
+                sessionArea(availableHeight: area.size.height)
             }
         }
         .background {
@@ -128,7 +88,9 @@ struct TerminalPage: View {
             keyboardMode = .closed
             closeSplit()
         }
-        .onChange(of: browser.allowed) { _, allowed in
+        // Revocation also tears down the child browser immediately. Consume that same
+        // permission event here even if SwiftUI coalesces the child's view updates.
+        .onReceive(browser.$allowed) { allowed in
             if !allowed, case .browser = right { closeSplit() }
         }
         .onChange(of: model.secondaryTerminal?.tabID) { old, new in
@@ -156,6 +118,56 @@ struct TerminalPage: View {
         }
         .onChange(of: model.remoteTerminalSplitSupported) { _, allowed in
             if !allowed, case .terminal = right { closeSplit() }
+        }
+    }
+
+    private func sessionArea(availableHeight: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            let layout = presentationOnly ? AnyLayout(ZStackLayout()) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                terminal(primary, side: .left)
+                    .opacity(presentationOnly ? 0 : 1)
+                    .allowsHitTesting(!presentationOnly)
+                    .accessibilityHidden(presentationOnly)
+                if isSplit { Rectangle().fill(JIKAStyle.separator).frame(width: 1) }
+                if right != nil || presentation != nil {
+                    ZStack {
+                        if let right {
+                            rightPane(right)
+                                .opacity(presentation == nil ? 1 : 0)
+                                .allowsHitTesting(presentation == nil)
+                                .accessibilityHidden(presentation != nil)
+                        }
+                        if let presentation {
+                            PeerPresentationView(request: presentation, close: { closePresentation(presentation) }) { url in
+                                browserPane(url: url, close: { closePresentation(presentation) })
+                            }
+                            .id(presentation.id)
+                        }
+                    }
+                    .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                }
+            }
+            .environment(\.splitKeyboardHeight, isSplit ? sharedKeyboardHeight : 0)
+            .ignoresSafeArea(.container, edges: cameraEdge)
+            if isSplit {
+                let display = (focusedTerminal ?? primary).display
+                let writable = focusedTerminal?.state == .active && model.remoteTerminalInputAllowed
+                VStack(spacing: 0) {
+                    SplitKeyboardBar(display: display, browser: focusedBrowser, terminalWritable: writable,
+                                     visible: keyboardMode == .custom,
+                                     maximumHeight: max(1, availableHeight - ViewerMenuPlacement.targetSize),
+                                     setMode: setSharedKeyboardMode)
+                        .modifier(SessionKeyboardLayout(model.terminalKeyboardLayout))
+                    if keyboardMode != .custom {
+                        SplitAccessoryBar(display: display, browser: focusedBrowser, terminalWritable: writable,
+                                          mode: keyboardMode, setMode: setSharedKeyboardMode)
+                    }
+                }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { sharedKeyboardHeight = $0 }
+                .ignoresSafeArea(.container, edges: cameraEdge)
+            }
         }
     }
 

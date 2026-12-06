@@ -147,7 +147,7 @@ final class BrowserKeyboardInput: NSObject, ObservableObject, WKScriptMessageHan
             document.addEventListener('focusin', request, true);
             document.addEventListener('click', request, true);
             const names = {returnKey:'Enter', space:' ', tab:'Tab', escape:'Escape', backspace:'Backspace',
-                delete:'Delete', leftArrow:'ArrowLeft', rightArrow:'ArrowRight', upArrow:'ArrowUp', downArrow:'ArrowDown',
+                delete:'Delete', insert:'Insert', leftArrow:'ArrowLeft', rightArrow:'ArrowRight', upArrow:'ArrowUp', downArrow:'ArrowDown',
                 home:'Home', end:'End', pageUp:'PageUp', pageDown:'PageDown'};
             globalThis.jikaEdit = (value, literal, modifiers) => {
                 const el = editor();

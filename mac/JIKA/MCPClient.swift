@@ -36,12 +36,12 @@ final class MCPClient {
         DispatchQueue.global().async { [weak self, socket] in
             var descriptor: Int32 = -1
             let mode = jika_receive_mode(socket.fileDescriptor, &descriptor)
-            guard mode == JikaMCP || mode == JikaSend else {
+            guard mode >= 0 else {
                 DispatchQueue.main.async { self?.closeClient() }
                 return
             }
             let file = descriptor >= 0 ? FileHandle(fileDescriptor: descriptor, closeOnDealloc: true) : nil
-            var requestedSend = false
+            var receivedCommand = false
             var pending = Data()
             var buffer = [UInt8](repeating: 0, count: 8192)
             readLoop: while true {
@@ -54,12 +54,16 @@ final class MCPClient {
                     guard line.count <= 64 * 1024 else { break readLoop }
                     if !line.isEmpty {
                         let data = Data(line)
-                        if let file {
-                            guard !requestedSend else { break readLoop }
-                            requestedSend = true
-                            DispatchQueue.main.sync { self?.receiveSend(data, file: file) }
-                        } else {
+                        if mode == JikaMCP {
                             DispatchQueue.main.sync { self?.receive(data) }
+                        } else {
+                            guard !receivedCommand else { break readLoop }
+                            receivedCommand = true
+                            DispatchQueue.main.sync {
+                                guard let self else { return }
+                                if mode == JikaList { self.send(["devices": self.service.sendDeviceList()]) }
+                                else { self.receiveCommand(data, mode: mode, file: file) }
+                            }
                         }
                     }
                     pending.removeSubrange(...end)
@@ -119,14 +123,18 @@ final class MCPClient {
         }
     }
 
-    private func receiveSend(_ data: Data, file: FileHandle) {
-        calls["send"] = Task {
-            defer { calls["send"] = nil }
+    private func receiveCommand(_ data: Data, mode: Int32, file: FileHandle?) {
+        calls["command"] = Task {
+            defer { calls["command"] = nil }
             do {
                 let request = try JSONDecoder().decode([String: String].self, from: data)
-                guard let target = request["target"] else { throw MCPFailure("Missing destination.") }
-                let saved = try await service.sendOnce(file: file, target: target, folder: request["folder"])
-                send(["saved": saved])
+                if mode == JikaSend, let file {
+                    send(["saved": try await service.sendOnce(file: file, target: request["target"], folder: request["folder"])])
+                } else if mode == JikaOpen, let file {
+                    send(["opened": try await service.presentOnce(.file(file), target: request["target"])])
+                } else if mode == JikaBrowser, let url = request["url"] {
+                    send(["opened": try await service.presentOnce(.browser(url), target: request["target"])])
+                } else { throw MCPFailure("Invalid command.") }
             } catch {
                 send(["error": error.localizedDescription])
             }

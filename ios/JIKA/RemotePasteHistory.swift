@@ -29,6 +29,18 @@ final class RemotePasteHistory: ObservableObject {
         }
     }
 
+    func clear() throws {
+        // Finish queued writes before deleting so an older snapshot cannot restore the history.
+        try Self.storage.sync {
+            do {
+                try FileManager.default.removeItem(at: fileURL)
+            } catch CocoaError.fileNoSuchFile {
+                // History may not have been written yet.
+            }
+        }
+        entries.removeAll()
+    }
+
     func record(_ text: String) {
         guard !text.isEmpty else { return }
         // Terminals can distinguish byte sequences that look identical on screen.

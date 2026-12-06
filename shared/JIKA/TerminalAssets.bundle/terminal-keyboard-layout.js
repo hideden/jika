@@ -114,6 +114,13 @@
     function appendIcon(element, key) {
         element.append(icons.content.getElementById(iconTemplates[key]).content.cloneNode(true));
     }
+    const definitionIcons = {hideKeyboard: "Hide", openSystemKeyboard: "System", shift: "Shift", enter: "Enter",
+        backspace: "Backspace", cursorPad: "CursorPad", pagePad: "PagePad", showShortcuts: "Shortcuts"};
+    function appendDefinitionIcon(element, name) {
+        if (!Object.hasOwn(definitionIcons, name)) return false;
+        appendIcon(element, definitionIcons[name]);
+        return true;
+    }
     function installAccessoryIcons(row) {
         for (const button of row.querySelectorAll("button[data-icon]")) {
             if (!button.querySelector(":scope > svg")) appendIcon(button, button.dataset.icon);
@@ -126,11 +133,6 @@
         id, Math.max(...family.rows.map(row => row.keys.filter(key => key.gap).length))
     ]));
 
-    function closestScreen(screens, width) {
-        return screens.reduce((nearest, screen) =>
-            Math.abs(screen.width - width) < Math.abs(nearest.width - width) ? screen : nearest);
-    }
-
     function sidePadding(screen, safeInset) {
         if (!Number.isFinite(safeInset)) return screen.pad.side;
         // The phone and outer Duo landscape reference margins include the camera.
@@ -140,39 +142,38 @@
     }
 
     function geometry(options) {
-        const {width, height, safeInsets = {}} = options;
+        const {width, height, display, safeInsets = {}} = options;
         const viewportWidth = options.viewportWidth ?? width;
-        const orientation = width > height ? "landscape" : "portrait";
-        const screens = spec.screens.filter(screen => screen.orientation === orientation);
-        const ipad = screens.find(screen => screen.id === "ipad-" + orientation);
-        const phoneScreens = screens.filter(screen => screen !== ipad);
-        let screen;
-        if (options.isPad) {
-            screen = ipad;
-        } else if (orientation === "portrait") {
-            screen = closestScreen(phoneScreens, width);
-        } else if (width >= height * 1.6) {
-            // Conventional iPhones have a wider aspect ratio than either Duo display.
-            screen = phoneScreens.find(screen => screen.id === "iphone-landscape");
-        } else {
-            screen = closestScreen(phoneScreens.filter(screen => screen.id !== "iphone-landscape"), width);
-        }
+        const horizontal = display?.horizontal ?? (width > height);
+        const orientation = horizontal ? "horizontal" : "vertical";
+        const screenOrientation = horizontal ? "landscape" : "portrait";
+        const short = Math.min(display?.width ?? width, display?.height ?? height);
+        const long = Math.max(display?.width ?? width, display?.height ?? height);
+        const aspect = display?.aspectRatio ?? long / short;
+        const duoScreens = spec.screens.filter(s => s.orientation === "portrait" && s.id.startsWith("duo-"));
+        const nearestDuo = duoScreens.reduce((a, b) => Math.abs(short - a.width) <= Math.abs(short - b.width) ? a : b);
+        const device = options.isPad ? "ipad" : aspect >= 1.6 ? "iphone" : nearestDuo.id.replace("-portrait", "");
+        const standardID = options.screenSharing === true ? "jika-standard-desktop" : "jika-standard-terminal";
+        const standard = spec.standardSets[standardID];
+        const slot = standard.layouts.find(slot => slot.device === device && slot.orientation === orientation);
+        let screen = spec.screens.find(s => s.id === device + "-" + screenOrientation);
         const left = sidePadding(screen, safeInsets.left);
         const right = sidePadding(screen, safeInsets.right);
         const availableWidth = viewportWidth - left - right;
-        let family = screen.family;
+        // Built-in rows adapt to the space in their pane. The user's slot belongs to the display.
+        let family = slot.family;
         if (!options.isPad) {
             const widthFamily = spec.familyByWidth.find(rule => rule.max === undefined || availableWidth <= rule.max).family;
-            if (orientation === "portrait") {
+            if (!horizontal && widthFamily !== screen.family) {
                 family = widthFamily;
-                screen = phoneScreens.find(screen => screen.family === family);
-            } else if (widthFamily !== "c15") {
+                screen = spec.screens.find(s => s.orientation === screenOrientation && s.family === family);
+            } else if (horizontal && widthFamily !== "c15") {
                 family = widthFamily;
             }
         }
         const bottom = Number.isFinite(safeInsets.bottom) ? Math.max(0, safeInsets.bottom) : screen.pad.bottom;
         const pitch = (availableWidth - blockCounts[family] * screen.blockGap + screen.gap) / spec.families[family].columns;
-        return {family, screen, pitch, left, right, bottom};
+        return {family, screen, pitch, left, right, bottom, device, orientation, standardID, standard};
     }
 
     function shiftedValue(button) {
@@ -287,42 +288,54 @@
         preview.tile.remove();
         delete button.dataset.preview;
         delete button.dataset.previewDirection;
+        delete button.dataset.flickValue;
         previews.delete(button);
         updateCoveredKey(preview.target);
     }
 
     function showFlickPreview(button, direction, action) {
-        clearFlickPreview(button);
         const root = button.closest("#terminal-custom-keys");
-        if (!root || !action || !opposite[direction]) return;
+        const board = button.closest(".definition-board");
+        const label = board ? action : labels[action] ?? action;
+        if (!root || !label || !opposite[direction]) { clearFlickPreview(button); return; }
+        if (button.dataset.previewDirection === direction && button.dataset.preview === label) return;
+        clearFlickPreview(button);
         const style = getComputedStyle(root);
         const metric = name => parseFloat(style.getPropertyValue("--key-" + name));
         const rect = button.getBoundingClientRect();
         const centerX = (rect.left + rect.right) / 2;
-        const width = metric("pitch") - metric("gap");
-        const horizontal = direction === "Left" || direction === "Right";
-        const gap = metric(horizontal ? "gap" : "row-gap");
         const viewport = window.visualViewport;
         const minX = viewport?.offsetLeft ?? 0;
         const minY = viewport?.offsetTop ?? 0;
         const maxX = minX + (viewport?.width ?? window.innerWidth);
         const maxY = minY + (viewport?.height ?? window.innerHeight);
-        const room = {Up: rect.top - minY, Down: maxY - metric("bottom") - rect.bottom,
+        const keyWidth = metric("pitch") - metric("gap");
+        const width = Math.min(maxX - minX, board ? clamp(rect.width - 4, 24, Math.max(24, keyWidth)) : keyWidth);
+        const keyHeight = Math.min(maxY - minY, board ? clamp(rect.height - 4, 24, Math.max(24, metric("height"))) : rect.height);
+        const room = {Up: rect.top - minY, Down: maxY - (board ? 0 : metric("bottom")) - rect.bottom,
                       Left: rect.left - minX, Right: maxX - rect.right};
-        // The top row previews an upward flick over the content above the keyboard.
-        const aboveKeyboard = direction === "Up" && button.parentElement === root.firstElementChild;
+        const horizontalSide = side => side === "Left" || side === "Right";
+        const gapFor = side => metric(horizontalSide(side) ? "gap" : "row-gap");
+        const required = side => gapFor(side) + (horizontalSide(side) ? width : keyHeight);
+        // Native keyboards can present a top-row preview above their web view.
+        const aboveKeyboard = !board && direction === "Up" && button.parentElement === root.firstElementChild;
         let side = direction;
-        let target = adjacentKey(button, side, centerX);
-        const required = gap + (horizontal ? width : rect.height);
-        if (!aboveKeyboard && !target && room[side] < required && room[opposite[side]] > room[side]) {
+        // Defined keys are free-standing rectangles. DOM order need not match any direction.
+        let target = board ? null : adjacentKey(button, side, centerX);
+        if (board && room[side] < required(side)) {
+            const alternatives = [side, opposite[side], ...(horizontalSide(side) ? ["Up", "Down"] : ["Left", "Right"])];
+            side = alternatives.find(candidate => room[candidate] >= required(candidate)) ??
+                alternatives.reduce((best, candidate) => room[candidate] / required(candidate) > room[best] / required(best) ? candidate : best);
+        } else if (!board && !aboveKeyboard && !target && room[side] < required(side) && room[opposite[side]] > room[side]) {
             side = opposite[side];
             target = adjacentKey(button, side, centerX);
         }
+        const gap = gapFor(side);
         const bounds = target?.getBoundingClientRect();
-        const height = bounds?.height ?? rect.height;
+        const height = Math.min(bounds?.height ?? keyHeight, maxY - minY);
         let x = centerX - width / 2;
-        let y = rect.top;
-        if (horizontal) {
+        let y = board ? (rect.top + rect.bottom - height) / 2 : rect.top;
+        if (horizontalSide(side)) {
             x = side === "Left" ? (bounds?.right ?? rect.left - gap) - width : (bounds?.left ?? rect.right + gap);
         } else {
             if (bounds) x = clamp(x, bounds.left, bounds.right - width);
@@ -334,13 +347,13 @@
         tile.className = "key-flick-preview";
         tile.setAttribute("aria-hidden", "true");
         tile.dataset.side = side;
-        tile.textContent = labels[action] ?? action;
+        tile.textContent = label;
         tile.style.left = x + "px";
         tile.style.top = y + "px";
         tile.style.width = width + "px";
         tile.style.height = height + "px";
         const textWidth = previewText.measureText(tile.textContent).width;
-        tile.style.fontSize = Math.min(25, 25 * (width - 6) / textWidth) + "px";
+        tile.style.fontSize = Math.max(0, Math.min(25, height - 4, 25 * (width - 6) / Math.max(1, textWidth))) + "px";
         const bridge = {Left: rect.left - (x + width), Right: x - rect.right,
                         Up: rect.top - (y + height), Down: y - rect.bottom};
         tile.style.setProperty("--bridge", Math.max(0, bridge[side]) + 3 + "px");
@@ -355,17 +368,39 @@
         }
         button.dataset.preview = tile.textContent;
         button.dataset.previewDirection = direction;
-        button.append(tile);
+        // Each defined key is a CSS size container and would trap a fixed child.
+        if (board) button.dataset.flickValue = label;
+        (board ?? button).append(tile);
         previews.set(button, {tile, target, labelOffset});
         updateCoveredKey(target);
     }
 
+    function renderablePage(page) {
+        if (!page) return;
+        const [width, rows] = page.size;
+        if (rows >= 1e-4 && rows <= 1e6) return page;
+        // CSS lengths have a finite range; the same rectangles can be expressed in one row unit.
+        return {...page, size:[width, 1], keys:page.keys.map(key => {
+            const [x, y, w, h] = key.rect;
+            return {...key, rect:[x, y / rows, w, h / rows]};
+        })};
+    }
+
     function render(custom, closed, options) {
-        const {family, screen, pitch, left, right, bottom} = geometry(options);
+        const {family, screen, pitch, left, right, bottom, device, orientation, standardID, standard} = geometry(options);
         const temporary = options.numberRowOverride;
-        const full = temporary?.family === family && temporary.orientation === screen.orientation
+        const full = temporary?.family === family && temporary.orientation === screen.orientation &&
+            (!temporary.device || temporary.device === device)
             ? temporary.full : options.full ?? (spec.defaults[screen.orientation] === "full");
+        const mode = full ? "full" : "compact";
+        const pages = options.definitionPages ?? (options.definition && JikaKeyboardDefinition.pages());
+        const selection = pages?.select(options, device, orientation, mode);
+        const board = renderablePage(selection?.page);
+        const windowHeight = options.display?.windowHeight ?? options.height;
+        const padding = screen.pad.top + bottom + 1; // Includes the deck's top border.
+        const availableHeight = options.display?.availableHeight ?? windowHeight;
         custom.dataset.orientation = screen.orientation;
+        custom.dataset.device = device;
         const wrapper = custom.parentElement;
         const metrics = {
             "key-left": left, "key-right": right, "key-bottom": bottom, "key-top": screen.pad.top,
@@ -375,27 +410,38 @@
         for (const [name, value] of Object.entries(metrics)) {
             wrapper.style.setProperty("--" + name, value + "px");
         }
-        // Keep captured pointers (and focus) when only the available width changes.
+        // Imported rectangles cover the safe area edge to edge, independently of the closed bar.
+        for (const side of ["left", "right"]) {
+            if (board) {
+                custom.style.setProperty("--key-" + side, (options.safeInsets?.[side] ?? 0) + "px");
+            } else {
+                custom.style.removeProperty("--key-" + side);
+            }
+        }
         const screenSharing = options.screenSharing === true;
-        if (custom.dataset.family !== family || custom.dataset.full !== String(full) ||
-            custom.dataset.screenSharing !== String(screenSharing)) {
+        const rows = spec.families[family].rows.filter(row => full || !row.fullOnly)
+            .map(row => standard.rowOverrides?.[family]?.[row.id] ?? row);
+        if (board) {
             for (const button of previews.keys()) clearFlickPreview(button);
-            const rows = spec.families[family].rows.filter(row => full || !row.fullOnly).map(row => {
+            const units = board.size[1];
+            const height = Math.max(1, Math.min(windowHeight * board.heightPercent / 100, availableHeight) - padding);
+            const slotMode = device + "/" + orientation + "/" + mode;
+            custom.dataset.page = selection.name;
+            custom.dataset.heightPercent = board.heightPercent;
+            JikaKeyboardDefinition.render(custom, {...options, definition:selection.definition, slotMode, full}, board, height / units);
+        } else if (custom.hasAttribute("data-definition") || custom.dataset.family !== family || custom.dataset.full !== String(full) ||
+            custom.dataset.standardSet !== standardID) {
+            delete custom.dataset.definition;
+            delete custom.dataset.page;
+            delete custom.dataset.heightPercent;
+            custom.style.removeProperty("--definition-row-height");
+            for (const button of previews.keys()) clearFlickPreview(button);
+            const keyRows = rows.map(row => {
                 const keys = full ? row.keys : row.compactKeys ?? row.keys;
                 return {height: row.h, keys: keys.map(raw => normalize(!full && raw.compact ? raw.compact : raw))};
             });
-            if (screenSharing) {
-                // Split a single wide space, retaining its block boundary and total pitch.
-                for (const {keys} of rows) {
-                    const index = keys.findIndex(key => key.k === "Space" && key.w >= 2);
-                    if (index < 0) continue;
-                    const space = keys[index];
-                    keys.splice(index, 1, {k: "Command", gap: space.gap}, {...space, w: space.w - 1, gap: false});
-                    break;
-                }
-            }
-            const shortcutHold = !rows.some(row => row.keys.some(key => key.k === "Shortcuts"));
-            const elements = rows.map(row => {
+            const shortcutHold = !keyRows.some(row => row.keys.some(key => key.k === "Shortcuts"));
+            const elements = keyRows.map(row => {
                 const element = document.createElement("div");
                 element.className = "terminal-keyboard-row";
                 if (row.height) element.style.setProperty("--row-height", row.height);
@@ -403,19 +449,20 @@
                 return element;
             });
             custom.replaceChildren(...elements);
-            custom.dataset.family = family;
-            custom.dataset.full = String(full);
-            custom.dataset.screenSharing = String(screenSharing);
             custom.setAttribute("aria-label", localized("keyboard.custom.title"));
         }
+        custom.dataset.family = family;
+        custom.dataset.full = String(full);
+        custom.dataset.screenSharing = String(screenSharing);
+        custom.dataset.standardSet = standardID;
         if (closed && !closed.childElementCount) {
             closed.replaceChildren(...spec.closedRow.map(key => createKey({k: key}, false)));
             closed.setAttribute("aria-label", localized("keyboard.terminal.keys"));
         }
-        return {family, screen: screen.id, closedRow: {
+        return {family, screen: screen.id, selection, closedRow: {
             keyHeight: screen.keyH, gap: screen.gap, left, right, top: screen.pad.top, bottom
         }};
     }
 
-    window.TerminalKeyboardLayout = {render, installAccessoryIcons, showFlickPreview, clearFlickPreview, paintShiftLabels, shiftedValue};
+    window.TerminalKeyboardLayout = {render, installAccessoryIcons, appendDefinitionIcon, showFlickPreview, clearFlickPreview, paintShiftLabels, shiftedValue};
 })();

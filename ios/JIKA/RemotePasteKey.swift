@@ -4,13 +4,26 @@ import UniformTypeIdentifiers
 
 typealias RemotePasteImageHandler = @MainActor (Result<Data, Error>) -> Void
 
+private extension UIPasteConfiguration {
+    convenience init(acceptsRemoteImages: Bool) {
+        self.init(forAccepting: NSString.self)
+        if acceptsRemoteImages { addAcceptableTypeIdentifiers([UTType.image.identifier]) }
+    }
+}
+
+extension UIPasteboard {
+    func hasRemotePasteContent(acceptsImages: Bool) -> Bool {
+        if hasStrings || (acceptsImages && hasImages) { return true }
+        let configuration = UIPasteConfiguration(acceptsRemoteImages: acceptsImages)
+        return contains(pasteboardTypes: configuration.acceptableTypeIdentifiers)
+    }
+}
+
 extension UIView {
     func acceptsRemotePasteImages(_ enabled: Bool) {
         if let configuration = pasteConfiguration,
            configuration.acceptableTypeIdentifiers.contains(UTType.image.identifier) == enabled { return }
-        let configuration = UIPasteConfiguration(forAccepting: NSString.self)
-        if enabled { configuration.addAcceptableTypeIdentifiers([UTType.image.identifier]) }
-        pasteConfiguration = configuration
+        pasteConfiguration = UIPasteConfiguration(acceptsRemoteImages: enabled)
     }
 
     /// Preserve the destination from the original tap while UIKit loads the clipboard.
@@ -145,6 +158,7 @@ struct RemotePasteKey: View {
 struct RemotePasteHistoryList: View {
     @ObservedObject var history: RemotePasteHistory = .shared
     let select: (String) -> Void
+    @State private var clearError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -161,6 +175,19 @@ struct RemotePasteHistoryList: View {
                 .frame(maxWidth: .infinity)
                 .padding(16)
             } else {
+                Button(role: .destructive) {
+                    do { try history.clear() }
+                    catch { clearError = error.localizedDescription }
+                } label: {
+                    Label("paste.history.clear", systemImage: "trash")
+                        .font(.callout)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .accessibilityIdentifier("paste.history.clear")
+                Divider()
                 ForEach(history.entries) { entry in
                     if entry.id != history.entries.first?.id {
                         Divider().padding(.horizontal, 12)
@@ -186,6 +213,13 @@ struct RemotePasteHistoryList: View {
                     .accessibilityIdentifier("paste.history." + entry.id.uuidString)
                 }
             }
+        }
+        .alert("paste.history.clear.failed", isPresented: Binding(
+            get: { clearError != nil }, set: { if !$0 { clearError = nil } }
+        )) {
+            Button("action.close", role: .cancel) {}
+        } message: {
+            Text(verbatim: clearError ?? "")
         }
     }
 }
@@ -286,11 +320,7 @@ final class RemotePasteKeyView: UIView {
     @objc private func updateClipboardAvailability() {
         guard window != nil else { return }
         // Only inspect available types. UIKit supplies the content after a tap.
-        let clipboard = UIPasteboard.general
-        let acceptedTypes = pasteConfiguration?.acceptableTypeIdentifiers ?? []
-        let hasSupportedContent = clipboard.hasStrings || (onPasteImage != nil && clipboard.hasImages) ||
-            clipboard.contains(pasteboardTypes: acceptedTypes)
-        let canPaste = isUserInteractionEnabled && hasSupportedContent
+        let canPaste = isUserInteractionEnabled && UIPasteboard.general.hasRemotePasteContent(acceptsImages: onPasteImage != nil)
         control.isHidden = !canPaste
         isAccessibilityElement = isUserInteractionEnabled && !canPaste
     }

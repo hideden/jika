@@ -353,6 +353,10 @@ struct PhoneSettings: View {
                 NavigationLink { generalSettings } label: {
                     Label("settings.general", systemImage: "gearshape")
                 }
+                NavigationLink { KeyboardLayoutLibraryView() } label: {
+                    Label("keyboard.library.title", systemImage: "keyboard")
+                }
+                .accessibilityIdentifier("phone.settings.keyboard.layouts")
             }
             .listRowBackground(JIKAStyle.surface)
             Section {

@@ -19,7 +19,7 @@ final class GuestScreenInputTests: XCTestCase {
     private let click = GuestInputFrame.click(x: 0.25, y: 0.5)
 
     func testPhysicalKeyboardKeysRoundTripThroughScreenControl() throws {
-        for key in GuestInputFrame.Key.allCases {
+        for key in GuestInputFrame.Key.allCases where key.modifier == nil {
             let captured = try XCTUnwrap(GuestInputFrame.Key(virtualCode: key.virtualCode))
             let frame = GuestInputFrame.key(captured, modifiers: [.shift])
             let wire = String(decoding: try JSONEncoder().encode(frame), as: UTF8.self)
@@ -34,6 +34,84 @@ final class GuestScreenInputTests: XCTestCase {
         XCTAssertEqual(GuestInputFrame.Key(rawValue: "F12"), .f12)
         XCTAssertNil(GuestInputFrame.Key(virtualCode: CGKeyCode(kVK_Command)))
         XCTAssertNil(GuestInputFrame.Key(virtualCode: .max))
+    }
+
+    func testDefinitionPressesHoldMultipleKeysAndMouseUntilIndividualRelease() throws {
+        let fixture = Fixture()
+        let input = fixture.makeInput()
+        fixture.cursor = fixture.display.point(x: 0.4, y: 0.3)
+        let held = GuestInputFrame.heldControls(.init(keys: [.w, .shiftLeft], mouse: [.primary, .secondary]))
+        XCTAssertEqual(input.handle(held), .revoked(.missingGrant))
+        XCTAssertTrue(input.grant(on: fixture.display))
+        XCTAssertEqual(input.handle(held), .applied)
+        XCTAssertEqual(input.handle(held), .applied)
+        XCTAssertEqual(fixture.posts.count, 4)
+        guard case .physicalKey(.shiftLeft, true, [.shift], _) = fixture.posts[0].event,
+              case .physicalKey(.w, true, [.shift], _) = fixture.posts[1].event else { return XCTFail("missing chord") }
+        XCTAssertEqual(fixture.pointerActions, [.down, .rightDown])
+        XCTAssertEqual(input.handle(.heldControls(.init(keys: [.w], mouse: [.secondary]))), .applied)
+        XCTAssertEqual(input.handle(.key(.space, modifiers: [])), .applied)
+        XCTAssertEqual(input.handle(.movePointer(x: 0.4, y: 0.3)), .applied)
+        input.revoke()
+        XCTAssertFalse(input.hasHeldControls)
+        XCTAssertEqual(fixture.pointerActions, [.down, .rightDown, .up, .rightDrag, .rightUp])
+        guard case .physicalKey(.w, false, [], _) = fixture.posts.last?.event else { return XCTFail("W still held") }
+    }
+
+    func testDefinitionControlsReleaseIfFocusChangesWhileFingerIsStillDown() async throws {
+        let fixture = Fixture()
+        let input = fixture.makeInput()
+        fixture.cursor = fixture.display.point(x: 0.5, y: 0.5)
+        XCTAssertTrue(input.grant(on: fixture.display))
+        let held = GuestInputFrame.heldControls(.init(keys: [.w], mouse: [.primary]))
+        XCTAssertEqual(input.handle(held), .applied)
+        fixture.keyboardTarget = .sessionKeyboard(focusedPID: Fixture.ordinaryPID + 1)
+        let deadline = ContinuousClock.now + .seconds(2)
+        while input.hasHeldControls, .now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(input.hasHeldControls)
+        XCTAssertEqual(input.handle(held), .applied)
+        XCTAssertFalse(input.hasHeldControls)
+        XCTAssertEqual(input.handle(.heldControls(.init())), .applied)
+        XCTAssertEqual(input.handle(held), .applied)
+        XCTAssertTrue(input.hasHeldControls)
+        input.revoke()
+    }
+
+    func testDefinitionButtonsRespectPointerProtectionAndHoldOwnershipAcrossPeers() {
+        let fixture = Fixture()
+        let first = fixture.makeInput()
+        let second = fixture.makeInput()
+        fixture.cursor = fixture.display.point(x: 0.5, y: 0.4)
+        XCTAssertTrue(first.grant(on: fixture.display))
+        XCTAssertTrue(second.grant(on: fixture.display))
+        let held = GuestInputFrame.heldControls(.init(keys: [.w], mouse: [.primary]))
+        fixture.blocksJIKA = true
+        fixture.localPointerTarget = { _ in true }
+        XCTAssertEqual(first.handle(held), .temporarilyUnavailable(.jikaControlBlocked))
+        XCTAssertFalse(first.hasHeldControls)
+        XCTAssertTrue(fixture.posts.isEmpty)
+        fixture.localPointerTarget = { _ in false }
+        XCTAssertEqual(first.handle(held), .applied)
+        XCTAssertEqual(second.handle(held), .temporarilyUnavailable(.inputInUse))
+        XCTAssertEqual(second.handle(.heldControls(.init())), .applied)
+        XCTAssertTrue(first.hasHeldControls)
+        first.releaseAllInput()
+        XCTAssertEqual(second.handle(held), .applied)
+        second.revoke()
+        XCTAssertEqual(fixture.pointerActions, [.down, .up, .down, .up])
+    }
+
+    func testLatchedAndPhysicalShiftReleaseOnlyAfterBothOwnersRelease() {
+        let fixture = Fixture()
+        let input = fixture.makeInput()
+        XCTAssertTrue(input.grant(on: fixture.display))
+        XCTAssertEqual(input.handle(.heldModifiers([.shift])), .applied)
+        XCTAssertEqual(input.handle(.heldControls(.init(keys: [.shiftLeft]))), .applied)
+        XCTAssertEqual(input.handle(.heldModifiers([])), .applied)
+        XCTAssertEqual(fixture.posts.count, 1)
+        XCTAssertEqual(input.handle(.heldControls(.init())), .applied)
+        XCTAssertEqual(fixture.posts.count, 2)
+        guard case .physicalKey(.shiftLeft, false, [], _) = fixture.posts.last?.event else { return XCTFail("Shift still held") }
     }
 
     private func swipe(_ phase: TrackpadContactFrame.Phase, count: UInt8 = 4, y: Double = 0.5) -> GuestInputFrame {

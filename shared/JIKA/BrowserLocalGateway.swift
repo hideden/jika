@@ -28,10 +28,14 @@ final class BrowserLocalGateway {
     @MainActor
     private final class Binding {
         let listener: BrowserLoopbackListener
+        let tls: BrowserLoopbackTLS?
         var grants: [BrowserLoopbackOrigin: BrowserLoopbackGrant] = [:]
         var startup: Task<Void, Error>?
 
-        init(_ listener: BrowserLoopbackListener) { self.listener = listener }
+        init(port: NWEndpoint.Port, secure: Bool) throws {
+            tls = secure ? try BrowserLoopbackTLS() : nil
+            listener = try BrowserLoopbackListener(host: nil, port: port, tls: tls)
+        }
 
         func authorize(_ header: Data, reader: BrowserHTTPReader) throws -> (BrowserLoopbackGrant, BrowserForwardedRequest) {
             for grant in grants.values {
@@ -146,6 +150,7 @@ final class BrowserLocalGateway {
         guard !stopped else { throw CancellationError() }
         if origins[tab] != origin { releaseLoopback(for: tab) }
         guard let origin else { return }
+        guard !origin.secure || tunnel.supportsSecureLoopback else { throw URLError(.unsupportedURL) }
         if let forward = forwards[origin] {
             forward.tabs.insert(tab)
             origins[tab] = origin
@@ -176,11 +181,12 @@ final class BrowserLocalGateway {
     private func bind(_ grant: BrowserLoopbackGrant) async throws {
         let port = grant.origin.port
         if let binding = bindings[port] {
+            guard (binding.tls != nil) == grant.origin.secure else { throw NWError.posix(.EADDRINUSE) }
             binding.grants[grant.origin] = grant
             try await binding.startup?.value
             return
         }
-        let binding = Binding(try BrowserLoopbackListener(host: nil, port: NWEndpoint.Port(rawValue: port)!))
+        let binding = try Binding(port: NWEndpoint.Port(rawValue: port)!, secure: grant.origin.secure)
         bindings[port] = binding
         binding.grants[grant.origin] = grant
         watch(binding.listener)
@@ -192,6 +198,11 @@ final class BrowserLocalGateway {
             }
         }
         try await binding.startup?.value
+    }
+
+    func pinnedLoopbackCertificate(for origin: BrowserLoopbackOrigin) -> SecCertificate? {
+        guard origin.secure, let binding = bindings[origin.port], binding.grants[origin] != nil else { return nil }
+        return binding.tls?.certificate
     }
 
     private func watch(_ listener: BrowserLoopbackListener) {
@@ -286,7 +297,7 @@ final class BrowserLocalGateway {
                     client.grant = grant
                     timeout.cancel()
                     errorStatus = "502 Bad Gateway"
-                    let stream = try await tunnel.open(host: grant.origin.host, port: grant.origin.port)
+                    let stream = try await tunnel.open(host: grant.origin.host, port: grant.origin.port, secureLoopback: grant.origin.secure)
                     client.stream = stream
                     try Task.checkCancellation()
                     try await stream.write(request.headers)
@@ -329,8 +340,8 @@ private final class BrowserLoopbackListener {
     private var startup: CheckedContinuation<Void, Error>?
     var port: NWEndpoint.Port? { listener.port }
 
-    init(host: NWEndpoint.Host?, port: NWEndpoint.Port) throws {
-        let params = NWParameters.tcp
+    init(host: NWEndpoint.Host?, port: NWEndpoint.Port, tls: BrowserLoopbackTLS? = nil) throws {
+        let params = tls?.listenerParameters() ?? NWParameters.tcp
         params.requiredInterfaceType = .loopback
         params.acceptLocalOnly = true
         params.allowLocalEndpointReuse = false

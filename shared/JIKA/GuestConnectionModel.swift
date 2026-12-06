@@ -65,6 +65,7 @@ final class GuestConnectionModel: ObservableObject {
     @Published private(set) var terminalSession: SessionModel?
     @Published private(set) var canSendRemoteControl = false
     @Published private(set) var directSwipeFingerCounts: Set<Int> = []
+    @Published private(set) var supportsDefinitionInput = false
     @Published private(set) var canOfferRemoteControl = false
     @Published private(set) var remoteControlStatus: String?
 
@@ -108,6 +109,7 @@ final class GuestConnectionModel: ObservableObject {
     @Published private(set) var inputTargetRevision = UUID()
     #if os(iOS)
     let screenThumbnail: ScreenThumbnailStore
+    let keyboardLayout = KeyboardLayoutSession(.screen)
     private var lastPresentedImage: CGImage?
     private var thumbnailNeedsUpdate = false
     private(set) lazy var accessoryInput = ScreenAccessoryInput { [weak self] in self?.enqueueRemoteControl($0) }
@@ -609,7 +611,10 @@ final class GuestConnectionModel: ObservableObject {
             #if os(iOS)
             self.inputTargetRevision = UUID()
             #endif
-            self.inputQueue.removeAll { $0 != .frame(.heldModifiers([])) && $0 != .cancel }
+            self.inputQueue.removeAll { input in
+                if case .frame(let frame) = input { return !frame.releasesHeldInput }
+                return input != .cancel
+            }
             self.isRemoteDisplayAsleep = asleep
             #if os(iOS)
             if asleep { self.accessoryInput.releaseAll() }
@@ -1134,8 +1139,10 @@ final class GuestConnectionModel: ObservableObject {
         transport.onGuestControlGrant = { [weak self] grant in
             guard let self, self.generation == attempt, !self.isHost, self.phase == .connected else { return }
             let fingerCounts = self.transport.directSwipeFingerCounts(for: grant)
+            let supportsDefinition = grant != nil && grant == self.transport.definitionInputGrant
             if self.controlGrant == grant {
                 self.directSwipeFingerCounts = self.canSendRemoteControl ? fingerCounts : []
+                self.supportsDefinitionInput = self.canSendRemoteControl && supportsDefinition
                 return
             }
             self.clearControl()
@@ -1143,6 +1150,7 @@ final class GuestConnectionModel: ObservableObject {
                 self.controlGrant = grant
                 self.canSendRemoteControl = grant != nil
                 self.directSwipeFingerCounts = fingerCounts
+                self.supportsDefinitionInput = supportsDefinition
                 GuestDiagnostics.record(grant == nil ? "viewer.control.revoked" : "viewer.control.granted")
             }
         }
@@ -1162,7 +1170,7 @@ final class GuestConnectionModel: ObservableObject {
                 return
             }
             guard !self.controlForWakeOnly, self.screenInput.hasGrant else { return }
-            if case .heldModifiers([]) = frame {
+            if frame.releasesHeldInput {
                 _ = self.screenInput.handle(frame)
                 return
             }
@@ -1179,14 +1187,14 @@ final class GuestConnectionModel: ObservableObject {
                 return
             }
             guard self.inputRecovery == nil else { return }
-            let heldBeforeInput = self.screenInput.hasHeldModifiers
+            let heldBeforeInput = self.screenInput.hasHeldModifiers || self.screenInput.hasHeldControls
             switch self.screenInput.handle(frame) {
             case .applied:
                 if self.remoteControlStatus != nil { self.remoteControlStatus = nil }
             case .temporarilyUnavailable(let reason):
                 switch reason {
                 case .jikaControlBlocked:
-                    if heldBeforeInput || Self.requestsModifierLock(frame) {
+                    if heldBeforeInput || Self.requestsHeldInput(frame) {
                         self.waitForInputTarget(grant: grant)
                     }
                     let message = L("control.app.blocked")
@@ -1195,7 +1203,7 @@ final class GuestConnectionModel: ObservableObject {
                     self.waitForInputTarget(grant: grant)
                     self.remoteControlStatus = L("control.device.busy")
                 default:
-                    if heldBeforeInput || Self.requestsModifierLock(frame) {
+                    if heldBeforeInput || Self.requestsHeldInput(frame) {
                         self.waitForInputTarget(grant: grant)
                     } else {
                         self.remoteControlStatus = L("control.input.send.failed")
@@ -1210,8 +1218,9 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     #if os(macOS)
-    private static func requestsModifierLock(_ frame: GuestInputFrame) -> Bool {
+    private static func requestsHeldInput(_ frame: GuestInputFrame) -> Bool {
         if case .heldModifiers(let modifiers) = frame { return !modifiers.isEmpty }
+        if case .heldControls(let controls) = frame { return !controls.isEmpty }
         return false
     }
 
@@ -1238,6 +1247,7 @@ final class GuestConnectionModel: ObservableObject {
                 guard self.screenInput.canResumeInteraction else { continue }
                 // Inputs still in transit from the previous window must never reach the new one.
                 let freshGrant = UUID()
+                self.screenInput.releaseAllInput()
                 self.controlGrant = freshGrant
                 self.permitsRemoteControl = true
                 self.controlForWakeOnly = false
@@ -1377,7 +1387,7 @@ final class GuestConnectionModel: ObservableObject {
     #if os(macOS)
     func enqueueViewerInput(_ frame: GuestInputFrame, grant: UUID) {
         // A disappearing view still releases any input it owns on the same grant.
-        let releasesInput = frame == .heldModifiers([]) || frame == .trackpad(.init(phase: .cancelled, contacts: []))
+        let releasesInput = frame.releasesHeldInput || frame == .trackpad(.init(phase: .cancelled, contacts: []))
         guard grant == controlGrant, releasesInput || grant == draftInputGrant else { return }
         enqueueRemoteControl(frame)
     }
@@ -1423,7 +1433,8 @@ final class GuestConnectionModel: ObservableObject {
 
     func enqueueRemoteControl(_ frame: GuestInputFrame) {
         guard !isHost, phase == .connected, canSendRemoteControl, frame.isValid, inputQueue.first != .cancel,
-              isRemoteDisplayAsleep == (frame == .wakeDisplay) || frame == .heldModifiers([]), let grant = controlGrant else { return }
+              isRemoteDisplayAsleep == (frame == .wakeDisplay) || frame.releasesHeldInput, let grant = controlGrant else { return }
+        if case .heldControls = frame, !supportsDefinitionInput { return }
         if case let .trackpad(sample) = frame {
             guard !directSwipeFingerCounts.isEmpty,
                   sample.contacts.isEmpty || directSwipeFingerCounts.contains(sample.contacts.count) else { return }
@@ -1476,7 +1487,7 @@ final class GuestConnectionModel: ObservableObject {
                             #endif
                         }
                     case .frame(let frame):
-                        if frame != .heldModifiers([]),
+                        if !frame.releasesHeldInput,
                            displayRevision != inputDisplayRevision || isRemoteDisplayAsleep != (frame == .wakeDisplay) {
                             break sendAttempt
                         }
@@ -1516,6 +1527,7 @@ final class GuestConnectionModel: ObservableObject {
         permitsRemoteControl = false
         canSendRemoteControl = false
         directSwipeFingerCounts = []
+        supportsDefinitionInput = false
         controlGrant = nil
         discardPendingInput()
     }
@@ -1560,6 +1572,7 @@ final class GuestConnectionModel: ObservableObject {
         generation += 1
         #if os(iOS)
         lastPresentedImage = nil
+        keyboardLayout.reset()
         thumbnailNeedsUpdate = false
         if registeredScreenID == nil || reason != nil { screenThumbnail.clear() }
         #endif

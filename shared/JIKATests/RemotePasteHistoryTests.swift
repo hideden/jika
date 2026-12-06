@@ -65,6 +65,9 @@ final class RemotePasteHistoryTests: XCTestCase {
     func testSystemClipboardImageRetainsMarkupPixels() async throws {
         let clipboard = UIPasteboard.withUniqueName()
         defer { UIPasteboard.remove(withName: clipboard.name) }
+        XCTAssertFalse(clipboard.hasRemotePasteContent(acceptsImages: true))
+        clipboard.string = "test"
+        XCTAssertTrue(clipboard.hasRemotePasteContent(acceptsImages: false))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         clipboard.image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24), format: format).image { context in
@@ -76,6 +79,8 @@ final class RemotePasteHistoryTests: XCTestCase {
             annotation.stroke()
         }
         XCTAssertTrue(clipboard.hasImages)
+        XCTAssertTrue(clipboard.hasRemotePasteContent(acceptsImages: true))
+        XCTAssertFalse(clipboard.hasRemotePasteContent(acceptsImages: false))
         var pasted: Result<Data, Error>?
         let ready = expectation(description: "System-provided clipboard image converted")
         loadRemotePaste(from: clipboard.itemProviders, onPasteImage: {
@@ -229,6 +234,28 @@ final class RemotePasteHistoryTests: XCTestCase {
         XCTAssertTrue(store.send(first, recording: true, using: accept))
         XCTAssertEqual(store.entries.map(\.text), [first, second])
         XCTAssertEqual(RemotePasteHistory(fileURL: file).entries.map(\.text), [first, second])
+    }
+
+    func testClearRemovesQueuedHistoryAcrossLaunchesAndAllowsNewEntries() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let store = RemotePasteHistory(fileURL: file)
+        let list = RemotePasteHistoryList(history: store) { _ in XCTFail("Clearing must not paste an entry") }
+        store.record("First entry")
+        let populated = try await renderedRows(list, height: 160, named: "Paste history with clear button")
+        try assertOrder(["Clear History", "First entry"], in: populated)
+
+        store.record("Second entry")
+        try store.clear()
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertTrue(RemotePasteHistory(fileURL: file).entries.isEmpty)
+        let empty = try await renderedRows(list, height: 160, named: "Cleared paste history")
+        XCTAssertTrue(empty.contains { $0.localizedCaseInsensitiveContains("No paste history") }, empty.description)
+        XCTAssertFalse(empty.contains { $0.localizedCaseInsensitiveContains("Clear History") }, empty.description)
+
+        try store.clear()
+        store.record("New entry")
+        XCTAssertEqual(RemotePasteHistory(fileURL: file).entries.map(\.text), ["New entry"])
     }
 
     func testLocalHistoryKeepsTheLatestTwentyClipboardSends() throws {

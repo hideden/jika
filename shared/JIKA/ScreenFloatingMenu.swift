@@ -1,6 +1,66 @@
 import SwiftUI
 
 #if os(iOS)
+struct ViewerMenuPasteActions: View {
+    static let idealHeight: CGFloat = 52
+
+    let menuID: String
+    var onPasteImage: RemotePasteImageHandler? = nil
+    let onPaste: (String) -> Void
+    let openHistory: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var canPaste = false
+    @State private var requestID: UUID?
+
+    var body: some View {
+        HStack(spacing: 8) {
+            button("action.paste", icon: "doc.on.clipboard", id: "paste", action: paste)
+                .disabled(!canPaste)
+            button("paste.history.title", icon: "clock.arrow.circlepath", id: "pasteHistory", action: openHistory)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .onDisappear { requestID = nil }
+        .onChange(of: onPasteImage != nil, initial: true) { refreshAvailability() }
+        .onChange(of: scenePhase) { if scenePhase == .active { refreshAvailability() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
+            refreshAvailability()
+        }
+    }
+
+    private func button(_ title: LocalizedStringKey, icon: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
+                .foregroundStyle(.white)
+                .background(Color(uiColor: .systemGray2), in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(menuID + "." + id)
+    }
+
+    private func refreshAvailability() {
+        canPaste = UIPasteboard.general.hasRemotePasteContent(acceptsImages: onPasteImage != nil)
+    }
+
+    private func paste() {
+        let request = UUID()
+        requestID = request
+        let imageHandler: RemotePasteImageHandler? = onPasteImage.map { handle in
+            { result in if requestID == request { handle(result) } }
+        }
+        loadRemotePaste(from: UIPasteboard.general.itemProviders, onPasteImage: imageHandler) { text in
+            if requestID == request { onPaste(text) }
+        }
+    }
+}
+
 extension EnvironmentValues {
     var viewerCameraEdge: Edge.Set {
         guard #available(iOS 27.1, *), let edge = toolbarVerticalEdge else { return [] }
@@ -40,7 +100,7 @@ struct ScreenFloatingMenu: View {
         let layout: ViewerMenuLayout = switch page {
         case .pasteHistory: .pasteHistory
         case .settings: .menu(title: "screen.settings.title", height: 460)
-        case .main, nil: .menu(title: "screen.sharing.title", height: target == nil ? 302 : 390)
+        case .main, nil: .menu(title: "screen.sharing.title", height: 302 + (target == nil ? 0 : ViewerMenuPasteActions.idealHeight))
         }
         let back = ViewerMenuBackButton(label: "screen.menu.back", id: "screen.controls.settings.back") { page = .main }
         return ViewerMenuPanel(layout: layout, back: page == .main ? nil : back,
@@ -58,7 +118,7 @@ struct ScreenFloatingMenu: View {
                 ScreenViewerSettings(receivedSize: receivedSize, directSwipeFingerCounts: directSwipeFingerCounts)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Divider()
-                CustomKeyboardSettings(scope: .screen)
+                CustomKeyboardSettings(scope: .screen, session: screen?.keyboardLayout)
                 Divider()
                 ViewerMenuAction("keyboard.collapsed.customize", icon: "keyboard", id: "screen.settings.closedRow") {
                     showsClosedRowSettings = true
@@ -74,13 +134,12 @@ struct ScreenFloatingMenu: View {
                     page = .settings
                 }
                 if let target {
-                    ViewerMenuPasteButton(identifier: "screen.menu.paste") { [session = presentationID] text in
+                    ViewerMenuPasteActions(menuID: "screen.menu") { [session = presentationID] text in
                         guard page == .main, presentationID == session,
                               screen?.pasteScreenText(text, target: target) == true else { return }
                         RemotePasteHistory.shared.record(text)
                         page = nil
-                    }
-                    ViewerMenuAction("paste.history.title", icon: "clock.arrow.circlepath", id: "screen.menu.pasteHistory") {
+                    } openHistory: {
                         page = .pasteHistory(target)
                     }
                 }

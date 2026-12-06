@@ -266,12 +266,70 @@ final class MacMCPService {
         return try Self.json(["state":"connected"])
     }
 
-    func sendOnce(file: FileHandle, target: String, folder: String?) async throws -> String {
-        let matches = peers.filter { $0.id == target }
-        let candidates = matches.isEmpty ? peers.filter { $0.name.localizedCaseInsensitiveCompare(target) == .orderedSame } : matches
-        guard candidates.count == 1, let peer = candidates.first else {
-            throw MCPFailure("Choose one paired Mac by exact name or full peer ID.")
+    private struct SendDevice {
+        let peer: MCPPeer
+        let viewer: SessionModel?
+        let outgoing: Bool
+        let canConnect: Bool
+
+        @MainActor var canSendNow: Bool { outgoing || viewer?.files.fileReturns.supported == true }
+    }
+
+    private var sendDevices: [SendDevice] {
+        let paired = Set(connections.pairedMacs.map(\.id))
+        return peers.compactMap { peer in
+            let viewer = incoming(peer.id)
+            let outgoing = outgoing(peer.id) != nil
+            let canConnect = paired.contains(peer.id) && !connections.setup.hasIncomingOnlyRegistration(for: peer.id)
+            guard outgoing || viewer != nil || canConnect else { return nil }
+            return SendDevice(peer: peer, viewer: viewer, outgoing: outgoing, canConnect: canConnect)
         }
+    }
+
+    private func formatDevices(_ devices: [SendDevice]) -> String {
+        guard !devices.isEmpty else { return "No paired Macs available for sending." }
+        let rows = [["STATUS", "LINK", "SEND", "PEER ID", "NAME"]] + devices.map { device in
+            let incoming = device.viewer != nil
+            let link = device.outgoing ? (incoming ? "both" : "outgoing") : (incoming ? "incoming" : "-")
+            let send = device.outgoing ? "upload" : device.canSendNow ? "return" : device.canConnect ? "--to" : "-"
+            return [device.outgoing || incoming ? "connected" : "disconnected", link, send, device.peer.id, CommandApprovalRequest.display(device.peer.name)]
+        }
+        // All aligned columns are ASCII. Device names can contain wide characters and go last.
+        let widths = (0..<4).map { index in rows.map { $0[index].count }.max() ?? 0 }
+        return rows.map { row in
+            (widths.indices.map { row[$0].padding(toLength: widths[$0], withPad: " ", startingAt: 0) } + [row[4]])
+                .joined(separator: "  ")
+        }.joined(separator: "\n")
+    }
+
+    func sendDeviceList() -> String { formatDevices(sendDevices) }
+
+    private func namedDevice(_ target: String, in devices: [SendDevice]) throws -> SendDevice {
+        if let exact = devices.first(where: { $0.peer.id == target }) { return exact }
+        let matches = devices.filter { $0.peer.name.localizedCaseInsensitiveCompare(target) == .orderedSame }
+        guard matches.count == 1, let match = matches.first else {
+            throw MCPFailure("Choose one device by exact name or full peer ID.\n" + formatDevices(devices))
+        }
+        return match
+    }
+
+    private func sendDestination(_ target: String?) throws -> SendDevice {
+        let devices = sendDevices
+        if let target { return try namedDevice(target, in: devices) }
+        let connected = devices.filter(\.canSendNow)
+        guard let first = connected.first else {
+            if devices.contains(where: { $0.viewer != nil }) {
+                throw MCPFailure("The incoming connection cannot receive files. File return requires an updated controlling Mac.\n" + formatDevices(devices))
+            }
+            throw MCPFailure("No destination is connected. Connect a Mac or specify one with --to.\n" + formatDevices(devices))
+        }
+        guard connected.count == 1 else {
+            throw MCPFailure("Multiple destinations are connected. Specify one with --to.\n" + formatDevices(connected))
+        }
+        return first
+    }
+
+    private func fileDetails(_ file: FileHandle) throws -> (path: String, name: String, size: Int64) {
         var info = stat()
         var bytes = [CChar](repeating: 0, count: Int(MAXPATHLEN))
         guard fstat(file.fileDescriptor, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
@@ -279,12 +337,106 @@ final class MacMCPService {
         let source = String(cString: bytes)
         let name = URL(fileURLWithPath: source).lastPathComponent
         guard FileTransferSession.validComponent(name) else { throw MCPFailure("Invalid file name.") }
+        return (source, name, info.st_size)
+    }
+
+    enum DisplayCommand { case file(FileHandle), browser(String) }
+
+    func presentOnce(_ command: DisplayCommand, target: String?) async throws -> String {
+        let viewers = sendDevices.filter { $0.viewer != nil }
+        let device: SendDevice
+        if let target { device = try namedDevice(target, in: viewers) }
+        else {
+            guard let only = viewers.first else { throw MCPFailure("No controlling device is connected.") }
+            guard viewers.count == 1 else { throw MCPFailure("Multiple controlling devices are connected. Specify one with --to.\n" + formatDevices(viewers)) }
+            device = only
+        }
+        guard let viewer = device.viewer, viewer.files.canRequestPresentation else { throw MCPFailure("This viewer does not support presentation requests.") }
+        let connection = viewer.connectedAt
+        func check() throws {
+            try Task.checkCancellation()
+            guard incoming(device.peer.id) === viewer, viewer.connectedAt == connection,
+                  connections.setup.mcpRegistration(for: device.peer.id) == device.peer.registration else { throw MCPFailure(L("command.revoked")) }
+        }
+        let label = CommandApprovalRequest.display(device.peer.label)
+        func present(_ content: PeerPresentation, offer: MacOfferedFile? = nil) async throws {
+            try check()
+            let id = offer?.id ?? UUID()
+            let start = ContinuousClock.now
+            do {
+                _ = try await viewer.files.requestPresentation(content, id: id)
+                while true {
+                    try check()
+                    switch viewer.files.presentations[id] {
+                    case .opened: return
+                    case .declined: throw MCPFailure(L("command.declined"))
+                    case .unavailable, nil: throw FileTransferError.unavailable
+                    case .requested: break
+                    }
+                    guard ContinuousClock.now - (offer?.lastActivity ?? start) < .seconds(120) else { throw FileTransferError.timeout }
+                    try await Task.sleep(for: .milliseconds(100))
+                }
+            } catch {
+                if viewer.files.presentations[id] == .requested {
+                    await Task { @MainActor in
+                        guard viewer.connectedAt == connection, self.incoming(device.peer.id) === viewer else { return }
+                        try? await viewer.transport.sendFileFrame(.cancelPresentation(id: id))
+                    }.value
+                }
+                throw error
+            }
+        }
+        switch command {
+        case .browser(let address):
+            let content = PeerPresentation.browser(address)
+            guard let url = content.webURL, viewer.browserAllowed(for: device.peer.id) else {
+                throw MCPFailure("Enable browser access for this device and supply an HTTP(S) URL.")
+            }
+            if try BrowserLoopbackOrigin(url)?.secure == true, !viewer.files.viewerSupportsSecureLocalhost {
+                throw MCPFailure("Update JIKA on the controlling device to open an HTTPS localhost URL.")
+            }
+            let details = CommandApprovalRequest.display(address) + "\n→ " + label
+            guard try await confirm(CommandApprovalRequest(title: L("command.open.browser"), details: details)) else {
+                throw MCPFailure(L("command.declined"))
+            }
+            guard viewer.browserAllowed(for: device.peer.id) else { throw MCPFailure(L("command.revoked")) }
+            try await present(content)
+        case .file(let file):
+            guard viewer.files.supportsOfferedPreviews else { throw MCPFailure("Update JIKA on the controlling device to preview a file from the CLI.") }
+            let (path, name, size) = try fileDetails(file)
+            guard size <= PeerPresentation.maximumPreviewBytes else { throw FileTransferError.previewTooLarge }
+            try await confirmSend(source: path, size: size, destination: label)
+            try check()
+            try await viewer.files.fileReturns.offerPreview(file, name: name, size: size) { offer in
+                try await present(.offeredFile(name: name, size: size), offer: offer)
+            }
+        }
+        return "Opened on " + label
+    }
+
+    func sendOnce(file: FileHandle, target: String?, folder: String?) async throws -> String {
+        let device = try sendDestination(target)
+        let peer = device.peer
+        let (source, name, size) = try fileDetails(file)
         let label = CommandApprovalRequest.display(peer.label)
         func checkPairing() throws {
             try Task.checkCancellation()
             guard connections.setup.mcpRegistration(for: peer.id) == peer.registration else { throw MCPFailure(L("command.revoked")) }
         }
         try checkPairing()
+        if !device.outgoing, let viewer = device.viewer, viewer.files.fileReturns.supported {
+            guard folder == nil else { throw MCPFailure("Omit --folder for a return transfer. Choose the save location on the controlling Mac.") }
+            let connection = viewer.connectedAt
+            func checkViewer() throws {
+                try checkPairing()
+                guard incoming(peer.id) === viewer, viewer.connectedAt == connection else { throw MCPFailure("The connection changed.") }
+            }
+            let destination = label + " / " + CommandApprovalRequest.display(name)
+            try await confirmSend(source: source, size: size, destination: destination)
+            try await viewer.files.fileReturns.send(file, name: name, size: size, check: checkViewer)
+            return destination
+        }
+        guard device.outgoing || device.canConnect else { throw MCPFailure("File return requires an updated controlling Mac.") }
         if outgoing(peer.id) == nil {
             guard try await confirm(CommandApprovalRequest(title: L("command.connect"), details: label)) else {
                 throw MCPFailure(L("command.declined"))
@@ -307,15 +459,19 @@ final class MacMCPService {
             throw MCPFailure("Choose one shared folder with --folder NAME_OR_ID.")
         }
         let destination = label + " / " + CommandApprovalRequest.display(root.name) + " / " + CommandApprovalRequest.display(name)
-        let size = ByteCountFormatter.string(fromByteCount: info.st_size, countStyle: .file)
-        let details = CommandApprovalRequest.display(source) + " (" + size + ")\n→ " + destination
-        guard try await confirm(CommandApprovalRequest(title: L("command.sendonce"), details: details)) else {
-            throw MCPFailure(L("command.declined"))
-        }
+        try await confirmSend(source: source, size: size, destination: destination)
         try checkConnection()
         guard model.files.hasFolder(root.grant) else { throw MCPFailure("The shared folder changed.") }
         try await model.files.upload(file, to: [name], folder: root.grant)
         return destination
+    }
+
+    private func confirmSend(source: String, size: Int64, destination: String) async throws {
+        let bytes = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+        let details = CommandApprovalRequest.display(source) + " (" + bytes + ")\n→ " + destination
+        guard try await confirm(CommandApprovalRequest(title: L("command.sendonce"), details: details)) else {
+            throw MCPFailure(L("command.declined"))
+        }
     }
 
     static func components(_ path: String, allowRoot: Bool = false) throws -> [String] {

@@ -362,7 +362,8 @@ struct MCPPeer: Identifiable {
         var result: [Self] = []
         for id in setup.registeredPeerFingerprints {
             guard let registration = setup.mcpRegistration(for: id) else { continue }
-            let live = setup.incomingRegisteredSession(for: id)?.peerDisplayName ?? connections.link(for: id)?.model.peerDisplayName
+            let incoming = setup.incomingRegisteredSession(for: id) ?? setup
+            let live = (incoming.registeredScreenPeer == id ? incoming.peerDisplayName : nil) ?? connections.link(for: id)?.model.peerDisplayName
             let saved = setup.rememberedDisplayName(for: id) ?? people.first(where: { $0.id == id })?.displayName
             let fallback = targets.first(where: { $0.id == id })?.name ?? String(id.suffix(8))
             result.append(Self(id: id, registration: registration, name: live ?? saved ?? fallback))

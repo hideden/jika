@@ -298,9 +298,20 @@
     const modifiers = {ctrl: false, alt: false, shift: false};
     const keyboardRoot = document.getElementById("terminal-keyboard");
     const customModifierNames = {Ctrl: "ctrl", Alt: "alt", Shift: "shift"};
+    function latchedModifierNames() {
+        return new Set(Object.keys(customModifierNames).filter(name => modifiers[customModifierNames[name]]));
+    }
     function paintTerminalKeyModifiers() {
-        const held = keyboardTouches.held();
+        const held = new Set([...keyboardTouches.held(), ...definitionTouches.heldModifiers()]);
         window.TerminalKeyboardLayout.paintShiftLabels(keyboardRoot, held.has("Shift") || Boolean(modifiers.shift));
+        const locked = new Set(Object.keys(customModifierNames).filter(name => modifiers[customModifierNames[name]] === "locked"));
+        JikaKeyboardDefinition.paintLabels(keyboardRoot, new Set([...held, ...latchedModifierNames()]), locked);
+        for (const button of keyboardRoot.querySelectorAll("[data-definition-modifier]")) {
+            const name = JikaKeyboardDefinition.modifierNames[button.dataset.definitionModifier];
+            const mode = modifiers[customModifierNames[name]];
+            button.setAttribute("aria-pressed", String(Boolean(mode) || held.has(name)));
+            button.dataset.locked = String(mode === "locked");
+        }
         for (const button of keyboardRoot.querySelectorAll('[data-key="Shift"],[data-key="Ctrl"],[data-key="Alt"]')) {
             const name = button.dataset.key;
             const mode = modifiers[customModifierNames[name]];
@@ -560,30 +571,46 @@
         const {key, literal, control} = button.dataset;
         sendTerminalKey(key, literal, control);
     }
-    function sendTerminalKey(key, literal, control, held) {
+    function sendTerminalKey(key, literal, control, held, resolved = false, continued = false) {
         let value = literal ?? keyValues[key];
         if (control) value = String.fromCharCode(control.charCodeAt(0) - 64);
         else if (cursorKeys[key]) value = (terminal.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[") + cursorKeys[key];
         if (!value) return;
-        terminal.input(control ? value : modifiedKey(value, modifiers.ctrl || held?.has("Ctrl"),
-                                                     modifiers.alt || held?.has("Alt")), true);
+        const ctrl = held?.has("Ctrl") || (!resolved && modifiers.ctrl);
+        const alt = held?.has("Alt") || (!resolved && modifiers.alt);
+        terminal.input(control ? value : modifiedKey(value, ctrl, alt), true);
         if (control) setModifier("ctrl", false);
-        finishKeystroke();
+        if (!continued) finishKeystroke();
     }
     function canUseSharedKeyboard() {
         return usesSharedKeyboard && paneFocused && active && viewportActive && !draftOpen && keyboardMode === "custom";
     }
-    function sendSharedKeyboardKey(name, literal, flags) {
-        if (!canUseSharedKeyboard()) return;
+    function sendSharedKeyboardKey(name, literal, flags, fromDefinition) {
+        if (!canUseSharedKeyboard() || (!name && literal === "")) return;
         const names = {leftArrow: "left", rightArrow: "right", upArrow: "up", downArrow: "down",
             returnKey: "enter"};
+        const key = names[name] ?? (/^F\d+$/.test(name) ? name.toLowerCase() : name);
+        if (fromDefinition && !name && literal != null) {
+            terminal.input(literal, true);
+            finishKeystroke();
+            return;
+        }
+        sendDefinitionStroke(key, literal, flags, fromDefinition);
+    }
+    function sendDefinitionStroke(key, literal, flags, definition, continued = false) {
         const held = new Set();
         if (flags.includes("control")) held.add("Ctrl");
         if (flags.includes("option")) held.add("Alt");
-        let key = names[name] ?? name;
-        if (flags.includes("shift") && name === "tab") key = "backtab";
-        if (flags.includes("shift") && name === "returnKey") literal = "\n";
-        sendTerminalKey(key, literal, undefined, held);
+        if (flags.includes("shift")) {
+            if (key === "tab") key = "backtab";
+            else if (key === "enter") literal = "\n";
+            else if (definition && Object.hasOwn(cursorKeys, key)) { literal = "\x1b[1;2" + cursorKeys[key]; key = ""; }
+            else if (definition && /^(?:f\d+|insert|delete|pageUp|pageDown)$/.test(key) && keyValues[key]) {
+                literal = keyValues[key].replace(/^\x1bO([PQRS])$/, "\x1b[1;2$1")
+                    .replace(/(\d+)~$/, "$1;2~");
+            }
+        }
+        sendTerminalKey(key, literal, undefined, held, definition, continued);
     }
     const customKeyAliases = {Esc: "escape", ShiftTab: "backtab", PageUp: "pageUp", PageDown: "pageDown"};
     function sendCustomTerminalKey(key, shifted, held, opener) {
@@ -610,7 +637,41 @@
         repeatDelayMs: () => repeatDelayMs,
         send: sendCustomTerminalKey, modifiersChanged: paintTerminalKeyModifiers
     });
-    function cancelTerminalKeyTouches() { keyboardTouches.cancel(); }
+    const definitionPages = JikaKeyboardDefinition.pages();
+    const definitionTouches = JikaKeyboardDefinition.input(keyboardRoot, {
+        enabled: () => active && !host && viewportActive && paneFocused && !usesSharedKeyboard && !draftOpen && keyboardMode === "custom",
+        options: () => ({definitionTarget: "terminal"}),
+        modes: latchedModifierNames,
+        repeatDelayMs: () => terminalKeyboardRepeatDelayMs(repeatDelayMs),
+        changedHeld: paintTerminalKeyModifiers,
+        navigate(binding) {
+            if (!definitionPages.navigate(binding)) return;
+            resetModifiers();
+            keyboardLayoutSignature = undefined;
+            renderKeyboardRows();
+            fitViewport();
+        },
+        dispatch(action, button, continued) {
+            if (action.app) {
+                sendCustomTerminalKey(JikaKeyboardDefinition.appKeys[action.app], undefined, undefined, button);
+            } else if (action.modifier) {
+                tapModifier(customModifierNames[JikaKeyboardDefinition.modifierNames[action.modifier]], false);
+            } else if (action.text !== undefined) {
+                if (action.text === "") return;
+                terminal.input(action.text, true);
+                if (!continued) finishKeystroke();
+            } else {
+                const flags = action.modifiers ?? [];
+                const value = JikaKeyboardDefinition.terminalKey(action.key, flags.includes("shift"));
+                if (!value) return false;
+                sendDefinitionStroke(value.name, value.literal, flags, true, continued);
+            }
+        }
+    });
+    function cancelTerminalKeyTouches() {
+        keyboardTouches.cancel();
+        definitionTouches.cancel();
+    }
     const {cancelAccessoryTouch, consumesClick} = installTerminalAccessoryTouch(keys, () => active, () => repeatDelayMs, key => {
         if (key === "HoldCtrl") {
             lastModifier = null;
@@ -647,7 +708,7 @@
     let keyboardMode = "closed", keyboardVisible = false;
     let draftKeyboardMode = "closed", draftFooterHeight = 0;
     let focusCustomAfterDismissal = false;
-    let keyboardGeometry, keyboardLayoutSignature;
+    let keyboardGeometry, keyboardLayoutSignature, keyboardDefinition, keyboardDefinitionId;
     let portraitFull = false, landscapeFull = false;
     let numberRowOverride;
     let pasteFramePending = false, lastPasteFrame;
@@ -701,28 +762,51 @@
         const width = keyboardGeometry?.width ?? window.innerWidth;
         const height = keyboardGeometry?.height ?? window.innerHeight;
         const isPad = keyboardGeometry?.isPad;
+        const display = keyboardGeometry?.display;
         const viewportWidth = document.documentElement.clientWidth;
         const safeInsets = keyboardGeometry?.safeInsets ?? {left: 0, right: 0, bottom: 0};
-        const full = width > height ? landscapeFull : portraitFull;
+        const full = (display?.horizontal ?? (width > height)) ? landscapeFull : portraitFull;
         const signature = [width, height, isPad, viewportWidth, safeInsets.left, safeInsets.right, safeInsets.bottom,
-            full, numberRowOverride?.family, numberRowOverride?.orientation, numberRowOverride?.full].join("/");
+            display?.width, display?.height, display?.aspectRatio, display?.horizontal, display?.windowHeight, display?.availableHeight,
+            full, numberRowOverride?.device, numberRowOverride?.family, numberRowOverride?.orientation, numberRowOverride?.full].join("/");
         if (keyboardLayoutSignature === signature) return;
         cancelTerminalKeyTouches();
         if (!shortcutList.hidden && keyboardRoot.contains(paletteOpener)) showShortcuts(false);
+        const previousPage = customRows.dataset.page;
+        const previousMode = customRows.dataset.full;
+        const previousDevice = customRows.dataset.device;
+        const previousOrientation = customRows.dataset.orientation;
         const layout = window.TerminalKeyboardLayout.render(customRows, closedRow,
-            {width, height, isPad, viewportWidth, safeInsets, full, numberRowOverride});
+            {width, height, display, isPad, viewportWidth, safeInsets, full, numberRowOverride,
+             definition: keyboardDefinition, definitionId: keyboardDefinitionId, definitionPages, definitionTarget: "terminal"});
+        if (previousPage !== customRows.dataset.page || previousMode !== customRows.dataset.full ||
+            previousDevice !== customRows.dataset.device || previousOrientation !== customRows.dataset.orientation) {
+            resetModifiers();
+        }
         notify({type: "closedRowLayout", layout: layout.closedRow});
         for (const microphone of document.querySelectorAll('[data-key="Dictation"]')) {
             microphone.dataset.hold = "PasswordInput";
             microphone.setAttribute("aria-description", label("keyboard.password.input.hold"));
         }
         keyboardLayoutSignature = signature;
-        for (const button of keyboardRoot.querySelectorAll("button")) button.disabled = !active;
+        for (const button of keyboardRoot.querySelectorAll("button")) button.disabled = !active || button.hasAttribute("data-unavailable");
         paintTerminalKeyModifiers();
     }
 
-    function setKeyboardGeometry(width, height, left, right, bottom, isPad) {
-        keyboardGeometry = {width, height, isPad, safeInsets: {left, right, bottom}};
+    function setKeyboardGeometry(width, height, left, right, bottom, isPad, display) {
+        keyboardGeometry = {width, height, isPad, display, safeInsets: {left, right, bottom}};
+        renderKeyboardRows();
+        fitViewport();
+    }
+    function setKeyboardDefinition(definition, id = definition?.name) {
+        resetModifiers();
+        if (id !== keyboardDefinitionId) {
+            definitionPages.reset();
+            numberRowOverride = undefined;
+        }
+        keyboardDefinition = definition;
+        keyboardDefinitionId = id;
+        keyboardLayoutSignature = undefined;
         renderKeyboardRows();
         fitViewport();
     }
@@ -765,7 +849,7 @@
         focusCustomAfterDismissal = next === "custom" && keyboardVisible;
         if (next !== keyboardMode) {
             previousPasteTap = null;
-            numberRowOverride = undefined;
+            if (!keyboardDefinition) numberRowOverride = undefined;
             cancelTerminalKeyTouches();
             cancelAccessoryTouch();
             showShortcuts(false);
@@ -795,8 +879,10 @@
         }
         if (name === "NumberRow" && keyboardMode === "custom") {
             // This choice belongs to the open layout. The settings menu owns the saved defaults.
-            const {family, orientation, full} = customRows.dataset;
-            numberRowOverride = {family, orientation, full: full !== "true"};
+            definitionPages.reset();
+            resetModifiers();
+            const {device, family, orientation, full} = customRows.dataset;
+            numberRowOverride = {device, family, orientation, full: full !== "true"};
             renderKeyboardRows();
             return;
         }
@@ -1203,7 +1289,7 @@
                 cancelTerminalPan();
                 requestedHostSize = "";
                 cancelAccessoryTouch();
-                cancelTerminalKeyTouches();
+                resetModifiers();
                 showShortcuts(false);
             }
             viewportActive = value;
@@ -1383,7 +1469,7 @@
             }
             if (!value && !host) terminal.blur();
             for (const button of keys.querySelectorAll("button")) button.disabled = !value;
-            for (const button of keyboardRoot.querySelectorAll("button")) button.disabled = !value;
+            for (const button of keyboardRoot.querySelectorAll("button")) button.disabled = !value || button.hasAttribute("data-unavailable");
         },
         showKeyboard(expectedMode) {
             if (!expectedMode || keyboardMode === expectedMode) reopenKeyboard();
@@ -1407,7 +1493,7 @@
             }
             return found;
         },
-        setPaneFocused, setKeyboardVisible, setAccessoryLayout, setKeyboardGeometry, setCustomKeyboardPreferences, restorePhoneKeyboard,
+        setPaneFocused, setKeyboardVisible, setAccessoryLayout, setKeyboardGeometry, setCustomKeyboardPreferences, setKeyboardDefinition, restorePhoneKeyboard,
         sendSharedKeyboardKey,
         performSharedAccessoryKey(key) {
             if (!usesSharedKeyboard || !paneFocused || !active || !viewportActive || draftOpen || keyboardMode === "custom") return;

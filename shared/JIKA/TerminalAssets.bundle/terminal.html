@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; font-src 'none'; connect-src 'none'; img-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'wasm-unsafe-eval'; style-src 'self' file: 'unsafe-inline'; font-src 'none'; connect-src 'none'; img-src data:; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <title>JIKA Terminal</title>
 <link rel="stylesheet" href="xterm.css">
 <link rel="stylesheet" href="terminal.css">
@@ -30,6 +30,7 @@
 <script src="keyboard-spec.js"></script>
 <script src="terminal-keyboard-layout.js"></script>
 <script src="terminal-keyboard-touch.js"></script>
+<script src="terminal-keyboard-definition.js"></script>
 <script src="terminal-links.js"></script>
 <script src="terminal-selection.js"></script>
 <script src="terminal-accessory.js"></script>

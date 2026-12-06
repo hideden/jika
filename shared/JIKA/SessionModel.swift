@@ -123,6 +123,9 @@ final class SessionModel: ObservableObject {
     let isGuestTerminal: Bool
     @Published private(set) var remoteTerminalAllowed = false
     @Published private(set) var remoteTerminalInputAllowed = false
+    #if os(iOS)
+    let terminalKeyboardLayout = KeyboardLayoutSession(.terminal)
+    #endif
     private var guestTerminalConsent = false
     private(set) var guestTerminalInputConsent = false
     var guestTerminalAllowed: Bool {
@@ -2275,6 +2278,9 @@ final class SessionModel: ObservableObject {
 
     func closeTerminal() {
         guard remoteTerminalRequested else { return }
+        #if os(iOS)
+        terminalKeyboardLayout.reset()
+        #endif
         finishTabCreation()
         tabsAwaitingClosure.removeAll()
         remoteTabClosureError = nil
@@ -2963,6 +2969,9 @@ final class SessionModel: ObservableObject {
     }
 
     private func clearTerminal() {
+        #if os(iOS)
+        terminalKeyboardLayout.reset()
+        #endif
         pendingTerminalReturn = nil
         if authorizedTerminalReturn != nil { authorizedTerminalReturn = nil }
         finishTabCreation()

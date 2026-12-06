@@ -7,6 +7,7 @@ struct GuestRemoteControlBar: View {
     let hasControlGrant: Bool
     @ObservedObject var input: ScreenAccessoryInput
     let menuPresented: Bool
+    var supportsDefinitionInput = false
     var supportsDirectThreeFingerSwipes: () -> Bool = { false }
     var draftPresented = false
     var inputGrant: UUID?
@@ -15,6 +16,7 @@ struct GuestRemoteControlBar: View {
     var openPassword: () -> Bool = { false }
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.activeKeyboardLayout) private var layout
     @State private(set) var keyboardRequest: UUID?
     @State private var systemKeyboardIsPresented = false
     @State private var inlineBridge = ScreenInlineKeyboardBridge()
@@ -71,7 +73,8 @@ struct GuestRemoteControlBar: View {
                                      showSystemKeyboard: { input.dismissCommands(); prefersLetterRepeat = false },
                                      hideKeyboard: { input.dismissCommands(); keyboardRequest = nil },
                                      updateHeight: { inlineHeight = $0 },
-                                     showRenderedKeys: { renderedKeys = $0 })
+                                     showRenderedKeys: { renderedKeys = $0 },
+                                     definition: layout.definition, supportsDefinitionInput: supportsDefinitionInput)
                     .frame(maxWidth: .infinity)
                     .frame(height: inlineHeight)
                     .overlay {
@@ -91,6 +94,12 @@ struct GuestRemoteControlBar: View {
             }
         }
         .frame(maxWidth: .infinity)
+        .onChange(of: inputEnabled) { _, enabled in
+            // The menu can change while UIKit keeps the focused text view mounted
+            // without another representable update. Apply input permission to that view immediately.
+            inlineBridge.responder?.configure(enabled: enabled, softwareKeyboardVisible: showsSoftwareKeyboard,
+                                              prefersLetterRepeat: prefersLetterRepeat, presentationRequest: keyboardRequest)
+        }
         .onChange(of: controlEnabled) { _, enabled in
             if !enabled { keyboardRequest = nil }
         }
