@@ -10,6 +10,8 @@ struct MacHomeSidebar: View {
     let compact: Bool
     let devices: [MacConnections.PermissionDevice]
     let pairedMacs: [OutgoingConnections.Target]
+    var liveDevices: Set<String> = []
+    var liveMacs: Set<String> = []
     let incomingGuests: [MacGuestReception.Entry]
     let outgoingGuests: [OutgoingGuest]
     let guestMethods: [GuestExchangeMethod]
@@ -56,10 +58,11 @@ struct MacHomeSidebar: View {
         section("screen.share.this.mac") {
             link(L("permissions.title"), icon: "checkmark.shield", to: .permissions, count: devices.count + incomingGuests.count)
             ForEach(devices) { device in
-                link(device.name, icon: device.symbol, to: .permissionDevice(device.id), indent: 1)
+                link(device.name, icon: device.symbol, to: .permissionDevice(device.id), indent: 1,
+                     live: liveDevices.contains(device.id))
             }
             ForEach(incomingGuests) { guest in
-                link(guest.name, icon: "person", to: .permissionDevice(guest.rowID), indent: 1)
+                link(guest.name, icon: "person", to: .permissionDevice(guest.rowID), indent: 1, live: true)
             }
             branch("device.add.new", icon: "plus", indent: 1) {
                 action(L("qr.code.display"), icon: "qrcode", indent: 2) { register(.share(.qr)) }
@@ -70,7 +73,8 @@ struct MacHomeSidebar: View {
         section("connection.connect.other.mac", overview: .macConnections) {
             link(L("pairing.paired"), icon: "link", to: .pairedMacs, count: pairedMacs.count)
             ForEach(pairedMacs) { target in
-                link(target.name, icon: "laptopcomputer", to: .device(target.id), indent: 1)
+                link(target.name, icon: "laptopcomputer", to: .device(target.id), indent: 1,
+                     live: liveMacs.contains(target.id))
             }
             branch("connection.connect.new.mac", icon: "plus", indent: 1) {
                 action(L("qr.code.scan"), icon: "qrcode.viewfinder", indent: 2) { register(.connect(.qr)) }
@@ -87,7 +91,7 @@ struct MacHomeSidebar: View {
                 }
                 branch("connection.connect.other.mac", icon: "laptopcomputer") {
                     ForEach(outgoingGuests) { guest in
-                        link(guest.name, icon: "person", to: .guest(guest.id), indent: 1)
+                        link(guest.name, icon: "person", to: .guest(guest.id), indent: 1, live: true)
                     }
                     ForEach(guestMethods, id: \.self) { method in
                         action(guestTitle(method, hosting: false), icon: method.symbol, indent: 1) { joinGuest(method) }
@@ -129,12 +133,13 @@ struct MacHomeSidebar: View {
         SidebarBranch(title: title, icon: icon, compact: compact, indent: indent, content: content())
     }
 
-    private func link(_ title: String, icon: String, to route: MacDestination, count: Int? = nil, indent: Int = 0) -> some View {
-        action(title, icon: icon, count: count, indent: indent, selected: destination == route) { destination = route }
+    private func link(_ title: String, icon: String, to route: MacDestination, count: Int? = nil, indent: Int = 0,
+                      live: Bool = false) -> some View {
+        action(title, icon: icon, count: count, indent: indent, selected: destination == route, live: live) { destination = route }
     }
 
     @ViewBuilder private func action(_ title: String, icon: String, count: Int? = nil, indent: Int,
-                                     selected: Bool = false, perform: @escaping () -> Void) -> some View {
+                                     selected: Bool = false, live: Bool = false, perform: @escaping () -> Void) -> some View {
         if compact {
             Button(action: perform) {
                 Label(count.map { "\(title)  (\($0))" } ?? title, systemImage: icon)
@@ -148,14 +153,18 @@ struct MacHomeSidebar: View {
                     if let count {
                         Text(verbatim: String(count)).font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted)
                     }
+                    if live {
+                        Circle().fill(JIKAStyle.accent).frame(width: 6, height: 6).accessibilityHidden(true)
+                    }
                 }
                 .font(.system(size: 13, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? JIKAStyle.accentText : JIKAStyle.ink)
                 .padding(.leading, 8 + CGFloat(indent) * 12).padding(.trailing, 8)
                 .frame(minHeight: 26).contentShape(Rectangle())
-                .background(selected ? JIKAStyle.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 6))
+                .background(selected ? JIKAStyle.accentSoft : .clear, in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
             }
             .buttonStyle(.plain).help(title)
+            .accessibilityValue(live ? Text("connection.active") : Text(verbatim: ""))
             .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }

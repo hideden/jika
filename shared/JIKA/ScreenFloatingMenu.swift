@@ -32,13 +32,17 @@ struct ViewerMenuPasteActions: View {
     private func button(_ title: LocalizedStringKey, icon: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(title, systemImage: icon)
-                .font(.callout)
+                .font(.subheadline.weight(.semibold))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 4)
                 .padding(.vertical, 6)
                 .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
-                .foregroundStyle(.white)
-                .background(Color(uiColor: .systemGray2), in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
+                .foregroundStyle(JIKAStyle.accentText)
+                .background(JIKAStyle.accentSoft, in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius)
+                        .strokeBorder(JIKAStyle.accentLine).allowsHitTesting(false)
+                }
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -100,7 +104,7 @@ struct ScreenFloatingMenu: View {
         let layout: ViewerMenuLayout = switch page {
         case .pasteHistory: .pasteHistory
         case .settings: .menu(title: "screen.settings.title", height: 460)
-        case .main, nil: .menu(title: "screen.sharing.title", height: 302 + (target == nil ? 0 : ViewerMenuPasteActions.idealHeight))
+        case .main, nil: .menu(title: "screen.sharing.title", height: 230 + (target == nil ? 0 : ViewerMenuPasteActions.idealHeight))
         }
         let back = ViewerMenuBackButton(label: "screen.menu.back", id: "screen.controls.settings.back") { page = .main }
         return ViewerMenuPanel(layout: layout, back: page == .main ? nil : back,

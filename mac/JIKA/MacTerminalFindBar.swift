@@ -32,9 +32,9 @@ struct MacTerminalFindBar: View {
                 .buttonStyle(.borderless)
                 .padding(10)
                 .foregroundStyle(JIKAStyle.ink)
-                .background(JIKAStyle.surface, in: RoundedRectangle(cornerRadius: 9))
+                .background(JIKAStyle.surface, in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
                 .overlay {
-                    RoundedRectangle(cornerRadius: 9)
+                    RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius)
                         .strokeBorder(JIKAStyle.separator)
                         .allowsHitTesting(false)
                 }

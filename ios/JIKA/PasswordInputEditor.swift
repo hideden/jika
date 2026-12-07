@@ -60,7 +60,7 @@ struct PasswordInputEditor: View {
                             }
                             .padding(.trailing, 6)
                             .frame(height: panelSize.fieldHeight)
-                            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+                            .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
                             DraftSubmitButton(identifier: "password.input.send", title: L("action.send"), action: send)
                                 .frame(width: 44, height: 44)
                                 .disabled(!Self.accepts(text))

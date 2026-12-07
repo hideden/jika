@@ -1925,7 +1925,7 @@ final class ScreenKeyboardSetDisplayTests: XCTestCase {
         let builtinKeys = try await keyboard.run("return Array.from(custom.querySelectorAll('button'), b => b.dataset.key);") as? [String]
         let baseline = try XCTUnwrap(builtinKeys)
         let orientation = horizontal ? "horizontal" : "vertical"
-        let compact: [String: Any] = ["size": [4, 1], "keys": [
+        let compact: [String: Any] = ["size": [4, 1], "keyInset": ["x": 0.1, "y": 0.2], "keys": [
             ["id": "left", "label": "A", "rect": [0, 0, 1, 1], "tap": ["key": "KeyA"], "longPress": ["app": "hideKeyboard"]],
             ["id": "right", "label": "B", "rect": [1, 0, 3, 1], "tap": ["key": "KeyB"]]
         ], "heightPercent": 22]
@@ -1959,6 +1959,28 @@ final class ScreenKeyboardSetDisplayTests: XCTestCase {
             XCTAssertEqual(sizes[0], 310, accuracy: 1)
             XCTAssertEqual(sizes[2] * 4, sizes[1], accuracy: 1)
             XCTAssertEqual(sizes[3], sizes[2] * 3, accuracy: 1)
+        }
+        let measurements = try await keyboard.run("""
+            const board = custom.querySelector('.definition-board');
+            const {width, height} = board.getBoundingClientRect();
+            return Array.from(board.children, button => {
+                const hit = button.getBoundingClientRect();
+                const cap = button.querySelector('.definition-keycap').getBoundingClientRect();
+                const pointInMargin = document.elementFromPoint(hit.left + 1, hit.top + hit.height / 2);
+                return {
+                    left: (cap.left - hit.left) / (width / 4), right: (hit.right - cap.right) / (width / 4),
+                    top: (cap.top - hit.top) / height, bottom: (hit.bottom - cap.bottom) / height,
+                    acceptsMarginTouch: pointInMargin?.closest('button') === button
+                };
+            });
+            """)
+        let insets = try XCTUnwrap(measurements as? [[String: Any]])
+        XCTAssertEqual(insets.count, 2)
+        for inset in insets {
+            for (edge, expected) in [("left", 0.1), ("right", 0.1), ("top", 0.2), ("bottom", 0.2)] {
+                XCTAssertEqual(try XCTUnwrap(inset[edge] as? Double), expected, accuracy: 0.001, edge)
+            }
+            XCTAssertEqual(inset["acceptsMarginTouch"] as? Bool, true)
         }
         setFull(true)
         try await waitFor(keyboard, "key('a') != null")

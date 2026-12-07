@@ -302,7 +302,8 @@
         clearFlickPreview(button);
         const style = getComputedStyle(root);
         const metric = name => parseFloat(style.getPropertyValue("--key-" + name));
-        const rect = button.getBoundingClientRect();
+        const cap = board && button.querySelector(".definition-keycap");
+        const rect = (cap || button).getBoundingClientRect();
         const centerX = (rect.left + rect.right) / 2;
         const viewport = window.visualViewport;
         const minX = viewport?.offsetLeft ?? 0;
@@ -310,8 +311,9 @@
         const maxX = minX + (viewport?.width ?? window.innerWidth);
         const maxY = minY + (viewport?.height ?? window.innerHeight);
         const keyWidth = metric("pitch") - metric("gap");
-        const width = Math.min(maxX - minX, board ? clamp(rect.width - 4, 24, Math.max(24, keyWidth)) : keyWidth);
-        const keyHeight = Math.min(maxY - minY, board ? clamp(rect.height - 4, 24, Math.max(24, metric("height"))) : rect.height);
+        const trim = cap ? 0 : 4;
+        const width = Math.min(maxX - minX, board ? clamp(rect.width - trim, 24, Math.max(24, keyWidth)) : keyWidth);
+        const keyHeight = Math.min(maxY - minY, board ? clamp(rect.height - trim, 24, Math.max(24, metric("height"))) : rect.height);
         const room = {Up: rect.top - minY, Down: maxY - (board ? 0 : metric("bottom")) - rect.bottom,
                       Left: rect.left - minX, Right: maxX - rect.right};
         const horizontalSide = side => side === "Left" || side === "Right";
@@ -380,10 +382,12 @@
         const [width, rows] = page.size;
         if (rows >= 1e-4 && rows <= 1e6) return page;
         // CSS lengths have a finite range; the same rectangles can be expressed in one row unit.
-        return {...page, size:[width, 1], keys:page.keys.map(key => {
+        const normalized = {...page, size:[width, 1], keys:page.keys.map(key => {
             const [x, y, w, h] = key.rect;
             return {...key, rect:[x, y / rows, w, h / rows]};
         })};
+        if (page.keyInset) normalized.keyInset = {...page.keyInset, y:page.keyInset.y / rows};
+        return normalized;
     }
 
     function render(custom, closed, options) {

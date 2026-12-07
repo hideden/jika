@@ -517,11 +517,17 @@ struct GuestRemoteControlBar: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     HStack { connectionInfo }
-                    toolbarControls
+                    ViewThatFits(in: .horizontal) {
+                        toolbarControls
+                        toolbarControls.controlSize(.small)
+                    }
                 }
             }
             .font(.callout)
             .buttonStyle(.bordered)
+            if let message = screen.clipboardMessage {
+                Text(verbatim: message).font(.caption).foregroundStyle(.secondary)
+            }
             if allowsInput && directSwipesUnavailable {
                 Text("screen.trackpad.direct.unavailable.mac")
                     .font(.caption)
@@ -591,9 +597,21 @@ struct GuestRemoteControlBar: View {
             ScreenQualityPicker(compact: true, screen: screen)
                 .labelStyle(.iconOnly)
                 .help("screen.quality.receive")
+            clipboardToggle
             ScreenAudioToggle(screen: screen)
         }
         .fixedSize()
+    }
+
+    private var clipboardToggle: some View {
+        Toggle(isOn: Binding(get: { screen.clipboardEnabled }, set: { screen.setClipboardEnabled($0) })) {
+            ScreenToolbarIcon(symbol: .clipboardSync, enabled: screen.clipboardEnabled)
+        }
+        .toggleStyle(.button)
+        .accessibilityLabel(Text("screen.clipboard.sync"))
+        .disabled(!screen.canSyncClipboard && !screen.clipboardEnabled)
+        .help(screen.canSyncClipboard ? L("screen.clipboard.hint") : L("screen.clipboard.requires.control"))
+        .accessibilityIdentifier("screen.clipboard.toggle")
     }
 
     @ViewBuilder
@@ -610,7 +628,7 @@ struct GuestRemoteControlBar: View {
         }
         shortcutMenu(grant: grant)
         Toggle(isOn: $sendShortcuts) {
-            ForwardingIcon(input: .shortcuts, enabled: sendShortcuts)
+            ScreenToolbarIcon(symbol: .shortcuts, enabled: sendShortcuts)
         }
         .toggleStyle(.button)
         .help(sendShortcuts ? L("screen.capture.disable") : L("screen.capture.enable"))
@@ -618,7 +636,7 @@ struct GuestRemoteControlBar: View {
         .accessibilityHint(Text("screen.capture.description"))
         .accessibilityIdentifier("screen.controls.capture")
         Toggle(isOn: $threeFingerSwipesEnabled) {
-            ForwardingIcon(input: .threeFingerSwipe, enabled: threeFingerSwipesEnabled)
+            ScreenToolbarIcon(symbol: .threeFingerSwipe, enabled: threeFingerSwipesEnabled)
         }
         .toggleStyle(.button)
         .accessibilityLabel(Text("screen.trackpad.three.finger.swipes"))
@@ -715,31 +733,77 @@ private struct DesktopActionIcon: View {
     }
 }
 
-private struct ForwardingIcon: View {
-    enum Input { case shortcuts, threeFingerSwipe }
-    let input: Input
+private struct ScreenToolbarIcon: View {
+    enum Symbol {
+        case shortcuts, threeFingerSwipe, clipboardSync
+
+        var width: CGFloat {
+            switch self {
+            case .shortcuts: 40
+            case .threeFingerSwipe: 22
+            case .clipboardSync: 30
+            }
+        }
+    }
+    let symbol: Symbol
     let enabled: Bool
 
     var body: some View {
         Canvas { context, size in
-            switch input {
+            switch symbol {
             case .shortcuts:
                 drawShortcutKeys(in: context)
             case .threeFingerSwipe:
                 drawSwipe(in: context)
+            case .clipboardSync:
+                drawClipboardSync(in: context, size: size)
             }
             if !enabled {
                 var slash = Path()
                 slash.move(to: CGPoint(x: size.width / 2 - 8.5, y: 1))
                 slash.addLine(to: CGPoint(x: size.width / 2 + 8.5, y: size.height - 1))
-                // The clear margin keeps the slash legible against the keycaps and fingertips.
+                // Separate the slash from the artwork on either button background.
                 context.blendMode = .clear
                 context.stroke(slash, with: .foreground, style: StrokeStyle(lineWidth: 3.8, lineCap: .round))
                 context.blendMode = .normal
                 context.stroke(slash, with: .foreground, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
             }
         }
-        .frame(width: input == .shortcuts ? 40 : 22, height: 18)
+        .frame(width: symbol.width, height: 18)
+    }
+
+    private func drawClipboardSync(in context: GraphicsContext, size: CGSize) {
+        for board in [CGRect(x: 1, y: 7.5, width: 9, height: 9.75),
+                      CGRect(x: 20, y: 2.5, width: 9, height: 9.75)] {
+            context.stroke(Path(roundedRect: board, cornerRadius: 1.6), with: .foreground, lineWidth: 1.35)
+            let clip = CGRect(x: board.midX - 2.25, y: board.minY - 1.75, width: 4.5, height: 3)
+            context.fill(Path(roundedRect: clip, cornerRadius: 1), with: .foreground)
+
+            var cutout = context
+            cutout.blendMode = .clear
+            cutout.fill(Path(roundedRect: clip.insetBy(dx: 1, dy: 1), cornerRadius: 0.5), with: .foreground)
+
+            let writing = Path { path in
+                path.move(to: CGPoint(x: board.minX + 2.5, y: board.minY + 4.4))
+                path.addLine(to: CGPoint(x: board.maxX - 2.5, y: board.minY + 4.4))
+                path.move(to: CGPoint(x: board.minX + 2.5, y: board.minY + 6.7))
+                path.addLine(to: CGPoint(x: board.midX, y: board.minY + 6.7))
+            }
+            context.stroke(writing, with: .foreground, style: StrokeStyle(lineWidth: 0.85, lineCap: .round))
+        }
+
+        let arrow = Path { path in
+            path.move(to: CGPoint(x: 6.8, y: 4.2))
+            path.addCurve(to: CGPoint(x: 17.4, y: 5), control1: CGPoint(x: 9.7, y: 0),
+                          control2: CGPoint(x: 14.7, y: 0.2))
+            path.move(to: CGPoint(x: 17.4, y: 1.9))
+            path.addLine(to: CGPoint(x: 17.4, y: 5))
+            path.addLine(to: CGPoint(x: 14.4, y: 4.5))
+        }
+        let stroke = StrokeStyle(lineWidth: 1.45, lineCap: .round, lineJoin: .round)
+        context.stroke(arrow, with: .foreground, style: stroke)
+        let halfTurn = CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: size.width, ty: size.height)
+        context.stroke(arrow.applying(halfTurn), with: .foreground, style: stroke)
     }
 
     private func drawShortcutKeys(in context: GraphicsContext) {

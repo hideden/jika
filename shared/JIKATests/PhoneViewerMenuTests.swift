@@ -38,13 +38,38 @@ final class PhoneViewerMenuTests: XCTestCase {
         let suite = "jika.test.keyboard-on-tap." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        let terminal = CustomKeyboardSettings(scope: .terminal).defaultAppStorage(defaults)
-        let terminalRows = try await renderedRows(terminal, height: 340, named: "Terminal keyboard settings")
-        let screen = CustomKeyboardSettings(scope: .screen).defaultAppStorage(defaults)
-        let screenRows = try await renderedRows(screen, height: 340, named: "Screen sharing keyboard settings")
+        let terminal = CustomKeyboardSettings(scope: .terminal, session: KeyboardLayoutSession(.terminal)).defaultAppStorage(defaults)
+        let terminalRows = try await renderedRows(terminal, height: 440, named: "Terminal keyboard settings")
+        let screen = CustomKeyboardSettings(scope: .screen, session: KeyboardLayoutSession(.screen)).defaultAppStorage(defaults)
+        let screenRows = try await renderedRows(screen, height: 440, named: "Screen sharing keyboard settings")
         for rows in [terminalRows, screenRows] {
             XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Keyboard on tap") }, rows.description)
             XCTAssertTrue(rows.contains { $0.localizedCaseInsensitiveContains("JIKA Keyboard") }, rows.description)
+            XCTAssertTrue(rows.joined(separator: " ").localizedCaseInsensitiveContains("Change for this session"), rows.description)
+            XCTAssertTrue(rows.joined(separator: " ").localizedCaseInsensitiveContains("Edit defaults"), rows.description)
+        }
+    }
+
+    func testKeyboardLayoutDownloadLinkIsShownBeforeAndAfterImport() async throws {
+        let suite = UUID().uuidString
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let library = KeyboardLayoutLibrary(directory: directory, preferences: defaults)
+        let view = NavigationStack { KeyboardLayoutLibraryView(library: library) }
+        let empty = try await renderedRows(view, height: 560, named: "Empty keyboard layout library")
+
+        let url = try XCTUnwrap(Bundle(for: type(of: self)).url(forResource: "jika-standard-terminal.jikakey", withExtension: "json"))
+        try await library.importFile(at: url)
+        let populated = try await renderedRows(view, height: 560, named: "Populated keyboard layout library")
+
+        for rows in [empty, populated] {
+            let text = rows.joined().lowercased().filter(\.isLetter)
+            XCTAssertTrue(text.contains("importalayout"), rows.description)
+            XCTAssertTrue(text.contains("browseofficiallayouts"), rows.description)
         }
     }
 
@@ -84,8 +109,8 @@ final class PhoneViewerMenuTests: XCTestCase {
                 XCTAssertEqual(viewer.screenAudioEnabled, enabled)
             }
         }
-        try assertOrder(["Screen Sharing", "Listen to Mac Audio", "Screen sharing settings", "Incoming video bitrate",
-                         "Display frame rate", "Video resolution", "Video codec", "Back to connection"], in: rows)
+        // The four stream metrics share one unlabelled monospaced line.
+        try assertOrder(["Screen Sharing", "Listen to Mac Audio", "Screen sharing settings", "Back to connection"], in: rows)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Dictation") }, rows.description)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Open Terminal") })
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Paste") }, rows.description)

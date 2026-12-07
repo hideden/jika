@@ -113,7 +113,7 @@ struct MacPreferencesView: View {
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(item == section ? JIKAStyle.accentText : JIKAStyle.ink)
-                            .background(item == section ? JIKAStyle.accentSoft : .clear, in: RoundedRectangle(cornerRadius: 7))
+                            .background(item == section ? JIKAStyle.accentSoft : .clear, in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
                             .accessibilityAddTraits(item == section ? .isSelected : [])
                             .accessibilityIdentifier("mac.settings." + item.rawValue)
                         }
@@ -397,7 +397,7 @@ private struct MacTerminalSettings: View {
             .foregroundStyle(Color(terminalHex: store.profile.foreground))
             .padding(14)
             .background(Color(terminalHex: store.profile.background).opacity(Double(store.profile.backgroundOpacity) / 100),
-                        in: RoundedRectangle(cornerRadius: 8))
+                        in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
             .accessibilityLabel("terminal.preview")
         }
         Section("terminal.cursor.keyboard.title") {

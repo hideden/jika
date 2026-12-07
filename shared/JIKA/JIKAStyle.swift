@@ -21,34 +21,41 @@ enum JIKAStyle {
     static let raised = color(light: 0xECEEEA, dark: 0x1C2120)
     static let ink = color(light: 0x0E1411, dark: 0xEEF2F0)
     static let muted = color(light: 0x515B56, dark: 0xA2ABA7)
-    static let tertiary = color(light: 0x88918C, dark: 0x6E7773)
+    static let tertiary = color(light: 0x667069, dark: 0x8A948F)
     static let accent = color(light: 0x1FA855, dark: 0x72EC7A)
-    static let accentText = color(light: 0x0F7F3C, dark: 0x72EC7A)
+    static let accentText = color(light: 0x0D7137, dark: 0x72EC7A)
     static let accentSoft = color(light: 0x16964A, dark: 0x72EC7A, lightAlpha: 0.11, darkAlpha: 0.12)
     static let accentLine = color(light: 0x16964A, dark: 0x72EC7A, lightAlpha: 0.30, darkAlpha: 0.32)
     static let separator = color(light: 0x0C1410, dark: 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.08)
     static let separatorStrong = color(light: 0x0C1410, dark: 0xFFFFFF, lightAlpha: 0.18, darkAlpha: 0.16)
     static let danger = color(light: 0xD93A2B, dark: 0xFF6B5E)
     static let dangerSoft = color(light: 0xD93A2B, dark: 0xFF6B5E, lightAlpha: 0.09, darkAlpha: 0.13)
-    static let warning = color(light: 0xA8700A, dark: 0xF2B94B)
+    static let warning = color(light: 0x8F5F08, dark: 0xF2B94B)
     static let terminalBackground = Color(.sRGB, red: 17 / 255, green: 20 / 255, blue: 22 / 255)
     static let sessionToolbar = Color(.sRGB, red: 22 / 255, green: 26 / 255, blue: 25 / 255)
     static let brandGreen = Color(.sRGB, red: 114 / 255, green: 236 / 255, blue: 122 / 255)
     // An opaque fill keeps the action readable even over a custom terminal background.
     static let primaryButtonFill = color(light: 0xDBEADF, dark: 0x72EC7A)
     static let primaryButtonInk = color(light: 0x0D7137, dark: 0x062A10)
+    // Access that lets a peer change this Mac stands apart from view-only access.
+    static let controlGrantFill = color(light: 0x0D7137, dark: 0x72EC7A)
+    static let controlGrantInk = color(light: 0xFFFFFF, dark: 0x062A10)
 
     #if os(macOS)
     static let primaryBackground = color(light: 0x0E1411, dark: 0x72EC7A)
     static let primaryForeground = color(light: 0x72EC7A, dark: 0x062A10)
-    static let cardRadius: CGFloat = 13
-    static let buttonRadius: CGFloat = 7
+    static let cardRadius: CGFloat = 12
+    static let buttonRadius: CGFloat = 8
+    static let insetRadius: CGFloat = 6
+    static let smallRadius: CGFloat = 4
     #else
     static let specialKeyFill = color(light: 0xD9DED9, dark: 0x333A37)
     static let keyboardControlFill = color(light: 0xD5E9DB, dark: 0x284536)
     static let keyboardControlInk = color(light: 0x29583B, dark: 0xBDE8CA)
     static let cardRadius: CGFloat = 22
-    static let buttonRadius: CGFloat = 15
+    static let buttonRadius: CGFloat = 14
+    static let insetRadius: CGFloat = 10
+    static let smallRadius: CGFloat = 6
     #endif
 
     private static func color(light: UInt32, dark: UInt32, lightAlpha: CGFloat = 1, darkAlpha: CGFloat = 1) -> Color {

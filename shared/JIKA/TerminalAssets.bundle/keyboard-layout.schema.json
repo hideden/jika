@@ -70,6 +70,7 @@
       "required": ["heightPercent", "size", "keys"],
       "properties": {
         "size": { "$ref": "#/$defs/size" },
+        "keyInset": { "$ref": "#/$defs/keyInset" },
         "keys": { "$ref": "#/$defs/keys" },
         "heightPercent": { "$ref": "#/$defs/heightPercent" }
       }
@@ -78,6 +79,14 @@
       "description": "盤面の論理サイズ [幅, 高さ]。",
       "type": "array", "minItems": 2, "maxItems": 2,
       "items": { "$ref": "#/$defs/positiveNumber" }
+    },
+    "keyInset": {
+      "description": "各キーの見た目を rect の内側に描く余白。x は左右それぞれ、y は上下それぞれに、rect と同じ論理単位で適用する。どのキーでも x は幅の半分未満、y は高さの半分未満にする。タッチ領域は rect 全体。省略時は既定の余白を使う。",
+      "type": "object", "required": ["x", "y"], "additionalProperties": false,
+      "properties": {
+        "x": { "$ref": "#/$defs/coordinate" },
+        "y": { "$ref": "#/$defs/coordinate" }
+      }
     },
     "keys": {
       "type": "array", "minItems": 1, "maxItems": 1024,

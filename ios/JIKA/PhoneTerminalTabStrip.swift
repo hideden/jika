@@ -12,7 +12,9 @@ struct PhoneTerminalTabStrip<SplitControl: View>: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.viewerCameraEdge) private var cameraEdge
 
-    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 32
+    @ScaledMetric(relativeTo: .subheadline) private var rowHeight: CGFloat = 36
+    // A tab is as wide as its title, within these limits, so more of them fit on a phone.
+    @ScaledMetric(relativeTo: .subheadline) private var minTabWidth: CGFloat = 88
     @ScaledMetric(relativeTo: .subheadline) private var tabWidth: CGFloat = 152
     private let actionWidth: CGFloat = 44
 
@@ -31,7 +33,7 @@ struct PhoneTerminalTabStrip<SplitControl: View>: View {
                                 HStack(spacing: 0) {
                                     ForEach(tabs) { tab in
                                         tabItem(tab)
-                                            .frame(width: tabWidth)
+                                            .frame(minWidth: minTabWidth, maxWidth: tabWidth)
                                             .id(tab.id)
                                     }
                                 }
@@ -80,14 +82,14 @@ struct PhoneTerminalTabStrip<SplitControl: View>: View {
                     }
                     Text(verbatim: String(tab.number))
                         .font(.footnote.monospacedDigit())
-                        .foregroundStyle(JIKAStyle.muted)
+                        .foregroundStyle(selected ? JIKAStyle.brandGreen : JIKAStyle.muted)
                         .fixedSize()
                     Text(verbatim: tab.title)
                         .font(.subheadline.weight(selected ? .semibold : .regular))
                         .lineLimit(1)
                         .truncationMode(.tail)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity)
                 .frame(height: rowHeight)
                 .contentShape(Rectangle())
@@ -105,6 +107,11 @@ struct PhoneTerminalTabStrip<SplitControl: View>: View {
             }
         }
         .background(Color.white.opacity(selected ? 0.095 : 0), ignoresSafeAreaEdges: [])
+        .overlay(alignment: .bottom) {
+            if selected {
+                Rectangle().fill(JIKAStyle.brandGreen).frame(height: 2).allowsHitTesting(false).accessibilityHidden(true)
+            }
+        }
         .overlay(alignment: .trailing) {
             Rectangle().fill(JIKAStyle.separator).frame(width: 1 / displayScale).allowsHitTesting(false)
         }

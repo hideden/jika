@@ -104,9 +104,9 @@ struct MacBrowserToolbar: View {
                     .disabled(tab.addressURL == nil)
             }
         }
-        .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: 6))
+        .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
         .overlay {
-            RoundedRectangle(cornerRadius: 6)
+            RoundedRectangle(cornerRadius: JIKAStyle.insetRadius)
                 .strokeBorder(addressFocused ? JIKAStyle.accentText : JIKAStyle.separator)
                 .allowsHitTesting(false)
         }
@@ -152,7 +152,7 @@ struct MacBrowserTabBar<Trailing: View>: View {
                 showsBookmarks.toggle()
             }
             .background(showsBookmarks ? JIKAStyle.accentSoft : Color.clear,
-                        in: RoundedRectangle(cornerRadius: 5))
+                        in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
             .accessibilityAddTraits(showsBookmarks ? .isSelected : [])
             Divider().frame(height: 16)
             tabStrip
@@ -212,7 +212,7 @@ struct MacBrowserTabBar<Trailing: View>: View {
         if let drag = tabDrag, let tab = tabs.tabs.first(where: { $0.id == drag.source }) {
             let inset = slotWidth / 2
             let center = min(contentWidth - inset, max(inset, drag.location.x - drag.grabOffset)) - spacing / 2
-            let shape = RoundedRectangle(cornerRadius: 6)
+            let shape = RoundedRectangle(cornerRadius: JIKAStyle.insetRadius)
             HStack(spacing: 6) {
                 MacBrowserTabTitle(tab: tab, selected: true)
                 if tab.isPinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(JIKAStyle.accentText) }
@@ -279,7 +279,7 @@ private struct MacBrowserTab<Reorder: Gesture>: View {
             macBrowserIconButton("browser.tab.close", "xmark", id: "browser.tab.close", action: close)
                 .font(.caption)
         }
-        .background(selected ? JIKAStyle.accentSoft : JIKAStyle.raised, in: RoundedRectangle(cornerRadius: 6))
+        .background(selected ? JIKAStyle.accentSoft : JIKAStyle.raised, in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
     }
 }
 

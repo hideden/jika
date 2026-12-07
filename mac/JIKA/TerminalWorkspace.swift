@@ -780,7 +780,7 @@ final class MacWorkspaceTabDragPanel: NSPanel {
         isOpaque = false
         backgroundColor = .clear
         hasShadow = true
-        let shape = RoundedRectangle(cornerRadius: 7)
+        let shape = RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius)
         contentView = NSHostingView(rootView:
             WorkspaceTabTitle(tab: tab, remoteTitle: remoteTitle)
                 .font(.system(size: 12, weight: .medium))
@@ -865,8 +865,17 @@ struct MacWorkspaceBar<Incoming: View>: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            barButton(L("home.title"), icon: "house", selected: page == .home,
-                      id: "mac.workspace.home", tint: JIKAStyle.brandGreen, action: openHome)
+            Button(action: openHome) {
+                JIKAMark()
+                    .frame(width: 15, height: 15)
+                    .frame(width: buttonWidth, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(WorkspaceIconStyle(selected: page == .home, tint: page == .home ? JIKAStyle.brandGreen : nil))
+            .accessibilityLabel(Text(L("home.title")))
+            .accessibilityAddTraits(page == .home ? .isSelected : [])
+            .accessibilityIdentifier("mac.workspace.home")
+            .help(L("home.title"))
             barButton(L("settings.title"), icon: "gearshape", selected: page == .settings,
                       id: "mac.workspace.settings", action: openSettings)
             Rectangle().fill(Color.white.opacity(0.14))
@@ -1180,7 +1189,7 @@ private struct WorkspaceDestinationLabel: View {
                     .foregroundStyle(JIKAStyle.ink)
                     .padding(.horizontal, 5)
                     .padding(.vertical, 3)
-                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+                    .background(Color.white.opacity(0.10), in: RoundedRectangle(cornerRadius: JIKAStyle.smallRadius))
             }
             name.font(.system(size: 13, weight: .medium))
                 .foregroundStyle(JIKAStyle.ink)
@@ -1224,7 +1233,7 @@ private struct WorkspaceIconStyle: ButtonStyle {
         configuration.label
             .foregroundStyle(tint ?? (selected ? JIKAStyle.ink : JIKAStyle.muted))
             .background(Color.white.opacity(configuration.isPressed ? 0.17 : selected ? 0.11 : 0),
-                        in: RoundedRectangle(cornerRadius: 6))
+                        in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
             .opacity(enabled ? 1 : 0.4)
     }
 }
@@ -1279,11 +1288,16 @@ private struct MacWorkspaceTab<Reorder: Gesture>: View {
         .foregroundStyle(selected ? JIKAStyle.ink : JIKAStyle.muted)
         .background {
             if lifted {
-                RoundedRectangle(cornerRadius: 6)
+                RoundedRectangle(cornerRadius: JIKAStyle.insetRadius)
                     .strokeBorder(.white.opacity(0.18), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
                     .padding(.horizontal, 4).padding(.vertical, 3)
             } else {
                 Color.white.opacity(selected ? 0.095 : hovered ? 0.05 : 0)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if selected && !lifted {
+                Rectangle().fill(JIKAStyle.brandGreen).frame(height: 2).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
         .onHover { hovered = $0 }

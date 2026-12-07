@@ -29,4 +29,12 @@
     min-width: 0;
     min-height: 3.5rem;
   }
+  .feature-layout.enhanced .feature-choice:lang(ja) {
+    min-width: max-content;
+  }
 }
+
+.keyboard-demo { width: min(100%, 25.125rem); cursor: pointer; }
+.keyboard-demo img { width: 100%; }
+#custom-keyboard figcaption { max-width: 29rem; text-align: start; }
+#custom-keyboard .source-link { margin-top: .6rem; min-height: 44px; }

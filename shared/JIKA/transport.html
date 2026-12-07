@@ -43,6 +43,8 @@
     const videoCodecProtocol = "jika-screen-codec-v1";
     const videoQualityPrefix = "jika-quality/";
     const videoViewportPrefix = "jika-viewer-viewport/";
+    const clipboardPrefix = "jika-screen-clipboard-v1/";
+    const clipboardFrameLimit = 16 * 1024; // One base64-encoded 12 KiB chunk.
     const screenAudioPrefix = "jika-screen-audio-v1/";
     const maxScreenAudioBytes = 1276; // ScreenAudioFormat.maxPayload, one Opus frame.
     const cursorModePrefix = "cursor-mode/";
@@ -73,12 +75,17 @@
                 token: session.token, event, value, screenID: session.registeredScreenID || "", networkInterrupted
             };
             if (event === "guestControlGrant") {
+                message.clipboard = !!value && session.clipboardSupported === true;
                 message.definitionInput = !!value && session.guestDefinitionInput === true;
                 message.directTrackpad = !!value && session.guestDirectTrackpad === true;
                 message.threeFingerTrackpad = message.directTrackpad && session.guestThreeFingerTrackpad === true;
             }
             if (event === "guestScreenAudioPacket" || event === "guestScreenAudioRequested") {
                 message.audioRevision = session.screenAudioRevision;
+            }
+            if (event.startsWith("guestClipboard") && session.clipboard) {
+                message.clipboardRevision = Number(session.clipboard.protocol);
+                message.clipboardGrant = session.clipboardGrant;
             }
             window.webkit.messageHandlers.peerEvents.postMessage(message);
         }
@@ -219,6 +226,7 @@
         clearTimeout(session.gateway?.expiry);
         clearTimeout(session.gateway?.failureTimer);
         stopGatewayMapping(session);
+        closeClipboard(session);
         closeScreenAudio(session);
         active = null;
         finishRouteRecovery(session);
@@ -290,6 +298,7 @@
         guestDiagnostic(session, "peer.route-paused");
         session.routeGeneration++;
         session.route = "";
+        closeClipboard(session);
         closeScreenAudio(session, true);
         clearHeldTerminalRetry(session);
         session.guestVideoNeedsKeyframe = true;
@@ -401,6 +410,16 @@
             }
             if (!channel.ordered || channel.maxRetransmits !== null || channel.maxPacketLifeTime !== null) {
                 channel.close();
+                return;
+            }
+            if (channel.label.startsWith(clipboardPrefix)) {
+                const revision = Number(channel.protocol);
+                if (role === "answer" && clipboardAuthorized(session, session.guestControlGrant) &&
+                    channel.label === clipboardPrefix + session.guestControlGrant &&
+                    Number.isSafeInteger(revision) && String(revision) === channel.protocol &&
+                    revision > (session.clipboardRevision || 0)) {
+                    attachClipboard(session, channel, session.guestControlGrant, revision);
+                } else channel.close();
                 return;
             }
             if (mode === "keyExchange") {
@@ -1862,7 +1881,7 @@
                 const grant = frame.slice(screenGrantPrefix.length);
                 if (frame.startsWith(screenGrantPrefix) && (!grant || validGuestGrant(grant))) {
                     session.remoteScreenGrant = grant;
-                    if (grant !== session.subscriptionGrant) closeScreenAudio(session);
+                    if (grant !== session.subscriptionGrant) { closeClipboard(session); closeScreenAudio(session); }
                     if (session.route || !grant) emit(session, "registeredScreenGrant", grant);
                     return;
                 }
@@ -1942,6 +1961,48 @@
         };
         channel.onerror = () => channel.close();
         if (channel.readyState === "open") publishVideoViewport(session);
+    }
+
+    function clipboardAuthorized(session, grant) {
+        return !!grant && session.clipboardSupported && session.guestControlGrant === grant &&
+            session.guestControl?.readyState === "open" && screenAudioAuthorized(session) && cursorScreenVisible(session);
+    }
+
+    function closeClipboard(session) {
+        const channel = session.clipboard;
+        if (!channel) return;
+        clearTimeout(session.clipboardTimer);
+        emit(session, "guestClipboardClosed");
+        session.clipboard = null;
+        channel.close();
+    }
+
+    function attachClipboard(session, channel, grant, revision) {
+        closeClipboard(session);
+        session.clipboard = channel;
+        session.clipboardGrant = grant;
+        session.clipboardRevision = revision;
+        const currentChannel = () => active === session && session.clipboard === channel;
+        const close = () => { if (currentChannel()) closeClipboard(session); };
+        session.clipboardTimer = setTimeout(close, 8000);
+        channel.onclose = channel.onerror = close;
+        let opened = false;
+        channel.onopen = () => {
+            if (opened || !currentChannel()) return;
+            if (!clipboardAuthorized(session, grant)) { close(); return; }
+            opened = true;
+            clearTimeout(session.clipboardTimer);
+            emit(session, "guestClipboardOpened");
+        };
+        channel.onmessage = ({data}) => {
+            if (!currentChannel()) return;
+            if (!clipboardAuthorized(session, grant) || typeof data !== "string" ||
+                !data.length || data.length > clipboardFrameLimit || countReceived(session, data) > clipboardFrameLimit) {
+                close(); return;
+            }
+            emit(session, "guestClipboardFrame", data);
+        };
+        if (channel.readyState === "open") channel.onopen();
     }
 
     function screenAudioAuthorized(session) {
@@ -2103,6 +2164,7 @@
             if (data !== "viewing" && data !== "paused") { channel.close(); return; }
             countReceived(session, data);
             session.viewerPaused = data === "paused";
+            if (session.viewerPaused) closeClipboard(session);
             if (session.viewerPaused) session.guestVideoNeedsKeyframe = true;
             publishViewerActivity(session);
         };
@@ -2168,6 +2230,7 @@
                 const available = data === guestScreenStarted ? "1" : "0";
                 session.screenAvailable = available === "1";
                 if (!session.screenAvailable) {
+                    closeClipboard(session);
                     closeScreenAudio(session);
                     session.displayAsleep = session.announcedDisplayAsleep = undefined;
                     discardCursorPosition(session);
@@ -2184,6 +2247,7 @@
                 }
             } else if (session.role === "offer" && (data === guestDisplayAsleep || data === guestDisplayAwake)) {
                 session.displayAsleep = data === guestDisplayAsleep;
+                if (session.displayAsleep) closeClipboard(session);
                 if (session.displayAsleep) {
                     discardCursorPosition(session);
                     session.guestVideoNeedsKeyframe = true;
@@ -2278,6 +2342,7 @@
 
     function closeRegisteredScreen(session, id) {
         if (active !== session || session.registeredScreenID !== id) return;
+        closeClipboard(session);
         closeScreenAudio(session);
         clearTimeout(session.screenOpenTimeout);
         clearTimeout(session.keyframeRequestTimer);
@@ -2407,7 +2472,7 @@
         if (channel.bufferedAmount > maxGuestControlBufferedBytes) return;
         try {
             sendData(session, channel, JSON.stringify({ type: "grant", grant: session.guestControlGrant, inputAcks: true,
-                definitionInput: true, systemActions: true, directTrackpad: session.guestDirectTrackpad, threeFingerTrackpad: session.guestDirectTrackpad }));
+                clipboard: session.clipboardSupported === true, definitionInput: true, systemActions: true, directTrackpad: session.guestDirectTrackpad, threeFingerTrackpad: session.guestDirectTrackpad }));
             session.guestAdvertisedGrant = session.guestControlGrant;
             session.advertisedDirectTrackpad = session.guestDirectTrackpad;
         } catch (error) {
@@ -2421,6 +2486,7 @@
         channel.onerror = event => closeGuestChannel(session, channel, "control.error", rtcErrorSnapshot(event?.error));
         channel.onclose = () => {
             if (active !== session || session.guestControl !== channel) return;
+            closeClipboard(session);
             guestDiagnostic(session, "control.close");
             session.guestControlGrant = "";
             session.guestInputSequence = 0;
@@ -2474,6 +2540,8 @@
                         if (session.guestControlAvailable && session.route) emit(session, "guestControlGrant", packet.grant);
                     }
                 } else {
+                    closeClipboard(session);
+                    session.clipboardSupported = !!packet.grant && packet.clipboard === true;
                     session.guestControlGrant = packet.grant;
                     session.guestInputSequence = 0;
                     session.acknowledgedGuestInput = 0;
@@ -2825,6 +2893,31 @@
         closeRegisteredScreen(token, { id }) {
             closeRegisteredScreen(current(token), id);
         },
+        openClipboard(token, {grant, revision}) {
+            const session = current(token), next = Number(revision);
+            if (session.role !== "offer" || !clipboardAuthorized(session, grant) ||
+                !Number.isSafeInteger(next) || next <= (session.clipboardRevision || 0)) throw Error("transport.screen.ended");
+            const channel = session.pc.createDataChannel(clipboardPrefix + grant, {ordered: true, protocol: revision});
+            attachClipboard(session, channel, grant, next);
+        },
+        closeClipboard(token, {grant, revision}) {
+            const session = current(token);
+            if (session.clipboardGrant === grant && session.clipboard?.protocol === revision) closeClipboard(session);
+        },
+        sendClipboardFrame(token, {grant, revision, frame}) {
+            const session = current(token), channel = session.clipboard;
+            if (!clipboardAuthorized(session, grant) || session.clipboardGrant !== grant ||
+                channel?.protocol !== revision || channel.readyState !== "open") throw Error("transport.screen.ended");
+            if (typeof frame !== "string" || !frame.length || frame.length > clipboardFrameLimit) throw Error("transport.screen.data.size");
+            if (channel.bufferedAmount > 128 * 1024) return "busy";
+            try { sendData(session, channel, frame); }
+            catch (error) {
+                if (error?.name === "OperationError") return "busy";
+                closeClipboard(session);
+                throw error;
+            }
+            return "sent";
+        },
         requestScreenAudio(token, {enabled, revision}) {
             const session = current(token);
             const next = Number(revision);
@@ -3006,7 +3099,7 @@
                 (channel?.readyState === "closing" || channel?.readyState === "closed"))) return "discarded";
             throw Error("transport.terminal.channel.closed");
         },
-        setGuestControlGrant(token, { grant, directTrackpad }) {
+        setGuestControlGrant(token, { grant, directTrackpad, clipboard }) {
             const session = current(token);
             if ((!session.registeredScreenID && session.mode !== "guestScreen") || session.role !== "answer" ||
                 (grant !== "" && (!validGuestGrant(grant) || (!session.route && !(session.recovery && session.guestControlGrant)) ||
@@ -3026,6 +3119,8 @@
                 if (session.guestUsedGrants.has(identifier)) throw Error("transport.control.permission.renew");
                 session.guestUsedGrants.add(identifier);
             }
+            closeClipboard(session);
+            session.clipboardSupported = !!grant && clipboard === "1";
             session.guestControlGrant = grant;
             session.guestDirectTrackpad = !!grant && directTrackpad === "1";
             session.guestInputSequence = 0;
@@ -3119,6 +3214,7 @@
             if (session.role !== "answer") throw Error("transport.guest.screen.state.invalid");
             session.screenAvailable = available === "1";
             if (!session.screenAvailable) {
+                closeClipboard(session);
                 closeScreenAudio(session);
                 session.displayAsleep = undefined;
                 discardCursorPosition(session);
@@ -3134,6 +3230,7 @@
                 throw Error("transport.screen.connection.missing");
             }
             session.displayAsleep = asleep === "1";
+            if (session.displayAsleep) closeClipboard(session);
             if (session.displayAsleep) discardCursorPosition(session);
             session.guestVideoNeedsKeyframe = true;
             if (!session.recovery) {
@@ -3149,6 +3246,7 @@
                 throw Error("transport.screen.connection.missing");
             }
             session.viewerPaused = paused === "1";
+            if (session.viewerPaused) closeClipboard(session);
             session.guestVideoNeedsKeyframe = true;
             publishViewerActivity(session);
             if (session.viewerPaused && session.guestVideoPacket) session.guestVideoPacket.bytes = null;

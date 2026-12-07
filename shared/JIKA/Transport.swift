@@ -94,6 +94,41 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var onScreenAudioRequested: ((Bool) -> Void)?
     var onScreenAudioPacket: ((Data) -> Void)?
     var onScreenAudioUnavailable: (() -> Void)?
+    #if os(macOS)
+    struct ClipboardChannel: Equatable {
+        let grant: UUID
+        let revision: Int
+    }
+
+    enum ClipboardEvent { case opened, closed, frame(String) }
+    var onClipboard: ((ClipboardChannel, ClipboardEvent) -> Void)?
+    private(set) var clipboardGrant: UUID?
+    private var clipboardRevision = 0
+
+    func newClipboardChannel(grant: UUID) -> ClipboardChannel {
+        clipboardRevision += 1
+        return ClipboardChannel(grant: grant, revision: clipboardRevision)
+    }
+
+    func openClipboard(_ channel: ClipboardChannel, screenID: UUID?) async throws {
+        _ = try await call("openClipboard", ["grant": channel.grant.uuidString, "revision": String(channel.revision)],
+                           screenScope: screenID?.uuidString ?? "")
+    }
+
+    func closeClipboard(_ channel: ClipboardChannel, screenID: UUID?) async {
+        _ = try? await call("closeClipboard", ["grant": channel.grant.uuidString, "revision": String(channel.revision)],
+                            screenScope: screenID?.uuidString ?? "")
+    }
+
+    func sendClipboard(_ frame: String, on channel: ClipboardChannel, screenID: UUID?) async throws {
+        let options = ["grant": channel.grant.uuidString, "revision": String(channel.revision), "frame": frame]
+        let deadline = ContinuousClock.now + .seconds(15)
+        while try await call("sendClipboardFrame", options, screenScope: screenID?.uuidString ?? "") == "busy" {
+            guard ContinuousClock.now < deadline else { throw ScreenClipboardFailure.transfer }
+            try await Task.sleep(for: .milliseconds(15))
+        }
+    }
+    #endif
     private var screenAudioHostRevision = 0
     private var screenAudioViewerRevision = 0
     var onGuestVideoReset: (() -> Void)?
@@ -331,9 +366,25 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                     onGuestCursorPosition?(CGPoint(x: CGFloat(x) / 65535, y: CGFloat(y) / 65535))
                 }
             }
+        #if os(macOS)
+        case "guestClipboardOpened", "guestClipboardClosed", "guestClipboardFrame":
+            guard let revision = payload["clipboardRevision"] as? Int, revision > 0,
+                  let id = payload["clipboardGrant"] as? String, let grant = UUID(uuidString: id),
+                  let scope = payload["screenID"] as? String,
+                  scope.isEmpty == (registeredScreenID == nil) else { return }
+            let channel = ClipboardChannel(grant: grant, revision: revision)
+            switch event {
+            case "guestClipboardOpened": onClipboard?(channel, .opened)
+            case "guestClipboardClosed": onClipboard?(channel, .closed)
+            default: onClipboard?(channel, .frame(value))
+            }
+        #endif
         case "guestControlAvailable": onGuestControlAvailable?(value == "1")
         case "guestControlGrant":
             let grant = UUID(uuidString: value)
+            #if os(macOS)
+            clipboardGrant = payload["clipboard"] as? Bool == true ? grant : nil
+            #endif
             definitionInputGrant = payload["definitionInput"] as? Bool == true ? grant : nil
             if let grant, payload["directTrackpad"] as? Bool == true {
                 directTrackpadGrant = (grant, payload["threeFingerTrackpad"] as? Bool == true ? [3, 4] : [4])
@@ -618,7 +669,11 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func setGuestControlGrant(_ grant: UUID?, screenID: UUID? = nil, directTrackpad: Bool = false) async throws {
-        _ = try await call("setGuestControlGrant", ["grant": grant?.uuidString ?? "", "directTrackpad": directTrackpad ? "1" : "0"],
+        var options = ["grant": grant?.uuidString ?? "", "directTrackpad": directTrackpad ? "1" : "0"]
+        #if os(macOS)
+        options["clipboard"] = "1"
+        #endif
+        _ = try await call("setGuestControlGrant", options,
                            screenScope: screenID?.uuidString ?? "")
     }
 

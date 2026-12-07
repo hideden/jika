@@ -284,7 +284,7 @@ struct MCPDeviceControls: View {
                     Toggle(isOn: settings.exposureBinding(for: peer.registration)) {
                         HStack {
                             Label("mcp.list.expose", systemImage: "switch.2")
-                                .font(.system(size: 14, weight: .semibold))
+                                .font(.system(size: 13, weight: .semibold))
                             Spacer(minLength: 8)
                         }
                     }

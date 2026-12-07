@@ -223,7 +223,10 @@ struct MacUnifiedView: View {
             let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 MacHomeSidebar(compact: !wide, devices: connections.permissionDevices,
-                               pairedMacs: connections.pairedMacs, incomingGuests: guestReception.connected,
+                               pairedMacs: connections.pairedMacs,
+                               liveDevices: Set(connections.permissionDevices.map(\.id).filter { isLive($0) }),
+                               liveMacs: Set(connections.pairedMacs.map(\.id).filter { isLive($0) }),
+                               incomingGuests: guestReception.connected,
                                outgoingGuests: connectedGuests,
                                guestMethods: GuestExchangeMethod.allCases.filter { $0.isEnabled(in: model.cloudPreferences) },
                                canRegister: model.canSetUpPush, destination: Binding(get: { destination }, set: { route in
@@ -237,6 +240,13 @@ struct MacUnifiedView: View {
             }
         }
         .background(JIKAStyle.canvas)
+    }
+
+    /// A registered device is live while it is connected in either direction.
+    private func isLive(_ id: String) -> Bool {
+        let incoming = model.incomingRegisteredSession(for: id) ?? (model.registeredScreenPeer == id ? model : nil)
+        if incoming?.registeredScreenPeer == id { return true }
+        return connections.registered.link(for: id)?.model.phase == .connected
     }
 
     private func joinGuest(_ method: GuestExchangeMethod) {

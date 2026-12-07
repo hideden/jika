@@ -388,7 +388,7 @@ private struct ReceiveDeviceRow<Controls: View>: View {
             VStack(alignment: .leading, spacing: 14, content: controls)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(JIKAStyle.canvas, in: RoundedRectangle(cornerRadius: 8))
+                .background(JIKAStyle.canvas, in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
                 .padding(.top, 4)
                 .padding(.bottom, 4)
         } label: {

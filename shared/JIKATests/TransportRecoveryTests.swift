@@ -722,6 +722,41 @@ final class TransportRecoveryTests: XCTestCase {
             """)
     }
 
+    func testClipboardChannelRequiresCurrentRegisteredControlAndRejectsStaleSubscriptions() async throws {
+        try await exercise("""
+            await start("registered", "answer");
+            const screenGrant = "11111111-1111-4111-8111-111111111111", id = "22222222-2222-4222-8222-222222222222";
+            const grant = "33333333-3333-4333-8333-333333333333";
+            const open = (scope, revision) => {
+                const item = channel("jika-screen-clipboard-v1/" + scope);
+                Object.assign(item, {protocol: String(revision), readyState: "open"});
+                pc.ondatachannel({channel: item});
+                return item;
+            };
+            api.setRegisteredScreenGrant(token, {grant:screenGrant});
+            const screen = channel("jika-screen/" + screenGrant + "/" + id);
+            pc.ondatachannel({channel:screen}); screen.readyState = "open"; screen.onopen();
+            api.acceptRegisteredScreen(token, {id, grant:screenGrant});
+            const control = channels.get("jika-screen-control/" + id);
+            control.readyState = "open"; control.onopen();
+            check(open(grant, 1).readyState === "closed", "view-only session could read the clipboard");
+            api.setGuestControlGrant(token, {grant, clipboard:"1"});
+            check(open(screenGrant, 1).readyState === "closed", "accepted screen grant in place of control grant");
+            const initial = open(grant, 2);
+            initial.onopen();
+            check(seen("guestClipboardOpened").length === 1 && seen("guestClipboardOpened")[0].screenID === id,
+                  "open event restarted clipboard tracking or lost its scope");
+            const active = open(grant, 3);
+            check(initial.readyState === "closed" && open(grant, 2).readyState === "closed", "accepted stale subscription");
+            api.closeClipboard(token, {grant, revision:"2"});
+            active.onmessage({data:"sample"});
+            check(seen("guestClipboardFrame").at(-1)?.clipboardRevision === 3, "stale close stopped the active session");
+            api.setRegisteredScreenGrant(token, {grant:""});
+            active.onmessage({data:"late"});
+            check(active.readyState === "closed" && seen("guestClipboardFrame").length === 1, "clipboard outlived screen");
+            """)
+    }
+
     func testScreenAudioIsOptInAndOldHostCanDeclineIndependently() async throws {
         try await exercise("""
             await start("guestScreen", "offer");

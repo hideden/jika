@@ -12,6 +12,7 @@
         "letters-full": {
           "heightPercent": 37.76,
           "size": [10, 6],
+          "keyInset": {"x": 0.0635, "y": 0.0732},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "tab", "label": "Tab", "style": "function", "rect": [1, 0, 1, 1], "tap": {"key": "Tab"}, "flick": {"up": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}, "down": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}}},
@@ -81,6 +82,7 @@
         "letters-compact": {
           "heightPercent": 26.813,
           "size": [10, 4],
+          "keyInset": {"x": 0.0635, "y": 0.0732},
           "keys": [
             {"id": "q", "label": "q", "rect": [0, 0, 1, 1], "tap": {"key": "KeyQ"}, "flick": {"up": {"key": "Digit1", "label": "1"}, "down": {"key": "Digit1", "modifiers": ["shift"], "label": "!"}}},
             {"id": "w", "label": "w", "rect": [1, 0, 1, 1], "tap": {"key": "KeyW"}, "flick": {"up": {"key": "Digit2", "label": "2"}, "down": {"key": "Digit2", "modifiers": ["shift"], "label": "@"}}},
@@ -136,6 +138,7 @@
         "letters-full": {
           "heightPercent": 41.79,
           "size": [15, 4],
+          "keyInset": {"x": 0.0397, "y": 0.0571},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "digit-1", "label": "1", "rect": [1, 0, 1, 1], "tap": {"key": "Digit1"}, "shift": {"text": "!"}},
@@ -202,6 +205,7 @@
         "letters-compact": {
           "heightPercent": 33.084,
           "size": [15, 3],
+          "keyInset": {"x": 0.0397, "y": 0.0571},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "tab", "label": "Tab", "style": "function", "rect": [1, 0, 1, 1], "tap": {"key": "Tab"}, "flick": {"up": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}, "down": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}}},
@@ -261,6 +265,7 @@
         "letters-full": {
           "heightPercent": 18.43,
           "size": [15, 4],
+          "keyInset": {"x": 0.0461, "y": 0.0523},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "digit-1", "label": "1", "rect": [1, 0, 1, 1], "tap": {"key": "Digit1"}, "shift": {"text": "!"}},
@@ -327,6 +332,7 @@
         "letters-compact": {
           "heightPercent": 14.43,
           "size": [15, 3],
+          "keyInset": {"x": 0.0461, "y": 0.0523},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "tab", "label": "Tab", "style": "function", "rect": [1, 0, 1, 1], "tap": {"key": "Tab"}, "flick": {"up": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}, "down": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}}},
@@ -386,6 +392,7 @@
         "letters-full": {
           "heightPercent": 26.74,
           "size": [19, 4],
+          "keyInset": {"x": 0.0326, "y": 0.0619},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "backquote", "label": "`", "rect": [1, 0, 1, 1], "tap": {"key": "Backquote"}, "shift": {"text": "~"}, "flick": {"up": {"key": "Backquote", "modifiers": ["shift"], "label": "~"}, "down": {"key": "Backquote", "modifiers": ["shift"], "label": "~"}}},
@@ -467,6 +474,7 @@
         "letters-compact": {
           "heightPercent": 20.924,
           "size": [19, 3],
+          "keyInset": {"x": 0.0326, "y": 0.0619},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "tab", "label": "Tab", "style": "function", "rect": [1, 0, 1, 1], "tap": {"key": "Tab"}, "flick": {"up": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}, "down": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}}},
@@ -536,6 +544,7 @@
         "letters-full": {
           "heightPercent": 39.38,
           "size": [12, 5],
+          "keyInset": {"x": 0.0655, "y": 0.067},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "digit-1", "label": "1", "rect": [1, 0, 1, 1], "tap": {"key": "Digit1"}, "shift": {"text": "!"}},
@@ -602,6 +611,7 @@
         "letters-compact": {
           "heightPercent": 32.772,
           "size": [12, 4],
+          "keyInset": {"x": 0.0655, "y": 0.067},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "q", "label": "q", "rect": [1, 0, 1, 1], "tap": {"key": "KeyQ"}, "flick": {"up": {"key": "Digit1", "label": "1"}, "down": {"key": "Digit1", "modifiers": ["shift"], "label": "!"}}},
@@ -663,6 +673,7 @@
         "letters-full": {
           "heightPercent": 41.2,
           "size": [15, 4],
+          "keyInset": {"x": 0.0519, "y": 0.0488},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "digit-1", "label": "1", "rect": [1, 0, 1, 1], "tap": {"key": "Digit1"}, "shift": {"text": "!"}},
@@ -729,6 +740,7 @@
         "letters-compact": {
           "heightPercent": 32.402,
           "size": [15, 3],
+          "keyInset": {"x": 0.0519, "y": 0.0488},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "tab", "label": "Tab", "style": "function", "rect": [1, 0, 1, 1], "tap": {"key": "Tab"}, "flick": {"up": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}, "down": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}}},
@@ -788,6 +800,7 @@
         "letters-full": {
           "heightPercent": 23.55,
           "size": [15, 4],
+          "keyInset": {"x": 0.0578, "y": 0.0524},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "digit-1", "label": "1", "rect": [1, 0, 1, 1], "tap": {"key": "Digit1"}, "shift": {"text": "!"}},
@@ -854,6 +867,7 @@
         "letters-compact": {
           "heightPercent": 18.53,
           "size": [15, 3],
+          "keyInset": {"x": 0.0578, "y": 0.0524},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "tab", "label": "Tab", "style": "function", "rect": [1, 0, 1, 1], "tap": {"key": "Tab"}, "flick": {"up": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}, "down": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}}},
@@ -913,6 +927,7 @@
         "letters-full": {
           "heightPercent": 33.48,
           "size": [19, 4],
+          "keyInset": {"x": 0.0412, "y": 0.0619},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "backquote", "label": "`", "rect": [1, 0, 1, 1], "tap": {"key": "Backquote"}, "shift": {"text": "~"}, "flick": {"up": {"key": "Backquote", "modifiers": ["shift"], "label": "~"}, "down": {"key": "Backquote", "modifiers": ["shift"], "label": "~"}}},
@@ -994,6 +1009,7 @@
         "letters-compact": {
           "heightPercent": 26.231,
           "size": [19, 3],
+          "keyInset": {"x": 0.0412, "y": 0.0619},
           "keys": [
             {"id": "esc", "label": "Esc", "style": "function", "rect": [0, 0, 1, 1], "tap": {"key": "Escape"}},
             {"id": "tab", "label": "Tab", "style": "function", "rect": [1, 0, 1, 1], "tap": {"key": "Tab"}, "flick": {"up": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}, "down": {"key": "Tab", "modifiers": ["shift"], "label": "⇧Tab"}}},

@@ -1,4 +1,5 @@
 #if os(iOS)
+import UIKit
 import UniformTypeIdentifiers
 import XCTest
 @testable import JIKA
@@ -40,6 +41,37 @@ final class KeyboardLayoutLibraryTests: XCTestCase {
         XCTAssertEqual(store.files.count, 2)
     }
 
+    func testFormerPresetsRequireImportAndOnlySavedFilesKeepTheirSelection() throws {
+        let suite = UUID().uuidString
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        func openLibrary() -> KeyboardLayoutLibrary {
+            KeyboardLayoutLibrary(directory: directory, preferences: prefs)
+        }
+
+        let library = openLibrary()
+        XCTAssertTrue(library.files.isEmpty)
+        for name in ["jika-jis-terminal", "jika-jis-desktop", "jika-tiny-terminal", "jika-tiny-desktop"] {
+            XCTAssertNil(Bundle.main.url(forResource: name + ".jikakey", withExtension: "json"), name)
+        }
+        let jis = try library.add(setData([gameSlot], name: "jika-jis-desktop"))
+        let tiny = try library.add(setData([gameSlot], name: "jika-tiny-terminal"))
+        // The previous release could select a preset without saving a file.
+        let formerDesktopID = "9F22343A-2DDF-4CCE-AED5-4E39AAFE4C2B"
+        prefs.set(["terminal": tiny.id.uuidString, "screen": formerDesktopID], forKey: "keyboard.layout.defaults")
+
+        let reopened = openLibrary()
+        XCTAssertEqual(Set(reopened.files.map(\.id)), [jis.id, tiny.id])
+        XCTAssertNil(reopened.defaultChoice(for: .screen))
+        XCTAssertEqual(reopened.defaultChoice(for: .terminal)?.fileID, tiny.id)
+        try reopened.remove(jis.id)
+        try reopened.remove(tiny.id)
+        let afterDeletion = openLibrary()
+        XCTAssertTrue(afterDeletion.files.isEmpty)
+        XCTAssertNil(afterDeletion.defaultChoice(for: .terminal))
+    }
+
     func testVersionOnePagesAreRequiredAndSlotsAreUnique() throws {
         for field: Any in [0, 2, true, "1", NSNull()] {
             XCTAssertThrowsError(try KeyboardLayoutFile(data: setData([gameSlot], version: field)))
@@ -52,8 +84,9 @@ final class KeyboardLayoutLibraryTests: XCTestCase {
         }
         for height: Any in [75.01, 100, 0, -1, "20", true, NSNull()] {
             XCTAssertThrowsError(try KeyboardLayoutFile(data: setData([gameSlot(keys: gameKeys, height: height)]))) { error in
-                guard case KeyboardLayoutError.heightPercent(let board) = error else { return XCTFail("\(error)") }
-                XCTAssertTrue(board.contains("game"))
+                guard let issue = error as? KeyboardValidationIssue else { return XCTFail("\(error)") }
+                XCTAssertEqual(issue.field, #"layouts[0].pages["game"].heightPercent"#)
+                XCTAssertTrue(issue.reason.contains("75"), issue.reason)
             }
         }
         XCTAssertNoThrow(try KeyboardLayoutFile(data: setData([gameSlot(keys: gameKeys, height: 75)])))
@@ -132,8 +165,8 @@ final class KeyboardLayoutLibraryTests: XCTestCase {
         do {
             _ = try await store.importFile(at: plainJSON)
             XCTFail("Generic JSON imported")
-        } catch KeyboardLayoutError.invalid(let suffix) {
-            XCTAssertEqual(suffix, ".jikakey.json")
+        } catch KeyboardLayoutError.filename(let name) {
+            XCTAssertEqual(name, plainJSON.lastPathComponent)
         }
         XCTAssertTrue(store.files.isEmpty)
         XCTAssertNil(store.defaultChoice(for: .terminal))
@@ -180,6 +213,153 @@ final class KeyboardLayoutLibraryTests: XCTestCase {
         XCTAssertEqual(reopened.defaultChoice(for: .screen), other)
         reopened.setDefault(nil, for: .screen)
         XCTAssertNil(KeyboardLayoutLibrary(directory: directory, preferences: prefs).defaultChoice(for: .screen))
+    }
+
+    func testRepeatedInboxSharesPreserveSelectionAndReleaseCopiesAfterSuccessOrFailure() async throws {
+        let suite = UUID().uuidString
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let inbox = temp.appendingPathComponent("Documents/Inbox", isDirectory: true)
+        let directory = temp.appendingPathComponent("KeyboardLayouts", isDirectory: true)
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite); try? fm.removeItem(at: temp) }
+        try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let store = KeyboardLayoutLibrary(directory: directory, preferences: prefs, inbox: inbox)
+
+        let original = temp.appendingPathComponent("board.jikakey.json")
+        let data = try setData([gameSlot])
+        try data.write(to: original)
+        let firstCopy = inbox.appendingPathComponent(original.lastPathComponent)
+        try fm.copyItem(at: original, to: firstCopy)
+        let first = try await store.importFile(at: firstCopy)
+        XCTAssertFalse(fm.fileExists(atPath: firstCopy.path))
+        let choice = try XCTUnwrap(store.choice(fileID: first.id))
+        store.setDefault(choice, for: .terminal)
+        let screen = KeyboardLayoutSession(.screen)
+        screen.selection = .imported(choice)
+
+        let duplicate = inbox.appendingPathComponent("board.jikakey-1.json")
+        try fm.copyItem(at: original, to: duplicate)
+        let second = try await store.importFile(at: duplicate)
+        XCTAssertEqual(second.id, first.id)
+        XCTAssertEqual(second.revision, first.revision)
+        XCTAssertFalse(fm.fileExists(atPath: duplicate.path))
+        _ = try await store.importFile(at: original)
+        XCTAssertEqual(try Data(contentsOf: original), data)
+
+        let update = inbox.appendingPathComponent("board.jikakey-4.json")
+        let changedData = try setData([gameSlot(keys: gameKeys, height: 31)])
+        try changedData.write(to: update)
+        let changed = try await store.importFile(at: update)
+        XCTAssertFalse(fm.fileExists(atPath: update.path))
+        XCTAssertEqual(changed.id, first.id)
+        XCTAssertNotEqual(changed.revision, first.revision)
+        XCTAssertEqual(store.choices, [choice])
+        XCTAssertEqual(store.defaultChoice(for: .terminal), choice)
+        XCTAssertEqual(screen.effectiveChoice(in: store), choice)
+
+        let badCopy = inbox.appendingPathComponent("board.jikakey-12.json")
+        let invalid = try setData([gameSlot], version: 2)
+        try invalid.write(to: original)
+        try fm.copyItem(at: original, to: badCopy)
+        for url in [badCopy, original] {
+            do {
+                _ = try await store.importFile(at: url)
+                XCTFail("An invalid shared revision replaced the layout")
+            } catch let issue as KeyboardValidationIssue {
+                XCTAssertEqual(issue.field, "version")
+                XCTAssertTrue(issue.reason.contains("1"), issue.reason)
+                XCTAssertTrue(issue.reason.contains("2"), issue.reason)
+            }
+        }
+        XCTAssertFalse(fm.fileExists(atPath: badCopy.path))
+        XCTAssertEqual(try Data(contentsOf: original), invalid)
+        let restored = KeyboardLayoutLibrary(directory: directory, preferences: prefs, inbox: inbox)
+        XCTAssertEqual(restored.defaultChoice(for: .terminal), choice)
+        XCTAssertEqual(restored.choices, [choice])
+        XCTAssertEqual(restored.file(for: choice)?.revision, changed.revision)
+        XCTAssertEqual(screen.effectiveChoice(in: restored), choice)
+    }
+
+    func testInvalidHeightReportCanBeCopiedAfterTheInboxCopyIsRemoved() async throws {
+        let fm = FileManager.default
+        let suite = UUID().uuidString
+        let directory = fm.temporaryDirectory.appendingPathComponent(suite)
+        let inbox = directory.appendingPathComponent("Inbox")
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite); try? fm.removeItem(at: directory) }
+        try fm.createDirectory(at: inbox, withIntermediateDirectories: true)
+        let store = KeyboardLayoutLibrary(directory: directory.appendingPathComponent("library"), preferences: prefs, inbox: inbox)
+        let url = inbox.appendingPathComponent("my-game.jikakey-1.json")
+        try setData([gameSlot(keys: gameKeys, height: 100)]).write(to: url)
+
+        do {
+            _ = try await store.importFile(at: url)
+            XCTFail("An invalid height was imported")
+        } catch let issue as KeyboardValidationIssue {
+            XCTAssertFalse(fm.fileExists(atPath: url.path))
+            let failure = KeyboardImportFailure(fileName: url.lastPathComponent, error: issue)
+            XCTAssertTrue(failure.report.contains(url.lastPathComponent))
+            XCTAssertTrue(failure.report.contains(#"layouts[0].pages["game"].heightPercent"#))
+            XCTAssertTrue(failure.report.contains(issue.reason))
+            XCTAssertTrue(failure.report.contains("75"))
+            XCTAssertTrue(failure.report.contains("100"))
+            let clipboard = UIPasteboard.withUniqueName()
+            defer { UIPasteboard.remove(withName: clipboard.name) }
+            failure.copy(to: clipboard)
+            XCTAssertEqual(clipboard.string, failure.report)
+        }
+    }
+
+    func testTrailingCommaReportsTheDelimiterInTheFile() {
+        // The first line of content also contains ",]" inside a string.
+        let source = "{\r\n\"名\": \",]\",\r\n\"x\": [7, \r\n]\r\n}"
+        XCTAssertThrowsError(try KeyboardLayoutFile(data: Data(source.utf8))) { error in
+            guard let issue = error as? KeyboardValidationIssue else { return XCTFail("\(error)") }
+            XCTAssertEqual(issue.field, "JSON (3:8)")
+            XCTAssertEqual(issue.reason, L("keyboard.library.error.trailing"))
+        }
+    }
+
+    func testNumberedImportNamesRequireTheAppInboxAndAnASCIICounter() async throws {
+        let suite = UUID().uuidString
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let inbox = temp.appendingPathComponent("Documents/Inbox", isDirectory: true)
+        let nested = inbox.appendingPathComponent("subfolder.jikakey.json", isDirectory: true)
+        let otherInbox = temp.appendingPathComponent("Other/Inbox", isDirectory: true)
+        let directory = temp.appendingPathComponent("KeyboardLayouts", isDirectory: true)
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite); try? fm.removeItem(at: temp) }
+        for folder in [nested, otherInbox] { try fm.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let store = KeyboardLayoutLibrary(directory: directory, preferences: prefs, inbox: inbox)
+        let bytes = try setData([gameSlot])
+        let invalidNames = ["board-1.json", ".jikakey-1.json", "board.jikakey-0.json",
+                            "board.jikakey-foo.json", "board.jikakey-２.json", "board.jikakey-1.json.bak"]
+        let unsupported = invalidNames.map { inbox.appendingPathComponent($0) }
+            + [nested, otherInbox].map { $0.appendingPathComponent("board.jikakey-1.json") }
+        for url in unsupported {
+            try bytes.write(to: url)
+            do {
+                _ = try await store.importFile(at: url)
+                XCTFail("Accepted \(url.path)")
+            } catch KeyboardLayoutError.filename(let name) {
+                XCTAssertEqual(name, url.lastPathComponent)
+            }
+            if url.deletingLastPathComponent().path == inbox.path {
+                XCTAssertFalse(fm.fileExists(atPath: url.path))
+            } else {
+                XCTAssertEqual(try Data(contentsOf: url), bytes)
+            }
+        }
+        let child = nested.appendingPathComponent("board.jikakey-1.json")
+        do {
+            _ = try await store.importFile(at: nested)
+            XCTFail("Imported a directory as a layout")
+        } catch { }
+        XCTAssertEqual(try Data(contentsOf: child), bytes, "A rejected directory must keep its contents")
+        XCTAssertTrue(store.files.isEmpty)
+        XCTAssertFalse(FileTransferEntry(name: "board.jikakey-1.json", isDirectory: false, size: 100).isKeyboardLayoutFile)
     }
 
     func testInvalidDataLeavesAnExistingLibraryAndDefaultIntact() throws {
@@ -247,9 +427,18 @@ final class KeyboardLayoutLibraryTests: XCTestCase {
             } catch { }
         }
         do {
-            _ = try await file.importKeyboardLayout(into: store) { url, _ in try Data("invalid".utf8).write(to: url) }
+            let invalid = Data("{\n  \"name\": \"日本語\",\n  \"layouts\" []\n}".utf8)
+            _ = try await file.importKeyboardLayout(into: store) { url, _ in try invalid.write(to: url) }
             XCTFail("Invalid layout imported")
-        } catch is KeyboardLayoutError { }
+        } catch let issue as KeyboardValidationIssue {
+            let report = KeyboardImportFailure(fileName: file.name, error: issue).report
+            XCTAssertTrue(report.contains(file.name))
+            XCTAssertTrue(report.contains(issue.reason))
+            XCTAssertTrue(issue.reason.contains(":") || issue.reason.localizedCaseInsensitiveContains("value")
+                          || issue.reason.contains("コロン"), issue.reason)
+            XCTAssertEqual(issue.field, "JSON (3:13)")
+            XCTAssertTrue(report.contains(try XCTUnwrap(issue.field)))
+        }
         do {
             _ = try await file.importKeyboardLayout(into: store) { _, _ in throw CancellationError() }
             XCTFail("Cancelled download imported")

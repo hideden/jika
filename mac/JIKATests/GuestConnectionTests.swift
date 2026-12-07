@@ -220,6 +220,82 @@ final class GuestConnectionTests: XCTestCase {
         }
     }
 
+    func testScreenClipboardSyncsOnlyNewCopiesAcrossTheMacScreenSession() async throws {
+        try await withPeers { host, viewer, stun in
+            let local = NSPasteboard.withUniqueName()
+            let remote = NSPasteboard.withUniqueName()
+            defer { local.releaseGlobally(); remote.releaseGlobally() }
+            viewer.screenPasteboard = local
+            host.screenPasteboard = remote
+            local.setString("before viewer opt-in", forType: .string)
+            remote.setString("before host opt-in", forType: .string)
+            host.startHost()
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            try await waitForConnection(host: host, viewer: viewer)
+            viewer.setGuestScreenVisible(true, presentation: UUID())
+            let recording = try await startSyntheticDisplay(on: host, allowControl: true)
+            try recording.emitFrame(1, width: 320, height: 192)
+            try await waitFor("Host can offer control") { host.canOfferRemoteControl }
+            viewer.setClipboardEnabled(true)
+            XCTAssertFalse(viewer.clipboardEnabled)
+            await host.setRemoteControlAllowed(true)
+            try await waitFor("Clipboard capability is bound to a visible screen and control grant") { viewer.canSyncClipboard }
+            viewer.setClipboardEnabled(true)
+            try await waitFor("Host starts its clipboard session") { host.clipboardEnabled }
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(local.string(forType: .string), "before viewer opt-in")
+            XCTAssertEqual(remote.string(forType: .string), "before host opt-in")
+
+            let image = try XCTUnwrap(NSBitmapImageRep(data: try XCTUnwrap(NSImage(systemSymbolName: "clipboard",
+                accessibilityDescription: nil)?.tiffRepresentation))?.representation(using: .png, properties: [:]))
+            let object = NSPasteboardItem()
+            let objectType = NSPasteboard.PasteboardType("com.example.drawing-object")
+            object.setData(image, forType: .png)
+            object.setData(Data(repeating: 81, count: 48_000), forType: objectType)
+            object.setString("図形", forType: .string)
+            remote.clearContents()
+            XCTAssertTrue(remote.writeObjects([object]))
+            try await waitFor("Viewer receives the host object and fallback representations together") {
+                local.string(forType: .string) == "図形"
+            }
+            XCTAssertEqual(local.data(forType: .png), image)
+            XCTAssertEqual(local.data(forType: objectType), object.data(forType: objectType))
+            let remoteCount = remote.changeCount
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(remote.changeCount, remoteCount)
+
+            let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".bin")
+            let bytes = Data(repeating: 73, count: 128_000)
+            try bytes.write(to: source)
+            defer { try? FileManager.default.removeItem(at: source) }
+            local.clearContents()
+            XCTAssertTrue(local.writeObjects([source as NSURL]))
+            try await waitFor("Host receives a local Finder file URL") { remote.string(forType: .fileURL) != nil }
+            let target = try XCTUnwrap(remote.string(forType: .fileURL).flatMap(URL.init(string:)))
+            XCTAssertNotEqual(source, target)
+            XCTAssertEqual(target.lastPathComponent, source.lastPathComponent)
+            XCTAssertEqual(try Data(contentsOf: target), bytes)
+
+            viewer.setClipboardEnabled(false)
+            try await waitFor("Host stops when the viewer switches off") { !host.clipboardEnabled }
+            local.clearContents()
+            local.setString("copied while off", forType: .string)
+            viewer.setClipboardEnabled(true)
+            try await waitFor("Second subscription is independent") { host.clipboardEnabled }
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(remote.string(forType: .fileURL), target.absoluteString)
+            XCTAssertEqual(local.string(forType: .string), "copied while off")
+            local.clearContents()
+            local.setString("再開後", forType: .string)
+            try await waitFor("New text flows after re-enabling") { remote.string(forType: .string) == "再開後" }
+            await host.setRemoteControlAllowed(false)
+            try await waitFor("Revocation stops both ends") { !host.clipboardEnabled && !viewer.clipboardEnabled }
+            XCTAssertFalse(viewer.canSyncClipboard)
+        }
+    }
+
     func testScreenAudioRequiresOptInForEachShareAndAudioFailureKeepsScreenConnected() async throws {
         try await withPeers { host, viewer, stun in
             host.startHost()
@@ -311,12 +387,12 @@ final class GuestConnectionTests: XCTestCase {
                 if let control = node as? T, !control.visibleRect.isEmpty { return control }
                 return node.subviews.lazy.compactMap { visibleControl(type, in: $0) }.first
             }
-            // At the minimum Mac window width the nine icon buttons sit in a row below the peer name.
+            // At the minimum Mac window width the controls share a row below the peer name.
             @MainActor func clickCompactIcon(at x: CGFloat) throws { try click(x: x, fromTop: 50) }
             let shortcutMenuX: CGFloat = 200
             let forwardingX: CGFloat = 260
-            let threeFingerX: CGFloat = 310
-            let textEntryX: CGFloat = 375
+            let threeFingerX: CGFloat = 307
+            let textEntryX: CGFloat = 357
             try await snapshot("view-only")
             try click(x: view.bounds.maxX - 24, fromTop: 20)
             try await waitFor("Pressing the speaker subscribes to host audio") { host.transport.screenAudioRequested }
@@ -1290,7 +1366,7 @@ final class GuestConnectionTests: XCTestCase {
         }
     }
 
-    private func startSyntheticDisplay(on host: GuestConnectionModel) async throws -> GuestDisplaySleepTests.Recording {
+    private func startSyntheticDisplay(on host: GuestConnectionModel, allowControl: Bool = false) async throws -> GuestDisplaySleepTests.Recording {
         var environment = GuestScreenCapture.Environment()
         let bounds = CGRect(x: 0, y: 0, width: 320, height: 192)
         environment.center = NotificationCenter()
@@ -1304,7 +1380,10 @@ final class GuestConnectionTests: XCTestCase {
             recording = created
             return created
         }
-        await host.startSharing(displayID: 91, environment: environment)
+        let input = allowControl ? GuestScreenInput(environment: .init(isTrusted: { true }, permitsInteraction: { true },
+            bounds: { _ in bounds }, focusedApplication: { _ in nil }, post: { _ in true })) : nil
+        if allowControl { environment.hasAccessibilityAccess = { true } }
+        await host.startSharing(displayID: 91, environment: environment, input: input)
         try await waitFor("Synthetic display is ready") { recording != nil }
         return try XCTUnwrap(recording)
     }

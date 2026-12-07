@@ -1,5 +1,6 @@
 import Combine
 import CryptoKit
+import Darwin
 import Foundation
 import UniformTypeIdentifiers
 
@@ -24,15 +25,13 @@ struct KeyboardLayoutChoice: Hashable, Identifiable {
 }
 
 enum KeyboardLayoutError: LocalizedError {
-    case invalid(String), version, code(String), geometry(String), heightPercent(String), limit
+    case filename(String), invalid(String), encoding, limit
 
     var errorDescription: String? {
         switch self {
+        case .filename(let name): return L("keyboard.library.filename") + "\n" + name
         case .invalid(let field): return L("keyboard.library.invalid") + " (\(field))"
-        case .version: return L("keyboard.library.version")
-        case .code(let code): return L("keyboard.library.code") + " (\(code))"
-        case .geometry(let id): return L("keyboard.library.geometry") + " (\(id))"
-        case .heightPercent(let board): return L("keyboard.library.height.range") + " (\(board).heightPercent)"
+        case .encoding: return L("keyboard.library.encoding")
         case .limit: return L("keyboard.library.limit")
         }
     }
@@ -50,7 +49,7 @@ struct KeyboardLayoutFile: Identifiable, @unchecked Sendable {
 
     init(data: Data, id: UUID = UUID(), importedAt: Date = .now) throws {
         guard data.count <= Self.maximumBytes else { throw KeyboardLayoutError.limit }
-        guard var json = String(data: data, encoding: .utf8) else { throw KeyboardLayoutError.invalid("UTF-8") }
+        guard var json = String(data: data, encoding: .utf8) else { throw KeyboardLayoutError.encoding }
         if json.first == "\u{FEFF}" { json.removeFirst() }
         try KeyboardDefinitionValidator.shared.validate(json)
         guard let root = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
@@ -69,13 +68,17 @@ final class KeyboardLayoutLibrary: ObservableObject {
     @Published private(set) var files: [KeyboardLayoutFile] = []
     @Published private var defaultsByTarget: [String: KeyboardLayoutChoice] = [:]
     private let directory: URL
+    private let inbox: URL
+    private var inboxImports: [URL: Task<KeyboardLayoutFile, Error>] = [:]
     private let preferences: UserDefaults
     private let defaultsKey = "keyboard.layout.defaults"
     private nonisolated static let filenameSuffix = ".jikakey.json"
 
     init(directory: URL = URL.applicationSupportDirectory.appendingPathComponent("KeyboardLayouts", isDirectory: true),
-         preferences: UserDefaults = .standard) {
+         preferences: UserDefaults = .standard,
+         inbox: URL = URL.documentsDirectory.appendingPathComponent("Inbox", isDirectory: true)) {
         self.directory = directory
+        self.inbox = inbox
         self.preferences = preferences
         // One atomic file per import, so a missing or damaged import cannot invalidate other layouts.
         let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.creationDateKey])) ?? []
@@ -150,10 +153,10 @@ final class KeyboardLayoutLibrary: ObservableObject {
     }
 
     func remove(_ id: UUID) throws {
-        guard files.contains(where: { $0.id == id }) else { return }
+        guard let index = files.firstIndex(where: { $0.id == id }) else { return }
         do { try FileManager.default.removeItem(at: fileURL(id)) }
         catch CocoaError.fileNoSuchFile { }
-        files.removeAll { $0.id == id }
+        files.remove(at: index)
         defaultsByTarget = defaultsByTarget.filter { $0.value.fileID != id }
         saveDefaults()
     }
@@ -173,7 +176,37 @@ final class KeyboardLayoutLibrary: ObservableObject {
     }
 
     func importFile(at url: URL) async throws -> KeyboardLayoutFile {
-        guard Self.accepts(url) else { throw KeyboardLayoutError.invalid(Self.filenameSuffix) }
+        let name = url.lastPathComponent
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        let isInboxCopy = url.isFileURL && parent.path == inbox.resolvingSymlinksInPath().standardizedFileURL.path
+        if !isInboxCopy {
+            guard Self.accepts(url) else { throw KeyboardLayoutError.filename(name) }
+            return try await readAndStore(url)
+        }
+        // Several open requests can refer to one incoming copy. Share its read and cleanup.
+        let copy = url.standardizedFileURL
+        if let pending = inboxImports[copy] { return try await pending.value }
+        let pending = Task {
+            defer {
+                inboxImports[copy] = nil
+                // unlink removes a single directory entry and cannot recursively delete a directory.
+                if unlink(url.path) != 0, errno != ENOENT {
+                    GuestDiagnostics.record("keyboard.import.inbox-cleanup errno=\(errno)")
+                }
+            }
+            if !Self.accepts(url) {
+                // iOS inserts its copy number before the final .json extension.
+                guard let suffix = name.range(of: #"\.jikakey-[1-9][0-9]*\.json\z"#, options: [.regularExpression, .caseInsensitive]),
+                      suffix.lowerBound != name.startIndex else { throw KeyboardLayoutError.filename(name) }
+            }
+            return try await readAndStore(url)
+        }
+        inboxImports[copy] = pending
+        return try await pending.value
+    }
+
+    private func readAndStore(_ url: URL) async throws -> KeyboardLayoutFile {
+        try Task.checkCancellation()
         let (data, file) = try await Task.detached(priority: .userInitiated) {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }

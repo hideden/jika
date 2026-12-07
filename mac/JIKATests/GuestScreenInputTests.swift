@@ -18,6 +18,31 @@ final class GuestScreenInputTests: XCTestCase {
 
     private let click = GuestInputFrame.click(x: 0.25, y: 0.5)
 
+    func testTypingAfterLeftArrowDoesNotInheritItsFlags() throws {
+        let source = try XCTUnwrap(CGEventSource(stateID: .privateState))
+        for down in [true, false] {
+            let arrow = try XCTUnwrap(GuestScreenInput.keyboardEvent(CGKeyCode(kVK_LeftArrow), down: down, flags: [], source: source))
+            XCTAssertEqual(arrow.flags, [.maskSecondaryFn, .maskNumericPad])
+            arrow.postToPid(ProcessInfo.processInfo.processIdentifier)
+        }
+
+        for letter in "imiaitekini" {
+            let key = try XCTUnwrap(GuestInputFrame.Key(rawValue: String(letter)))
+            for down in [true, false] {
+                let event = try XCTUnwrap(GuestScreenInput.keyboardEvent(key.virtualCode, down: down, flags: [], source: source))
+                XCTAssertEqual(event.flags, [], "Unexpected modifiers on \(letter)")
+            }
+        }
+
+        let neutral = try XCTUnwrap(CGEventSource(stateID: .privateState))
+        for key: GuestInputFrame.Key in [.e, .f1, .keypad1, .leftArrow] {
+            let reference = try XCTUnwrap(CGEvent(keyboardEventSource: neutral, virtualKey: key.virtualCode, keyDown: true))
+            let intrinsic = reference.flags.intersection([.maskSecondaryFn, .maskNumericPad])
+            let event = try XCTUnwrap(GuestScreenInput.keyboardEvent(key.virtualCode, down: true, flags: .maskShift, source: source))
+            XCTAssertEqual(event.flags, intrinsic.union(.maskShift), "\(key)")
+        }
+    }
+
     func testPhysicalKeyboardKeysRoundTripThroughScreenControl() throws {
         for key in GuestInputFrame.Key.allCases where key.modifier == nil {
             let captured = try XCTUnwrap(GuestInputFrame.Key(virtualCode: key.virtualCode))

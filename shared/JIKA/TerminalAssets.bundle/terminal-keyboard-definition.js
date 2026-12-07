@@ -242,7 +242,7 @@ const JikaKeyboardDefinition = (() => {
         }
         face.textContent = key.label;
     }
-    function flickLegends(button, key) {
+    function flickLegends(container, key) {
         const {up, down, left, right} = key.flick;
         const label = action => action?.label ?? name(action);
         // On a one-direction key the first legend sits at the top right. If both directions
@@ -261,7 +261,7 @@ const JikaKeyboardDefinition = (() => {
             if (binding.modifier) span.dataset.definitionHintModifier = modifierNames[binding.modifier];
             span.setAttribute("aria-hidden", "true");
             span.textContent = text;
-            button.append(span);
+            container.append(span);
         }
     }
     function render(root, options, layout, rowHeight) {
@@ -275,6 +275,7 @@ const JikaKeyboardDefinition = (() => {
         const board = document.createElement("div");
         board.className = "definition-board";
         board.style.height = "calc(" + rows + " * var(--definition-row-height))";
+        if (layout.keyInset) board.style.setProperty("--def-inset-y", "calc(" + layout.keyInset.y + " * var(--definition-row-height))");
         for (const key of layout.keys) {
             const button = document.createElement("button");
             button.type = "button";
@@ -288,10 +289,18 @@ const JikaKeyboardDefinition = (() => {
             button.style.width = width / columns * 100 + "%";
             button.style.top = "calc(" + y + " * var(--definition-row-height))";
             button.style.height = "calc(" + height + " * var(--definition-row-height))";
+            let content = button;
+            if (layout.keyInset) {
+                // Percentages follow the button during a resize. Convert from board units so wide keys get the same gap.
+                button.style.setProperty("--def-inset-x", layout.keyInset.x / width * 100 + "%");
+                content = document.createElement("span");
+                content.className = "definition-keycap";
+                button.append(content);
+            }
             const face = document.createElement("span");
             face.className = "definition-face";
             drawFace(face, key);
-            button.append(face);
+            content.append(face);
             const primary = key.press ?? key.tap;
             button.setAttribute("aria-label", key.label || (primary ? name(primary) : key.id));
             if (key.press || key.tap?.modifier) button.setAttribute("aria-pressed", "false");
@@ -303,7 +312,7 @@ const JikaKeyboardDefinition = (() => {
                     badge.className = "definition-shortcut-badge";
                     badge.setAttribute("aria-hidden", "true");
                     window.TerminalKeyboardLayout.appendDefinitionIcon(badge, "showShortcuts");
-                    button.append(badge);
+                    content.append(badge);
                 }
             }
             if (key.tap?.modifier) button.dataset.definitionModifier = key.tap.modifier;
@@ -332,8 +341,8 @@ const JikaKeyboardDefinition = (() => {
                 const warning = document.createElement("span");
                 warning.className = "definition-reason";
                 warning.textContent = message;
-                button.append(warning);
-            } else if (key.flick) flickLegends(button, key);
+                content.append(warning);
+            } else if (key.flick) flickLegends(content, key);
             if (descriptions.length) button.setAttribute("aria-description", descriptions.join(" · "));
             if (blocked.size || key.longPress) button.title = descriptions.join(" · ");
             board.append(button);

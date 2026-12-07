@@ -91,7 +91,7 @@ struct MacOutgoingDeviceList: View {
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: JIKAStyle.cardRadius))
         .dashboardSurface()
     }
 }
@@ -109,7 +109,7 @@ private struct MacOutgoingDeviceRow: View {
             HStack(spacing: 12) {
                 ConnectionGlyph(systemName: symbol, connected: state == .connected, size: 36)
                 Text(verbatim: name)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(JIKAStyle.ink)
                     .lineLimit(1)
                     .truncationMode(.middle)

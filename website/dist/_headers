@@ -1,0 +1,4 @@
+/keyboard/layouts/files/*
+  Content-Type: application/json; charset=utf-8
+  Content-Disposition: attachment
+  X-Content-Type-Options: nosniff

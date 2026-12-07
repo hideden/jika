@@ -10,13 +10,27 @@ struct ScreenStreamLiveStats: View {
     @State private var codec: String?
 
     var body: some View {
-        VStack(spacing: 6) {
-            metric("statistics.video.incoming.bitrate", bandwidth, id: "bandwidth")
-            metric("screen.video.display.frame.rate", frameRate, id: "fps")
-            metric("screen.video.resolution", resolution, id: "resolution")
-            metric("screen.video.codec", codec, id: "codec")
+        // One monospaced line on a phone. Larger text falls back to labelled rows.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                value("statistics.video.incoming.bitrate", bandwidth, id: "bandwidth")
+                Spacer(minLength: 0)
+                value("screen.video.display.frame.rate", frameRate, id: "fps")
+                Spacer(minLength: 0)
+                value("screen.video.resolution", resolution, id: "resolution")
+                Spacer(minLength: 0)
+                value("screen.video.codec", codec, id: "codec")
+            }
+            .font(.caption.monospaced())
+            .foregroundStyle(JIKAStyle.muted)
+            VStack(spacing: 6) {
+                metric("statistics.video.incoming.bitrate", bandwidth, id: "bandwidth")
+                metric("screen.video.display.frame.rate", frameRate, id: "fps")
+                metric("screen.video.resolution", resolution, id: "resolution")
+                metric("screen.video.codec", codec, id: "codec")
+            }
+            .font(.footnote)
         }
-        .font(.footnote)
         .task(id: screen.map(ObjectIdentifier.init)) {
             resolution = nil
             bandwidth = nil
@@ -53,6 +67,15 @@ struct ScreenStreamLiveStats: View {
                 sampledAt = now
             }
         }
+    }
+
+    private func value(_ label: LocalizedStringKey, _ value: String?, id: String) -> some View {
+        Text(verbatim: value ?? "—")
+            .lineLimit(1)
+            .fixedSize()
+            .accessibilityLabel(Text(label))
+            .accessibilityValue(Text(verbatim: value ?? "—"))
+            .accessibilityIdentifier("screen.stats.\(id)")
     }
 
     private func metric(_ label: LocalizedStringKey, _ value: String?, id: String) -> some View {

@@ -103,7 +103,8 @@
 }
 #terminal-keyboard button[data-hold="Shortcuts"] .key-label { transform: translateY(-1px); }
 #terminal-keyboard button[aria-expanded="true"] { color: var(--kb-accent-text); }
-#terminal-keyboard button[data-locked="true"]::after {
+#terminal-keyboard button[data-locked="true"]:not(:has(> .definition-keycap))::after,
+#terminal-keyboard button[data-locked="true"] > .definition-keycap::after {
     content: "";
     position: absolute;
     inset-inline: 22%;
@@ -259,7 +260,7 @@
     content: "";
     position: absolute;
     z-index: -1;
-    inset: min(2px, 3%);
+    inset: var(--def-inset-y, min(2px, 3%)) var(--def-inset-x, min(2px, 3%));
     background: var(--def-bg);
     border: 1px solid var(--kb-border);
     border-radius: 7px;
@@ -267,6 +268,17 @@
 }
 #terminal-custom-keys .definition-board button:is([data-finger-down], [aria-pressed="true"])::before { background: var(--def-active-bg); }
 #terminal-custom-keys .definition-board button:is([data-finger-down], [aria-pressed="true"]) { color: var(--def-active-fg); }
+.definition-keycap {
+    position: absolute;
+    inset: var(--def-inset-y) var(--def-inset-x);
+    container-type: size;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    overflow: hidden;
+    border-radius: 7px;
+    --def-icon-size: max(0px, min(30px, 72cqh, calc(100cqw - 4px)));
+}
 .definition-face { width: 100%; overflow-wrap: anywhere; text-align: center; }
 .definition-face > svg, .definition-mask { display: block; width: var(--def-icon-size); margin: 0 auto; pointer-events: none; }
 .definition-face > svg { height: auto; }

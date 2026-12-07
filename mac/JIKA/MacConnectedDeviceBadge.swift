@@ -61,7 +61,7 @@ struct MacConnectedDeviceBadge: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(JIKAStyle.brandGreen)
                 .padding(.horizontal, 9).frame(height: 24)
-                .background(JIKAStyle.brandGreen.opacity(showing ? 0.24 : 0.12), in: RoundedRectangle(cornerRadius: 6))
+                .background(JIKAStyle.brandGreen.opacity(showing ? 0.24 : 0.12), in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
             }
             .buttonStyle(.plain)
             .frame(maxWidth: 150)
@@ -138,8 +138,8 @@ struct MacConnectedDeviceBadge: View {
                         }
                     }
                     .padding(9)
-                    .background(JIKAStyle.surface, in: RoundedRectangle(cornerRadius: 8))
-                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(JIKAStyle.separator) }
+                    .background(JIKAStyle.surface, in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
+                    .overlay { RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius).strokeBorder(JIKAStyle.separator) }
                 }
             }
         }

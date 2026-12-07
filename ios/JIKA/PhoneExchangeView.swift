@@ -121,13 +121,13 @@ struct PhoneGuestConnectionMethods: View {
             }
             .padding(.top, 8)
         } label: {
-            Text("guest.connect.action")
-                .font(.subheadline.weight(.semibold))
+            Label("guest.connect.action", systemImage: "person")
+                .font(.callout.weight(.semibold))
                 .foregroundStyle(JIKAStyle.ink)
-                .frame(minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+                .contentShape(Rectangle())
         }
         .padding(.horizontal, 14)
-        .phoneCard()
     }
 
     private func methodRow(_ method: GuestExchangeMethod) -> some View {
@@ -361,12 +361,12 @@ private struct PhoneToolTileStyle: LabelStyle {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(JIKAStyle.surface)
-        .clipShape(RoundedRectangle(cornerRadius: 22))
+        .clipShape(RoundedRectangle(cornerRadius: JIKAStyle.cardRadius))
         .overlay {
-            RoundedRectangle(cornerRadius: 22).strokeBorder(JIKAStyle.separator)
+            RoundedRectangle(cornerRadius: JIKAStyle.cardRadius).strokeBorder(JIKAStyle.separator)
                 .allowsHitTesting(false)
         }
-        .contentShape(RoundedRectangle(cornerRadius: 22))
+        .contentShape(RoundedRectangle(cornerRadius: JIKAStyle.cardRadius))
     }
     private var caption: String {
         if tool == .browser { return L("browser.via.connected.mac") }

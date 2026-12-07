@@ -35,6 +35,9 @@ struct RemoteFileBrowser: View {
     @State private var previewCopy: TransferFileCopy?
     @State private var previewURL: URL?
     @State private var transferMessage: String?
+    #if os(iOS)
+    @State private var keyboardImportFailure: KeyboardImportFailure?
+    #endif
 
     private struct UploadTarget {
         let grant: UUID
@@ -120,6 +123,9 @@ struct RemoteFileBrowser: View {
         } message: {
             Text(verbatim: transferMessage ?? "")
         }
+        #if os(iOS)
+        .keyboardImportFailureSheet(Binding(get: { isSelected ? keyboardImportFailure : nil }, set: { keyboardImportFailure = $0 }))
+        #endif
         .onDisappear { if !keepOnDisappear() { cancel() } }
     }
 
@@ -475,7 +481,7 @@ struct RemoteFileBrowser: View {
     private func importKeyboardLayout(_ entry: FileTransferEntry) {
         guard let root = folderGrant else { return }
         let source = path + [entry.name]
-        run(L(.filesDownloading(entry.name))) {
+        run(L(.filesDownloading(entry.name)), keyboardFileName: entry.name) {
             let layout = try await entry.importKeyboardLayout(into: .shared) { destination, limit in
                 try await files.download(source, to: destination, maximumSize: limit, folder: root)
                 guard files.hasFolder(root) else { throw CancellationError() }
@@ -501,12 +507,12 @@ struct RemoteFileBrowser: View {
         }
     }
 
-    private func run(_ label: String, perform: @escaping @MainActor () async throws -> Void) {
+    private func run(_ label: String, keyboardFileName: String? = nil, perform: @escaping @MainActor () async throws -> Void) {
         guard operation == nil else { return }
         activity = label
         operation = Task {
             do { try await perform() }
-            catch { if !Task.isCancelled { report(error) } }
+            catch { if !Task.isCancelled { report(error, keyboardFileName: keyboardFileName) } }
             if !Task.isCancelled {
                 activity = nil
                 operation = nil
@@ -521,8 +527,14 @@ struct RemoteFileBrowser: View {
         activity = nil
     }
 
-    private func report(_ error: Error) {
+    private func report(_ error: Error, keyboardFileName: String? = nil) {
         guard (error as? CocoaError)?.code != .userCancelled, !(error is CancellationError) else { return }
+        #if os(iOS)
+        if let keyboardFileName {
+            keyboardImportFailure = KeyboardImportFailure(fileName: keyboardFileName, error: error)
+            return
+        }
+        #endif
         transferMessage = error.localizedDescription
     }
 }

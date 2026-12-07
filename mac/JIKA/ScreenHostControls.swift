@@ -47,25 +47,30 @@ struct MacPermissionPicker<Option: Hashable>: View {
                 ForEach(options, id: \.value) { option in
                     let selected = option.value == selection
                     let grantsService = selected && option.value != options.first?.value
+                    // The last of three levels lets the peer type, control or upload.
+                    let grantsControl = grantsService && options.count > 2 && option.value == options.last?.value
+                    let ink = grantsControl ? JIKAStyle.controlGrantInk : grantsService ? JIKAStyle.accentText :
+                        selected ? JIKAStyle.ink : JIKAStyle.muted
+                    let fill = grantsControl ? JIKAStyle.controlGrantFill : grantsService ? JIKAStyle.accentSoft :
+                        selected ? JIKAStyle.surface : Color.clear
+                    let line = grantsControl ? Color.clear : grantsService ? JIKAStyle.accentLine : JIKAStyle.separator
                     Text(verbatim: option.title)
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(grantsService ? JIKAStyle.accentText : selected ? JIKAStyle.ink : JIKAStyle.muted)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(ink)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(grantsService ? JIKAStyle.accentSoft : selected ? JIKAStyle.surface : Color.clear,
-                                    in: RoundedRectangle(cornerRadius: 6))
+                        .background(fill, in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
                         .overlay {
                             if selected {
-                                RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(grantsService ? JIKAStyle.accentLine : JIKAStyle.separator)
+                                RoundedRectangle(cornerRadius: JIKAStyle.insetRadius).strokeBorder(line)
                             }
                         }
                 }
             }
             .padding(2)
-            .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: 8))
-            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(JIKAStyle.separator) }
+            .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
+            .overlay { RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius).strokeBorder(JIKAStyle.separator) }
             .overlay {
-                if !isEnabled { RoundedRectangle(cornerRadius: 8).fill(JIKAStyle.raised.opacity(0.45)) }
+                if !isEnabled { RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius).fill(JIKAStyle.raised.opacity(0.45)) }
             }
             .accessibilityHidden(true)
             .allowsHitTesting(false)

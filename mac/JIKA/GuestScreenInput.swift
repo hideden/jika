@@ -847,8 +847,7 @@ final class GuestScreenInput {
         default: return .focusUnavailable
         }
         for down in [true, false] {
-            guard let cg = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: down) else { return .eventCreationFailed }
-            cg.flags = flags.union(cg.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
+            guard let cg = keyboardEvent(code, down: down, flags: flags, source: source) else { return .eventCreationFailed }
             guard let base = NSEvent(cgEvent: cg),
                   let key = NSEvent.keyEvent(with: base.type, location: .zero, modifierFlags: base.modifierFlags,
                                              timestamp: base.timestamp, windowNumber: window.windowNumber, context: nil,
@@ -935,10 +934,9 @@ final class GuestScreenInput {
         // A Unicode paste can span several event pairs. Stop if focus changes.
         guard GuestScreenSystemSession.isActive else { return .inactiveSession }
         guard NSWorkspace.shared.frontmostApplication?.processIdentifier == focusedPID else { return .focusUnavailable }
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false) else { return .eventCreationFailed }
+        guard let down = keyboardEvent(code, down: true, flags: flags, source: source),
+              let up = keyboardEvent(code, down: false, flags: flags, source: source) else { return .eventCreationFailed }
         for event in [down, up] {
-            event.flags = flags.union(event.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
             if !text.isEmpty {
                 event.keyboardSetUnicodeString(stringLength: text.count, unicodeString: text)
             }
@@ -949,13 +947,25 @@ final class GuestScreenInput {
 
     private static func postPhysicalKey(_ key: GuestInputFrame.Key, down: Bool, flags: [GuestInputFrame.Modifier],
                                         source: CGEventSource) -> Rejection? {
-        guard let event = CGEvent(keyboardEventSource: source, virtualKey: key.virtualCode, keyDown: down) else {
+        guard let event = keyboardEvent(key.virtualCode, down: down, flags: modifierFlags(flags), source: source) else {
             return .eventCreationFailed
         }
         if key.modifier != nil { event.type = .flagsChanged }
-        event.flags = modifierFlags(flags).union(event.flags.intersection([.maskSecondaryFn, .maskNumericPad]))
         event.post(tap: .cghidEventTap)
         return nil
+    }
+
+    // A source remembers flags from its last posted event. Start from a source that never
+    // posts so Quartz supplies only this key's intrinsic Fn and numeric-pad flags.
+    private static let neutralKeyboardSource = CGEventSource(stateID: .privateState)
+
+    static func keyboardEvent(_ code: CGKeyCode, down: Bool, flags: CGEventFlags, source: CGEventSource) -> CGEvent? {
+        guard let neutralKeyboardSource,
+              let event = CGEvent(keyboardEventSource: neutralKeyboardSource, virtualKey: code, keyDown: down) else { return nil }
+        let intrinsic = event.flags.intersection([.maskSecondaryFn, .maskNumericPad])
+        event.setSource(source)
+        event.flags = flags.union(intrinsic)
+        return event
     }
 
     static func modifierEvent(_ modifier: GuestInputFrame.Modifier, down: Bool, flags: [GuestInputFrame.Modifier],

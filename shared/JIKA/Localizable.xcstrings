@@ -1,6 +1,108 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "screen.clipboard.sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync Clipboards"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリップボードを同期"
+          }
+        }
+      }
+    },
+    "screen.clipboard.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sync new copies in both directions during this screen share."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この画面共有中、オンにした後のコピーを双方向に同期します。"
+          }
+        }
+      }
+    },
+    "screen.clipboard.requires.control": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Requires a compatible Mac and permission to control its shared screen."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同期に対応したMacとの画面共有とリモート操作の許可が必要です。"
+          }
+        }
+      }
+    },
+    "screen.clipboard.unsupported": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This clipboard item could not be synced. Files must be regular files."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目は同期できません。ファイルは通常ファイルに対応しています。"
+          }
+        }
+      }
+    },
+    "screen.clipboard.too.large": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This copy exceeds the clipboard sync limit of 32 MiB or 64 items."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コピー内容が同期の上限（32 MiBまたは64項目）を超えています。"
+          }
+        }
+      }
+    },
+    "screen.clipboard.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clipboard transfer failed. Copy the item again to retry."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クリップボードの転送に失敗しました。もう一度コピーしてください。"
+          }
+        }
+      }
+    },
     "mcp.session.approve": {
       "extractionState": "manual",
       "localizations": {
@@ -9535,6 +9637,74 @@
         }
       }
     },
+    "home.empty.step.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open JIKA on your Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac で JIKA を開く"
+          }
+        }
+      }
+    },
+    "home.empty.step.scan": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan it with this device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で読み取る"
+          }
+        }
+      }
+    },
+    "home.empty.step.show": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Share This Mac → Add a New Device to show a QR code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「この Mac を共有 → 新しい端末を追加」で QR コードを表示"
+          }
+        }
+      }
+    },
+    "home.empty.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Register your first Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最初の Mac を登録する"
+          }
+        }
+      }
+    },
     "home.open": {
       "extractionState": "manual",
       "localizations": {
@@ -10113,36 +10283,36 @@
         }
       }
     },
-    "keyboard.library.files": {
+    "keyboard.library.download": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Imported Files"
+            "value": "Browse official layouts"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "読み込み済みファイル"
+            "value": "公式サイトで配列を探す"
           }
         }
       }
     },
-    "keyboard.library.empty": {
+    "keyboard.library.available": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "No layouts imported"
+            "value": "Available Layouts"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "読み込んだ配列はありません"
+            "value": "配列一覧"
           }
         }
       }
@@ -10238,13 +10408,30 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Layout for This Session"
+            "value": "Change for this session"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このセッションの配列"
+            "value": "一時的に変更"
+          }
+        }
+      }
+    },
+    "keyboard.library.change.defaults": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit defaults"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "既定を変更"
           }
         }
       }
@@ -10255,7 +10442,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use Default Layout"
+            "value": "Use default"
           }
         },
         "ja": {
@@ -10279,6 +10466,227 @@
           "stringUnit": {
             "state": "translated",
             "value": "配列を読み込みました"
+          }
+        }
+      }
+    },
+    "keyboard.library.import.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Layout import error"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配列の読み込みエラー"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.file": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "File name"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル名"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.field": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Location in JSON"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSON内の位置"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.reason": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reason"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原因"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.copy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy error details"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エラー内容をコピー"
+          }
+        }
+      }
+    },
+    "keyboard.library.encoding": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This file could not be read as UTF-8. Save the JSON file in UTF-8 and import it again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UTF-8として読み取れません。JSONファイルをUTF-8で保存して、もう一度読み込んでください。"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.syntax": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the JSON syntax."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JSONの構文を確認してください。"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.trailing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the trailing comma from the array or object."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配列またはオブジェクトの最後のカンマを削除してください。"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.colon": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Insert a colon between the property name and its value."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "項目名と値の間にコロン（:）を入れてください。"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.quote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close the string with a double quote. Write a newline inside a string as \\n."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文字列を二重引用符で閉じてください。文字列内の改行は \\n と書きます。"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.eof": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The file ended before a value or closing delimiter was complete."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "値や閉じ括弧が足りないままファイルが終わっています。"
+          }
+        }
+      }
+    },
+    "keyboard.library.error.separator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check for a missing comma between entries or a closing bracket at the end."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "項目の区切りのカンマと、末尾の閉じ括弧を確認してください。"
+          }
+        }
+      }
+    },
+    "keyboard.library.filename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a keyboard layout file whose name ends in .jikakey.json."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイル名の末尾が .jikakey.json の配列ファイルを選んでください。"
           }
         }
       }
@@ -10374,13 +10782,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The limit is 2 MiB per file and 1,024 keys per board"
+            "value": "The keyboard layout file exceeds the 2 MiB size limit."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1ファイル2 MiB、1盤面1,024キーまで読み込めます"
+            "value": "キーボード配列のファイルサイズが上限の2 MiBを超えています。"
           }
         }
       }

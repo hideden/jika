@@ -234,7 +234,7 @@ private struct MacPeerTools: View {
                 Divider()
                 HStack(spacing: 9) {
                     Image(systemName: symbol)
-                        .font(.system(size: 17, weight: .medium)).foregroundStyle(JIKAStyle.accentText)
+                        .font(.system(size: 15, weight: .medium)).foregroundStyle(JIKAStyle.accentText)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(JIKAStyle.ink)
@@ -246,8 +246,8 @@ private struct MacPeerTools: View {
             }
             .frame(maxWidth: .infinity)
             .background(JIKAStyle.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(JIKAStyle.separator) }
+            .clipShape(RoundedRectangle(cornerRadius: JIKAStyle.cardRadius))
+            .overlay { RoundedRectangle(cornerRadius: JIKAStyle.cardRadius).strokeBorder(JIKAStyle.separator) }
         }
         .buttonStyle(.plain).accessibilityIdentifier(identifier)
     }

@@ -4,7 +4,7 @@ struct MacDashboardToolbarButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 7)
+        let shape = RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius)
         return configuration.label
             .font(.system(size: 13, weight: .medium))
             .foregroundStyle(configuration.role == .destructive ? JIKAStyle.danger : JIKAStyle.ink)
@@ -17,9 +17,9 @@ struct MacDashboardToolbarButton: ButtonStyle {
 
 extension View {
     func dashboardSurface() -> some View {
-        background(JIKAStyle.surface, in: RoundedRectangle(cornerRadius: 12))
+        background(JIKAStyle.surface, in: RoundedRectangle(cornerRadius: JIKAStyle.cardRadius))
             .overlay {
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: JIKAStyle.cardRadius)
                     .strokeBorder(JIKAStyle.separator)
                     .allowsHitTesting(false)
             }
@@ -69,8 +69,8 @@ struct MacDeviceListHeader: View {
         }
         .font(.system(size: 13)).foregroundStyle(JIKAStyle.muted)
         .padding(.horizontal, 8).frame(height: 28)
-        .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: 7))
-        .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(JIKAStyle.separator).allowsHitTesting(false) }
+        .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
+        .overlay { RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius).strokeBorder(JIKAStyle.separator).allowsHitTesting(false) }
     }
 }
 
@@ -84,7 +84,7 @@ struct MacDeviceTable<Header: View, Rows: View>: View {
             header()
                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(JIKAStyle.muted)
                 .padding(.horizontal, 16).frame(height: 34)
-                .background(JIKAStyle.raised, in: UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+                .background(JIKAStyle.raised, in: UnevenRoundedRectangle(topLeadingRadius: JIKAStyle.cardRadius, topTrailingRadius: JIKAStyle.cardRadius))
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0, content: rows)
@@ -93,7 +93,7 @@ struct MacDeviceTable<Header: View, Rows: View>: View {
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { rowsHeight = $0 }
             }
             .frame(maxHeight: rowsHeight)
-            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: 12, bottomTrailingRadius: 12))
+            .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: JIKAStyle.cardRadius, bottomTrailingRadius: JIKAStyle.cardRadius))
         }
         .dashboardSurface()
     }

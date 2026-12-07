@@ -120,6 +120,15 @@ final class GuestConnectionModel: ObservableObject {
     private var viewportRequest: Task<Void, Never>?
     #endif
     #if os(macOS)
+    @Published private(set) var clipboardEnabled = false
+    @Published private(set) var clipboardMessage: String?
+    private var clipboardChannel: Transport.ClipboardChannel?
+    lazy var screenPasteboard = NSPasteboard.general
+    private var clipboard: MacScreenClipboard?
+    var canSyncClipboard: Bool {
+        guard let grant = draftInputGrant else { return false }
+        return transport.clipboardGrant == grant
+    }
     private var guestWorkspace: TerminalWorkspace?
     private var capture: GuestScreenCapture?
     private var audioSender: ScreenAudioSender?
@@ -484,6 +493,9 @@ final class GuestConnectionModel: ObservableObject {
                 #endif
             }
             if !available {
+                #if os(macOS)
+                self.stopClipboard()
+                #endif
                 self.setScreenAudioEnabled(false)
                 #if os(iOS)
                 self.inputTargetRevision = UUID()
@@ -601,6 +613,9 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     private func bindMedia(attempt: Int) {
+        #if os(macOS)
+        bindClipboard()
+        #endif
         bindScreenAudio()
         transport.onGuestDisplayAsleep = { [weak self] asleep in
             guard let self, !self.isHost, self.generation == attempt, self.phase == .connected,
@@ -620,6 +635,9 @@ final class GuestConnectionModel: ObservableObject {
             if asleep { self.accessoryInput.releaseAll() }
             #endif
             if asleep {
+                #if os(macOS)
+                self.stopClipboard()
+                #endif
                 self.setScreenAudioEnabled(false)
                 #if os(iOS)
                 self.clearViewerThumbnail()
@@ -695,6 +713,73 @@ final class GuestConnectionModel: ObservableObject {
         #endif
         bindGuestInput(attempt: attempt)
     }
+
+    #if os(macOS)
+    func setClipboardEnabled(_ enabled: Bool) {
+        guard enabled else { stopClipboard(); return }
+        guard !isHost, canSyncClipboard, let grant = draftInputGrant, clipboardChannel == nil else { return }
+        let channel = transport.newClipboardChannel(grant: grant)
+        installClipboard(channel) // Take the changeCount baseline at the click, before opening the channel.
+        Task { [weak self] in
+            guard let self, clipboardChannel == channel else { return }
+            do { try await transport.openClipboard(channel, screenID: registeredScreenID) }
+            catch {
+                guard clipboardChannel == channel else { return }
+                stopClipboard()
+                clipboardMessage = ScreenClipboardFailure.transfer.message
+            }
+        }
+    }
+
+    private func installClipboard(_ channel: Transport.ClipboardChannel) {
+        clipboardChannel = channel
+        clipboardEnabled = true
+        clipboardMessage = nil
+        clipboard = MacScreenClipboard(board: screenPasteboard, host: isHost, send: { [weak self] frame in
+            guard let self, clipboardChannel == channel, controlGrant == channel.grant else { throw CancellationError() }
+            try await transport.sendClipboard(frame, on: channel, screenID: registeredScreenID)
+        }, report: { [weak self] failure in
+            if self?.clipboardChannel == channel { self?.clipboardMessage = failure?.message }
+        })
+    }
+
+    private func stopClipboard(closeChannel: Bool = true) {
+        clipboard?.stop()
+        clipboard = nil
+        clipboardEnabled = false
+        clipboardMessage = nil
+        guard let channel = clipboardChannel else { return }
+        clipboardChannel = nil
+        if closeChannel {
+            Task { [transport, registeredScreenID] in await transport.closeClipboard(channel, screenID: registeredScreenID) }
+        }
+    }
+
+    private func bindClipboard() {
+        transport.onClipboard = { [weak self] channel, event in
+            guard let self else { return }
+            switch event {
+            case .closed:
+                if self.clipboardChannel == channel { self.stopClipboard(closeChannel: false) }
+            case .opened:
+                if self.isHost {
+                    guard self.phase == .connected, self.controlGrant == channel.grant, self.permitsRemoteControl,
+                          self.isSharing, self.displayVisible, !self.controlForWakeOnly else {
+                        Task { [transport = self.transport, screenID = self.registeredScreenID] in
+                            await transport.closeClipboard(channel, screenID: screenID)
+                        }
+                        return
+                    }
+                    self.stopClipboard(closeChannel: false)
+                    self.installClipboard(channel)
+                }
+                if self.clipboardChannel == channel { self.clipboard?.start() }
+            case .frame(let frame):
+                if self.clipboardChannel == channel, self.controlGrant == channel.grant { self.clipboard?.receive(frame) }
+            }
+        }
+    }
+    #endif
 
     private func bindScreenAudio() {
         if isHost {
@@ -1022,6 +1107,7 @@ final class GuestConnectionModel: ObservableObject {
         updateHostScreenAudio()
         let asleep = !visible && capture?.isSuspendedForDisplaySleep == true
         if !visible {
+            stopClipboard()
             stopCursorUpdates()
             video?.suspendCapture()
         }
@@ -1518,6 +1604,7 @@ final class GuestConnectionModel: ObservableObject {
         accessoryInput.grantEnded()
         #endif
         #if os(macOS)
+        stopClipboard()
         controlForWakeOnly = false
         guestControlRequested = false
         inputRecovery?.cancel()
@@ -1610,6 +1697,7 @@ final class GuestConnectionModel: ObservableObject {
         expiry = nil
         discardExchange()
         #if os(macOS)
+        transport.onClipboard = nil
         guestWorkspace = nil
         stopCursorUpdates()
         sharedDisplay = nil

@@ -181,7 +181,7 @@ struct VoiceDraftEditor: View {
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: panelSize.fieldHeight)
-                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 9))
+                .background(.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
 
                 Button(action: toggleRecording) {
                     ZStack {
@@ -318,7 +318,7 @@ struct DraftPanelGlass: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: JIKAStyle.cardRadius, style: .continuous)
         let tint = Color(white: appearance == .dark ? 0.20 : 0.88)
         content
             .foregroundStyle(.primary)

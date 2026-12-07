@@ -146,6 +146,7 @@ struct ScreenStreamView: View {
         .onDisappear {
             model.setScreenAudioEnabled(false)
             #if os(macOS)
+            model.setClipboardEnabled(false)
             model.setGuestScreenVisible(false, presentation: presentationID)
             #elseif os(iOS)
             zoom = nil

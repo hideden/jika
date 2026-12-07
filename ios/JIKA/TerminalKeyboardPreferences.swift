@@ -37,6 +37,7 @@ enum TerminalKeyboardPreferences {
 struct CustomKeyboardSettings: View {
     let scope: TerminalKeyboardPreferences.Scope
     var session: KeyboardLayoutSession?
+    @State private var showsLayoutDefaults = false
     @AppStorage(TerminalKeyboardPreferences.portraitFullKey) private var portraitFull = false
     @AppStorage(TerminalKeyboardPreferences.landscapeFullKey) private var landscapeFull = false
     @AppStorage private var storedTenths: Int
@@ -52,13 +53,39 @@ struct CustomKeyboardSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("keyboard.custom.title").font(.headline).accessibilityAddTraits(.isHeader)
             if let session {
-                SessionKeyboardLayoutSettings(session: session) { isBuiltIn in modeControls(isBuiltIn: isBuiltIn) }
+                SessionKeyboardLayoutSettings(session: session, defaultsButton: defaultsButton) { isBuiltIn in
+                    modeControls(isBuiltIn: isBuiltIn)
+                }
             } else {
+                defaultsButton
                 modeControls(isBuiltIn: true)
             }
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
+        .sheet(isPresented: $showsLayoutDefaults) {
+            NavigationStack {
+                KeyboardLayoutLibraryView()
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("action.close") { showsLayoutDefaults = false }
+                        }
+                    }
+            }
+        }
+    }
+
+    private var defaultsButton: some View {
+        Button {
+            showsLayoutDefaults = true
+        } label: {
+            Label("keyboard.library.change.defaults", systemImage: "gearshape")
+                .font(.subheadline)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("\(scope.rawValue).settings.keyboard.defaults")
     }
 
     @ViewBuilder private func modeControls(isBuiltIn: Bool) -> some View {
