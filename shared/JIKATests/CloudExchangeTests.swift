@@ -4098,7 +4098,9 @@ extension CloudExchangeTests {
             async let secondID = host.files.requestPresentation(second)
             let ids = try await [firstID, secondID]
             try await waitUntil { ids.allSatisfy { host.files.presentations[$0] == .opened } }
-            XCTAssertEqual(Set(presenter.windows.compactMap(previewName)), ["a.txt", "b.txt"])
+            XCTAssertEqual(presenter.windows.count, 2)
+            // The preview reports `.opened` from SwiftUI's onAppear, a pass before AppKit puts it in the window.
+            try await waitUntil { Set(presenter.windows.compactMap(previewName)) == ["a.txt", "b.txt"] }
             presenter.windows.forEach { $0.close() }
             await viewer.reset()
             await host.reset()
