@@ -8,6 +8,8 @@ struct MacReceiveTab: View {
     @ObservedObject var guests: MacGuestReception
     var focusedID: String? = nil
     var openDevice: ((String) -> Void)? = nil
+    var addDevice: ((KeyRegistrationMethod) -> Void)? = nil
+    var openConnectionSettings: (() -> Void)? = nil
     @Binding var expanded: String?
     @State private var detail: IncomingDetail?
     @State private var removing: MacConnections.PermissionDevice?
@@ -55,6 +57,9 @@ struct MacReceiveTab: View {
         let devices = connections.permissionDevices
         let guestIDs = guests.connected.map(\.rowID)
         VStack(alignment: .leading, spacing: 10) {
+            if alertsDisabled && ConnectionRoute.apns.isEnabled(in: model.cloudPreferences) {
+                notificationsOffBanner.padding(.horizontal, 16).padding(.top, 12)
+            }
             GeometryReader { geometry in
                 if let focusedID {
                     if let row = devices.first(where: { $0.id == focusedID }) {
@@ -62,6 +67,8 @@ struct MacReceiveTab: View {
                     } else if let entry = guests.connected.first(where: { $0.rowID == focusedID }) {
                         guestDetail(entry)
                     }
+                } else if devices.isEmpty && guests.connected.isEmpty {
+                    ScrollView { firstStep.frame(maxWidth: .infinity, minHeight: geometry.size.height) }
                 } else {
                     deviceList(devices, people: people, width: geometry.size.width)
                 }
@@ -76,14 +83,6 @@ struct MacReceiveTab: View {
             }
             if let reason = model.cloudListenerIssue {
                 Text(reason).font(.callout).foregroundStyle(JIKAStyle.muted)
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if alertsDisabled && ConnectionRoute.apns.isEnabled(in: model.cloudPreferences) {
-                Text("push.notifications.permission.hint")
-                    .font(.caption).foregroundStyle(JIKAStyle.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16).padding(.vertical, 8)
             }
         }
         .task { await refreshAlertSetting() }
@@ -125,6 +124,87 @@ struct MacReceiveTab: View {
             }
             .padding(20).frame(minWidth: 300)
         }
+    }
+
+    /// Requests arrive as notifications, so say what is missed while they are off.
+    private var notificationsOffBanner: some View {
+        let icon = Image(systemName: "bell.slash.fill").font(.system(size: 15))
+            .foregroundStyle(JIKAStyle.warning).accessibilityHidden(true)
+        let message = VStack(alignment: .leading, spacing: 2) {
+            Text("notifications.off.title").font(.system(size: 13, weight: .semibold)).foregroundStyle(JIKAStyle.ink)
+            Text("notifications.off.detail").font(.system(size: 12)).foregroundStyle(JIKAStyle.muted)
+        }
+        let settings = Button("settings.system.open") { NSWorkspace.shared.open(MacConnectionNotice.systemSettingsURL) }
+            .buttonStyle(MacDashboardToolbarButton()).fixedSize()
+            .accessibilityIdentifier("receive.notifications.settings")
+        let shape = RoundedRectangle(cornerRadius: JIKAStyle.cardRadius)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                icon
+                message
+                Spacer(minLength: 8)
+                settings
+            }
+            HStack(alignment: .top, spacing: 12) {
+                icon.padding(.top, 1)
+                VStack(alignment: .leading, spacing: 8) {
+                    message.fixedSize(horizontal: false, vertical: true)
+                    settings
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(JIKAStyle.warning.opacity(0.12), in: shape)
+        .overlay { shape.strokeBorder(JIKAStyle.warning.opacity(0.35)).allowsHitTesting(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("receive.notifications.off")
+    }
+
+    /// Shown instead of an empty table: adding a device is the only useful thing to do here.
+    private var firstStep: some View {
+        let blocker = MacRegistrationBlocker(model)
+        return VStack(spacing: 0) {
+            Image(systemName: "laptopcomputer.and.iphone")
+                .font(.system(size: 42, weight: .light)).foregroundStyle(JIKAStyle.accentText)
+                .frame(height: 56).accessibilityHidden(true)
+            Text("permissions.empty.title")
+                .font(.system(size: 17, weight: .bold)).foregroundStyle(JIKAStyle.ink)
+                .padding(.top, 8).accessibilityAddTraits(.isHeader)
+            Text("permissions.empty.detail")
+                .font(.system(size: 13)).foregroundStyle(JIKAStyle.muted)
+                .padding(.top, 4)
+            if let addDevice {
+                let showQR = Button { addDevice(.qr) } label: { Label("permissions.empty.add.qr", systemImage: "qrcode") }
+                    .buttonStyle(JIKAPrimaryButtonStyle(toolbar: true)).fixedSize()
+                    .accessibilityIdentifier("receive.empty.add.qr")
+                let issueCode = Button { addDevice(.code) } label: { Label("invitation.code.issue", systemImage: "ticket") }
+                    .buttonStyle(MacDashboardToolbarButton()).fixedSize()
+                    .accessibilityIdentifier("receive.empty.add.code")
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { showQR; issueCode }
+                    VStack(spacing: 8) { showQR; issueCode }
+                }
+                .disabled(blocker != nil)
+                .padding(.top, 16)
+                if let blocker {
+                    MacDisabledReason(message: blocker.message, centered: true,
+                                      openSettings: blocker.opensSettings ? openConnectionSettings : nil)
+                        .padding(.top, 10)
+                }
+            }
+            if ConnectionRoute.icloud.isEnabled(in: model.cloudPreferences) {
+                Label("permissions.empty.account.hint", systemImage: "icloud")
+                    .font(.system(size: 11.5)).foregroundStyle(JIKAStyle.muted)
+                    .padding(.top, 16)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 420)
+        .padding(24)
+        .accessibilityIdentifier("receive.empty")
     }
 
     private func deviceList(_ devices: [MacConnections.PermissionDevice], people: [TerminalPerson], width: CGFloat) -> some View {
@@ -225,7 +305,7 @@ struct MacReceiveTab: View {
             }
             .buttonStyle(MacDashboardToolbarButton())
         } content: {
-            MacGuestServices(guest: entry.model, invitation: entry.services).padding(16).dashboardSurface()
+            MacGuestServices(guest: entry.model).padding(16).dashboardSurface()
             ConnectionStatusSections(guest: entry.model, peerName: entry.name, showsDetailsLink: false)
         }
     }
@@ -353,7 +433,7 @@ struct MacReceiveTab: View {
     private func guestRow(_ entry: MacGuestReception.Entry) -> some View {
         ReceiveDeviceRow(id: entry.rowID, name: entry.name, subtitle: L(.guestNamed(entry.method.sourceTitle)),
                          icon: entry.method.symbol, open: openDevice, expanded: $expanded) {
-            MacGuestServices(guest: entry.model, invitation: entry.services)
+            MacGuestServices(guest: entry.model)
             ConnectionDetailsButton { ConnectionDetailsView(guest: entry.model, peerName: entry.name) }
             Divider()
             Button("connection.force.disconnect", systemImage: "bolt.slash", role: .destructive) { guests.remove(entry) }

@@ -224,7 +224,8 @@ struct GuestConnectionView: View {
             }
         case .viewerOffer:
             BusyRow(text: L("exchange.mac.waiting"))
-            if model.requiresComparison { comparison(required: true) }
+            // The Mac decides first; this device's buttons come in the next step.
+            if model.requiresComparison { comparison(required: true, decides: false) }
         case .hostApproval:
             heading(L("guest.approve.connection"))
             comparison(required: true)
@@ -311,20 +312,21 @@ struct GuestConnectionView: View {
     }
 
     @ViewBuilder
-    private func comparison(required: Bool = false) -> some View {
+    private func comparison(required: Bool = false, decides: Bool = true) -> some View {
         if let code = model.comparisonCode {
             if required {
-                comparisonDetails(code)
+                comparisonDetails(code, decides: decides)
             } else {
-                DisclosureGroup("pairing.verification.code.show") { comparisonDetails(code).padding(.top, 6) }
+                DisclosureGroup("pairing.verification.code.show") { comparisonDetails(code, decides: decides).padding(.top, 6) }
             }
         }
     }
 
-    private func comparisonDetails(_ code: String) -> some View {
+    private func comparisonDetails(_ code: String, decides: Bool) -> some View {
         PairingCodePanel(code: code, peerName: model.peerDisplayName ?? (hosting ? L("guest.device") : L("device.remote.mac")),
                          peerSymbol: hosting ? "rectangle.connected.to.line.below" : "desktopcomputer",
-                         identifier: "guest.comparison")
+                         identifier: "guest.comparison", confirmed: [GuestConnectionModel.Phase.hostAnswer, .connecting, .connected].contains(model.phase),
+                         showsMismatchHint: decides)
     }
 
     private func heading(_ title: String) -> some View {
@@ -497,7 +499,7 @@ private struct GuestCodeInput: View {
             HStack {
                 Text(.qrScanProgress(imageAssembler.receivedCount, imageAssembler.totalCount))
                     .font(.footnote.monospacedDigit())
-                Button("menu.edit.redo") {
+                Button("qr.image.start.over") {
                     imageAssembler = SignalQR.Assembler(kind: kind)
                     imageError = nil
                 }

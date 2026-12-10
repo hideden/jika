@@ -8,6 +8,7 @@ final class MacMCPService {
     let local: MCPCommonOperations?
     let connections: OutgoingConnections
     let confirm: @MainActor (CommandApprovalRequest) async throws -> Bool
+    let terminals: TrustedTerminals
     private var terminalBusy: Set<String> = []
     private var pendingConnection: Set<String> = []
     private struct Snapshot {
@@ -20,9 +21,11 @@ final class MacMCPService {
     private var snapshots: [String: Snapshot] = [:]
 
     init(connections: OutgoingConnections, settings: MCPSettings? = nil, local: MCPCommonOperations? = nil,
+         terminals: TrustedTerminals? = nil,
          confirm: @escaping @MainActor (CommandApprovalRequest) async throws -> Bool = { try await CommandApprovalPanel.shared.ask($0) }) {
         self.local = local
         self.confirm = confirm
+        self.terminals = terminals ?? .shared
         self.connections = connections
         self.settings = settings ?? .shared
     }
@@ -54,8 +57,11 @@ final class MacMCPService {
         guard tool.accepts(args) else { throw MCPFailure("Invalid tool arguments.") }
         func authorize() async throws {
             try await session.authorize(confirm: { [confirm] in
-                let details = String(format: L("mcp.session.client.label"), clientName) + "\n\n" + L("mcp.session.approve.details")
-                return try await confirm(CommandApprovalRequest(title: L("mcp.session.approve"), details: details))
+                // The client chooses this name itself, and the value says so.
+                let requester = CommandApprovalRequest.Row(label: L("command.field.requester"),
+                                                           value: String(format: L("command.requester.mcp"), clientName))
+                return try await confirm(CommandApprovalRequest(title: L("mcp.session.approve"), rows: [requester],
+                                                                note: L("mcp.session.approve.details")))
             }, onApproval: onApproval)
         }
         if let access = tool.common, tool != .connect {
@@ -342,7 +348,8 @@ final class MacMCPService {
 
     enum DisplayCommand { case file(FileHandle), browser(String) }
 
-    func presentOnce(_ command: DisplayCommand, target: String?) async throws -> String {
+    /// `terminal` is the approved JIKA terminal the command came from, if any.
+    func presentOnce(_ command: DisplayCommand, target: String?, terminal: UUID? = nil) async throws -> String {
         let viewers = sendDevices.filter { $0.viewer != nil }
         let device: SendDevice
         if let target { device = try namedDevice(target, in: viewers) }
@@ -395,8 +402,12 @@ final class MacMCPService {
             if try BrowserLoopbackOrigin(url)?.secure == true, !viewer.files.viewerSupportsSecureLocalhost {
                 throw MCPFailure("Update JIKA on the controlling device to open an HTTPS localhost URL.")
             }
-            let details = CommandApprovalRequest.display(address) + "\n→ " + label
-            guard try await confirm(CommandApprovalRequest(title: L("command.open.browser"), details: details)) else {
+            let rows: [CommandApprovalRequest.Row] = [
+                Self.destination(label),
+                .init(label: L("command.field.url"), value: CommandApprovalRequest.display(address)),
+                Self.requester("jika browser")
+            ]
+            guard try await approve(CommandApprovalRequest(title: L("command.open.browser"), rows: rows), terminal: terminal) else {
                 throw MCPFailure(L("command.declined"))
             }
             guard viewer.browserAllowed(for: device.peer.id) else { throw MCPFailure(L("command.revoked")) }
@@ -405,7 +416,7 @@ final class MacMCPService {
             guard viewer.files.supportsOfferedPreviews else { throw MCPFailure("Update JIKA on the controlling device to preview a file from the CLI.") }
             let (path, name, size) = try fileDetails(file)
             guard size <= PeerPresentation.maximumPreviewBytes else { throw FileTransferError.previewTooLarge }
-            try await confirmSend(source: path, size: size, destination: label)
+            try await confirmSend(source: path, size: size, destination: label, command: "jika open", terminal: terminal)
             try check()
             try await viewer.files.fileReturns.offerPreview(file, name: name, size: size) { offer in
                 try await present(.offeredFile(name: name, size: size), offer: offer)
@@ -414,7 +425,7 @@ final class MacMCPService {
         return "Opened on " + label
     }
 
-    func sendOnce(file: FileHandle, target: String?, folder: String?) async throws -> String {
+    func sendOnce(file: FileHandle, target: String?, folder: String?, terminal: UUID? = nil) async throws -> String {
         let device = try sendDestination(target)
         let peer = device.peer
         let (source, name, size) = try fileDetails(file)
@@ -432,13 +443,14 @@ final class MacMCPService {
                 guard incoming(peer.id) === viewer, viewer.connectedAt == connection else { throw MCPFailure("The connection changed.") }
             }
             let destination = label + " / " + CommandApprovalRequest.display(name)
-            try await confirmSend(source: source, size: size, destination: destination)
+            try await confirmSend(source: source, size: size, destination: destination, command: "jika send", terminal: terminal)
             try await viewer.files.fileReturns.send(file, name: name, size: size, check: checkViewer)
             return destination
         }
         guard device.outgoing || device.canConnect else { throw MCPFailure("File return requires an updated controlling Mac.") }
         if outgoing(peer.id) == nil {
-            guard try await confirm(CommandApprovalRequest(title: L("command.connect"), details: label)) else {
+            let rows = [Self.destination(label), Self.requester("jika send")]
+            guard try await approve(CommandApprovalRequest(title: L("command.connect"), rows: rows), terminal: terminal) else {
                 throw MCPFailure(L("command.declined"))
             }
             _ = try await connect(peer, check: checkPairing)
@@ -459,17 +471,39 @@ final class MacMCPService {
             throw MCPFailure("Choose one shared folder with --folder NAME_OR_ID.")
         }
         let destination = label + " / " + CommandApprovalRequest.display(root.name) + " / " + CommandApprovalRequest.display(name)
-        try await confirmSend(source: source, size: size, destination: destination)
+        try await confirmSend(source: source, size: size, destination: destination, command: "jika send", terminal: terminal)
         try checkConnection()
         guard model.files.hasFolder(root.grant) else { throw MCPFailure("The shared folder changed.") }
         try await model.files.upload(file, to: [name], folder: root.grant)
         return destination
     }
 
-    private func confirmSend(source: String, size: Int64, destination: String) async throws {
+    // The destination is always the first row of a one-time request.
+    private static func destination(_ value: String) -> CommandApprovalRequest.Row {
+        .init(label: L("command.field.destination"), value: value)
+    }
+
+    /// `command` is the `jika` subcommand that asked for the approval.
+    private static func requester(_ command: String) -> CommandApprovalRequest.Row {
+        .init(label: L("command.field.requester"), value: String(format: L("command.requester.cli"), command))
+    }
+
+    /// A command from an approved JIKA terminal runs without asking. Whoever can type in that terminal can
+    /// already run anything as this user. Every other caller is asked each time.
+    func approve(_ request: CommandApprovalRequest, terminal: UUID?) async throws -> Bool {
+        if let terminal, terminals.isTrusted(terminal) { return true }
+        return try await confirm(request)
+    }
+
+    private func confirmSend(source: String, size: Int64, destination: String, command: String, terminal: UUID?) async throws {
         let bytes = ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
-        let details = CommandApprovalRequest.display(source) + " (" + bytes + ")\n→ " + destination
-        guard try await confirm(CommandApprovalRequest(title: L("command.sendonce"), details: details)) else {
+        let rows: [CommandApprovalRequest.Row] = [
+            Self.destination(destination),
+            .init(label: L("command.field.file"), value: CommandApprovalRequest.display(source)),
+            .init(label: L("command.field.size"), value: bytes),
+            Self.requester(command)
+        ]
+        guard try await approve(CommandApprovalRequest(title: L("command.sendonce"), rows: rows), terminal: terminal) else {
             throw MCPFailure(L("command.declined"))
         }
     }

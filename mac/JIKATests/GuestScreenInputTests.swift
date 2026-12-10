@@ -756,10 +756,44 @@ final class GuestScreenInputTests: XCTestCase {
                 input.revoke()
                 expected.append(-840)
                 XCTAssertEqual(fixture.pointerActions.last, .up)
-            case .inactive: fixture.active = false
+            case .inactive:
+                // The pending step finds the session inactive and only lets the button go.
+                fixture.active = false
+                expected.append(-840)
             }
             try await Task.sleep(for: .milliseconds(40))
             XCTAssertEqual(fixture.pointerPositions.map(\.x), expected, "\(scenario)")
+            if scenario == .inactive { XCTAssertEqual(fixture.pointerActions.last, .up) }
+        }
+    }
+
+    func testInterruptedDragReleasesTheButtonAfterTheGrantBecomesInvalid() throws {
+        let invalidations: [(GuestScreenInput.Rejection, (Fixture) -> Void)] = [
+            (.inactiveSession, { $0.active = false }),
+            (.displayGeometry, { $0.actualBounds = nil })
+        ]
+        for (reason, invalidate) in invalidations {
+            for cursor in [nil, CGPoint(x: 40, y: 50)] {
+                for arrivesAsFrame in [true, false] {
+                    let fixture = Fixture()
+                    let input = fixture.makeInput()
+                    XCTAssertTrue(input.grant(on: fixture.display))
+                    XCTAssertEqual(input.handle(.beginDrag(x: 0.2, y: 0.4)), .applied)
+                    let pressed = try XCTUnwrap(fixture.pointerPositions.last)
+                    invalidate(fixture)
+                    fixture.cursor = cursor
+                    if arrivesAsFrame {
+                        XCTAssertEqual(input.handle(.moveDrag(x: 0.3, y: 0.4)), .revoked(reason))
+                    } else {
+                        input.releaseAllInput()
+                    }
+                    XCTAssertEqual(fixture.pointerActions, [.down, .up], "\(reason)")
+                    // The pressed position may have left the shared display, so the release follows the Mac pointer.
+                    XCTAssertEqual(fixture.pointerPositions.last, cursor ?? pressed, "\(reason)")
+                    input.revoke()
+                    XCTAssertEqual(fixture.pointerActions, [.down, .up], "\(reason)")
+                }
+            }
         }
     }
 

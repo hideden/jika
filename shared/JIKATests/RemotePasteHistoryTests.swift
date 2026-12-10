@@ -13,6 +13,11 @@ final class RemotePasteHistoryTests: XCTestCase {
         return view.subviews.lazy.compactMap { self.pasteKey(in: $0) }.first
     }
 
+    private func switchControl(in view: UIView) -> UISwitch? {
+        if let control = view as? UISwitch { return control }
+        return view.subviews.lazy.compactMap { self.switchControl(in: $0) }.first
+    }
+
     func testTerminalPasteKeyConvertsClipboardImageToPNGWithoutPastingAlternateTextOrSavingHistory() async throws {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let history = RemotePasteHistory(fileURL: file)
@@ -182,7 +187,8 @@ final class RemotePasteHistoryTests: XCTestCase {
             }
             XCTAssertTrue(range.contains(popover.preferredContentSize.height), "\(popover.preferredContentSize)")
         }
-        try await waitForHeight(72...160)
+        // Header, storage note, clear button and one row.
+        try await waitForHeight(72...190)
         for line in 1...12 {
             store.record("日本語の長いテキストを貼り付けるときの表示を確認 \(line)")
         }
@@ -243,7 +249,7 @@ final class RemotePasteHistoryTests: XCTestCase {
         let list = RemotePasteHistoryList(history: store) { _ in XCTFail("Clearing must not paste an entry") }
         store.record("First entry")
         let populated = try await renderedRows(list, height: 160, named: "Paste history with clear button")
-        try assertOrder(["Clear History", "First entry"], in: populated)
+        try assertOrder(["only on this device", "Clear History", "First entry"], in: populated)
 
         store.record("Second entry")
         try store.clear()
@@ -268,6 +274,156 @@ final class RemotePasteHistoryTests: XCTestCase {
         let expected = (1...20).reversed().map(String.init)
         XCTAssertEqual(store.entries.map(\.text), expected)
         XCTAssertEqual(RemotePasteHistory(fileURL: file).entries.map(\.text), expected)
+    }
+
+    func testRemovingOneEntryKeepsTheOthersAcrossLaunches() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("paste-history")
+        let store = RemotePasteHistory(fileURL: file)
+        for text in ["first", "second", "third"] { store.record(text) }
+        let second = try XCTUnwrap(store.entries.first { $0.text == "second" })
+
+        try store.remove(second.id)
+        XCTAssertEqual(store.entries.map(\.text), ["third", "first"])
+        XCTAssertEqual(RemotePasteHistory(fileURL: file).entries.map(\.text), ["third", "first"])
+        try store.remove(second.id)
+        try store.remove(UUID())
+        XCTAssertEqual(store.entries.map(\.text), ["third", "first"])
+
+        for entry in store.entries { try store.remove(entry.id) }
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(RemotePasteHistory(fileURL: file).entries.isEmpty)
+        store.record("new")
+        XCTAssertEqual(RemotePasteHistory(fileURL: file).entries.map(\.text), ["new"])
+    }
+
+    func testTurningSavingOffDeletesHistoryAndStopsRecordingAcrossLaunches() throws {
+        let suite = "JIKA.PasteHistorySaving." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let file = directory.appendingPathComponent("paste-history")
+        let store = RemotePasteHistory(fileURL: file, preferences: defaults)
+        XCTAssertTrue(store.isRecordingEnabled)
+        XCTAssertTrue(store.send("kept until saving is turned off", recording: true) { _ in true })
+        XCTAssertEqual(RemotePasteHistory(fileURL: file, preferences: defaults).entries.count, 1)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        try store.setRecordingEnabled(false)
+        XCTAssertFalse(store.isRecordingEnabled)
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        var sent = [String]()
+        XCTAssertTrue(store.send("sent without a record", recording: true) { text in
+            sent.append(text)
+            return true
+        })
+        store.record("not kept either")
+        XCTAssertEqual(sent, ["sent without a record"])
+        XCTAssertTrue(store.entries.isEmpty)
+
+        let relaunched = RemotePasteHistory(fileURL: file, preferences: defaults)
+        XCTAssertFalse(relaunched.isRecordingEnabled)
+        XCTAssertTrue(relaunched.entries.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+
+        try relaunched.setRecordingEnabled(true)
+        XCTAssertTrue(relaunched.send("kept again", recording: true) { _ in true })
+        let restored = RemotePasteHistory(fileURL: file, preferences: defaults)
+        XCTAssertTrue(restored.isRecordingEnabled)
+        XCTAssertEqual(restored.entries.map(\.text), ["kept again"])
+    }
+
+    func testSavingStaysOnAndEntriesStayWhenTheFileCannotBeChanged() throws {
+        let suite = "JIKA.PasteHistorySaving." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let file = directory.appendingPathComponent("paste-history")
+        let store = RemotePasteHistory(fileURL: file, preferences: defaults)
+        store.record("older")
+        store.record("newer")
+        let newest = try XCTUnwrap(store.entries.first)
+        // Opening the file again waits for the queued write.
+        XCTAssertEqual(RemotePasteHistory(fileURL: file, preferences: defaults).entries.count, 2)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path) }
+
+        XCTAssertThrowsError(try store.setRecordingEnabled(false))
+        XCTAssertThrowsError(try store.remove(newest.id))
+        XCTAssertTrue(store.isRecordingEnabled)
+        XCTAssertEqual(store.entries.map(\.text), ["newer", "older"])
+        let relaunched = RemotePasteHistory(fileURL: file, preferences: defaults)
+        XCTAssertTrue(relaunched.isRecordingEnabled)
+        XCTAssertEqual(relaunched.entries.map(\.text), ["newer", "older"])
+    }
+
+    func testPastesOverSixtyFourKilobytesAreSentButNotKept() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appendingPathComponent("paste-history")
+        let store = RemotePasteHistory(fileURL: file)
+        let limit = RemotePasteHistory.maximumEntryBytes
+        XCTAssertEqual(limit, 64 * 1024)
+        let atLimit = String(repeating: "a", count: limit)
+        // The limit counts UTF-8 bytes: each of these characters takes three.
+        let wide = String(repeating: "あ", count: limit / 3 + 1)
+        XCTAssertLessThan(wide.count, limit)
+        var sent = [Int]()
+        func accept(_ text: String) -> Bool { sent.append(text.utf8.count); return true }
+
+        XCTAssertTrue(store.send(atLimit + "b", recording: true, using: accept))
+        XCTAssertTrue(store.send(wide, recording: true, using: accept))
+        XCTAssertTrue(store.entries.isEmpty)
+        XCTAssertTrue(RemotePasteHistory(fileURL: file).entries.isEmpty)
+        XCTAssertTrue(store.send(atLimit, recording: true, using: accept))
+        XCTAssertEqual(sent, [limit + 1, wide.utf8.count, limit])
+        XCTAssertEqual(store.entries.map(\.text.utf8.count), [limit])
+        XCTAssertTrue(RemotePasteHistory(fileURL: file).entries.map(\.text) == [atLimit])
+    }
+
+    func testSettingsSwitchTurnsSavingOffAndDeletesTheHistory() async throws {
+        let suite = "JIKA.PasteHistorySaving." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: file)
+        }
+        let store = RemotePasteHistory(fileURL: file, preferences: defaults)
+        store.record("Saved entry")
+        // Outside a form the section draws its header, row and footer in order.
+        let section = VStack(alignment: .leading, spacing: 8) { PasteHistorySettingsSection(history: store) }
+            .padding(16)
+        let rows = try await renderedRows(section, height: 220, named: "Paste history setting") { view in
+            let toggle = try XCTUnwrap(self.switchControl(in: view))
+            XCTAssertTrue(toggle.isOn)
+            toggle.setOn(false, animated: false)
+            toggle.sendActions(for: .valueChanged)
+            XCTAssertFalse(store.isRecordingEnabled)
+            XCTAssertTrue(store.entries.isEmpty)
+        }
+        try assertOrder(["Save paste history", "When off"], in: rows)
+        let relaunched = RemotePasteHistory(fileURL: file, preferences: defaults)
+        XCTAssertFalse(relaunched.isRecordingEnabled)
+        XCTAssertTrue(relaunched.entries.isEmpty)
+
+        let list = RemotePasteHistoryList(history: store) { _ in XCTFail("Nothing to paste") }
+        let off = try await renderedRows(list, height: 160, named: "Paste history while saving is off")
+        XCTAssertTrue(off.contains { $0.localizedCaseInsensitiveContains("history is off") }, off.description)
+        XCTAssertFalse(off.contains { $0.localizedCaseInsensitiveContains("No paste history") }, off.description)
     }
 
     func testUnicodeNormalizationPreservesDistinctBytesForReplay() throws {

@@ -43,7 +43,10 @@ final class MacPeerToolTab: ObservableObject, Identifiable {
     func close() {
         closed = true
         browserTabs?.stop()
-        if kind == .screen, guest == nil, let screen = peer.session.registeredScreen {
+        if kind == .screen, let guest {
+            // The guest connection outlives the tab. Its clipboard sync ends with the screen.
+            guest.setClipboardEnabled(false)
+        } else if kind == .screen, let screen = peer.session.registeredScreen {
             peer.session.closeRegisteredScreen(screen)
         }
     }

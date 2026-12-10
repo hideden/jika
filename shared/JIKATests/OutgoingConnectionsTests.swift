@@ -1,5 +1,6 @@
 import Combine
 import CryptoKit
+import Security
 import XCTest
 @testable import JIKA
 
@@ -42,6 +43,37 @@ final class OutgoingConnectionsTests: XCTestCase {
         XCTAssertEqual(routeAttempts, 0)
         let relaunched = OutgoingConnections(setup: setup, localDiscovery: discovery, resumePreferences: preferences)
         XCTAssertNil(relaunched.restoreVisibleTool())
+    }
+
+    func testDeviceKeysUnreadableAtLaunchAreReloadedOnceTheyCanBeRead() throws {
+        let (phone, preferences) = try device()
+        let (mac, _) = try device()
+        try phone.pair(with: mac.pairingCode)
+        var locked = true, reads = 0
+        let setup = SessionModel(role: .phone, identityProvider: {
+            reads += 1
+            if locked { throw PairingError.keychain(errSecInteractionNotAllowed) }
+            return phone
+        }, cloudStore: TestCloudMailbox(), cloudPreferences: preferences, pushRouteStore: TestPushRoutes())
+        XCTAssertNotNil(setup.identityError)
+        XCTAssertTrue(setup.ownFingerprint.isEmpty)
+        XCTAssertTrue(setup.registeredPeerFingerprints.isEmpty)
+
+        setup.reloadIdentityIfUnavailable()
+        XCTAssertNotNil(setup.identityError)
+        XCTAssertEqual(reads, 2)
+
+        locked = false
+        setup.reloadIdentityIfUnavailable()
+        XCTAssertNil(setup.identityError)
+        XCTAssertEqual(setup.ownFingerprint, phone.fingerprint)
+        XCTAssertEqual(setup.registeredPeerFingerprints, [mac.fingerprint])
+        XCTAssertEqual(setup.peerFingerprint, mac.fingerprint)
+        XCTAssertEqual(reads, 3)
+
+        // A loaded identity is not read again.
+        setup.reloadIdentityIfUnavailable()
+        XCTAssertEqual(reads, 3)
     }
 
     func testHotspotPreferenceDefaultsOnForEachDeviceAndKeepsAnExplicitOptOut() throws {

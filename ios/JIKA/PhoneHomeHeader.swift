@@ -70,7 +70,46 @@ struct PhoneHomeHeader: ViewModifier {
     }
 }
 
+/// The app's settings, one step away from a connected Mac as they are from the home screen. It is kept apart from the
+/// connection's own "…" button, which holds this Mac's settings.
+private struct PhoneSettingsToolbarButton: ViewModifier {
+    let id: String
+    let action: (() -> Void)?
+
+    func body(content: Content) -> some View {
+        if let action {
+            if #available(iOS 26.0, *) {
+                content.toolbar {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    ToolbarItem(placement: .topBarTrailing) { button(action) }
+                }
+            } else {
+                content.toolbar {
+                    ToolbarItem(placement: .topBarTrailing) { button(action) }
+                }
+            }
+        } else {
+            content
+        }
+    }
+
+    private func button(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: "gearshape")
+                .font(.body.weight(.semibold))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("settings.title")
+        .accessibilityIdentifier(id)
+    }
+}
+
 extension View {
+    func phoneSettingsToolbarButton(id: String, action: (() -> Void)?) -> some View {
+        modifier(PhoneSettingsToolbarButton(id: id, action: action))
+    }
+
     @MainActor
     func phoneHomeHeader(openSettings: @escaping () -> Void) -> some View {
         modifier(PhoneHomeHeader(title: JIKABrand.name, openSettings: openSettings))
@@ -158,7 +197,7 @@ struct PhoneConnectedHeader: View {
         HStack(spacing: 5) {
             Circle().fill(JIKAStyle.accent).frame(width: 8, height: 8)
                 .background { Circle().fill(JIKAStyle.accentSoft).padding(-3) }
-            Text("connection.active")
+            Text("connection.state.connected")
         }
     }
 }

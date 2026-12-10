@@ -287,6 +287,7 @@ enum APNSGateway {
     // The legacy URL remains part of signed QR data. Translate it only for transport.
     static func transportEndpoint(_ gateway: URL, environment: String) throws -> URL {
         let endpoint = try endpointURL(gateway.absoluteString)
+        guard isFirstParty(endpoint) else { throw APNSGatewayError.invalidURL }
         if endpoint.absoluteString == legacyEndpoint {
             return try endpointURL(serviceURL(for: environment))
         }
@@ -295,6 +296,21 @@ enum APNSGateway {
 
     private static func isServiceEndpoint(_ endpoint: URL) -> Bool {
         endpoint.absoluteString == productionURL + "/push" || endpoint.absoluteString == developmentURL + "/push"
+    }
+
+#if DEBUG
+    /// Unit tests list their placeholder hosts here, so a fixture can never address a hosted gateway.
+    /// Nothing in the app adds to it.
+    static var testEndpoints: Set<String> = []
+#endif
+
+    /// An invitation or a saved route cannot direct signed requests to any other host.
+    /// Earlier versions signed the legacy URL into QR data and routes that are still in use.
+    static func isFirstParty(_ endpoint: URL) -> Bool {
+#if DEBUG
+        if testEndpoints.contains(endpoint.absoluteString) { return true }
+#endif
+        return isServiceEndpoint(endpoint) || endpoint.absoluteString == legacyEndpoint
     }
 
     @MainActor private static func signed<T: Encodable>(_ value: T, purpose: SignaturePurpose, identity: PairingIdentity) throws -> Envelope {
@@ -381,8 +397,10 @@ enum APNSGateway {
         guard let token = grant.token else { throw APNSGatewayError.invalidToken }
         try validateRegistration(token: token, environment: grant.environment)
         guard identity.pairingCode != mac.key else { throw APNSGatewayError.wrongDevice }
+        let gateway = try endpointURL(mac.gatewayURL.absoluteString)
+        guard isFirstParty(gateway) else { throw APNSGatewayError.invalidURL }
         let route = APNSRoute(peerFingerprint: try PairingIdentity.fingerprint(forPairingCode: mac.key),
-                              gatewayURL: try endpointURL(mac.gatewayURL.absoluteString), grant: mac.grant,
+                              gatewayURL: gateway, grant: mac.grant,
                               localRegistration: local)
         return APNSPairingResult(peerCode: mac.key, route: route, replyQR: nil)
     }

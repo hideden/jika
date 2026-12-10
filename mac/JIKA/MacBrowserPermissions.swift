@@ -18,10 +18,13 @@ struct MacBrowserPermissionControl: View {
     let peer: String
 
     var body: some View {
+        let note: LocalizedStringKey = model.browserAllowed(for: peer) ? "browser.level.enabled.hint" : "browser.level.off.hint"
         MacPermissionPicker(title: L("browser.title"), options: [(false, L("setting.off")), (true, L("setting.enabled"))],
                             selection: Binding(get: { model.browserAllowed(for: peer) },
                                                set: { model.setBrowserAllowed($0, for: peer) }))
-        .help("browser.permission.hint")
+        .help(note)
+        .accessibilityHint(Text(note))
         .accessibilityIdentifier("receive.browser")
+        .frame(width: MacServicePicker.width, alignment: .leading)
     }
 }

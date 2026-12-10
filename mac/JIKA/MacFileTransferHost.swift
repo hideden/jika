@@ -1,3 +1,4 @@
+import CoreServices
 import Darwin
 import Foundation
 import ImageIO
@@ -144,7 +145,7 @@ final class MacFileTransferHost {
             }
         }
         guard let worker else { throw FolderFailure.unavailable }
-        return try await worker.handle(request)
+        return try await worker.handle(request, gatekeeper: session.checksPeerFilesWithGatekeeper)
     }
 
     func cancel() {
@@ -232,9 +233,10 @@ private final class DirectoryListing {
             guard fstatat(dirfd(dir), name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { continue }
             let type = info.st_mode & S_IFMT
             guard type == S_IFDIR || type == S_IFREG else { continue }
-            entries.append(.init(name: name, isDirectory: type == S_IFDIR, size: type == S_IFDIR ? 0 : info.st_size))
+            entries.append(.init(name: name, isDirectory: type == S_IFDIR, size: type == S_IFDIR ? 0 : info.st_size,
+                                 modified: Date(timeIntervalSince1970: TimeInterval(info.st_mtimespec.tv_sec))))
             // JSON can encode each control byte in a filename as six ASCII bytes.
-            encodedUpperBound += 96 + name.utf8.count * 6
+            encodedUpperBound += 128 + name.utf8.count * 6
             if entries.count == 60 || encodedUpperBound >= 48 * 1024 { break }
         }
         return .listing(entries, next: offset)
@@ -299,7 +301,41 @@ private final class UploadFile {
         }
     }
 
+    /// Marks a file from the connected device so Gatekeeper checks it before it first opens.
+    func markForGatekeeper() {
+        // Best effort. A volume without extended attributes still takes the upload.
+        guard let path = try? file.path() else { return }
+        GatekeeperCheck.mark(URL(fileURLWithPath: path))
+    }
+
     deinit { if !committed { unlinkat(parent.fd, temporary, 0) } }
+}
+
+/// Gives a finished temporary file its final name without replacing an existing item.
+enum ExclusiveRename {
+    /// Takes the arguments of `renameat` and returns 0 or an errno value.
+    typealias Call = (_ fromDir: Int32, _ from: String, _ toDir: Int32, _ to: String) -> Int32
+    static let atomic: Call = { renameatx_np($0, $1, $2, $3, UInt32(RENAME_EXCL)) == 0 ? 0 : errno }
+    static let hardLink: Call = { linkat($0, $1, $2, $3, 0) == 0 ? 0 : errno }
+
+    static func move(_ fromDir: Int32, _ from: String, _ toDir: Int32, _ to: String,
+                     rename: Call = ExclusiveRename.atomic, link: Call = ExclusiveRename.hardLink) -> Int32 {
+        var code = rename(fromDir, from, toDir, to)
+        // Only a volume without RENAME_EXCL, such as exFAT, takes the fallbacks below.
+        guard code == ENOTSUP else { return code }
+        // A hard link is also atomic and fails if the name exists.
+        code = link(fromDir, from, toDir, to)
+        if code == 0 { unlinkat(fromDir, from, 0) }
+        guard code != 0, code != EEXIST else { return code }
+        // No hard links either. Claim the name with an empty file, then replace only that placeholder.
+        let placeholder = openat(toDir, to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard placeholder >= 0 else { return errno }
+        close(placeholder)
+        guard renameat(fromDir, from, toDir, to) != 0 else { return 0 }
+        code = errno
+        unlinkat(toDir, to, 0)
+        return code
+    }
 }
 
 final class MacSharedFolderWorker: @unchecked Sendable {
@@ -315,6 +351,8 @@ final class MacSharedFolderWorker: @unchecked Sendable {
     private var downloadSize: Int64 = 0
     private var bytesRemaining: Int64 = 0
     private var upload: UploadFile?
+    // Replaceable so a test can stand in for a volume without RENAME_EXCL.
+    var renameExclusive = ExclusiveRename.atomic
 
     init(grant: MacSharedFolderGrant) { self.grant = grant }
 
@@ -330,12 +368,14 @@ final class MacSharedFolderWorker: @unchecked Sendable {
 
     private func reset() { listing = nil; download = nil; upload = nil; bytesRemaining = 0 }
 
-    func handle(_ request: FileTransferRequest) async throws -> FileTransferResponse {
+    /// `gatekeeper` says whether a finished upload gets Gatekeeper's mark. The device's setting is read for each
+    /// request, so turning it off applies to the next file that completes.
+    func handle(_ request: FileTransferRequest, gatekeeper: Bool = true) async throws -> FileTransferResponse {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
                     guard !self.lock.withLock({ self.invalidated }), self.grant?.access != .off else { throw FolderFailure.unavailable }
-                    let response = try self.process(request)
+                    let response = try self.process(request, gatekeeper: gatekeeper)
                     guard !self.lock.withLock({ self.invalidated }) else { throw FolderFailure.unavailable }
                     continuation.resume(returning: response)
                 } catch {
@@ -362,7 +402,7 @@ final class MacSharedFolderWorker: @unchecked Sendable {
         return (try directory(Array(path.dropLast())), name)
     }
 
-    private func process(_ request: FileTransferRequest) throws -> FileTransferResponse {
+    private func process(_ request: FileTransferRequest, gatekeeper: Bool) throws -> FileTransferResponse {
         switch request {
         case let .list(path, offset):
             guard upload == nil, download == nil else { throw FolderFailure.invalidRequest }
@@ -434,7 +474,8 @@ final class MacSharedFolderWorker: @unchecked Sendable {
             defer { reset() }
             if let upload {
                 guard upload.written == upload.size else { throw FolderFailure.changed }
-                if upload.isTerminalImage { try upload.validateTerminalPNG() }
+                // Terminal images stay unmarked. They are validated PNGs that tools read by path.
+                if upload.isTerminalImage { try upload.validateTerminalPNG() } else if gatekeeper { upload.markForGatekeeper() }
                 return try lock.withLock {
                     guard !invalidated else { throw FolderFailure.unavailable }
                     var response = FileTransferResponse.ok
@@ -443,8 +484,9 @@ final class MacSharedFolderWorker: @unchecked Sendable {
                         guard FileTransferSession.validTerminalImagePath(path) else { throw FolderFailure.invalidRequest }
                         response = .savedTerminalImage(path: path)
                     }
-                    guard renameatx_np(upload.parent.fd, upload.temporary, upload.parent.fd, upload.target, UInt32(RENAME_EXCL)) == 0
-                    else { throw errno == EEXIST ? FolderFailure.exists : FolderFailure.io }
+                    let dir = upload.parent.fd
+                    let code = ExclusiveRename.move(dir, upload.temporary, dir, upload.target, rename: renameExclusive)
+                    guard code == 0 else { throw code == EEXIST ? FolderFailure.exists : FolderFailure.io }
                     upload.committed = true
                     return response
                 }

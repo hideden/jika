@@ -8,28 +8,42 @@ struct ScreenStreamLiveStats: View {
     @State private var bandwidth: String?
     @State private var frameRate: String?
     @State private var codec: String?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        // One monospaced line on a phone. Larger text falls back to labelled rows.
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) {
-                value("statistics.video.incoming.bitrate", bandwidth, id: "bandwidth")
-                Spacer(minLength: 0)
-                value("screen.video.display.frame.rate", frameRate, id: "fps")
-                Spacer(minLength: 0)
-                value("screen.video.resolution", resolution, id: "resolution")
-                Spacer(minLength: 0)
-                value("screen.video.codec", codec, id: "codec")
+        // Two rows of two labelled values, or a list at accessibility text sizes. Chosen by the text size alone:
+        // a choice that depended on whether the current numbers fit would switch every time they changed.
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 6) {
+                    metric("statistics.video.incoming.bitrate", bandwidth, id: "bandwidth")
+                    metric("screen.video.display.frame.rate", frameRate, id: "fps")
+                    metric("screen.video.resolution", resolution, id: "resolution")
+                    metric("screen.video.codec", codec, id: "codec")
+                }
+                .font(.footnote)
+            } else {
+                // Labels and values sit in rows of their own, so a label that wraps keeps both values level.
+                Grid(alignment: .bottomLeading, horizontalSpacing: 16, verticalSpacing: 2) {
+                    GridRow {
+                        label("statistics.video.incoming.bitrate")
+                        label("screen.video.display.frame.rate")
+                    }
+                    GridRow {
+                        value("statistics.video.incoming.bitrate", bandwidth, id: "bandwidth")
+                        value("screen.video.display.frame.rate", frameRate, id: "fps")
+                    }
+                    GridRow {
+                        label("screen.video.resolution")
+                        label("screen.video.codec")
+                    }
+                    .padding(.top, 8)
+                    GridRow {
+                        value("screen.video.resolution", resolution, id: "resolution")
+                        value("screen.video.codec", codec, id: "codec")
+                    }
+                }
             }
-            .font(.caption.monospaced())
-            .foregroundStyle(JIKAStyle.muted)
-            VStack(spacing: 6) {
-                metric("statistics.video.incoming.bitrate", bandwidth, id: "bandwidth")
-                metric("screen.video.display.frame.rate", frameRate, id: "fps")
-                metric("screen.video.resolution", resolution, id: "resolution")
-                metric("screen.video.codec", codec, id: "codec")
-            }
-            .font(.footnote)
         }
         .task(id: screen.map(ObjectIdentifier.init)) {
             resolution = nil
@@ -69,11 +83,24 @@ struct ScreenStreamLiveStats: View {
         }
     }
 
-    private func value(_ label: LocalizedStringKey, _ value: String?, id: String) -> some View {
+    private func label(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.caption2)
+            .foregroundStyle(JIKAStyle.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Read with its value.
+            .accessibilityHidden(true)
+    }
+
+    private func value(_ title: LocalizedStringKey, _ value: String?, id: String) -> some View {
         Text(verbatim: value ?? "—")
+            .font(.footnote.monospacedDigit())
             .lineLimit(1)
-            .fixedSize()
-            .accessibilityLabel(Text(label))
+            .minimumScaleFactor(0.7)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(title))
             .accessibilityValue(Text(verbatim: value ?? "—"))
             .accessibilityIdentifier("screen.stats.\(id)")
     }

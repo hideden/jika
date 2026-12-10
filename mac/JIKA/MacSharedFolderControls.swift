@@ -23,9 +23,11 @@ struct MacSharedFolderControls: View {
         let folders = model.sharedFolders(for: peer)
         VStack(alignment: .leading, spacing: 5) {
             MacPermissionPicker(title: L("files.sharing.title"),
-                                options: [(.off, L("setting.off")), (.readOnly, "DL"), (.readWrite, "DL/UL")],
+                                options: [(.off, L("setting.off")), (.readOnly, L("files.access.read")),
+                                          (.readWrite, L("files.access.read.write"))],
                                 selection: access)
-            .help("files.transfer.access.hint")
+            .help(levelNote(folders.first?.access))
+            .accessibilityHint(Text(levelNote(folders.first?.access)))
             .accessibilityIdentifier("receive.files.permission")
             if let first = folders.first {
                 folderMenu(folders, access: first.access)
@@ -41,8 +43,17 @@ struct MacSharedFolderControls: View {
         } message: { Text(verbatim: error ?? "") }
     }
 
+    private func levelNote(_ access: FileTransferAccess?) -> LocalizedStringKey {
+        switch access {
+        case .readWrite: "files.level.read.write.hint"
+        case .readOnly: "files.level.read.hint"
+        default: "files.transfer.access.hint"
+        }
+    }
+
     private func folderMenu(_ folders: [MacSharedFolderGrant], access: FileTransferAccess) -> some View {
-        let title = folders.count == 1 ? folders[0].name : L("files.folder.shared")
+        let title = folders.count == 1 ? folders[0].displayPath : L("files.folder.shared")
+        let label = folders.count == 1 ? MacSharedFolderGrant.lastComponents(of: title) : title
         return Menu {
             Button { chooseFolders(access, from: folders) } label: {
                 Label("files.folder.add", systemImage: "plus")
@@ -59,7 +70,7 @@ struct MacSharedFolderControls: View {
                     }
                 } label: {
                     Label {
-                        Text(verbatim: folder.selectedPath ?? folder.name)
+                        Text(verbatim: folder.displayPath)
                     } icon: {
                         Image(systemName: "folder")
                     }
@@ -68,7 +79,8 @@ struct MacSharedFolderControls: View {
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: "folder")
-                Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+                // The menu button truncates at the end, so a long path is shortened here to keep the folder in view.
+                Text(verbatim: label).lineLimit(1)
                 Image(systemName: "chevron.down").imageScale(.small)
             }
             .font(.caption)
@@ -76,6 +88,7 @@ struct MacSharedFolderControls: View {
         }
         .menuStyle(.borderlessButton)
         .menuIndicator(.hidden)
+        .help(title)
         .accessibilityLabel(title)
         .accessibilityIdentifier("receive.files.folder")
     }
@@ -107,5 +120,31 @@ struct MacSharedFolderControls: View {
     private func updateFolders(_ folders: [MacSharedFolderGrant], replacing previous: [MacSharedFolderGrant]) {
         do { try model.setSharedFolders(folders, for: peer, replacing: previous) }
         catch { self.error = error.localizedDescription }
+    }
+}
+
+extension MacSharedFolderGrant {
+    /// `~/Documents/Shared` instead of only `Shared`, so folders with the same name can be told apart.
+    var displayPath: String {
+        guard let selectedPath else { return name }
+        return Self.abbreviatingHome(in: selectedPath)
+    }
+
+    /// `…/Work/Shared` for a path more than three folders deep; the full path stays in the tooltip and the menu.
+    static func lastComponents(of path: String, keeping count: Int = 2) -> String {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        let depth = parts.count - (parts.first == "~" ? 1 : 0)
+        guard depth > count + 1 else { return path }
+        let short = "…/" + parts.suffix(count).joined(separator: "/")
+        // A long parent name would push the folder itself out of the menu button.
+        return short.count <= 28 || count == 1 ? short : lastComponents(of: path, keeping: 1)
+    }
+
+    static func abbreviatingHome(
+        in path: String, home: String = FileManager.default.homeDirectoryForCurrentUser.resolvingSymlinksInPath().path
+    ) -> String {
+        if path == home { return "~" }
+        guard home.count > 1, path.hasPrefix(home + "/") else { return path }
+        return "~" + String(path.dropFirst(home.count))
     }
 }

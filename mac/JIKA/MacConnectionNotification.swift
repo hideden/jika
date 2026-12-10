@@ -45,6 +45,12 @@ enum MacConnectionNotice: Equatable, Sendable {
         return true
     }
 
+    /// Opens Notifications in System Settings on this app's entry, or on the list if the entry cannot be addressed.
+    static var systemSettingsURL: URL {
+        let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        return Bundle.main.bundleIdentifier.flatMap { URL(string: "\(pane)?id=\($0)") } ?? URL(string: pane)!
+    }
+
     init?(info: [AnyHashable: Any]) {
         guard let aps = info["aps"] as? [String: Any], let value = aps["category"] as? String,
               let category = Category(rawValue: value) else { return nil }

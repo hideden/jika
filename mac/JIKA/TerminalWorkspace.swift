@@ -308,6 +308,19 @@ final class TerminalWorkspace: ObservableObject {
         family.members.flatMap(\.localTerminals).filter { $0.state == .active }
     }
 
+    /// Quitting ends every window's shells, so a command in any of them counts.
+    var hasRunningCommand: Bool {
+        family.members.flatMap(\.localTerminals).contains { $0.isRunningCommand }
+    }
+
+    /// What this Mac has open on a peer it connected to, across every window.
+    func openTools(on session: SessionModel) -> (terminal: Bool, tools: [MacPeerToolTab.Kind]) {
+        let windows = family.members
+        let open = windows.flatMap(\.toolTabs).filter { $0.peer.session === session }.map(\.kind)
+        return (windows.contains { $0.openRemotes.contains { $0.session === session } },
+                MacPeerToolTab.Kind.allCases.filter { open.contains($0) })
+    }
+
     func ensureLocalTerminalForPeer(in directory: URL = FileManager.default.homeDirectoryForCurrentUser,
                                     environment: [String: String]? = nil) {
         guard !family.members.flatMap(\.localTerminals).contains(where: { $0.state == .active }) else { return }
@@ -322,7 +335,8 @@ final class TerminalWorkspace: ObservableObject {
     @discardableResult
     private func openLocal(in directory: URL, environment: [String: String]?, forPeer: Bool) -> UUID? {
         guard canAddTab else { return nil }
-        let terminal = LocalTerminalSession(directory: directory)
+        // A guest is not one of this Mac's people. Its commands keep asking the owner, whose other Macs it could reach.
+        let terminal = LocalTerminalSession(directory: directory, trusted: model.isGuestTerminal ? nil : .shared)
         let id = terminal.id
         terminal.onShellExit = { [weak family] in family?.owner(of: id)?.closeTab(id) }
         terminal.start(environment: environment)

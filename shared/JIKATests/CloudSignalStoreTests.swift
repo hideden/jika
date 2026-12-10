@@ -37,6 +37,48 @@ final class CloudSignalStoreTests: XCTestCase {
         XCTAssertThrowsError(try Change.offer(first).apply(to: record, now: now))
     }
 
+    func testOfferFromAClockThatRanAheadIsSkippedAndReplacedByTheNextOffer() throws {
+        typealias Change = PrivateCloudSignalStore.Change
+        let record = CKRecord(recordType: "JikaSignal")
+        let ahead = now.addingTimeInterval(3 * 24 * 60 * 60)
+        let stale = CloudSignal(id: UUID(), offer: sealed(1), expiresAt: ahead)
+        let next = CloudSignal(id: UUID(), offer: sealed(2), expiresAt: now.addingTimeInterval(300))
+
+        XCTAssertTrue(try Change.offer(stale).apply(to: record, now: ahead.addingTimeInterval(-300)))
+        XCTAssertNil(try PrivateCloudSignalStore.signal(from: record, now: now))
+        XCTAssertEqual(record["attempt"] as? String, stale.id.uuidString)
+        XCTAssertTrue(try Change.offer(next).apply(to: record, now: now))
+        XCTAssertEqual(try PrivateCloudSignalStore.signal(from: record, now: now), next)
+    }
+
+    func testTombstoneFromAClockThatRanAheadDoesNotBlockTheNextOffer() throws {
+        typealias Change = PrivateCloudSignalStore.Change
+        let record = CKRecord(recordType: "JikaSignal")
+        let ahead = now.addingTimeInterval(3 * 24 * 60 * 60)
+        let stale = CloudSignal(id: UUID(), offer: sealed(1), expiresAt: ahead)
+        let next = CloudSignal(id: UUID(), offer: sealed(2), expiresAt: now.addingTimeInterval(300))
+
+        XCTAssertTrue(try Change.offer(stale).apply(to: record, now: ahead.addingTimeInterval(-300)))
+        XCTAssertTrue(try Change.clear(stale.id).apply(to: record, now: ahead.addingTimeInterval(-300)))
+        XCTAssertEqual(record["expiresAt"] as? Date, ahead)
+        XCTAssertNil(try PrivateCloudSignalStore.signal(from: record, now: now))
+        XCTAssertTrue(try Change.offer(next).apply(to: record, now: now))
+        XCTAssertEqual(try PrivateCloudSignalStore.signal(from: record, now: now), next)
+    }
+
+    func testDeadlineWithinTheAllowedClockSkewStillOutranksAnEarlierOne() throws {
+        typealias Change = PrivateCloudSignalStore.Change
+        let record = CKRecord(recordType: "JikaSignal")
+        let latest = CloudSignal(id: UUID(), offer: sealed(1), expiresAt: now.addingTimeInterval(330))
+        let earlier = CloudSignal(id: UUID(), offer: sealed(2), expiresAt: now.addingTimeInterval(300))
+
+        XCTAssertTrue(try Change.offer(latest).apply(to: record, now: now))
+        XCTAssertThrowsError(try Change.offer(earlier).apply(to: record, now: now))
+        XCTAssertEqual(try PrivateCloudSignalStore.signal(from: record, now: now), latest)
+        XCTAssertTrue(try Change.clear(latest.id).apply(to: record, now: now))
+        XCTAssertThrowsError(try Change.offer(earlier).apply(to: record, now: now))
+    }
+
     func testRejectsMalformedTokensAndExpiredAnswers() throws {
         typealias Change = PrivateCloudSignalStore.Change
         let record = CKRecord(recordType: "JikaSignal")

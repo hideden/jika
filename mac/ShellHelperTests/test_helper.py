@@ -145,6 +145,12 @@ class HelperTests(unittest.TestCase):
             self.assertIn("Café".encode(), output)
             self.assertEqual(child.wait(timeout=3), 0)
 
+    def test_tty_erases_whole_utf8_characters(self):
+        with launch() as (child, _):
+            send(child, "O", struct.pack("!HH", 80, 24))
+            send(child, "I", b"printf '\\n%s=%s\\n' IUTF8 \"$(stty -a | grep -c '[[:space:]]iutf8')\"\n")
+            receive_until(child, rb"\r?\nIUTF8=1\r?\n")
+
     def test_output_precedes_shell_exit(self):
         with launch() as (child, _):
             send(child, "O", struct.pack("!HH", 80, 24))
@@ -192,6 +198,33 @@ class HelperTests(unittest.TestCase):
                     return
                 time.sleep(.05)
             self.fail("the foreground job survived the parent pipe closing")
+
+    def test_parent_closing_pipe_lets_a_job_finish_its_hangup_handler(self):
+        with launch() as (child, project):
+            # One process that announces itself only after its handler is installed. A shell
+            # trap around a child command can lose a hangup that arrives while the child starts.
+            code = ('import os, signal, sys, time; '
+                    'signal.signal(signal.SIGHUP, lambda *_: (signal.signal(signal.SIGHUP, signal.SIG_IGN), '
+                    'time.sleep(.5), open("marker", "w").close(), sys.exit())); '
+                    'print("JOB=%d" % os.getpid(), flush=True); time.sleep(30)')
+            send(child, "O", struct.pack("!HH", 80, 24))
+            send(child, "I", f"{shlex.quote(sys.executable)} -c {shlex.quote(code)}\n".encode())
+            receive_until(child, rb"JOB=(\d+)\r?\n")
+            child.stdin.close()
+            child.wait(timeout=3)
+            self.assertTrue((project / "marker").exists(), "the job was killed before its hangup handler finished")
+
+    def test_parent_closing_pipe_does_not_wait_for_a_job_that_ends_at_once(self):
+        with launch() as (child, _):
+            send(child, "O", struct.pack("!HH", 80, 24))
+            self.assert_next_title(child, b"zsh")
+            send(child, "I", b"/bin/sleep 30\n")
+            self.assert_next_title(child, b"sleep")
+            closed = time.monotonic()
+            child.stdin.close()
+            child.wait(timeout=3)
+            # A full second here means an exited job was still counted as running.
+            self.assertLess(time.monotonic() - closed, .8)
 
 
 if __name__ == "__main__":

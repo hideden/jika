@@ -1,4 +1,5 @@
 import Darwin
+import SwiftUI
 import XCTest
 @testable import JIKA
 
@@ -38,6 +39,38 @@ final class MCPTests: XCTestCase {
         XCTAssertEqual(restored.permissions(b), [.upload])
         XCTAssertTrue(restored.permissions(UUID()).isEmpty)
         XCTAssertFalse(restored.config.enabled)
+    }
+
+    func testExportFolderSectionExplainsWhatTheFolderIsFor() async throws {
+        let settings = MCPSettings(defaults: try defaults())
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("MCP Exports \(UUID().uuidString.prefix(4))")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 1_400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        for (language, chosen) in [("ja", false), ("ja", true), ("en", false), ("en", true)] {
+            settings.update { $0.exportFolder = chosen ? try? MacSharedFolderGrant(url: folder, access: .readOnly) : nil }
+            XCTAssertEqual(settings.config.exportFolder != nil, chosen)
+            let form = Form { MCPSettingsView(settings: settings) }
+                .formStyle(.grouped)
+                .environment(\.locale, Locale(identifier: language))
+            window.contentViewController = NSHostingController(rootView: form)
+            window.setContentSize(NSSize(width: 560, height: 1_400))
+            window.orderFront(nil)
+            let content = try XCTUnwrap(window.contentView)
+            content.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(200))
+            content.displayIfNeeded()
+            let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+            content.cacheDisplay(in: content.bounds, to: bitmap)
+            let screenshot = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                           uniformTypeIdentifier: "public.png")
+            screenshot.name = "mcp-export-folder-\(language)-\(chosen ? "chosen" : "unset")"
+            screenshot.lifetime = .keepAlways
+            add(screenshot)
+            window.contentViewController = nil
+        }
     }
 
     func testApprovedProcessCountTracksDistinctLivePeersAcrossSessions() throws {
@@ -106,6 +139,45 @@ final class MCPTests: XCTestCase {
             XCTFail("Revoked session regained access")
         } catch { XCTAssertEqual(error.localizedDescription, L("mcp.session.revoked")) }
         XCTAssertEqual(prompts, 1)
+    }
+
+    func testSessionApprovalNamesTheClientInItsOwnRow() async throws {
+        let settings = MCPSettings(defaults: try defaults())
+        settings.update { $0.enabled = true; $0.common.insert(.peers) }
+        var requests: [CommandApprovalRequest] = []
+        let service = MacMCPService(connections: OutgoingConnections(localDiscovery: nil), settings: settings) { request in
+            requests.append(request)
+            return true
+        }
+        _ = try await service.call(.peers, [:], session: MCPAuthorization(), clientName: "Codex")
+        XCTAssertEqual(requests.count, 1)
+        let request = try XCTUnwrap(requests.first)
+        XCTAssertEqual(request.title, L("mcp.session.approve"))
+        XCTAssertEqual(request.rows.map(\.label), [L("command.field.requester")])
+        XCTAssertEqual(request.rows.map(\.value), [String(format: L("command.requester.mcp"), "Codex")])
+        XCTAssertEqual(request.note, L("mcp.session.approve.details"))
+        XCTAssertEqual(request.details, L("command.field.requester") + ": " + String(format: L("command.requester.mcp"), "Codex")
+                       + "\n" + L("mcp.session.approve.details"))
+    }
+
+    func testApprovalPanelKeepsEveryRowInViewForALongPath() {
+        func height(file: String) -> CGFloat {
+            let request = CommandApprovalRequest(title: L("command.sendonce"), rows: [
+                .init(label: L("command.field.destination"), value: "Office Mac · 0a1b2c3d / inbox / build.zip"),
+                .init(label: L("command.field.file"), value: file),
+                .init(label: L("command.field.size"), value: "12 MB"),
+                .init(label: L("command.field.requester"), value: String(format: L("command.requester.cli"), "jika send"))
+            ])
+            let view = CommandApprovalView(request: request, deadline: Date(timeIntervalSinceNow: 90)) { _ in }
+            let size = NSHostingController(rootView: view).sizeThatFits(in: CGSize(width: 2000, height: 4000))
+            XCTAssertEqual(size.width, 490, accuracy: 0.5)
+            return size.height
+        }
+        let short = height(file: "/Users/me/build.zip")
+        let long = height(file: "/" + String(repeating: "深い階層のフォルダ/", count: 100) + "build.zip")
+        // A long path wraps inside its own row. Without a limit it would need more than thirty lines.
+        XCTAssertGreaterThan(long, short)
+        XCTAssertLessThan(long - short, 60)
     }
 
     func testLegacyGrantsMigrateAndTurningOffADestinationPreservesItsSettings() throws {

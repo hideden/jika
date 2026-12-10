@@ -44,6 +44,8 @@ struct TerminalPage: View {
             if !presentationOnly {
                 PhoneTerminalTabStrip(model: model, selectedTab: focusedTabID,
                                       leftPaneTab: isSplit ? primary.tabID : nil, rightPaneTab: model.secondaryTerminal?.tabID,
+                                      viewOnly: TerminalViewOnlyChip.isShown(state: (focusedTerminal ?? primary).state,
+                                                                             inputAllowed: model.remoteTerminalInputAllowed),
                                       select: selectTab, add: createTab,
                                       splitControl: showsSplitControl ? splitMenu : nil)
                     .environment(\.colorScheme, .dark)

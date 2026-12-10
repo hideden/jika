@@ -76,6 +76,35 @@ final class PasswordInputEditorTests: XCTestCase {
         XCTAssertEqual(RemotePasteHistory.shared.entries.map(\.id), history)
     }
 
+    func testFieldIsBlankWhileItsSceneIsInactiveAndKeepsTheText() async throws {
+        try await withEditor(onSend: { _ in true }) { root in
+            let field = try await self.control(UITextField.self, "password.input.field", in: root)
+            let scene = try XCTUnwrap(field.window?.windowScene)
+            let container = try XCTUnwrap(field.superview)
+            let visible: CGFloat = scene.activationState == .foregroundActive ? 1 : 0
+            XCTAssertEqual(field.alpha, visible)
+            let typed = "typed 入力 🔐"
+            field.text = typed
+            field.sendActions(for: .editingChanged)
+
+            let center = NotificationCenter.default
+            center.post(name: UIScene.willDeactivateNotification, object: scene)
+            XCTAssertEqual(field.alpha, 0)
+            XCTAssertEqual(field.text, typed)
+            XCTAssertFalse(field.isSecureTextEntry)
+            center.post(name: UIScene.didActivateNotification, object: scene)
+            XCTAssertEqual(field.alpha, 1)
+            XCTAssertEqual(field.text, typed)
+
+            // A missed activation must not leave text that can be sent but not seen.
+            field.alpha = 0
+            field.removeFromSuperview()
+            container.addSubview(field)
+            XCTAssertEqual(field.alpha, visible)
+            XCTAssertEqual(field.text, typed)
+        }
+    }
+
     func testControlCharactersCannotBeSentAndFailedDeliveryCanBeEditedAndRetried() async throws {
         var attempts = [String]()
         try await withEditor(onSend: { value in

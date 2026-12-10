@@ -82,15 +82,16 @@ final class LocalizationTests: XCTestCase {
             const closed = document.getElementById('terminal-closed-keys');
             const custom = document.getElementById('terminal-custom-keys');
             TerminalKeyboardLayout.render(custom, closed, {width: 390, height: 844, full: true});
-            const names = ['Esc', 'Tab', 'ShiftTab', 'Left', 'Down', 'Up', 'Right', 'Enter'].map(
+            const names = ['Esc', 'Left', 'Down', 'Up', 'Right', 'Enter'].map(
                 key => closed.querySelector('[data-key="' + key + '"]').getAttribute('aria-label'));
+            names.push(custom.querySelector('[data-key="Tab"]').getAttribute('aria-label'));
             names.push(custom.querySelector('[data-key="Backspace"]').getAttribute('aria-label'));
             names.push(document.querySelector('#keys [data-pinned]').getAttribute('aria-label'));
             return names;
             """, arguments: [:], in: nil, contentWorld: .page)
         let names = try XCTUnwrap(result as? [String])
-        let keys = ["keyboard.escape", "keyboard.tab", "keyboard.shift.tab", "keyboard.left", "keyboard.down",
-                    "keyboard.up", "keyboard.right", "keyboard.return", "keyboard.backspace", "keyboard.return"]
+        let keys = ["keyboard.escape", "keyboard.left", "keyboard.down", "keyboard.up", "keyboard.right",
+                    "keyboard.return", "keyboard.tab", "keyboard.backspace", "keyboard.return"]
         let expected = keys.map { Bundle.main.localizedString(forKey: $0, value: nil, table: nil) }
         XCTAssertTrue(zip(keys, expected).allSatisfy { $0 != $1 })
         XCTAssertEqual(names, expected)

@@ -30,25 +30,161 @@
 <body>
   <a class="skip" href="#main">Skip to content</a>
   <header><div class="wrap nav"><a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a><nav aria-label="Main navigation">
-    <a class="nav-text" href="#commute">Setup</a>
-    <a class="nav-text" href="#connection">Connections</a>
     <a class="nav-text" href="#features">Features</a>
+    <a class="nav-text" href="#connection">Connections</a>
+    <a class="nav-text" href="#commute">Setup</a>
     <a class="language-link" lang="ja" hreflang="ja" href="/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>日本語</a><a class="nav-cta" href="#download">Get JIKA</a>
   </nav></div></header>
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-photo"><img src="/assets/scene-train-strap-en.webp" width="1536" height="1024" alt="Looking across the aisle from a long bench seat, with the JIKA terminal on an iPad mini held over a bag. A passenger facing this seat holds the near-side strap while reading his phone." fetchpriority="high"></div>
       <div class="wrap hero-inner"><div class="hero-copy">
-        <p class="platform">Remote terminal and screen sharing</p>
         <h1 id="hero-title">Your Mac, from<br><em>iPhone or iPad.</em></h1>
-        <p class="hero-lead">Use a terminal or desktop that’s open on your Mac from your iPhone or iPad. On the train, your MacBook can stay in your bag, connected to your hotspot, while you read your coding agent’s reply on an iPad mini and send the next prompt.</p>
-        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-0.8.0-build139-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
-              <a class="button ios-action" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span class="desktop-label">Try on iPhone or iPad</span><span class="compact-label">Try the beta</span></a></div>
-      </div></div>
-      <a class="hero-screen-link" href="/assets/train-terminal-screen-en.webp"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#zoom"/></svg>Enlarge the terminal screen</a>
+        <p class="hero-lead">Use a terminal or desktop that’s open on your Mac from your iPhone or iPad.</p>
+        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-1.0.0-build141-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
+              <a class="button ios-action" href="https://apps.apple.com/app/id6839673618"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span class="desktop-label">Download on the App Store</span><span class="compact-label">Get for iPhone</span></a></div>
+      </div>
+      <figure class="hero-devices"><img src="/assets/hero-devices-en.webp" width="1700" height="1060" alt="A MacBook showing its desktop, with an iPad sharing the same screen and an iPhone in the JIKA terminal in front" fetchpriority="high"></figure></div>
     </section>
-    <section class="scenes" aria-label="Using JIKA at home and away">
+    <section id="features" class="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="feature-intro">
+          <div>
+            <div class="chapter"><span>Features</span><h2 id="features-title">Connect to your Mac, then pick a tool.</h2></div>
+            <p class="section-lead">Choose a Mac in JIKA on your iPhone or iPad, and these four features are ready to use.</p>
+            <ul class="tool-list">
+              <li><a href="#terminal"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg></span><span><strong>Terminal</strong><small>Read and type in a terminal tab open on your Mac</small></span></a></li>
+              <li><a href="#screen"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg></span><span><strong>Screen Sharing</strong><small>See your Mac’s desktop and control it with clicks and keys</small></span></a></li>
+              <li><a href="#files"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg></span><span><strong>File Transfer</strong><small>Move files to and from a folder you share on your Mac</small></span></a></li>
+              <li><a href="#browser"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg></span><span><strong>Browser</strong><small>Open sites running on your Mac’s localhost</small></span></a></li>
+            </ul>
+          </div>
+          <figure id="devices" class="shot-stage">
+            <a class="feature-shot phone-shot" href="/assets/feature-devices-en.webp">
+              <img src="/assets/feature-devices-en.webp" alt="The JIKA device list on iPhone. A connected MacBook Pro shows Terminal, Screen Sharing, File Transfer and Browser buttons, above a Mac Studio that isn’t connected." width="1206" height="2622" loading="lazy">
+              <span>Enlarge screenshot</span>
+            </a>
+          </figure>
+        </div>
+        <div class="feature-rows">
+          <article id="terminal" class="feature-row" aria-labelledby="terminal-title">
+            <figure class="shot-stage">
+              <a class="feature-shot" href="/assets/feature-terminal-en.webp">
+                <img src="/assets/feature-terminal-en.webp" alt="The JIKA terminal on iPad showing a coding agent’s change to a button’s color and padding, and the URL to check it at" width="2064" height="1548" loading="lazy">
+                <span>Enlarge screenshot</span>
+              </a>
+            </figure>
+            <div class="feature-text">
+              <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg>Terminal</p>
+              <h3 id="terminal-title">Your Mac’s terminal, in your hand.</h3>
+              <p>Share the input and output of a terminal tab already open in JIKA on your Mac. Read your coding agent’s reply and send it the next instruction.</p>
+              <ul class="feature-points"><li>No SSH login required, and tmux works too.</li><li>On your Mac, choose whether each device can only view or can type too.</li></ul>
+              <a class="text-link" href="#ssh-and-jika">How it differs from SSH<span aria-hidden="true"> →</span></a>
+            </div>
+          </article>
+          <article id="screen" class="feature-row" aria-labelledby="screen-title">
+            <figure class="shot-stage">
+              <a class="feature-shot" href="/assets/feature-screen-en.webp">
+                <img src="/assets/feature-screen-en.webp" alt="A landscape iPhone showing a shared Mac desktop, with an editor and the site in development open, and the iPhone’s remote controls below." width="2622" height="1206" loading="lazy">
+                <span>Enlarge screenshot</span>
+              </a>
+            </figure>
+            <div class="feature-text">
+              <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg>Screen Sharing</p>
+              <h3 id="screen-title">Your Mac’s desktop, at your fingertips.</h3>
+              <p>See your desktop, click inside a Mac app, and use Command shortcuts to copy and paste. You can reach a coding agent running in its desktop app, too.</p>
+              <ul class="feature-points"><li>The first time, macOS asks you to allow screen recording.</li></ul>
+              <a class="text-link" href="#mac-permissions">Set up your Mac<span aria-hidden="true"> →</span></a>
+            </div>
+          </article>
+          <article id="files" class="feature-row" aria-labelledby="files-title">
+            <figure class="shot-stage">
+              <a class="feature-shot phone-shot" href="/assets/feature-files-en.webp">
+                <img src="/assets/feature-files-en.webp" alt="The shared website folder in JIKA on iPhone, with a download button beside each file" width="1206" height="2622" loading="lazy">
+                <span>Enlarge screenshot</span>
+              </a>
+            </figure>
+            <div class="feature-text">
+              <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg>File Transfer</p>
+              <h3 id="files-title">Your Mac’s files, on your iPhone or iPad.</h3>
+              <p>Choose a folder to share on your Mac, then download its files to your iPhone or iPad. If you allow uploads on the Mac, you can also pick photos or files and send them to that folder.</p>
+              <ul class="feature-points"><li>Tap + at the top right to upload, or the arrow beside a file to download it.</li></ul>
+            </div>
+          </article>
+          <article id="browser" class="feature-row" aria-labelledby="browser-title">
+            <figure class="shot-stage">
+              <a class="feature-shot phone-shot" href="/assets/feature-browser-en.webp">
+                <img src="/assets/feature-browser-en.webp" alt="A site in development open in JIKA’s iPhone browser, with localhost:3000 in the address bar" width="1206" height="2622" loading="lazy">
+                <span>Enlarge screenshot</span>
+              </a>
+            </figure>
+            <div class="feature-text">
+              <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>Browser</p>
+              <h3 id="browser-title">Open your Mac’s localhost.</h3>
+              <p>Open <code>http://localhost:3000</code> in JIKA on your iPhone to connect to <code>localhost:3000</code> on your Mac. If a coding agent starts a development site there, you can view it on your iPhone.</p>
+              <ul class="feature-points"><li>Sites on your Mac’s network open through your Mac, too.</li></ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+    <section id="agents" class="agents" aria-labelledby="agents-title"><div class="wrap">
+      <div class="chapter"><span>For coding agents</span><h2 id="agents-title">Ask it, check it, get it fixed.</h2></div>
+      <div class="agent-grid">
+        <article id="split" class="agent-card" aria-labelledby="split-title">
+          <figure class="shot-stage">
+            <a class="feature-shot" href="/assets/feature-split-en.webp">
+              <img src="/assets/feature-split-en.webp" alt="JIKA on iPad in landscape with a coding agent’s terminal on the left and the Mac’s development site at localhost:3000 on the right" width="2064" height="1548" loading="lazy">
+              <span>Enlarge screenshot</span>
+            </a>
+          </figure>
+          <div class="feature-text">
+            <p class="feature-kicker"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M12 4v16"/></svg>Split view</p>
+            <h3 id="split-title">Prompt it. Preview it.</h3>
+            <p>Turn your device sideways to give your coding agent instructions on the left and check your Mac’s development site on the right. You can also open a second terminal tab in the right pane.</p>
+          </div>
+        </article>
+        <article id="image-paste" class="agent-card" aria-labelledby="image-paste-title">
+          <figure class="shot-stage">
+            <a class="feature-shot" href="/assets/feature-image-paste-en.webp">
+              <img src="/assets/feature-image-paste-en.webp" alt="The JIKA terminal on iPad after pasting a marked-up screenshot, with the image file’s path after the request to the coding agent" width="2064" height="1548" loading="lazy">
+              <span>Enlarge screenshot</span>
+            </a>
+          </figure>
+          <div class="feature-text">
+            <p class="feature-kicker"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8" cy="8" r="1.4"/><path d="m3 17 5-5 3 3 4-5 6 7"/></svg>Paste an image</p>
+            <h3 id="image-paste-title">Circle it on a screenshot. Paste it to your agent.</h3>
+            <p>Circle a detail in a screenshot and copy it. Paste it into the JIKA terminal to save the image on your Mac and insert its file path at the CLI prompt.</p>
+            <p class="feature-note">In Access Permissions on your Mac, set terminal access to Input for this device and turn on “Allow image paste.”</p>
+          </div>
+        </article>
+      </div>
+      <article id="custom-keyboard" class="feature-row keyboard-row" aria-labelledby="keyboard-title">
+        <figure class="shot-stage">
+          <a class="feature-shot keyboard-demo" href="/keyboard/?lang=en&amp;definition=jika-toolbox-en&amp;display=iphone&amp;orientation=portrait">
+            <img src="/keyboard/layouts/previews/jika-toolbox-en/letters/iphone-portrait.webp" alt="Toolbox on iPhone in portrait, with staggered rows of US letter keys and bottom-row keys for symbols and snippets" width="603" height="353" loading="lazy">
+            <span>Try Toolbox in the simulator</span>
+          </a>
+        </figure>
+        <div class="feature-text">
+          <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>Keyboard</p>
+          <h3 id="keyboard-title">Your keyboard, your layout.</h3>
+          <p>Put your most-used symbols on flicks, or switch from letters to a number pad or a page of snippets. Customize key positions, sizes, and long-press actions for each device and orientation.</p>
+          <p class="feature-note">Download a <code>.jikakey.json</code> file and share it to JIKA from the Files app. In Settings → Keyboard Layouts, choose separate defaults for Terminal and Screen Sharing. To switch just the current connection, choose a layout under Layout in its settings from the … menu.</p>
+          <div class="text-links"><a class="text-link" href="/en/keyboard/layouts/">Download keyboard layouts<span aria-hidden="true"> →</span></a><a class="text-link" href="/keyboard/?lang=en&amp;display=iphone&amp;theme=dark">Try the JIKA Keyboard in your browser<span aria-hidden="true"> →</span></a></div>
+        </div>
+      </article>
+    </div></section>
+    <section class="scenes" aria-label="Using JIKA on the train, at home and away">
       <div class="wrap scenes-grid">
+        <article class="scene" aria-labelledby="train-title">
+          <img class="scene-photo" src="/assets/scene-train-strap-en.webp" width="1536" height="1024" loading="lazy" alt="Looking across the aisle from a long bench seat, with the JIKA terminal on an iPad mini held over a bag. A passenger facing this seat holds the near-side strap while reading his phone.">
+          <div class="scene-copy">
+            <p class="scene-place">On the train</p>
+            <h2 id="train-title">Prompt the Mac in your bag.</h2>
+            <p>Your MacBook can stay in your bag, connected to your hotspot, while you read your coding agent’s reply on an iPad mini and send the next prompt.</p>
+            <a class="scene-link" href="#hotspot">Connect over your hotspot<span aria-hidden="true"> →</span></a>
+          </div>
+        </article>
         <article class="scene" aria-labelledby="kitchen-title">
           <img class="scene-photo" src="/assets/scene-kitchen.webp" width="1536" height="1024" loading="lazy" alt="A person checking an iPhone beside a pot on the stove">
           <div class="scene-copy">
@@ -69,80 +205,6 @@
         </article>
       </div>
     </section>
-    <section id="features" class="features">
-      <div class="wrap feature-layout" data-showcase>
-        <div class="feature-copy">
-          <h2 class="section-title">JIKA on iPhone and iPad</h2>
-          <div class="feature-choices" aria-label="Choose a feature to preview">
-            <a class="feature-choice" id="choose-split" href="#split"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M12 4v16"/></svg><span><strong>Split view</strong><small>Turn your device sideways to give your coding agent instructions on the left and check your Mac’s development site on the right. You can also open a second terminal tab in the right pane.</small></span></a>
-            <a class="feature-choice" id="choose-image-paste" href="#image-paste"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8" cy="8" r="1.4"/><path d="m3 17 5-5 3 3 4-5 6 7"/></svg><span><strong>Paste an image</strong><small>Circle a detail in a screenshot and copy it. Paste it into the JIKA terminal to save the image on your Mac and insert its file path at the CLI prompt.</small></span></a>
-            <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>Terminal</strong><small>Share the input and output of a terminal tab already open in JIKA on your Mac. Send your next instruction to the running CLI. No SSH login is required, and tmux works too.</small></span></a>
-            <a class="feature-choice" id="choose-custom-keyboard" href="#custom-keyboard"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg><span><strong>Keyboard</strong><small>Put your most-used symbols on flicks, or switch from letters to a number pad or a page of snippets. Customize key positions, sizes, and long-press actions for each device and orientation.</small></span></a>
-            <a class="feature-choice" id="choose-screen" href="#screen"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg><span><strong>Screen sharing</strong><small>See your desktop, click inside a Mac app, and use Command shortcuts to copy and paste.</small></span></a>
-            <a class="feature-choice" id="choose-files" href="#files"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg><span><strong>File transfer</strong><small>Choose a folder to share on your Mac, then download its files to your iPhone. If you allow uploads on the Mac, you can also pick a file in the iPhone’s Files app and send it to that folder.</small></span></a>
-            <a class="feature-choice" id="choose-browser" href="#browser"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span><strong>Browser</strong><small>Open <code>http://localhost:3000</code> in JIKA on your iPhone to connect to <code>localhost:3000</code> on your Mac. If a coding agent starts a development site there, you can view it on your iPhone.</small></span></a>
-            <a class="feature-choice" id="choose-devices" href="#devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg><span><strong>Devices</strong><small>Pick a paired Mac to connect. On that Mac, choose which devices can view or control its screen and terminal.</small></span></a>
-          </div>
-          <a class="demo-link" href="/keyboard/?lang=en&amp;display=iphone&amp;theme=dark"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>Try the JIKA Keyboard in your browser</a>
-        </div>
-        <div class="screens">
-          <figure id="split" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-split-en.webp">
-              <img src="/assets/feature-split-en.webp" alt="JIKA on iPad in landscape with the terminal on the left and the browser on the right" width="2316" height="1512" loading="lazy">
-              <span>Enlarge screenshot</span>
-            </a>
-          </figure>
-          <figure id="image-paste" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-image-paste-en.webp">
-              <img src="/assets/feature-image-paste-en.webp" alt="The JIKA terminal on iPad showing the pasted PNG file’s path after codex --image" width="2316" height="1512" loading="lazy">
-              <span>Enlarge screenshot</span>
-            </a>
-            <figcaption>In Access Permissions on your Mac, set terminal access to Input for this device and turn on “Allow image paste.”</figcaption>
-          </figure>
-          <figure id="terminal" class="showcase-panel">
-            <a class="feature-shot" href="/assets/train-terminal-screen-en.webp">
-              <img src="/assets/train-terminal-screen-en.webp" alt="The JIKA terminal on iPad mini showing a coding agent’s test results and a follow-up prompt" width="2316" height="1512" loading="lazy">
-              <span>Enlarge screenshot</span>
-            </a>
-          </figure>
-          <figure id="custom-keyboard" class="showcase-panel">
-            <a class="feature-shot keyboard-demo" href="/keyboard/?lang=en&amp;definition=jika-toolbox&amp;display=iphone&amp;orientation=portrait">
-              <img src="/keyboard/layouts/previews/jika-toolbox/letters/iphone-portrait.webp" alt="Toolbox on iPhone in portrait, with staggered rows of US letter keys and bottom-row keys for symbols and snippets" width="603" height="353" loading="lazy">
-              <span>Try Toolbox in the simulator</span>
-            </a>
-            <figcaption>
-              <p>Download a <code>.jikakey.json</code> file and share it to JIKA from the Files app. In Settings → Keyboard Layouts, choose separate defaults for Terminal and Screen Sharing. To switch just the current session, open its settings from the … menu.</p>
-              <a class="source-link" href="/en/keyboard/layouts/">Download keyboard layouts<span aria-hidden="true"> →</span></a>
-            </figcaption>
-          </figure>
-          <figure id="screen" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-screen-en.webp">
-              <img src="/assets/feature-screen-en.webp" alt="A landscape iPhone showing a shared Mac desktop. The JIKA folder is open in Finder, with the Dock and the iPhone’s remote controls below." width="2000" height="921" loading="lazy">
-              <span>Enlarge screenshot</span>
-            </a>
-          </figure>
-          <figure id="files" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-files-en.webp">
-              <img src="/assets/feature-files-en.webp" alt="The shared Website folder in JIKA on iPhone, with a download button beside each file" width="1206" height="2622" loading="lazy">
-              <span>Enlarge screenshot</span>
-            </a>
-            <figcaption>Tap the button at the top right to upload, or the arrow beside a file to download it.</figcaption>
-          </figure>
-          <figure id="browser" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-browser-en.webp">
-              <img src="/assets/feature-browser-en.webp" alt="The JIKA website open in JIKA’s iPhone browser, with http://localhost:3000/en/ in the address bar" width="1206" height="2622" loading="lazy">
-              <span>Enlarge screenshot</span>
-            </a>
-          </figure>
-          <figure id="devices" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-devices-en.webp">
-              <img src="/assets/feature-devices-en.webp" alt="The JIKA device list on iPhone with a paired Mac Studio and MacBook Air" width="1206" height="2622" loading="lazy">
-              <span>Enlarge screenshot</span>
-            </a>
-          </figure>
-        </div>
-      </div>
-    </section>
     <nav class="highlights" aria-label="JIKA at a glance"><div class="wrap">
       <a href="#local-route"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg><span>Home LAN connections</span></a>
       <a href="#remote-route"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#route"/></svg><span>Direct access, no port forwarding</span></a>
@@ -156,7 +218,7 @@
             <h3>Stay on your home network.</h3>
             <div class="path" aria-hidden="true"><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg></span><span>iPhone</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg></span><span>Home router</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg></span><span>Mac</span></span></div>
             <p class="route-text">Register your home network on both devices. When they connect locally, everything from finding your Mac to sharing its screen stays on your LAN. It works even with the internet disconnected.</p>
-            <details><summary>How to register your LAN</summary><p>Enable same-network direct connections on both devices and register the name of your home Wi-Fi network (SSID). On a wired Mac, you can register the router’s IP address instead. iCloud, push notifications (APNs), guest connections and direct hotspot connections are on by default. Direct LAN connections are off by default. JIKA uses only enabled routes when it reconnects.</p></details>
+            <details><summary>How to register your LAN</summary><p>Turn on “Connect directly on the same Wi-Fi” on the iPhone and “Connect directly on the same network” on the Mac, and register the name of your home Wi-Fi network (SSID). On a wired Mac, you can register the router’s (gateway’s) IP and MAC addresses instead. iCloud, push notifications (APNs), guest connections and direct hotspot connections are on by default. Direct LAN connections are off by default. JIKA uses only enabled routes when it reconnects.</p></details>
           </article>
         <article id="remote-route" class="route remote">
             <p class="route-place">Away from home</p>
@@ -203,9 +265,9 @@
           </li>
           <li>
             <h3>Allow screen sharing in macOS the first time</h3>
-            <p>As with screen sharing in Zoom or Google Meet, macOS asks for permission to capture your screen. In JIKA, click Open System Settings. Under Privacy &amp; Security, open Screen &amp; System Audio Recording and turn on JIKA.</p>
+            <p>As with screen sharing in Zoom or Google Meet, macOS asks for permission to capture your screen. In JIKA, click Open System Settings. Under Privacy &amp; Security, open Screen &amp; System Audio Recording (Screen Recording on macOS 14) and turn on JIKA.</p>
             <p>If macOS asks you to restart JIKA, or the screen still doesn’t appear after you grant access, quit and reopen JIKA on the Mac. In Permissions, select View or Control again. For remote clicks and keystrokes, also turn on JIKA under Privacy &amp; Security → Accessibility, then return to JIKA and select Control. You can skip this step entirely if you only use the terminal.</p>
-          </li><li><h3>Join your hotspot and close the lid</h3><p>Start your coding agent in its desktop app or in JIKA’s Mac terminal. Connect the Mac to your iPhone’s Personal Hotspot. In JIKA on the Mac, turn on “Prevent Automatic Screen Lock,” choose “While JIKA is running,” and enable “Keep Mac awake with the lid closed.”</p></li><li><h3>Send the next prompt from your iPhone</h3><p>Select your Mac. Open Screen Sharing to return to the desktop app’s window, or choose Terminal and open the tab where your CLI is running. You can continue the same conversation.</p></li></ol><p class="setup-note">On first use, allow JIKA to run in the background in macOS System Settings. Keep the MacBook ventilated while it’s running.</p></div>
+          </li><li id="hotspot"><h3>Join your hotspot and close the lid</h3><p>Start your coding agent in its desktop app or in JIKA’s Mac terminal. Connect the Mac to your iPhone’s Personal Hotspot. In JIKA on the Mac, turn on “Prevent Automatic Screen Lock,” choose “While JIKA is running,” and enable “Keep Mac awake with the lid closed.”</p></li><li><h3>Send the next prompt from your iPhone</h3><p>Select your Mac. Open Screen Sharing to return to the desktop app’s window, or choose Terminal and open the tab where your CLI is running. You can continue the same conversation.</p></li></ol><p class="setup-note">On first use, allow JIKA to run in the background in macOS System Settings. Keep the MacBook ventilated while it’s running.</p></div>
       </div>
     </div></section>
     <section id="download" class="download"><div class="wrap download-layout">
@@ -214,13 +276,13 @@
         <a class="source-link" href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg>Read the source on GitHub</a>
       </div>
               <div class="downloads">
-          <a class="download-item" href="/downloads/JIKA-0.8.0-build139-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>Download for macOS</strong><small>macOS 14 or later · 0.8.0 (139) · 8.2 MB ZIP</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
-          <a class="download-item" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>Get JIKA for iPhone and iPad on TestFlight</strong><small>iOS 17+ or iPadOS 17+ · Beta</small></span></a>
+          <a class="download-item" href="/downloads/JIKA-1.0.0-build141-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>Download for macOS</strong><small>macOS 14 or later · 1.0.0 (141) · 8.7 MB ZIP</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
+          <a class="download-item" href="https://apps.apple.com/app/id6839673618"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>Get JIKA for iPhone and iPad on the App Store</strong><small>iOS 17+ or iPadOS 17+</small></span></a>
         </div>
     </div></section>
   </main>
   <footer><div class="wrap footer-inner"><a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
-    <nav class="footer-links" aria-label="Footer"><a href="/en/keyboard/layouts/">Keyboard layouts</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Discord support</a><a class="language-link" lang="ja" hreflang="ja" href="/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>日本語</a></nav>
+    <nav class="footer-links" aria-label="Footer"><a href="/en/keyboard/layouts/">Keyboard layouts</a><a href="/en/docs/">Guide</a><a href="/en/privacy/">Privacy Policy</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Discord support</a><a class="language-link" lang="ja" hreflang="ja" href="/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>日本語</a></nav>
   </div></footer>
 </body>
 </html>

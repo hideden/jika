@@ -223,6 +223,7 @@ final class GuestViewerTests: XCTestCase {
         defer { prefs.removePersistentDomain(forName: suite) }
         let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
         let owner = try PairingIdentity(keyMaterial: keys, defaults: prefs, now: Date.init)
+        try allowTestGateways("https://gateway.example")
         func issue(_ mode: KeyExchangeMode, guestCode: String? = nil) throws -> KeyExchangeInvite {
             try KeyExchangeBridge.makeInvite(identity: owner, token: String(repeating: "ab", count: 32), environment: "sandbox",
                                              gatewayURL: "https://gateway.example", mode: mode, guestCode: guestCode, method: .code)

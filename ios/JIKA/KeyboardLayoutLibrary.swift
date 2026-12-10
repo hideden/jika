@@ -175,11 +175,34 @@ final class KeyboardLayoutLibrary: ObservableObject {
         return url.isFileURL && name.count > filenameSuffix.count && name.lowercased().hasSuffix(filenameSuffix)
     }
 
+    /// Revisions by file ID. Take them before an import to tell a replacement from an addition.
+    var revisions: [UUID: Data] {
+        Dictionary(files.map { ($0.id, $0.revision) }) { first, _ in first }
+    }
+
+    /// True when the import changed a layout that was already stored under the same name.
+    nonisolated static func isReplacement(before: [UUID: Data], imported: KeyboardLayoutFile) -> Bool {
+        before[imported.id].map { $0 != imported.revision } ?? false
+    }
+
+    private func isInboxCopy(_ url: URL) -> Bool {
+        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
+        return url.isFileURL && parent.path == inbox.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// Releases the copy iOS placed in the app's Inbox for a file that will not be imported.
+    /// A document opened in place belongs to its provider and is left untouched.
+    func discardIncoming(_ url: URL) {
+        // An import already reading this copy removes it when it finishes.
+        guard isInboxCopy(url), inboxImports[url.standardizedFileURL] == nil else { return }
+        if unlink(url.path) != 0, errno != ENOENT {
+            GuestDiagnostics.record("keyboard.import.inbox-cleanup errno=\(errno)")
+        }
+    }
+
     func importFile(at url: URL) async throws -> KeyboardLayoutFile {
         let name = url.lastPathComponent
-        let parent = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL
-        let isInboxCopy = url.isFileURL && parent.path == inbox.resolvingSymlinksInPath().standardizedFileURL.path
-        if !isInboxCopy {
+        if !isInboxCopy(url) {
             guard Self.accepts(url) else { throw KeyboardLayoutError.filename(name) }
             return try await readAndStore(url)
         }

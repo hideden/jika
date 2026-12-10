@@ -7,6 +7,40 @@ extension ViewerResumeTarget.Tool: Identifiable {
     var id: Self { self }
 }
 
+/// Why the registration buttons are disabled, so the home screen can say so beside them.
+enum PhoneRegistrationBlocker: Equatable {
+    case pushRouteOff, cloudDevices, busy
+
+    /// Follows `SessionModel.canSetUpPush`. The cause the user can fix comes first.
+    static func current(canSetUpPush: Bool, pushRouteEnabled: Bool, cloudExchangeActive: Bool) -> Self? {
+        if canSetUpPush { return nil }
+        if !pushRouteEnabled { return .pushRouteOff }
+        return cloudExchangeActive ? .cloudDevices : .busy
+    }
+
+    @MainActor
+    static func current(for setup: SessionModel) -> Self? {
+        current(canSetUpPush: setup.canSetUpPush, pushRouteEnabled: setup.isConnectionRouteEnabled(.apns),
+                cloudExchangeActive: setup.personalDiscoveryBusy || setup.personalPairing != nil)
+    }
+
+    var message: String {
+        switch self {
+        case .pushRouteOff: L("home.registration.blocked.push")
+        case .cloudDevices: L("home.registration.blocked.cloud")
+        case .busy: L("home.registration.blocked.busy")
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .pushRouteOff: "bell.slash"
+        case .cloudDevices: "icloud"
+        case .busy: "hourglass"
+        }
+    }
+}
+
 @MainActor
 struct PhoneDeviceHome: View {
     @ObservedObject var connections: OutgoingConnections
@@ -16,6 +50,8 @@ struct PhoneDeviceHome: View {
     let showPeer: (String, PhonePeerTool?) -> Void
     let showGuest: (UUID, PhonePeerTool?) -> Void
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.locale) private var locale
+    @Environment(\.dynamicTypeSize) private var typeSize
     @AppStorage(HotspotDirectConnectionPreference.key) private var hotspotEnabled = true
     @ObservedObject private var lan = LANConnectionMonitor.shared
     @State private var localRoute: LocalDirectRoute?
@@ -97,6 +133,9 @@ struct PhoneDeviceHome: View {
                     Label(message, systemImage: "exclamationmark.circle").font(.footnote).foregroundStyle(JIKAStyle.danger)
                 } else if let message = setup.personalDeviceStatus {
                     Label(message, systemImage: "icloud").font(.footnote).foregroundStyle(JIKAStyle.muted)
+                } else if !showsRegistration, setup.isConnectionRouteEnabled(.icloud) {
+                    Label("home.empty.cloud.hint", systemImage: "icloud").font(.footnote).foregroundStyle(JIKAStyle.muted)
+                        .padding(.horizontal, 6)
                 }
             }
             if showsRegistration || !guestMethods.isEmpty {
@@ -113,25 +152,45 @@ struct PhoneDeviceHome: View {
     }
 
     private var emptyState: some View {
-        let setup = connections.setup
+        let blocker = PhoneRegistrationBlocker.current(for: connections.setup)
         return VStack(alignment: .leading, spacing: 16) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("home.empty.title")
-                    .font(.title3.bold())
-                    .foregroundStyle(JIKAStyle.ink)
-                    .accessibilityAddTraits(.isHeader)
-                if setup.isConnectionRouteEnabled(.icloud), setup.personalDeviceStatus == nil {
-                    Text("cloud.devices.sign.in.hint")
-                        .font(.footnote)
+            HStack(spacing: 12) {
+                if !typeSize.isAccessibilitySize {
+                    Image(systemName: "laptopcomputer.and.iphone")
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(JIKAStyle.accentText)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("home.empty.title")
+                        .font(.title3.bold())
+                        .foregroundStyle(JIKAStyle.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text("home.empty.summary")
+                        .font(.subheadline)
                         .foregroundStyle(JIKAStyle.muted)
                 }
             }
             VStack(alignment: .leading, spacing: 0) {
-                emptyStep(1, "home.empty.step.open")
+                emptyStep(1, Text("home.empty.step.open")) {
+                    Link(destination: JIKALinks.site(for: locale)) {
+                        HStack(spacing: 4) {
+                            Text("home.empty.get.mac")
+                            Image(systemName: "arrow.up.forward")
+                                .font(.caption.weight(.semibold))
+                                .accessibilityHidden(true)
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(JIKAStyle.accentText)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("home.empty.getMac")
+                }
                 Divider().padding(.leading, 40)
-                emptyStep(2, "home.empty.step.show")
+                emptyStep(2, Text("home.empty.step.show"))
                 Divider().padding(.leading, 40)
-                emptyStep(3, "home.empty.step.scan")
+                emptyStep(3, Text(.homeEmptyStepScan(DeviceConnectionDiagram.localDeviceModel)))
             }
             VStack(spacing: 10) {
                 Button { addMac(.qr) } label: {
@@ -144,27 +203,67 @@ struct PhoneDeviceHome: View {
                 }
                 .buttonStyle(JIKASecondaryButtonStyle())
             }
-            .disabled(!setup.canSetUpPush)
+            .disabled(blocker != nil)
+            if let blocker { registrationBlockerNote(blocker) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .phoneCard()
     }
 
-    private func emptyStep(_ number: Int, _ title: LocalizedStringKey) -> some View {
-        HStack(spacing: 14) {
+    private func registrationBlockerNote(_ blocker: PhoneRegistrationBlocker) -> some View {
+        Label {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: blocker.message)
+                    .foregroundStyle(JIKAStyle.muted)
+                    .accessibilityIdentifier("phone.push.add.blocked")
+                if blocker == .pushRouteOff {
+                    NavigationLink {
+                        PhoneSettings(connections: connections)
+                    } label: {
+                        Text("settings.open")
+                            .fontWeight(.semibold)
+                            .foregroundStyle(JIKAStyle.accentText)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("phone.push.add.settings")
+                }
+            }
+        } icon: {
+            Image(systemName: blocker.symbol)
+                .foregroundStyle(JIKAStyle.muted)
+        }
+        .font(.footnote)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func emptyStep(_ number: Int, _ title: Text) -> some View {
+        emptyStep(number, title) { EmptyView() }
+            .padding(.bottom, 10)
+    }
+
+    // A link under the title brings its own 44-point row, which stands in for the bottom padding.
+    private func emptyStep<Accessory: View>(_ number: Int, _ title: Text,
+                                            @ViewBuilder accessory: () -> Accessory) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 14) {
             Text(verbatim: String(number))
                 .font(.footnote.monospacedDigit().weight(.semibold))
                 .foregroundStyle(JIKAStyle.ink)
-                .frame(width: 26, height: 26)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 26, minHeight: 26)
                 .background(JIKAStyle.raised, in: RoundedRectangle(cornerRadius: JIKAStyle.smallRadius))
                 .accessibilityHidden(true)
-            Text(title)
-                .font(.callout)
-                .foregroundStyle(JIKAStyle.ink)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 0) {
+                title
+                    .font(.callout)
+                    .foregroundStyle(JIKAStyle.ink)
+                accessory()
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.vertical, 10)
+        .padding(.top, 10)
     }
 
     @ViewBuilder
@@ -475,7 +574,7 @@ private struct PhoneQuickTools: View {
                         .accessibilityIdentifier("peer.browser.open")
                 }
             }
-            .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
+            .fullScreenCover(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
             .fullScreenCover(isPresented: $showingBrowser) {
                 RemoteBrowserView(session: browser)
             }

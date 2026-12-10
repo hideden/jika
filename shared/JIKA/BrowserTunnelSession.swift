@@ -200,6 +200,12 @@ final class BrowserTunnelSession: ObservableObject {
         session?.makeBrowserBookmarks() ?? BrowserBookmarks()
     }
 
+    // The Mac whose network the pages are opened from.
+    var peerName: String? {
+        guard let session else { return nil }
+        return session.peerDisplayName ?? session.peerFingerprint.flatMap(session.rememberedDisplayName(for:))
+    }
+
     var browserDataStoreIdentifier: UUID? {
         isViewer ? viewerRegistration : nil
     }
@@ -266,6 +272,19 @@ final class BrowserTunnelSession: ObservableObject {
             }
     }
 
+    // The ports WebKit refuses to load from (the Fetch standard's bad ports). A JIKA browser
+    // never asks for one, so only a modified viewer could reach these non-web services.
+    private static let nonWebPorts: Set<UInt16> = [
+        1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104,
+        109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515,
+        526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049,
+        3659, 4045, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080
+    ]
+
+    static func relays(port: UInt16) -> Bool {
+        port != 0 && !nonWebPorts.contains(port)
+    }
+
     func open(host: String, port: UInt16, secureLoopback: Bool = false) async throws -> BrowserTunnelStream {
         guard isViewer, let channelID, let grant, let session, streams.count < Self.maximumStreams else {
             throw URLError(.cannotConnectToHost)
@@ -311,7 +330,8 @@ final class BrowserTunnelSession: ObservableObject {
             guard !isViewer, let session, let peer = session.registeredScreenPeer,
                   token == grant, session.browserAllowed(for: peer) else { return }
             guard streams[id] == nil else { streams[id]?.close(); return }
-            guard Self.validTarget(host: host, port: port), streams.count < Self.maximumStreams else {
+            guard Self.validTarget(host: host, port: port), Self.relays(port: port),
+                  streams.count < Self.maximumStreams else {
                 Task { try? await session.transport.sendBrowserFrame(.reset(id: id)) }
                 return
             }

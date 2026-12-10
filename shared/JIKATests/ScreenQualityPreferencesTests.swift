@@ -20,6 +20,13 @@ final class ScreenQualityPreferencesTests: XCTestCase {
         XCTAssertEqual(ScreenQualityPreferences.minimumFPS(in: defaults), 30)
     }
 
+    func testStepperlessSliderValuesSnapToSupportedSteps() {
+        // The iOS slider reports any position along its track and relies on this to stay on 0.5 fps steps.
+        for (value, expected) in [(0.5, 0.5), (0.74, 0.5), (0.75, 1), (10.26, 10.5), (29.76, 30), (30, 30)] {
+            XCTAssertEqual(ScreenQualityPreferences.normalizedMinimumFPS(value), expected)
+        }
+    }
+
     func testPreferenceWireFormatCarriesQualityAndCadence() {
         for quality in GuestVideoQuality.allCases {
             XCTAssertEqual(ScreenVideoPreference(wireValue: quality.rawValue), .init(quality: quality, minimumFPS: 10))

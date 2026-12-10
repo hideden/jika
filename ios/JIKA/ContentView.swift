@@ -35,14 +35,15 @@ struct ContentView: View {
                         PhoneSettings(connections: connections)
                     case .guest(let id, let tool):
                         if let guest = guests.sessions.first(where: { $0.id == id }) {
-                            PhoneGuestPeerDetail(session: guest, initialTool: tool)
+                            PhoneGuestPeerDetail(session: guest, initialTool: tool, openSettings: { path.append(.settings) })
                         } else {
                             ContentUnavailableView("transport.connection.ended.status", systemImage: "network.slash")
                         }
                     case .peer(let id, let tool, let previousConnection):
                         if let link = connections.link(for: id) {
                             PhonePeerDetail(link: link, connections: connections, initialTool: tool,
-                                            previousConnection: previousConnection)
+                                            previousConnection: previousConnection,
+                                            openSettings: { path.append(.settings) })
                         } else {
                             ContentUnavailableView("transport.connection.ended.status", systemImage: "network.slash")
                         }
@@ -98,13 +99,15 @@ struct ContentView: View {
             }
         }
         .onChange(of: path) { previous, current in
-            if let id = previous.last?.registeredPeer, id != current.last?.registeredPeer {
+            // Settings opened from a connected Mac sit above it: the Mac's page has not been left.
+            if let id = previous.last?.registeredPeer, !current.contains(where: { $0.registeredPeer == id }) {
                 connections.forgetVisibleTool(for: id)
             }
         }
         .onChange(of: scenePhase == .active && !appLock.isShielded, initial: true) { _, accessible in
             if accessible {
                 GuestDiagnostics.record("viewer.app.active")
+                connections.setup.reloadIdentityIfUnavailable()
                 lifecycle.becameActive()
                 connections.setup.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
                 if !appLock.isEnabled, path.isEmpty, let target = connections.restoreVisibleTool() {
@@ -132,16 +135,19 @@ private struct PhonePeerDetail: View {
     let link: OutgoingConnections.Link
     @ObservedObject var connections: OutgoingConnections
     @ObservedObject var model: SessionModel
+    let openSettings: () -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var tool: PhonePeerTool?
     @State private var displayedTerminalConnection: Date?
     @State private var displayedScreenConnection: Date?
     private var startingLocalRoute: LocalDirectRoute? { connections.startingLocalRoute(link.id) }
 
-    init(link: OutgoingConnections.Link, connections: OutgoingConnections, initialTool: PhonePeerTool?, previousConnection: Date?) {
+    init(link: OutgoingConnections.Link, connections: OutgoingConnections, initialTool: PhonePeerTool?, previousConnection: Date?,
+         openSettings: @escaping () -> Void) {
         self.link = link
         self.connections = connections
         self.model = link.model
+        self.openSettings = openSettings
         // A cold launch shows connection progress until the new Mac session grants the requested tool.
         _tool = State(initialValue: previousConnection == nil ? initialTool : nil)
         let source = previousConnection ?? link.model.connectedAt
@@ -248,6 +254,7 @@ private struct PhonePeerDetail: View {
                 }
             }
         }
+        .phoneSettingsToolbarButton(id: "peer.settings", action: openSettings)
         .fullScreenCover(item: presentedTool) { selected in
             switch selected {
             case .terminal:
@@ -359,15 +366,8 @@ struct PhoneSettings: View {
                 .accessibilityIdentifier("phone.settings.keyboard.layouts")
             }
             .listRowBackground(JIKAStyle.surface)
-            Section {
-                NavigationLink {
-                    DebugLogView()
-                } label: {
-                    Label("debug.log.title", systemImage: "list.bullet.rectangle")
-                }
-                .accessibilityIdentifier("phone.settings.debugLog")
-            }
-            .listRowBackground(JIKAStyle.surface)
+            PhoneAboutSettings()
+                .listRowBackground(JIKAStyle.surface)
         }
     }
 
@@ -379,10 +379,12 @@ struct PhoneSettings: View {
             .listRowBackground(JIKAStyle.surface)
             PhoneAppLockSettings()
                 .listRowBackground(JIKAStyle.surface)
+            PasteHistorySettingsSection()
         }
     }
 
-    private var connectionSettings: some View {
+    // Internal so the hosted test can render this page without navigating to it.
+    var connectionSettings: some View {
         let setup = connections.setup
         return settingsForm("connection.list.title") {
             Section(DeviceConnectionDiagram.localDeviceLabel) {
@@ -395,7 +397,7 @@ struct PhoneSettings: View {
                 OwnFingerprintRow(model: setup)
             }
             .listRowBackground(JIKAStyle.surface)
-            RegisteredConnectionSettings(model: setup)
+            ConnectionRouteSettings(model: setup)
                 .listRowBackground(JIKAStyle.surface)
             CloudDeviceDirectorySettings(model: setup)
                 .listRowBackground(JIKAStyle.surface)

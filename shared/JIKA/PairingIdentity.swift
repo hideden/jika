@@ -90,6 +90,10 @@ final class PairingIdentity {
     private static let ttl: TimeInterval = 300
     private static let maximumPeers = 64
     private static let maximumConsumedOffers = 256
+    // One registered device cannot fill the shared record and lock the other devices out.
+    private static let maximumConsumedOffersPerPeer = 128
+    // Version refusals and the records of forgotten devices carry no registration and share this allowance.
+    private static let maximumUnattributedOffers = 64
     private static let obsoletePreferenceKeys = [
         "pairedPublicKeys.v1", "pairedPublicKeys.v2", "usedOffers.v1", "usedOffers.v2", "terminal.people.v1.mac"
     ]
@@ -443,6 +447,11 @@ final class PairingIdentity {
             guard registry.registrations.contains(peer.registration) else { throw PairingError.missingPeer }
             guard registry.offers[id] == nil else { throw PairingError.replay }
             guard registry.offers.count < Self.maximumConsumedOffers else { throw PairingError.offerLimit }
+            // Count by key, so replacing a device's registration does not hand it a fresh allowance.
+            let held = registry.offers.values.reduce(0) { $0 + ($1.registration?.keys == offer.registration?.keys ? 1 : 0) }
+            guard held < (offer.registration == nil ? Self.maximumUnattributedOffers : Self.maximumConsumedOffersPerPeer) else {
+                throw PairingError.offerLimit
+            }
             registry.offers[id] = offer
             if offer.registration != nil, !isolatesSelection { registry.selection = peer.fingerprint }
         }

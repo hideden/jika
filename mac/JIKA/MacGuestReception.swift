@@ -3,48 +3,13 @@ import SwiftUI
 
 @MainActor
 final class MacGuestReception: ObservableObject {
-    @MainActor
-    final class InvitationServices: ObservableObject {
-        @Published var terminal = MacServiceLevel.off
-        @Published var screenControl = false
-        @Published var displayID: CGDirectDisplayID?
-        private var applied = false
-        private var terminalReady: AnyCancellable?
-        private var pendingScreen: Task<Void, Never>?
-
-        func cancelPendingTerminal() { terminalReady = nil }
-        func cancelPendingScreen() { pendingScreen?.cancel(); pendingScreen = nil }
-
-        func apply(to guest: GuestConnectionModel) {
-            guard !applied, guest.phase == .connected, guest.isHost else { return }
-            applied = true
-            if terminal != .off, let session = guest.terminalSession {
-                let level = terminal
-                terminalReady = session.$terminalChannelReady.filter { $0 }.prefix(1)
-                    .receive(on: DispatchQueue.main)
-                    .sink { [weak session, weak guest] _ in
-                        guard guest?.phase == .connected, let session else { return }
-                        session.setGuestTerminalAllowed(true, acceptsInput: level == .interact)
-                    }
-            }
-            if let displayID {
-                let allowControl = screenControl
-                pendingScreen = Task {
-                    guard !Task.isCancelled, guest.phase == .connected else { return }
-                    await guest.startSharingAndWaitForDisplay(displayID: displayID)
-                    if allowControl, !Task.isCancelled, guest.sharingDisplayID == displayID { await guest.setRemoteControlAllowed(true) }
-                }
-            }
-        }
-    }
-
     struct Entry: Identifiable {
         let exchangeID = UUID()
         let id: Int
         let method: GuestExchangeMethod
         let stunURL: String?
+        /// Every method starts with nothing allowed. The host chooses access in Permissions once the guest has connected.
         let model: GuestConnectionModel
-        let services: InvitationServices
 
         @MainActor var name: String { model.peerDisplayName ?? L(.guestNumber(id)) }
         var rowID: String { "guest-in-\(id)" }
@@ -70,7 +35,7 @@ final class MacGuestReception: ObservableObject {
         if let pending = pending(method) { return pending }
         let server = method == .manual ? nil : try stunURL()
         let model = GuestConnectionModel(qualityPreferences: preferences, method: method)
-        let entry = Entry(id: nextID, method: method, stunURL: server, model: model, services: InvitationServices())
+        let entry = Entry(id: nextID, method: method, stunURL: server, model: model)
         nextID += 1
         entries.append(entry)
         observations[entry.id] = entry.model.$phase.removeDuplicates()
@@ -79,10 +44,7 @@ final class MacGuestReception: ObservableObject {
             .sink { [weak self] phase, _ in
                 guard let self else { return }
                 if phase == .ended { discard(entry.id) }
-                else {
-                    if phase == .connected { entry.services.apply(to: entry.model) }
-                    objectWillChange.send()
-                }
+                else { objectWillChange.send() }
             }
         return entry
     }
@@ -107,10 +69,6 @@ final class MacGuestReception: ObservableObject {
     }
 
     private func discard(_ id: Int) {
-        if let entry = entries.first(where: { $0.id == id }) {
-            entry.services.cancelPendingTerminal()
-            entry.services.cancelPendingScreen()
-        }
         observations.removeValue(forKey: id)
         entries.removeAll { $0.id == id }
     }
@@ -143,7 +101,6 @@ struct MacGuestReceptionSection: View {
     @State private var method: GuestExchangeMethod = .qr
     let initialMethod: GuestExchangeMethod?
     private var pushEnabled: Bool { setup.isConnectionRouteEnabled(.apns) }
-    @State private var editingPermissions = false
 
     init(reception: MacGuestReception, setup: SessionModel, initialMethod: GuestExchangeMethod? = nil,
          showConnected: @escaping (MacGuestReception.Entry) -> Void) {
@@ -170,16 +127,6 @@ struct MacGuestReceptionSection: View {
                 Text("guest.invite.action").font(.headline)
                 Spacer()
                 if let showing {
-                    if compactQR {
-                        Button { editingPermissions = true } label: {
-                            Label("guest.permissions", systemImage: "slider.horizontal.3")
-                        }
-                        .help("guest.permissions")
-                        .popover(isPresented: $editingPermissions) {
-                            InvitationServiceEditor(services: showing.services)
-                                .frame(width: 360).padding(12)
-                        }
-                    }
                     Button("invitation.cancel", role: .destructive) {
                         reception.remove(showing)
                         self.showing = nil
@@ -199,7 +146,10 @@ struct MacGuestReceptionSection: View {
             }
             if let showing {
                 if !compactQR {
-                    InvitationServiceEditor(services: showing.services)
+                    // A short window keeps its height for the QR code.
+                    Text("guest.permissions.after.connect.hint")
+                        .font(.callout).foregroundStyle(JIKAStyle.muted)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 16).padding(.top, 10)
                 }
                 GuestConnectionView(hosting: true, stunURL: showing.stunURL, method: showing.method,
@@ -254,31 +204,5 @@ struct MacGuestReceptionSection: View {
             reception.releaseUnused()
             self.error = error.localizedDescription
         }
-    }
-}
-
-@MainActor
-private struct InvitationServiceEditor: View {
-    @ObservedObject var services: MacGuestReception.InvitationServices
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("guest.permissions").font(.subheadline.weight(.semibold))
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: MacServicePicker.width), spacing: 18, alignment: .topLeading)],
-                      alignment: .leading, spacing: 10) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("terminal.title").font(.caption).foregroundStyle(JIKAStyle.muted)
-                    MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: $services.terminal)
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("screen.sharing.title").font(.caption).foregroundStyle(JIKAStyle.muted)
-                    ReceiverScreenControls(enabled: services.displayID != nil, displayID: services.displayID,
-                                           allowsControl: services.screenControl,
-                                           setDisplay: { services.displayID = $0; if $0 == nil { services.screenControl = false } },
-                                           setControl: { services.screenControl = $0 && services.displayID != nil })
-                }
-            }
-        }
-        .padding(12).frame(maxWidth: .infinity, alignment: .leading).dashboardSurface()
     }
 }

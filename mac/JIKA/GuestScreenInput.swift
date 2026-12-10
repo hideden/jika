@@ -178,8 +178,11 @@ final class GuestScreenInput {
         guard let drag else { return }
         self.drag = nil
         releaseOwnershipIfIdle()
-        guard let display, grantRejection(for: display) == nil else { return }
-        _ = environment.post(.pointer(.up, drag.position, modifiers: flags(with: drag.modifiers)), .desktop)
+        // This connection pressed the button, so it comes up even after the grant lapses.
+        // The drag position may then be off the shared display, so release under the Mac pointer.
+        let granted = display.map { grantRejection(for: $0) == nil } ?? false
+        let point = granted ? drag.position : environment.cursorLocation() ?? drag.position
+        _ = environment.post(.pointer(.up, point, modifiers: flags(with: drag.modifiers)), .desktop)
     }
 
     func releaseAllInput() {

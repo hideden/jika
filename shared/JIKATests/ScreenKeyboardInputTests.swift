@@ -144,7 +144,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         let row = ScreenClosedRow(input: ScreenAccessoryInput { _ in }, preferences: preferences,
                                   openCustom: {}, openSystem: {}, openDictation: {})
 
-        for count in [13, 2] {
+        for count in [11, 2] {
             if count == 2 {
                 var layout = preferences.layout
                 for id in layout.order { layout.setVisible(false, id: id) }
@@ -287,7 +287,7 @@ final class ScreenKeyboardInputTests: XCTestCase {
         }
         XCTAssertEqual(openedDrafts, 1)
         XCTAssertEqual(sent, [
-            .key(.escape, modifiers: []), .key(.tab, modifiers: []), .key(.tab, modifiers: [.shift]),
+            .key(.escape, modifiers: []),
             .key(.leftArrow, modifiers: []), .key(.downArrow, modifiers: []),
             .key(.upArrow, modifiers: []), .key(.rightArrow, modifiers: []),
             .key(.returnKey, modifiers: [.command]), .key(.returnKey, modifiers: [])

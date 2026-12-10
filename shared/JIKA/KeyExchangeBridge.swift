@@ -36,7 +36,8 @@ struct RegistrationFingerprintCheck: Identifiable {
                       attempt.uuidString.lowercased(), invite.ownerCode, requesterCode]
         let hash = Data(SHA256.hash(data: Data(fields.joined(separator: "\u{0}").utf8)))
         transcript = APNSGateway.base64URL(hash)
-        comparisonCode = stride(from: 0, to: 6, by: 2).map {
+        // Whoever relays the invitation can try attempts offline until a short code matches, so 96 bits are shown.
+        comparisonCode = stride(from: 0, to: 12, by: 2).map {
             String(format: "%02X%02X", hash[$0], hash[$0 + 1])
         }.joined(separator: " ")
     }
@@ -227,6 +228,7 @@ enum KeyExchangeBridge {
         let owner = try PairingIdentity.pushVerifier(for: qr.ownerCode)
         let signature = try APNSGateway.decodeBase64URL(qr.ticket.signature)
         let gateway = try APNSGateway.endpointURL(qr.gateway)
+        guard APNSGateway.isFirstParty(gateway) else { throw APNSGatewayError.invalidURL }
         guard ticket.owner == nil || ticket.owner == APNSGateway.base64URL(owner.rawRepresentation),
               ticket.transport == nil || (ticket.owner != nil && (ticket.transport == "channel-v1" ||
                   (ticket.transport == "push-v1" && mode == .registration && method == .qr))),

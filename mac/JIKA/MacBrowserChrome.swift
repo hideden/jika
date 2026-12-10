@@ -74,12 +74,12 @@ struct MacBrowserToolbar: View {
                 // Match the width of the action on the right to center the displayed address.
                 Color.clear.frame(width: 28)
                 Button {
-                    if tab.errorText == nil || draft.isEmpty { draft = tab.addressURL?.absoluteString ?? "" }
+                    if tab.pageError?.keepsTypedAddress != true || draft.isEmpty { draft = tab.addressURL?.absoluteString ?? "" }
                     editing = true
                 } label: {
                     Group {
                         if let url = tab.addressURL {
-                            Text(verbatim: url.absoluteString).truncationMode(.middle)
+                            BrowserAddressLabel(url: url, display: tab.addressDisplay)
                         } else {
                             Label("browser.url.placeholder", systemImage: "magnifyingglass")
                                 .foregroundStyle(.secondary)
@@ -92,6 +92,8 @@ struct MacBrowserToolbar: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut("l", modifiers: .command)
+                .help(Text(verbatim: addressHelp))
+                .accessibilityValue(Text(verbatim: tab.addressURL?.absoluteString ?? ""))
                 .accessibilityIdentifier("browser.address.display")
                 .browserAddressSwipe(selectNeighbor)
             }
@@ -122,6 +124,13 @@ struct MacBrowserToolbar: View {
         .onChange(of: addressFocused) { wasFocused, focused in
             if wasFocused && !focused { editing = false }
         }
+    }
+
+    // The bar shows only the host. Hovering gives the whole address and what the icon means.
+    private var addressHelp: String {
+        guard let url = tab.addressURL else { return "" }
+        let connection = tab.addressDisplay?.connection.label.map { L($0) }
+        return [connection, url.absoluteString].compactMap { $0 }.joined(separator: "\n")
     }
 
     private func endEditing() {

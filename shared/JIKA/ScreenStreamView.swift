@@ -7,6 +7,8 @@ import Combine
 struct ScreenStreamView: View {
     @ObservedObject var model: GuestConnectionModel
     var onReturn: (() -> Void)? = nil
+    /// Requests the screen again when no video arrives. A session without one asks for a fresh picture.
+    var reload: (() -> Void)? = nil
     #if os(macOS)
     @FocusState private var wakeButtonFocused: Bool
     @State private var presentationID = UUID()
@@ -106,10 +108,8 @@ struct ScreenStreamView: View {
                         .id(model.inputTargetRevision)
                     #endif
                 } else {
-                    ProgressView("screen.video.waiting")
-                        .tint(.white)
-                        .foregroundStyle(.white)
-                        .padding()
+                    // An overlay cannot enlarge the viewport that is reported to the Mac.
+                    Color.clear.overlay { ScreenVideoWaiting(counting: waitsForVideo, reload: reloadVideo) }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -146,13 +146,29 @@ struct ScreenStreamView: View {
         .onDisappear {
             model.setScreenAudioEnabled(false)
             #if os(macOS)
-            model.setClipboardEnabled(false)
+            // Clipboard sync continues out of view. Closing the screen or the connection ends it.
             model.setGuestScreenVisible(false, presentation: presentationID)
             #elseif os(iOS)
             zoom = nil
             model.endScreenPresentation()
             #endif
         }
+    }
+
+    // A suspended scene receives no video, and returning to it starts the wait again.
+    private var waitsForVideo: Bool {
+        #if os(iOS)
+        return model.phase == .connected && scenePhase == .active
+        #else
+        return model.phase == .connected
+        #endif
+    }
+
+    private func reloadVideo() {
+        if let reload { reload(); return }
+        // A guest session has no screen request to repeat. Ask its Mac for a complete picture.
+        let transport = model.transport, screenID = model.registeredScreenID
+        Task { try? await transport.requestGuestVideoKeyframe(screenID: screenID) }
     }
 
     private var sleepingDisplay: some View {
@@ -175,6 +191,63 @@ struct ScreenStreamView: View {
         .multilineTextAlignment(.center)
         .foregroundStyle(.white)
         .padding()
+    }
+}
+
+/// Shown until the first picture arrives. A Mac that cannot capture its screen may send
+/// nothing at all, so after a while say what usually causes that and offer another request.
+@MainActor
+private struct ScreenVideoWaiting: View {
+    static let patience = Duration.seconds(5)
+    let counting: Bool
+    let reload: () -> Void
+    @State private var attempt = 0
+    @State private var overdue = false
+
+    private struct Wait: Equatable {
+        let attempt: Int
+        let counting: Bool
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ProgressView("screen.video.waiting")
+                .tint(.white)
+            if overdue {
+                Text("screen.video.delayed.hint")
+                    .font(.subheadline)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("screen.video.delayed")
+                Button {
+                    overdue = false
+                    attempt += 1
+                    reload()
+                } label: {
+                    Label("screen.video.reload", systemImage: "arrow.clockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16)
+                        #if os(iOS)
+                        .frame(minHeight: 44)
+                        #else
+                        .frame(minHeight: 28)
+                        #endif
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .overlay { Capsule().strokeBorder(Color.white.opacity(0.55)).allowsHitTesting(false) }
+                .accessibilityIdentifier("screen.video.reload")
+            }
+        }
+        .foregroundStyle(.white)
+        .padding()
+        .frame(maxWidth: 440)
+        .task(id: Wait(attempt: attempt, counting: counting)) {
+            overdue = false
+            guard counting else { return }
+            do { try await Task.sleep(for: Self.patience) } catch { return }
+            overdue = true
+        }
     }
 }
 

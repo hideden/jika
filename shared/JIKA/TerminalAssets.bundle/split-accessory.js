@@ -73,8 +73,6 @@
                 button.dataset.hold = "PasswordInput";
                 button.setAttribute("aria-description", labels["keyboard.password.input.hold"] ?? "");
             }
-            keys.style.paddingLeft = Math.max(6, next.safeInsets.left) + "px";
-            keys.style.paddingRight = Math.max(6, next.safeInsets.right) + "px";
             requestAnimationFrame(measure);
         }
     };

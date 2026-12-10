@@ -95,10 +95,10 @@ final class ExchangePasteButtonTests: XCTestCase {
             let control = try XCTUnwrap(pasteControl(in: host.view))
             let light = scheme == .light
             XCTAssertEqual(control.traitCollection.userInterfaceStyle, light ? .light : .dark)
-            XCTAssertEqual(control.layer.borderWidth, light ? 1 : 0)
+            XCTAssertEqual(control.layer.borderWidth, 0)
             for (color, expected) in [
-                (control.configuration.baseBackgroundColor, light ? 0xDBEADF : 0x72EC7A),
-                (control.configuration.baseForegroundColor, light ? 0x0D7137 : 0x062A10)
+                (control.configuration.baseBackgroundColor, light ? 0x0D7137 : 0x72EC7A),
+                (control.configuration.baseForegroundColor, light ? 0xFFFFFF : 0x062A10)
             ] {
                 let resolved = try XCTUnwrap(color).resolvedColor(with: control.traitCollection)
                 var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0

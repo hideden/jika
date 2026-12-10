@@ -159,6 +159,7 @@ struct RemotePasteHistoryList: View {
     @ObservedObject var history: RemotePasteHistory = .shared
     let select: (String) -> Void
     @State private var clearError: String?
+    @State private var failureTitle: LocalizedStringKey = "paste.history.clear.failed"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -167,7 +168,7 @@ struct RemotePasteHistoryList: View {
                     Image(systemName: "clock.arrow.circlepath")
                         .font(.title2)
                         .accessibilityHidden(true)
-                    Text("paste.history.empty")
+                    Text(history.isRecordingEnabled ? "paste.history.empty" : "paste.history.off")
                         .font(.callout)
                         .multilineTextAlignment(.center)
                 }
@@ -175,9 +176,15 @@ struct RemotePasteHistoryList: View {
                 .frame(maxWidth: .infinity)
                 .padding(16)
             } else {
+                Text("paste.history.local")
+                    .font(.footnote)
+                    .foregroundStyle(JIKAStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
                 Button(role: .destructive) {
                     do { try history.clear() }
-                    catch { clearError = error.localizedDescription }
+                    catch { report(error, as: "paste.history.clear.failed") }
                 } label: {
                     Label("paste.history.clear", systemImage: "trash")
                         .font(.callout)
@@ -192,35 +199,52 @@ struct RemotePasteHistoryList: View {
                     if entry.id != history.entries.first?.id {
                         Divider().padding(.horizontal, 12)
                     }
-                    Button { select(entry.text) } label: {
-                        HStack(spacing: 12) {
+                    // The panel scrolls a plain stack, which has no swipe actions, so each row carries its own delete button.
+                    // It takes the place of the clipboard glyph: with both, a full preview no longer fits on one line.
+                    HStack(spacing: 0) {
+                        Button { select(entry.text) } label: {
                             Text(verbatim: entry.preview)
                                 .font(.callout.monospaced())
                                 .multilineTextAlignment(.leading)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                            Image(systemName: "doc.on.clipboard")
+                                .padding(.vertical, 8)
+                                .frame(minHeight: 44)
+                                .padding(.leading, 12)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("paste.history." + entry.id.uuidString)
+                        Button {
+                            do { try history.remove(entry.id) }
+                            catch { report(error, as: "paste.history.delete.failed") }
+                        } label: {
+                            Image(systemName: "trash")
                                 .font(.footnote)
                                 .foregroundStyle(JIKAStyle.muted)
-                                .accessibilityHidden(true)
+                                .frame(minWidth: 44, minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .padding(.vertical, 8)
-                        .frame(minHeight: 44)
-                        .padding(.horizontal, 12)
-                        .contentShape(Rectangle())
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("action.delete")
+                        .accessibilityValue(Text(verbatim: entry.preview))
+                        .accessibilityIdentifier("paste.history.delete." + entry.id.uuidString)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("paste.history." + entry.id.uuidString)
                 }
             }
         }
-        .alert("paste.history.clear.failed", isPresented: Binding(
+        .alert(failureTitle, isPresented: Binding(
             get: { clearError != nil }, set: { if !$0 { clearError = nil } }
         )) {
             Button("action.close", role: .cancel) {}
         } message: {
             Text(verbatim: clearError ?? "")
         }
+    }
+
+    private func report(_ error: Error, as title: LocalizedStringKey) {
+        failureTitle = title
+        clearError = error.localizedDescription
     }
 }
 

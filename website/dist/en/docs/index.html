@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a16">
+  <title>Guide — JIKA</title>
+  <meta name="description" content="How to use JIKA on iPhone, iPad and Mac: pairing your Mac, connection methods, permissions, terminal, screen sharing, file transfer, browsing through your Mac, the JIKA Keyboard, and troubleshooting.">
+  <link rel="canonical" href="https://jika.hideden.dev/en/docs/">
+  <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/docs/">
+  <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/docs/">
+  <link rel="icon" href="/assets/jika.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <style>
+    .doc{max-width:760px;margin:0 auto;padding:56px 0 88px;line-height:1.75}
+    .doc h1{font-size:clamp(28px,4vw,38px);line-height:1.3;margin:0 0 8px}
+    .doc h2{font-size:22px;line-height:1.4;margin:56px 0 12px;padding-top:24px;border-top:1px solid var(--line)}
+    .doc h3{font-size:17px;line-height:1.5;margin:32px 0 6px}
+    .doc p,.doc li{font-size:16px}
+    .doc p{margin:10px 0}
+    .doc ul,.doc ol{margin:10px 0;padding-left:1.4em}
+    .doc li{margin:6px 0}
+    .doc li>ul,.doc li>ol{margin:4px 0}
+    .doc a{color:var(--pine);text-decoration:underline;text-underline-offset:.2em}
+    .doc a:hover{text-decoration-thickness:2px}
+    .doc .updated{opacity:.7;font-size:14px;margin:0 0 24px}
+    .doc .lead{font-size:17px}
+    .doc .toc{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:14px 20px;margin:24px 0 8px;background:#f0f3eb}
+    .doc .toc-title{font-weight:700;margin:0}
+    .doc .toc ol{columns:2;column-gap:2.2rem;margin:6px 0 0}
+    .doc .toc li{margin:4px 0;break-inside:avoid}
+    .doc .note{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:10px 18px;margin:16px 0}
+    .doc .note.caution{border-color:#d8b56e;background:#fbf6ea}
+    .doc .note p{margin:6px 0}
+    .doc code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:#eaf0e6;border-radius:5px;padding:.1em .35em;white-space:nowrap}
+    .doc pre{background:#eaf0e6;border-radius:10px;padding:12px 16px;margin:12px 0;overflow-x:auto;line-height:1.6}
+    .doc pre code{background:none;padding:0;font-size:14px;white-space:pre}
+    .doc .table-wrap{overflow-x:auto;margin:14px 0}
+    .doc table{border-collapse:collapse;width:100%}
+    .doc th,.doc td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;line-height:1.6;font-size:15px}
+    .doc th{color:var(--muted);font-size:14px;font-weight:650;white-space:nowrap}
+    .doc td:first-child{font-weight:650}
+    .doc .nw{white-space:nowrap}
+    @media (max-width:600px){
+      .doc{padding:36px 0 64px}
+      .doc .toc ol{columns:1}
+      .doc h2{margin-top:44px;font-size:20px}
+      .doc th,.doc td{font-size:14px;padding:8px 6px}
+    }
+  </style>
+</head>
+<body>
+  <header><div class="wrap nav"><a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a><nav aria-label="Main navigation">
+    <a class="language-link" lang="ja" hreflang="ja" href="/docs/">日本語</a><a class="nav-cta" href="/en/#download">Get it free</a>
+  </nav></div></header>
+  <main id="main"><div class="wrap"><article class="doc">
+    <h1>How to use JIKA</h1>
+    <p class="updated">Last updated: December 8, 2026</p>
+
+    <p class="lead">JIKA connects your iPhone, iPad or another Mac directly to your Mac, so you can use the Mac’s terminal, screen and files, and browse through the Mac. This guide covers pairing for the first time, everyday use, and what to do when something goes wrong.</p>
+
+    <nav class="toc" aria-labelledby="toc-title">
+      <p class="toc-title" id="toc-title">Contents</p>
+      <ol>
+        <li><a href="#requirements">What you need</a></li>
+        <li><a href="#setup">First-time setup</a></li>
+        <li><a href="#connect">Connecting</a></li>
+        <li><a href="#permissions">Permissions on the Mac</a></li>
+        <li><a href="#terminal">Terminal</a></li>
+        <li><a href="#screen">Screen sharing</a></li>
+        <li><a href="#files">File transfer</a></li>
+        <li><a href="#browser">Browsing through your Mac</a></li>
+        <li><a href="#keyboard">JIKA Keyboard and layouts</a></li>
+        <li><a href="#security">Security and privacy</a></li>
+        <li><a href="#troubleshooting">Troubleshooting</a></li>
+        <li><a href="#support">Support</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="requirements">1. What you need</h2>
+    <ul>
+      <li><strong>The Mac you want to use</strong>: macOS 14 or later, with JIKA for Mac installed.</li>
+      <li><strong>The device in your hand</strong>: an iPhone with iOS 17 or later, an iPad with iPadOS 17 or later, or another Mac with macOS 14 or later, also with JIKA installed.</li>
+    </ul>
+    <p>Get both from the <a href="/en/#download">download section</a>. JIKA is free, every feature included, and there is no account to create. The Mac app comes as a ZIP file. Unzip it, move JIKA to your Applications folder, and open it.</p>
+    <div class="note">
+      <p>The terminal you use from your iPhone is <strong>the terminal tabs open inside JIKA on your Mac</strong>, not windows of the macOS Terminal app. By default, JIKA for Mac shows Home when it starts. When you connect from your device and the Mac has no terminal tab open, JIKA opens one. To have a tab open at launch, turn off “Skip opening a shell at launch” in Settings → Terminal → Startup on your Mac.</p>
+    </div>
+
+    <h2 id="setup">2. First-time setup: pair your Mac</h2>
+    <p>Pair your Mac with the device in your hand once. Pairing saves each device’s key on the other, so afterwards you just pick the Mac from a list. There are three ways to pair.</p>
+    <ul>
+      <li>If your Mac and iPhone use <strong>the same Apple Account</strong>, pairing through iCloud is the easiest.</li>
+      <li>Otherwise, or if you don’t use iCloud, pair with a <strong>QR code</strong> (when the Mac is in front of you) or an <strong>invitation code</strong> (when it isn’t).</li>
+    </ul>
+
+    <h3 id="setup-icloud">Pair a Mac on the same Apple Account</h3>
+    <ol>
+      <li>Open JIKA on both the Mac and the iPhone.</li>
+      <li>When the Mac appears under <strong>Connect to a Mac</strong> on the iPhone’s home screen, tap <strong>Pair</strong>.</li>
+      <li>Check that both screens show the same verification code. Then click <strong>Codes match — Trust this device</strong> on the Mac and tap <strong>Codes match — Register</strong> on the iPhone.</li>
+    </ol>
+    <p>If the Mac doesn’t appear, pull down the list or tap the refresh button next to <strong>Connect to a Mac</strong>.</p>
+
+    <h3 id="setup-qr">Pair with a QR code</h3>
+    <ol>
+      <li>In JIKA on the Mac, choose <strong>Share This Mac</strong> → <strong>Add a New Device</strong> → <strong>Show QR Code</strong>. On a Mac with no devices yet, you can also start from <strong>Add with QR Code</strong> on the <strong>Permissions</strong> screen.</li>
+      <li>In JIKA on the iPhone, tap <strong>Scan QR Code</strong>. If you have already paired a Mac, open <strong>Connect to a New Mac</strong> on the home screen to find it.</li>
+      <li>Scan the QR code shown on the Mac with the iPhone’s camera.</li>
+      <li>When pairing finishes, the Mac shows the device’s name and the start of its fingerprint. Click <strong>Set Up Permissions</strong> to choose what this device may use (see <a href="#permissions">4. Permissions on the Mac</a>). If you don’t recognize the device, click <strong>Unpair if you don’t recognize it</strong>.</li>
+    </ol>
+
+    <h3 id="setup-code">Pair with an invitation code</h3>
+    <ol>
+      <li>In JIKA on the Mac, choose <strong>Share This Mac</strong> → <strong>Add a New Device</strong> → <strong>Issue Invitation Code</strong>. Click <strong>Copy Invitation Code</strong> and send the code to the other device, for example in a message.</li>
+      <li>In JIKA on the iPhone, open <strong>Enter Invitation Code</strong> (or <strong>Connect to a New Mac</strong> → <strong>Enter Invitation Code</strong> if you have already paired a Mac), paste the code, and tap <strong>Verify code</strong>.</li>
+      <li>Compare the verification codes on both screens in person or on a call. Open <strong>Show fingerprints</strong> to compare the two devices’ key fingerprints as well.</li>
+      <li>If they match, choose <strong>Codes match — Register</strong> on both devices.</li>
+    </ol>
+    <div class="note caution">
+      <p>If the codes are different, another device may be intercepting the connection. Don’t register; choose <strong>Codes don’t match</strong> instead. Finish comparing the codes on both screens within five minutes of issuing the invitation.</p>
+    </div>
+
+    <h3 id="mac-ready">Keep your Mac ready for connections</h3>
+    <ul>
+      <li><strong>Leave JIKA running.</strong> When you close its window, JIKA keeps running from its menu bar icon and waits for connections. It quits only when you choose <strong>Quit JIKA</strong>. Turn on <strong>Start JIKA at login</strong> in the Mac’s <strong>Settings</strong> → <strong>General</strong> to have it waiting every time you log in (off by default).</li>
+      <li><strong>Keep the Mac awake.</strong> JIKA can’t connect to a sleeping Mac. In the Mac’s <strong>Settings</strong> → <strong>General</strong>, under <strong>This Mac</strong>, turn on <strong>Prevent Automatic Screen Lock</strong> and choose <strong>While JIKA is running</strong> or <strong>While sharing this Mac’s screen</strong> for <strong>When to prevent locking</strong>.</li>
+      <li><strong>To use a MacBook with the lid closed</strong>, also turn on <strong>Keep Mac awake with the lid closed</strong>. The first time, an administrator must allow JIKA to run in the background under Login Items (Login Items &amp; Extensions on macOS 15 and later) in macOS System Settings. JIKA shows <strong>Open System Settings</strong> to take you there.</li>
+      <li><strong>Allow notifications.</strong> With JIKA’s notifications allowed on the Mac, connection and pairing requests appear as banners. While they are off, the <strong>Permissions</strong> screen shows <strong>Notifications are off</strong>; click <strong>Open System Settings</strong> to allow them.</li>
+    </ul>
+    <div class="note caution">
+      <p>With the lid closed, the Mac keeps running and using its battery. Don’t put it in a bag or sleeve while it is running, as it may get hot. Keep it plugged in when you can, and keep it ventilated.</p>
+    </div>
+
+    <h3 id="settings">Opening Settings</h3>
+    <ul>
+      <li><strong>iPhone and iPad</strong>: tap the gear button at the top right of the home screen. The page of a connected Mac has the same gear button at the top right. The <strong>…</strong> button next to it opens settings for that Mac: how to handle its display requests, its key fingerprint, and unpairing.</li>
+      <li><strong>Mac</strong>: click the gear button to the right of Home at the top of the window, or press <code>⌘,</code>.</li>
+      <li>To change the name other devices see for this device, use <strong>Settings</strong> → <strong>Connections</strong> → <strong>Display Name</strong> on the iPhone.</li>
+    </ul>
+
+    <h2 id="connect">3. Connecting</h2>
+    <h3 id="connect-basics">Everyday connections</h3>
+    <ol>
+      <li>On the iPhone’s home screen, tap your Mac under <strong>Connect to a Mac</strong> (<strong>Connect</strong>). JIKA picks one of the connection methods you have turned on.</li>
+      <li>Once connected, the features the Mac allows — <strong>Terminal</strong>, <strong>Screen Sharing</strong>, <strong>File Transfer</strong> and <strong>Browser</strong> — appear under the Mac’s name. While nothing is allowed yet, each feature shows <strong>Not allowed</strong>. As soon as you allow them on the Mac, they become available on the same screen.</li>
+      <li>When you’re done, tap <strong>Disconnect</strong> at the bottom of the screen.</li>
+    </ol>
+    <p>If a connection fails, tap <strong>Try Again</strong>. If a Mac can be reached by both iCloud and push notifications and you want the other method this time, touch and hold the Mac in the list and choose <strong>Connect via iCloud</strong> or <strong>Connect via Push</strong>.</p>
+
+    <h3 id="connect-methods">Connection methods</h3>
+    <p>Turn each method on or off under <strong>Settings</strong> → <strong>Connections</strong> → <strong>Enabled connection methods</strong> on the iPhone and the Mac. Methods you turn off are not used.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Method</th><th>What it needs</th><th>Good for</th></tr></thead>
+        <tbody>
+          <tr><td><strong>iCloud</strong></td><td>Both devices on the same Apple Account</td><td>Your own devices, at home or away</td></tr>
+          <tr><td><strong>Push notifications</strong></td><td>Devices paired with a QR code or invitation code</td><td>A Mac on a different Apple Account; reaching it from away</td></tr>
+          <tr><td><strong>Connect directly over Personal Hotspot</strong></td><td>The Mac joined to your iPhone’s or iPad’s Personal Hotspot over Wi-Fi</td><td>On the move. The connection doesn’t go through the internet</td></tr>
+          <tr><td><strong>Connect directly on the same <span class="nw">Wi-Fi</span></strong></td><td>Turned on on both devices, with the network added (<strong>Connect directly on the same network</strong> on the Mac)</td><td>Home or office. Traffic stays on your LAN</td></tr>
+          <tr><td><strong>Guest Connection</strong></td><td>An invitation from the Mac</td><td>A one-time connection without pairing</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>By default, <strong>iCloud</strong>, <strong>Push notifications</strong>, <strong>Guest Connection</strong> and <strong>Connect directly over Personal Hotspot</strong> are on, and <strong>Connect directly on the same Wi-Fi</strong> (<strong>Connect directly on the same network</strong> on the Mac) is off.</p>
+    <p>With iCloud and push notifications, the devices exchange connection details over the internet and then connect to each other directly. You don’t need to set up port forwarding on your router. When a Mac can be reached both ways, JIKA uses iCloud by default; to prefer push notifications, change <strong>Connections to paired Macs</strong> → <strong>Preferred method</strong> in <strong>Connections</strong>. Over iCloud, the Mac can take 10 to 30 seconds to notice a connection request.</p>
+
+    <h3 id="hotspot">Connect directly over Personal Hotspot</h3>
+    <ol>
+      <li>Join the Mac to your iPhone’s (or iPad’s) Personal Hotspot over Wi-Fi.</li>
+      <li>In JIKA on the iPhone, tap your paired Mac.</li>
+    </ol>
+    <p><strong>Connect directly over Personal Hotspot</strong> is on by default on both devices. This connection doesn’t go through the internet. If the Mac can’t be found or reached directly, JIKA connects through iCloud or push notifications, whichever is available.</p>
+
+    <h3 id="lan">Connect directly on your home network</h3>
+    <ol>
+      <li>On both the iPhone and the Mac, turn on <strong>Connect directly on the same Wi-Fi</strong> (<strong>Connect directly on the same network</strong> on the Mac) in <strong>Settings</strong> → <strong>Connections</strong>.</li>
+      <li>On the iPhone, add the Wi-Fi name with <strong>Add current Wi-Fi “…”</strong> or <strong>Add Wi-Fi</strong>. JIKA needs location permission to read the Wi-Fi name; turn on Precise Location as well. JIKA does not obtain, store or send your location.</li>
+      <li>On the Mac, add the network you are on with <strong>Add current Wi-Fi “…”</strong> or <strong>Add current gateway …</strong>. Use the gateway for a Mac on wired Ethernet (allow JIKA to read it with <strong>Use gateway information</strong> below the list). To add a network you aren’t on, use <strong>Add manually</strong>.</li>
+    </ol>
+    <p>On a network you added, the line under the switch reads “Direct connections are available on the current network.” When the devices connect directly, everything from finding your Mac to sharing its screen stays on your LAN. It works even without an internet connection.</p>
+
+    <h3 id="guest">Guest connections (temporary, no pairing)</h3>
+    <p>A guest connection lets a device connect to a Mac once, without pairing. The Mac sends the invitation.</p>
+    <ol>
+      <li>In JIKA on the Mac, open <strong>Guests (temporary, no pairing)</strong> → <strong>Invite a Guest</strong> and choose <strong>QR Code</strong> or <strong>Issue Invitation Code</strong>. An invitation works once, for five minutes after it is issued.</li>
+      <li>In JIKA on the iPhone, open <strong>Connect as Guest</strong> and scan the code with <strong>QR Code</strong>, or paste the code into <strong>Enter Invitation Code</strong>. With an invitation code, compare the verification codes on both screens before approving.</li>
+      <li>A guest starts with no permissions. On the Mac, choose terminal or screen sharing in the guest’s row under <strong>Permissions</strong>. This is the same for QR codes, invitation codes and manual codes.</li>
+    </ol>
+    <p>When you allow terminal access, the guest gets a shell of its own, which closes when the guest disconnects. Guests can’t see your regular tabs. Guest connections with a QR code or invitation code also need <strong>Push notifications</strong> turned on. On the same LAN, you can instead hand over codes with <strong>Issue Manual Code</strong> and <strong>Receive Manual Code</strong>.</p>
+
+    <h3 id="from-mac">Connect from another Mac</h3>
+    <p>You can also use a Mac from another Mac. On the Mac in front of you, open <strong>Connect to Another Mac</strong> on the Home screen. Pair a new Mac with a QR code or invitation code under <strong>Connect to a New Mac</strong>, or click <strong>Connect</strong> next to a Mac under <strong>Paired</strong>. The remote Mac’s shells appear in your JIKA tab bar with a cloud icon.</p>
+
+    <h2 id="permissions">4. Permissions on the Mac</h2>
+    <p>Every newly paired device starts with all features off, including devices on the same Apple Account. In JIKA on the Mac, open <strong>Share This Mac</strong> → <strong>Permissions</strong> and choose what each device may use. Hover over a control to see what the selected level lets the other device do.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Feature</th><th>Levels</th><th>What the device can do</th></tr></thead>
+        <tbody>
+          <tr><td>Terminal</td><td><strong>Off</strong>, <strong>View</strong>, <strong>Input</strong></td><td><strong>View</strong> only shows the tabs open on this Mac. <strong>Input</strong> allows typing and opening or closing tabs, so the device can run any command on this Mac. With <strong>Input</strong>, you can also turn on <strong>Allow image paste</strong>.</td></tr>
+          <tr><td>Screen Sharing</td><td><strong>Off</strong>, <strong>View</strong>, <strong>Control</strong></td><td><strong>View</strong> only shows the screen. <strong>Control</strong> lets the device control this entire Mac with the mouse and keyboard. With several displays, pick one under <strong>Display to share</strong>.</td></tr>
+          <tr><td>File Sharing</td><td><strong>Off</strong>, <strong>Read</strong>, <strong>Write</strong></td><td><strong>Read</strong> lets the device copy files out of the folders you choose. <strong>Write</strong> also lets it save new files there; existing files are never overwritten.</td></tr>
+          <tr><td>Browser</td><td><strong>Off</strong>, <strong>Enabled</strong></td><td>The device can open web pages through this Mac, including this Mac’s localhost and sites on its network.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="note caution">
+      <p>Terminal <strong>Input</strong>, Screen Sharing <strong>Control</strong> and File Sharing <strong>Write</strong> are strong permissions. A device with <strong>Input</strong> can run commands with your Mac user account’s permissions. Grant them only to your own devices or people you trust.</p>
+    </div>
+    <p>You can change permissions at any time. <strong>Force Disconnect</strong> ends the current connection. <strong>Unpair</strong> also removes the device’s saved key and permissions; pair it again to use it.</p>
+
+    <h3 id="macos-permissions">Permissions macOS asks for</h3>
+    <ul>
+      <li><strong>Screen recording</strong>: the first time you share the screen, macOS asks for screen recording permission. Click <strong>Open System Settings</strong> in JIKA, go to Privacy &amp; Security → Screen &amp; System Audio Recording (Screen Recording on macOS 14), and turn on JIKA. If macOS asks you to restart JIKA, or the screen still doesn’t appear, quit and reopen JIKA on the Mac, then select <strong>View</strong> or <strong>Control</strong> again under <strong>Permissions</strong>.</li>
+      <li><strong>Accessibility</strong>: for Screen Sharing <strong>Control</strong>, also turn on JIKA under Privacy &amp; Security → Accessibility, then return to JIKA and select <strong>Control</strong> again.</li>
+      <li>If you only use the terminal, you don’t need either permission.</li>
+    </ul>
+
+    <h2 id="terminal">5. Terminal</h2>
+    <p>Read and type in the terminal tabs open in JIKA on your Mac. You can send your next instruction straight to a coding agent or any other CLI running there. There’s no SSH login, and Remote Login on your Mac can stay turned off. tmux works too.</p>
+
+    <h3 id="terminal-tabs">Open the terminal and switch tabs</h3>
+    <ol>
+      <li>On the page of a connected Mac, tap <strong>Terminal</strong>. It opens full screen.</li>
+      <li>The Mac’s shells appear as tabs along the top. Tap a tab, or swipe left or right on the text, to switch.</li>
+      <li>With <strong>Input</strong> permission, tap <strong>+</strong> (<strong>New Tab</strong>) to add a tab, and tap <strong>×</strong> on the selected tab to close it. Closing a tab also ends its shell and any running commands on the Mac.</li>
+      <li>The <strong>…</strong> button on the right (drag it to move it) shows the Mac and the round-trip time, and opens <strong>Terminal settings</strong>, <strong>Paste</strong> and <strong>Back to connection</strong>. Going back to the connection screen leaves the shells running on the Mac.</li>
+    </ol>
+    <ul>
+      <li>With only <strong>View</strong> permission, the tab shows <strong>View only</strong> and keystrokes aren’t sent.</li>
+      <li>Showing a different tab on the Mac doesn’t change the tab open on your iPhone. If the iPhone leaves or disconnects, the shell keeps running.</li>
+      <li>If the terminal size doesn’t fit this device, tap <strong>Fit to This Device</strong>.</li>
+    </ul>
+
+    <h3 id="terminal-input">Typing</h3>
+    <ul>
+      <li><strong>Keyboards</strong>: use the buttons at the bottom to switch between the system keyboard and the <a href="#keyboard">JIKA Keyboard</a>.</li>
+      <li><strong>Accessory keys</strong>: tap Ctrl or Alt once to apply it to the next key, double-tap to lock it, and tap again to release it. Tapping Ctrl also opens a list of shortcuts such as Ctrl+C. Alt sends ESC before the key. Arrows, Esc and Tab repeat while you hold them. Add, hide or reorder keys under <strong>Terminal settings</strong> → <strong>Customize accessory keys</strong>.</li>
+      <li><strong>Dictation</strong>: tap the microphone to dictate a draft. Speech is turned into text on the device. Review it, then tap <strong>Insert draft</strong>.</li>
+      <li><strong>Input Helper</strong>: touch and hold the microphone to open the <strong>Input Helper</strong>. Type a user name, or pick a password saved in your password manager from AutoFill. <strong>Send</strong> sends the text followed by Return.</li>
+      <li><strong>Paste</strong>: tap the paste button to the right of the microphone to paste text from your iPhone’s clipboard. Touch and hold it for <strong>Paste History</strong>, the last 20 items you pasted on this device. The <strong>…</strong> menu offers the same. History is saved only on this device; tap <strong>Clear History</strong> to delete it. To stop saving it, turn off <strong>Save paste history</strong> in <strong>Settings</strong> → <strong>General</strong>.</li>
+      <li><strong>Taps</strong>: apps that accept mouse input, such as Codex, receive your taps on the text. When the app isn’t using the mouse, double-tap the text to paste your clipboard.</li>
+      <li><strong>Copying</strong>: touch and hold a character briefly, then drag to select text. The selection is copied to your iPhone’s clipboard.</li>
+    </ul>
+
+    <h3 id="image-paste">Pasting images</h3>
+    <ol>
+      <li>On the Mac, under <strong>Permissions</strong>, set the device’s terminal to <strong>Input</strong> and turn on <strong>Allow image paste</strong>.</li>
+      <li>Copy an image on your iPhone, such as a screenshot you marked up.</li>
+      <li>Paste it in JIKA’s terminal. The image is saved in the TerminalImages folder on the Mac, and its file path is inserted at the prompt.</li>
+    </ol>
+
+    <h3 id="terminal-links">Links, paths and split view</h3>
+    <ul>
+      <li>When the terminal shows the absolute path of something in a shared folder, tap it to open it in <a href="#files">File Transfer</a>. With browser access, tap a URL to open it in JIKA’s browser.</li>
+      <li>With the iPhone in landscape, or on an iPad, use the split view button in the tab row to open another tab (<strong>New Terminal on the Right</strong>) or the browser (<strong>Open Browser on the Right</strong>) on the right. <strong>Close Split View</strong> returns to a single terminal.</li>
+      <li>To show SIXEL images, for example from Codex CLI, turn on <strong>Inline images (SIXEL)</strong> both in the Mac’s <strong>Settings</strong> → <strong>Terminal</strong> and in the iPhone’s <strong>Terminal settings</strong>, then start the command in a new tab on the Mac. It is off by default.</li>
+    </ul>
+
+    <h3 id="jika-command">The jika command</h3>
+    <p>JIKA’s terminal on the Mac includes a <code>jika</code> command. It is controlled by <strong>Add the jika command to PATH</strong> in the Mac’s <strong>Settings</strong> → <strong>Terminal</strong> → <strong>Startup</strong>; it is on by default and works in newly opened shells.</p>
+<pre><code>jika open ./photo.jpg
+jika browser http://localhost:3000/
+jika list</code></pre>
+    <ul>
+      <li><code>jika open</code> sends one file (up to 64 MiB) temporarily to the iPhone or other device you are using and opens a preview. The temporary copy is deleted when you close the preview. On a Mac, each request opens in its own window (past 10 windows, the oldest closes). On an iPhone, a new request replaces the one on screen.</li>
+      <li><code>jika browser</code> opens a URL in JIKA’s browser on the device you are using. It needs browser access for that device on the Mac.</li>
+      <li><code>jika list</code> lists the connected devices.</li>
+      <li>If more than one device is using the Mac, choose one with <code>--to DEVICE</code>.</li>
+      <li>On the iPhone, choose how requests are handled under <strong>Settings</strong> → <strong>Connections</strong> → <strong>Paired</strong> → your Mac → <strong>Display requests from this Mac</strong>: for <strong>Browser</strong> and for <strong>Files and images</strong>, pick <strong>Ask each time</strong> (the default), <strong>Open automatically</strong> or <strong>Decline</strong>.</li>
+      <li>When you use a Mac from another Mac, run <code>jika send ./build.zip</code> on the remote Mac to send a file back to the Mac you are using.</li>
+      <li><code>jika</code> commands run in a JIKA terminal don’t ask for approval on the Mac. When you run them outside JIKA, such as in Terminal.app, the Mac asks each time. To revoke a terminal’s approval, go to <strong>Settings</strong> → <strong>AI Integration (MCP)</strong> → <strong>Approved Sessions</strong> on the Mac.</li>
+    </ul>
+
+    <h3 id="mcp">Using JIKA from Codex or Claude Code (MCP)</h3>
+    <ol>
+      <li>On the Mac, turn on <strong>Allow local MCP clients to use JIKA</strong> in <strong>Settings</strong> → <strong>AI Integration (MCP)</strong>.</li>
+      <li>Under <strong>MCP registration commands</strong>, copy the command for Codex or Claude Code and run it in a terminal. Run the Claude Code command in the directory of the project you’ll use it in.</li>
+      <li>The first time an MCP client asks JIKA to do something, JIKA on the Mac asks you to approve the session. Once approved, that session can use the allowed operations until it disconnects.</li>
+    </ol>
+    <p>Choose the allowed operations under <strong>Shared MCP permissions</strong> and, for each remote Mac, under <strong>MCP permissions</strong> (select the Mac’s name under <strong>Connect to Another Mac</strong> → <strong>Paired</strong> on the Home screen). Both start off. Revoke approvals under <strong>Approved Sessions</strong>. Keep JIKA running on the Mac while you use it.</p>
+    <p>To let an MCP client send files to a remote Mac, choose a folder under <strong>Source folder for MCP uploads</strong> and put the files there. JIKA reads only files inside that folder. The remote Mac needs a writable shared folder.</p>
+
+    <h2 id="screen">6. Screen sharing</h2>
+    <p>See your Mac’s desktop on your iPhone. With <strong>Control</strong> permission, you can click in apps and type. On the Mac, set Screen Sharing to <strong>View</strong> or <strong>Control</strong> under <strong>Permissions</strong>, and allow <a href="#macos-permissions">screen recording in macOS (and Accessibility for control)</a>.</p>
+
+    <h3 id="screen-control">Controlling the screen</h3>
+    <ul>
+      <li>On the page of a connected Mac, tap <strong>Screen Sharing</strong>.</li>
+      <li>Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll, or pinch to zoom. With <strong>View</strong> only, pinch to zoom and slide two fingers to move around.</li>
+      <li>Use the buttons at the bottom to open the system keyboard or the JIKA Keyboard. Tap ⌘, ⇧, ⌥ or ⌃ to apply it to the next key or click, double-tap to hold it down, and tap again to release it. Tapping ⌘ also opens a list with Copy, Paste, Switch apps and more.</li>
+      <li>⌘C and ⌘V on the shared screen use the Mac’s clipboard. To send text from your iPhone’s clipboard, choose <strong>Paste</strong> from the <strong>…</strong> menu.</li>
+      <li>If you see “The Mac display is asleep,” tap or press a key to wake it (with <strong>Control</strong> permission).</li>
+    </ul>
+
+    <h3 id="screen-menu">The … menu and quality</h3>
+    <p>The floating <strong>…</strong> button (drag it to move it) offers the following, and shows the receive bandwidth, frame rate and resolution of the video.</p>
+    <ul>
+      <li><strong>Listen to Mac Audio</strong>: hear what the Mac is playing. It starts off each time you open screen sharing.</li>
+      <li><strong>Screen sharing settings</strong>: the options below, the JIKA Keyboard settings (see <a href="#keyboard">section 9</a>), and <strong>Customize the collapsed keyboard row</strong>.</li>
+      <li><strong>Paste</strong>, <strong>Paste History</strong> and <strong>Back to connection</strong>.</li>
+    </ul>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Option</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Receive quality</strong></td><td>Choose <strong>High</strong>, <strong>Standard</strong> or <strong>Data saver</strong>.</td></tr>
+          <tr><td><strong>Minimum frame rate</strong></td><td>0.5 to 30 fps (default 10 fps). When the connection is congested, JIKA lowers the frame rate this far before reducing resolution. Toward <strong>Sharper text</strong> favors readable text; toward <strong>Smoother motion</strong> favors motion.</td></tr>
+          <tr><td><strong>Cursor</strong></td><td><strong>Mac cursor</strong> or <strong>Drawn on iPhone</strong> (<strong>Drawn on iPad</strong> on iPad).</td></tr>
+          <tr><td><strong>Use three-finger swipes</strong></td><td>Off by default. When on, choose <strong>Send as</strong>. With <strong>Keyboard shortcuts</strong>, swipe up for Mission Control, left for the next desktop, or right for the previous desktop. <strong>Finger movements</strong> needs a compatible version of JIKA on the Mac.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>The same options are in <strong>Settings</strong> → <strong>Screen Sharing</strong> on the iPhone.</p>
+    <p>To keep viewers from hearing your Mac, turn off <strong>Let viewers listen to this Mac’s audio</strong> in the Mac’s <strong>Settings</strong> → <strong>Screen Sharing</strong> (on by default).</p>
+
+    <h3 id="screen-from-mac">Controlling from a Mac</h3>
+    <ul>
+      <li>Click where you want to type on the shared screen and type. Input methods such as Japanese use the remote Mac’s input source.</li>
+      <li>Turn on <strong>Send Shortcuts</strong> to send shortcuts such as ⌘W to the remote Mac while the pointer is over its screen. The same switch is in <strong>Settings</strong> → <strong>Screen Sharing</strong> → <strong>Keyboard</strong>. To send system shortcuts such as ⌘Tab, also allow Accessibility for JIKA on the Mac you are using.</li>
+      <li>Between two Macs with control allowed, <strong>Sync Clipboards</strong> syncs anything you copy after turning it on, in both directions. It keeps syncing while you work in another tab, and stops when you close the screen sharing tab.</li>
+    </ul>
+
+    <h2 id="files">7. File transfer</h2>
+    <h3 id="files-share">Choose shared folders on the Mac</h3>
+    <ol>
+      <li>On the Mac, under <strong>Permissions</strong>, set the device’s File Sharing to <strong>Read</strong> or <strong>Write</strong>.</li>
+      <li>Choose the folder to share. Use <strong>Add Folder…</strong> to share more than one.</li>
+    </ol>
+
+    <h3 id="files-download">Download and preview</h3>
+    <ol>
+      <li>On the page of a connected Mac, open <strong>File Transfer</strong> and browse the shared folders.</li>
+      <li>Tap an image, PDF or similar file to preview it. Use the arrow at the right of a file (<strong>Download and save</strong>) to save it where you choose. Tap other files to save them.</li>
+    </ol>
+
+    <h3 id="files-upload">Upload</h3>
+    <p>With <strong>Write</strong> permission, you can send files to the folder you have open.</p>
+    <ol>
+      <li>Tap <strong>Upload</strong> at the top right.</li>
+      <li>Choose <strong>Choose from Photos</strong> for screenshots and camera photos (you can select several), or <strong>Choose from Files</strong> for anything else.</li>
+    </ol>
+    <ul>
+      <li>If a file with the same name exists, the upload fails. Existing files are never overwritten.</li>
+      <li>From a Mac, you can also drop several files from the Finder onto the open shared folder.</li>
+      <li>Files that arrive on the Mac are checked by Gatekeeper like files downloaded from the internet, so macOS asks before you open an app that arrived this way. For a device you use to exchange your own builds, select the device in the Mac’s <strong>Permissions</strong> and turn off <strong>Check with Gatekeeper</strong> under <strong>File Sharing</strong> to open them without the check.</li>
+      <li>Canceling, or turning off sharing on the Mac, also stops a transfer in progress.</li>
+    </ul>
+
+    <h2 id="browser">8. Browsing through your Mac</h2>
+    <p>Pages appear on your iPhone, but your Mac connects to the sites and looks up their names. You can open development servers running on your Mac, and sites on the Mac’s network, from your iPhone.</p>
+    <ol>
+      <li>On the Mac, under <strong>Permissions</strong>, set the device’s Browser to <strong>Enabled</strong>.</li>
+      <li>On the page of a connected Mac, open <strong>Browser</strong> and enter a URL. For example, open a development server started on your Mac at <code>http://localhost:3000</code>.</li>
+    </ol>
+    <ul>
+      <li>The address bar shows a lock for HTTPS with a verified certificate, a warning for HTTP, and a Mac icon for the Mac’s localhost.</li>
+      <li>If a localhost page uses another port, you’ll see “This page references another port.” Choose <strong>Review</strong>, then <strong>Allow</strong>, to let the page use that port too.</li>
+      <li>You can open several tabs. When you reopen the browser, only pinned tabs come back. On iPhone and iPad, tap the tab count next to the address bar and use the pin button in the list.</li>
+      <li>Cookies and other website data are stored on this device separately for each Mac. Remove them with <strong>Clear Cache</strong> or <strong>Clear All Website Data</strong> in <strong>Browser Settings</strong>.</li>
+      <li>To keep pages from connecting through your own network directly, some web features are restricted. WebRTC and WebTransport are unavailable, and some other features may not work. Ports that aren’t for the web, such as SSH (22) or mail (25), can’t be reached.</li>
+    </ul>
+
+    <h2 id="keyboard">9. JIKA Keyboard and layouts</h2>
+    <p>The JIKA Keyboard is an iPhone and iPad keyboard made for the terminal and screen sharing. Flick to type common symbols, or switch from the letters page to a number pad or a page of saved phrases. Key positions, sizes and long-press actions can be customized for each device and orientation.</p>
+
+    <h3 id="keyboard-use">Basics</h3>
+    <ul>
+      <li>Open <strong>JIKA Keyboard</strong> with the buttons at the bottom of the terminal or screen sharing view.</li>
+      <li>In the standard layouts, tap <strong>123</strong> to switch between full and compact, and touch and hold it to open the list of shortcuts. Letters, Enter, Delete and the arrows repeat while you hold them.</li>
+      <li>In <strong>…</strong> → <strong>Terminal settings</strong> or <strong>Screen sharing settings</strong>, under <strong>JIKA Keyboard</strong>, choose <strong>Full</strong> or <strong>Compact</strong> for <strong>Portrait</strong> and <strong>Landscape</strong>. In Compact, flick a letter key to enter a number. You can also change the <strong>Key repeat delay</strong>.</li>
+    </ul>
+    <p>Try the JIKA Keyboard in the <a href="/keyboard/?lang=en">browser simulator</a>.</p>
+
+    <h3 id="keyboard-layouts">Choose and add layouts</h3>
+    <p>The built-in layouts are <strong>Terminal Standard</strong> and <strong>Screen Sharing Standard</strong>. Add others by downloading <code>.jikakey.json</code> files from the <a href="/en/keyboard/layouts/">keyboard layouts page</a>, including a Japanese (JIS) layout, the shorter Tiny layout, and the standard layouts to start your own.</p>
+    <ul>
+      <li><strong>Import</strong>: on the iPhone, go to <strong>Settings</strong> → <strong>Keyboard Layouts</strong> → <strong>Import a Layout</strong> and choose the file. You can also touch and hold the file in the Files app, tap Share and choose JIKA, or tap <strong>Import a Layout</strong> next to the file in JIKA’s File Transfer. <strong>Browse official layouts</strong> opens the layouts page.</li>
+      <li><strong>Default layouts</strong>: under <strong>Default Layouts</strong> in <strong>Settings</strong> → <strong>Keyboard Layouts</strong>, choose separate layouts for <strong>Terminal</strong> and <strong>Screen Sharing</strong>.</li>
+      <li><strong>This connection only</strong>: in <strong>…</strong> → <strong>Terminal settings</strong> or <strong>Screen sharing settings</strong>, open the <strong>Layout</strong> menu under <strong>JIKA Keyboard</strong> and choose a layout under <strong>This Connection Only</strong>. It is used only while this connection lasts. <strong>Use Default</strong> (or <strong>Default (…)</strong> in the menu) switches back. <strong>Set Default Layouts…</strong> in the same menu changes the defaults.</li>
+      <li><strong>Delete</strong>: in <strong>Keyboard Layouts</strong>, swipe left on the layout under <strong>Available Layouts</strong>.</li>
+    </ul>
+    <p>Importing a layout with the same name replaces the old one. If an import fails, JIKA shows the file name and the reason; <strong>Copy error details</strong> copies them.</p>
+
+    <h2 id="security">10. Security and privacy</h2>
+    <ul>
+      <li><strong>Direct, encrypted connections.</strong> Terminal input and output, screen video and audio, keystrokes, files and browser traffic travel directly between the connected devices over an encrypted connection. The developer’s servers never receive or relay this data.</li>
+      <li><strong>Verified pairing.</strong> When you pair, you confirm the other device with a verification code (or by scanning its QR code). After that, each connection is checked against the key saved when you paired.</li>
+      <li><strong>Per-device, per-feature permissions.</strong> Everything starts off. <strong>Force Disconnect</strong> and <strong>Unpair</strong> are always available, and the Mac’s menu bar icon offers <strong>Disconnect This Device</strong> and <strong>Disconnect All</strong>. The menu bar icon turns green while a device is connected.</li>
+      <li><strong>Protect JIKA on a shared screen.</strong> Turn on <strong>Block control of JIKA through screen sharing</strong> in the Mac’s <strong>Settings</strong> → <strong>Screen Sharing</strong> to make JIKA view-only for remote users. They can still control other apps.</li>
+      <li><strong>App Lock (iPhone and iPad)</strong>: turn on <strong>Lock with biometrics</strong> in <strong>Settings</strong> → <strong>General</strong> → <strong>App Lock</strong> to require Face ID or Touch ID when JIKA opens. If they can’t be used, your device passcode is used instead. You can also set <strong>Require authentication after</strong>. App Lock stays on even if you reinstall the app.</li>
+      <li><strong>Remove everything</strong>: <strong>Remove All Pairings</strong> in <strong>Settings</strong> → <strong>Connections</strong> removes all paired devices and their permissions.</li>
+    </ul>
+    <p>The <a href="/en/privacy/">Privacy Policy</a> explains what data goes where and what is stored on your devices.</p>
+
+    <h2 id="troubleshooting">11. Troubleshooting</h2>
+    <h3 id="trouble-connect">The Mac doesn’t appear or won’t connect</h3>
+    <ul>
+      <li>Check that JIKA is running on the Mac (its icon is in the menu bar) and that the Mac isn’t asleep.</li>
+      <li>Check that the method you want is on under <strong>Settings</strong> → <strong>Connections</strong> → <strong>Enabled connection methods</strong> on both devices.</li>
+      <li>If a Mac on your Apple Account doesn’t appear, open JIKA on the Mac, then refresh the list on the iPhone.</li>
+      <li>Over iCloud, the Mac can take 10 to 30 seconds to notice a request. Apple may delay push notifications.</li>
+      <li>JIKA connects the devices directly, without a relay server. If your network or firewall blocks a direct path, the connection fails. In that case, try <a href="#hotspot">Personal Hotspot</a> or a <a href="#lan">direct connection on your home network</a>.</li>
+      <li>If JIKA asks you to update, update JIKA on the device it names. If you see “Update JIKA on both devices, then register again using a new registration QR or invitation code from the Mac,” do exactly that.</li>
+    </ul>
+
+    <h3 id="trouble-register">The pairing buttons are disabled</h3>
+    <p>While <strong>Push notifications</strong> is off, you can’t pair with a QR code or an invitation code. Use <strong>Open Settings</strong>, go to <strong>Connections</strong>, and turn on <strong>Push notifications</strong> under <strong>Enabled connection methods</strong>. Pairing also has to wait until any other pairing or connection in progress finishes.</p>
+
+    <h3 id="trouble-direct">Personal Hotspot or same-Wi-Fi connections don’t work</h3>
+    <ul>
+      <li>Personal Hotspot: check that the Mac is joined to the iPhone’s Personal Hotspot over Wi-Fi, and that <strong>Connect directly over Personal Hotspot</strong> is on on both devices.</li>
+      <li>Same Wi-Fi: turn the switch on on both devices and add the network on both. On the iPhone, allow JIKA location access, including Precise Location.</li>
+      <li>In the iPhone’s Settings app, check that Local Network is on for JIKA.</li>
+    </ul>
+
+    <h3 id="trouble-features">Features show “Not allowed,” or you can’t type</h3>
+    <ul>
+      <li>Allow the feature for the device on the Mac under <strong>Share This Mac</strong> → <strong>Permissions</strong>.</li>
+      <li>If the terminal shows <strong>View only</strong>, set it to <strong>Input</strong>. If images won’t paste, also turn on <strong>Allow image paste</strong>.</li>
+      <li>If you see “The Mac has no shared terminal sessions,” open a terminal tab in JIKA on the Mac.</li>
+    </ul>
+
+    <h3 id="trouble-screen">The screen doesn’t appear, or you can’t control it</h3>
+    <ul>
+      <li>If “Waiting for video from the Mac…” doesn’t go away, the Mac may be asleep or screen recording may not be allowed. Check the <a href="#macos-permissions">macOS permissions</a> and tap <strong>Reload</strong>.</li>
+      <li>If the screen still doesn’t appear after you allow it, quit and reopen JIKA on the Mac, then select <strong>View</strong> or <strong>Control</strong> again under <strong>Permissions</strong>.</li>
+      <li>If you can’t control the screen, check that Screen Sharing is set to <strong>Control</strong> and that JIKA has Accessibility permission on the Mac.</li>
+    </ul>
+
+    <h3 id="debug-log">Debug log and version</h3>
+    <ul>
+      <li>iPhone and iPad: go to <strong>Settings</strong> → <strong>Support</strong> → <strong>Debug Log</strong> and choose <strong>Save Log</strong>. Find the version under <strong>About JIKA</strong> → <strong>Version</strong> (touch and hold to copy it).</li>
+      <li>Mac: save the log from <strong>Settings</strong> → <strong>Debug Log</strong>. The version appears at the bottom of the settings sidebar.</li>
+      <li>The log contains IP addresses and other connection details, so be careful when sharing it. It leaves your device only when you save or share it yourself.</li>
+    </ul>
+
+    <h2 id="support">12. Support</h2>
+    <p>If you’re stuck, or want to report a bug or suggest something, ask on <a href="https://discord.gg/way3w8HHer">Discord</a> or open an issue on <a href="https://github.com/hideden/jika/issues">GitHub Issues</a>. Include your devices and OS versions, your JIKA version, the connection method, and what happened. The source code is public on <a href="https://github.com/hideden/jika">GitHub</a>.</p>
+  </article></div></main>
+  <footer><div class="wrap footer-inner"><a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
+    <nav class="footer-links" aria-label="Footer"><a href="/en/keyboard/layouts/">Keyboard layouts</a><a href="/en/docs/">Guide</a><a href="/en/privacy/">Privacy Policy</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Support on Discord</a></nav>
+  </div></footer>
+</body>
+</html>

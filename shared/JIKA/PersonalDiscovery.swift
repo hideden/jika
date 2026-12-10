@@ -259,9 +259,12 @@ extension SessionModel {
         guard canExchangePersonalKeys, personalPairing == nil,
               device.kind == .mac, personalDevices.contains(where: { $0.id == device.id && $0.kind == .mac }) else { return }
         performPersonalAction(for: device.id) { store in
-            let exchange = try await store.beginExchange(source: self.ownFingerprint, target: device.id, sourceCode: self.ownCode)
+            // The comparison code covers the exchange id, so it must be this device's own random value.
+            let id = UUID()
+            let exchange = try await store.beginExchange(id: id, source: self.ownFingerprint, target: device.id,
+                                                         sourceCode: self.ownCode)
             try Task.checkCancellation()
-            guard self.canExchangePersonalKeys, exchange.source == self.ownFingerprint,
+            guard self.canExchangePersonalKeys, exchange.id == id, exchange.source == self.ownFingerprint,
                   exchange.target == device.id else { throw PersonalDeviceDirectoryError.invalidExchange }
             try self.presentPersonalExchange(exchange)
         }

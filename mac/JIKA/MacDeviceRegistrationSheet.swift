@@ -7,11 +7,28 @@ struct MacDeviceRegistrationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var method: KeyRegistrationMethod?
     @State private var needsInvitation = false
+    private let openPermissions: ((String) -> Void)?
+    private let unregister: ((String) -> Void)?
+    // The model only reports that a registration finished, so compare with the devices known when the invitation was issued.
+    @State private var knownDevices: Set<String> = []
+    @State private var registered: String?
+    @State private var confirmingRemoval = false
 
-    init(model: SessionModel, initialMethod: KeyRegistrationMethod? = nil) {
+    init(model: SessionModel, initialMethod: KeyRegistrationMethod? = nil,
+         openPermissions: ((String) -> Void)? = nil, unregister: ((String) -> Void)? = nil) {
         self.model = model
+        self.openPermissions = openPermissions
+        self.unregister = unregister
         _method = State(initialValue: initialMethod)
         _needsInvitation = State(initialValue: initialMethod != nil)
+    }
+
+    /// The device a finished registration added. One that registered again adds no entry, so fall back to the peer the registration selected.
+    nonisolated static func registeredDevice(known: Set<String>, current: [String], selected: String?) -> String? {
+        let added = current.filter { !known.contains($0) }
+        if added.count == 1 { return added[0] }
+        guard let selected, current.contains(selected), added.isEmpty || added.contains(selected) else { return nil }
+        return selected
     }
 
     private var canIssue: Bool {
@@ -79,17 +96,30 @@ struct MacDeviceRegistrationSheet: View {
         .onChange(of: canIssue, initial: true) { _, ready in
             guard ready, let method else { return }
             needsInvitation = false
+            knownDevices = Set(model.registeredPeerFingerprints)
             switch method {
             case .qr: model.issueMacRegistrationQR()
             case .code: model.issueMacRegistrationCode()
             }
         }
+        // Keep the answer from the moment of completion: the selected peer can change afterwards.
+        .onChange(of: model.registrationComplete) { _, complete in
+            registered = complete ? newlyRegistered : nil
+        }
+    }
+
+    private var newlyRegistered: String? {
+        Self.registeredDevice(known: knownDevices, current: model.registeredPeerFingerprints, selected: model.peerFingerprint)
     }
 
     @ViewBuilder private func invitation(_ method: KeyRegistrationMethod) -> some View {
         if model.registrationComplete {
-            Label("pairing.device.registered", systemImage: "checkmark.circle.fill")
-                .foregroundStyle(JIKAStyle.accent)
+            if let device = registered ?? newlyRegistered {
+                completion(device)
+            } else {
+                Label("pairing.device.registered", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(JIKAStyle.accentText)
+            }
         } else if model.registrationFingerprintCheck != nil {
             RegistrationFingerprintConfirmation(model: model) {
                 self.method = nil
@@ -117,7 +147,7 @@ struct MacDeviceRegistrationSheet: View {
                 VStack(alignment: .leading, spacing: 11) {
                     guide(1, L("device.add.open.app.hint"))
                     guide(2, L("pairing.scan.add.mac.hint"))
-                    guide(3, L("pairing.compare.screens.hint"))
+                    guide(3, L("pairing.qr.result.hint"))
                     if let deadline = model.registrationDeadline {
                         GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
                                                identifier: "registration.remaining")
@@ -136,6 +166,10 @@ struct MacDeviceRegistrationSheet: View {
             CopyButton(title: L("invitation.code.copy"), value: code)
             Text("connection.code.fingerprint.deadline")
                 .font(.callout).foregroundStyle(JIKAStyle.muted)
+            if let deadline = model.registrationDeadline {
+                GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
+                                       identifier: "registration.remaining")
+            }
         } else if model.personalPairing != nil {
             Text("pairing.device.in.progress")
         } else if model.phase != .idle && model.phase != .ended {
@@ -144,6 +178,55 @@ struct MacDeviceRegistrationSheet: View {
             ProgressView("invitation.preparing")
         } else {
             reissue(method)
+        }
+    }
+
+    /// Names the device and leads to its permissions, which a new registration leaves all off.
+    private func completion(_ fingerprint: String) -> some View {
+        let name = model.rememberedDisplayName(for: fingerprint)
+            ?? model.deviceListPeople.lazy.compactMap { $0.devices.first { $0.id == fingerprint }?.displayName }.first
+            ?? L(.deviceGeneratedName(String(fingerprint.prefix(8))))
+        let start = groupedFingerprint(String(fingerprint.prefix(16)))
+        let services = model.receiverServices(for: fingerprint)
+        // A device that registers again keeps what it was allowed before.
+        let hasGrants = services.terminalEnabled || services.screenEnabled || model.browserAllowed(for: fingerprint) ||
+            model.sharedFolders(for: fingerprint).contains { $0.access != .off }
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "checkmark.circle").font(.system(size: 24))
+                .foregroundStyle(JIKAStyle.accentText).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(.pairingDeviceRegisteredNamed(name))
+                    .font(.system(size: 15, weight: .bold)).foregroundStyle(JIKAStyle.ink)
+                    .accessibilityIdentifier("registration.completed.name")
+                Text(hasGrants ? L(.pairingDeviceRegisteredKeptAllowed(start)) : L(.pairingDeviceRegisteredNoneAllowed(start)))
+                    .font(.system(size: 12)).foregroundStyle(JIKAStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 12) {
+                    if let openPermissions {
+                        Button("permissions.set.up") { openPermissions(fingerprint) }
+                            .buttonStyle(JIKAPrimaryButtonStyle(toolbar: true))
+                            .keyboardShortcut(.defaultAction)
+                            .accessibilityIdentifier("registration.completed.permissions")
+                    }
+                    if unregister != nil {
+                        Button { confirmingRemoval = true } label: {
+                            Text("pairing.unpair.unrecognized").font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(JIKAStyle.accentText).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("registration.completed.unregister")
+                    }
+                }
+                .padding(.top, 6)
+            }
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .confirmationDialog(L(.pairingUnpairNamedPrompt(name)), isPresented: $confirmingRemoval, titleVisibility: .visible) {
+            Button("pairing.unpair", role: .destructive) { unregister?(fingerprint) }
+            Button("action.cancel", role: .cancel) {}
+        } message: {
+            Text(.pairingUnpairFingerprintWarning(String(fingerprint.prefix(8))))
         }
     }
 

@@ -54,42 +54,6 @@ struct PairingResetSection: View {
 }
 
 @MainActor
-struct RegisteredConnectionSettings: View {
-    @ObservedObject var model: SessionModel
-    private func enabled(_ route: ConnectionRoute) -> Binding<Bool> {
-        Binding(get: { route.isEnabled(in: model.cloudPreferences) },
-                set: { route.setEnabled($0, in: model.cloudPreferences) })
-    }
-
-    var body: some View {
-        LANConnectionSettings {
-            Toggle(isOn: enabled(.icloud)) { Text(verbatim: "iCloud") }
-                .accessibilityIdentifier("settings.connection.icloud")
-            Toggle("connection.method.push", isOn: enabled(.apns))
-                .accessibilityIdentifier("settings.connection.apns")
-            Toggle("guest.connection.title", isOn: enabled(.guest))
-                .accessibilityIdentifier("settings.connection.guest")
-            Toggle("connection.hotspot.enabled", isOn: enabled(.hotspot))
-                .accessibilityIdentifier("settings.connection.hotspotDirect")
-        }
-        if enabled(.icloud).wrappedValue && enabled(.apns).wrappedValue {
-            Section {
-                Picker("connection.method.preferred", selection: $model.prefersAPNsOverICloud) {
-                    Text(verbatim: "iCloud").tag(false)
-                    Text("connection.method.push").tag(true)
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.connection.preferredSignaling")
-            } header: {
-                Text("connection.paired.macs.title")
-            } footer: {
-                Text("connection.method.fallback.hint")
-            }
-        }
-    }
-}
-
-@MainActor
 struct PersonalPairingConfirmation: View {
     @ObservedObject var model: SessionModel
     let prompt: PersonalPairingPrompt
@@ -104,7 +68,7 @@ struct PersonalPairingConfirmation: View {
             if let code = prompt.comparisonCode {
                 PairingCodePanel(code: code, peerName: prompt.peerName,
                                  peerSymbol: prompt.isIncoming ? "rectangle.connected.to.line.below" : "desktopcomputer",
-                                 identifier: "pair.personal.comparison")
+                                 identifier: "pair.personal.comparison", registers: true, confirmed: prompt.approved)
                 if prompt.approved {
                     BusyRow(text: L("pairing.peer.confirmation.waiting"))
                 } else {
@@ -144,7 +108,7 @@ struct RegistrationFingerprintConfirmation: View {
                 let isHost = check.ownerFingerprint == model.ownFingerprint
                 PairingCodePanel(code: check.comparisonCode, peerName: isHost ? L("device.remote.title") : L("device.remote.mac"),
                                  peerSymbol: isHost ? "rectangle.connected.to.line.below" : "desktopcomputer",
-                                 identifier: "registration.fingerprint.comparison")
+                                 identifier: "registration.fingerprint.comparison", registers: true, confirmed: check.approved)
                 DisclosureGroup("pairing.fingerprints.show") {
                     VStack(alignment: .leading, spacing: 8) {
                         Fingerprint(label: L("pairing.fingerprint.local"), value: model.ownFingerprint)
@@ -175,7 +139,8 @@ struct RegistrationFingerprintConfirmation: View {
 }
 
 struct DeviceConnectionDiagram: View {
-    enum State { case waiting, connected, failed }
+    /// `unconfirmed` shows a comparison code that the user of this device has not approved yet.
+    enum State { case waiting, unconfirmed, connected, failed }
 
     let localName: String
     let peerName: String
@@ -189,13 +154,25 @@ struct DeviceConnectionDiagram: View {
     #else
     static var localDeviceLabel: String { UIDevice.current.userInterfaceIdiom == .pad ? L("device.this.ipad") : L("device.this.iphone") }
     static var localDeviceSymbol: String { UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone" }
+    /// The product name alone, for sentences that say "this iPhone" in the middle.
+    static var localDeviceModel: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
     #endif
 
     private var color: Color {
         switch state {
         case .waiting: JIKAStyle.muted
+        case .unconfirmed: JIKAStyle.warning
         case .connected: JIKAStyle.accentText
         case .failed: JIKAStyle.danger
+        }
+    }
+
+    private var markerSymbol: String {
+        switch state {
+        case .waiting: "ellipsis"
+        case .unconfirmed: "questionmark"
+        case .connected: "lock"
+        case .failed: "xmark"
         }
     }
 
@@ -204,13 +181,7 @@ struct DeviceConnectionDiagram: View {
             device(localName, Self.localDeviceSymbol)
             HStack(spacing: 0) {
                 connector
-                Image(systemName: state == .connected ? "lock" : state == .waiting ? "ellipsis" : "xmark")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(state == .waiting ? JIKAStyle.accentText : color)
-                    .frame(width: 32, height: 32)
-                    .overlay {
-                        Circle().strokeBorder(state == .waiting ? JIKAStyle.separatorStrong : lineColor, lineWidth: 1.5)
-                    }
+                marker
                 connector
             }
             .frame(height: 44)
@@ -221,6 +192,27 @@ struct DeviceConnectionDiagram: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(Text(verbatim: [localName, peerName].formatted(.list(type: .and))))
+        .accessibilityValue(state == .unconfirmed ? Text("pairing.unconfirmed") : Text(verbatim: ""))
+    }
+
+    @ViewBuilder private var marker: some View {
+        if state == .unconfirmed, !typeSize.isAccessibilitySize {
+            // Words in place of the circled icon: before approval nothing here should read as a secured link.
+            Text("pairing.unconfirmed")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 8)
+        } else {
+            Image(systemName: markerSymbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(state == .waiting ? JIKAStyle.accentText : color)
+                .frame(width: 32, height: 32)
+                .overlay {
+                    Circle().strokeBorder(state == .waiting ? JIKAStyle.separatorStrong : lineColor, lineWidth: 1.5)
+                }
+        }
     }
 
     private func device(_ label: String, _ symbol: String) -> some View {
@@ -235,7 +227,13 @@ struct DeviceConnectionDiagram: View {
         .frame(minWidth: 52, idealWidth: 88, maxWidth: typeSize.isAccessibilitySize ? .infinity : 88)
     }
 
-    private var lineColor: Color { state == .connected ? JIKAStyle.accent : color }
+    private var lineColor: Color {
+        switch state {
+        case .connected: JIKAStyle.accent
+        case .unconfirmed: JIKAStyle.muted
+        case .waiting, .failed: color
+        }
+    }
 
     private var connector: some View {
         GeometryReader { proxy in
@@ -254,6 +252,12 @@ struct PairingCodePanel: View {
     let peerName: String
     var peerSymbol = "desktopcomputer"
     let identifier: String
+    /// A guest connects without being registered, so the mismatch warning names a different action.
+    var registers = false
+    /// Whether the user of this device has approved the code. Only then may the diagram show a secured link.
+    var confirmed = false
+    /// The warning tells the user to choose "Doesn't match", so it belongs only next to the decision buttons.
+    var showsMismatchHint = true
     #if os(macOS)
     @ScaledMetric(relativeTo: .title2) private var tileTextSize: CGFloat = 26
     #else
@@ -264,10 +268,14 @@ struct PairingCodePanel: View {
         code.split(whereSeparator: { $0 == "-" || $0.isWhitespace }).map(String.init)
     }
 
+    private var mismatchHint: LocalizedStringKey {
+        registers ? "pairing.codes.mismatch.hint" : "guest.codes.mismatch.hint"
+    }
+
     var body: some View {
         VStack(spacing: 14) {
             DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: peerName,
-                                    peerSymbol: peerSymbol, state: .connected)
+                                    peerSymbol: peerSymbol, state: confirmed ? .connected : .unconfirmed)
             Text("pairing.verification.code").font(.caption).tracking(0.8).foregroundStyle(JIKAStyle.muted)
             ViewThatFits(in: .horizontal) {
                 tileRows(columns: 3)
@@ -287,6 +295,16 @@ struct PairingCodePanel: View {
                 .foregroundStyle(JIKAStyle.ink)
             Text("pairing.compare.remotely.hint")
                 .font(.footnote).foregroundStyle(JIKAStyle.muted)
+            if !confirmed && showsMismatchHint {
+                Label(mismatchHint, systemImage: "exclamationmark.shield")
+                    .font(.footnote).foregroundStyle(JIKAStyle.warning)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).padding(.vertical, 8)
+                    .background(JIKAStyle.warning.opacity(0.1), in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
+                    .accessibilityIdentifier(identifier + ".mismatchHint")
+            }
         }
         .multilineTextAlignment(.center)
         .padding(.vertical, 6)

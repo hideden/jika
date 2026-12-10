@@ -14,9 +14,41 @@ struct QRScanner: View {
     @Environment(\.scenePhase) private var scenePhase
     private var cameraWindowVisible: Bool { scenePhase != .background }
     #endif
+    @Environment(\.openURL) private var openURL
     @State private var camera: QRCamera?
     @State private var status = CameraStatus.starting
     @State private var retryCount = 0
+
+    /// A restricted camera cannot be allowed by the user, so only a denial leads to Settings.
+    static func offersCameraSettings(for authorization: AVAuthorizationStatus) -> Bool {
+        authorization == .denied
+    }
+
+    #if os(macOS)
+    private static var cameraSettingsTitle: LocalizedStringKey { "settings.system.open" }
+    static var cameraSettingsURL: URL? {
+        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera")
+    }
+    #else
+    private static var cameraSettingsTitle: LocalizedStringKey { "settings.open" }
+    static var cameraSettingsURL: URL? { URL(string: UIApplication.openSettingsURLString) }
+    #endif
+
+    private func failure(_ reason: String) -> some View {
+        VStack(spacing: 12) {
+            Text(reason)
+                .fixedSize(horizontal: false, vertical: true)
+            if Self.offersCameraSettings(for: AVCaptureDevice.authorizationStatus(for: .video)),
+               let url = Self.cameraSettingsURL {
+                Button(Self.cameraSettingsTitle) { openURL(url) }
+                    .buttonStyle(JIKAPrimaryButtonStyle())
+            }
+            // Returning from System Settings on macOS does not restart the camera by itself.
+            Button("camera.retry") { retryCount += 1 }
+                .buttonStyle(.bordered)
+        }
+        .padding()
+    }
 
     var body: some View {
         ZStack {
@@ -42,12 +74,11 @@ struct QRScanner: View {
                 Text("camera.paused")
                     .padding()
             case .failed(let reason):
-                VStack(spacing: 12) {
-                    Text(reason)
-                    Button("camera.retry") { retryCount += 1 }
-                        .buttonStyle(.bordered)
+                // The scanner is a small fixed square; at large text sizes the message scrolls.
+                ViewThatFits(in: .vertical) {
+                    failure(reason)
+                    ScrollView { failure(reason) }
                 }
-                .padding()
             }
         }
         .foregroundStyle(.white)

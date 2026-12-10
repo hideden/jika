@@ -5,6 +5,7 @@ struct MacOutgoingDeviceList: View {
     @ObservedObject var connections: MacConnections
     let open: (MacDestination) -> Void
     let addMac: () -> Void
+    var openConnectionSettings: (() -> Void)? = nil
 
     private struct Device: Identifiable {
         let id: MacDestination
@@ -30,29 +31,43 @@ struct MacOutgoingDeviceList: View {
     var body: some View {
         let setup = connections.registered.setup
         let devices = devices
+        // The list of this Apple Account's Macs comes from iCloud, so there is nothing to refresh without it.
+        let refreshBlocked = setup.isConnectionRouteEnabled(.icloud) ? nil : L("device.refresh.blocked.icloud.off")
+        let addBlocked = MacRegistrationBlocker(setup)
         VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 12) {
-                Text("connection.connect.other.mac")
-                    .font(.title2.bold())
-                    .foregroundStyle(JIKAStyle.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Button {
-                    connections.registered.refresh()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
+            VStack(alignment: .trailing, spacing: 6) {
+                HStack(spacing: 12) {
+                    Text("connection.connect.other.mac")
+                        .font(.title2.bold())
+                        .foregroundStyle(JIKAStyle.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button {
+                        connections.registered.refresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                    }
+                    .disabled(refreshBlocked != nil)
+                    .help(refreshBlocked ?? L("device.refresh"))
+                    .accessibilityLabel("device.refresh")
+                    .accessibilityIdentifier("pair.personal.refresh")
+                    Button(action: addMac) {
+                        Label("pairing.add.mac", systemImage: "plus")
+                    }
+                    .disabled(addBlocked != nil)
+                    .accessibilityIdentifier("mac.connect.device.add")
                 }
-                .disabled(!setup.isConnectionRouteEnabled(.icloud))
-                .help("device.refresh")
-                .accessibilityLabel("device.refresh")
-                .accessibilityIdentifier("pair.personal.refresh")
-                Button(action: addMac) {
-                    Label("pairing.add.mac", systemImage: "plus")
+                .buttonStyle(MacDashboardToolbarButton())
+                if let addBlocked {
+                    MacDisabledReason(message: addBlocked.message,
+                                      openSettings: addBlocked.opensSettings ? openConnectionSettings : nil)
+                        .accessibilityIdentifier("mac.connect.device.add.blocked")
                 }
-                .disabled(!setup.canSetUpPush)
-                .accessibilityIdentifier("mac.connect.device.add")
+                if let refreshBlocked {
+                    MacDisabledReason(message: refreshBlocked, openSettings: openConnectionSettings)
+                        .accessibilityIdentifier("pair.personal.refresh.blocked")
+                }
             }
-            .buttonStyle(MacDashboardToolbarButton())
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     deviceList(devices)

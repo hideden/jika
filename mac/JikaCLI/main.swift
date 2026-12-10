@@ -20,6 +20,13 @@ struct CommandError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+// Replies can carry text from another device. Keep it from driving the terminal.
+func terminalSafe(_ text: String) -> String {
+    String(String.UnicodeScalarView(text.unicodeScalars.filter {
+        $0 == "\n" || $0 == "\t" || !($0.value < 0x20 || (0x7F...0x9F).contains($0.value))
+    }))
+}
+
 func containingApp() throws -> Bundle {
     var size: UInt32 = 0
     _ = _NSGetExecutablePath(nil, &size)
@@ -88,7 +95,7 @@ func runPeerCommand(_ command: String, args: ArraySlice<String>) throws {
     request["target"] = fields["--to"]
     if command == "browser" {
         request["url"] = value
-        print(try commandReply(Int8(JikaBrowser), request: request, expecting: "opened"))
+        print(terminalSafe(try commandReply(Int8(JikaBrowser), request: request, expecting: "opened")))
         return
     }
     let path = value
@@ -99,7 +106,7 @@ func runPeerCommand(_ command: String, args: ArraySlice<String>) throws {
     guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw CommandError("Choose a regular file. Package an app as a ZIP first.") }
     request["folder"] = fields["--folder"]
     let sending = command == "send"
-    print(try commandReply(Int8(sending ? JikaSend : JikaOpen), request: request, file: file, expecting: sending ? "saved" : "opened"))
+    print(terminalSafe(try commandReply(Int8(sending ? JikaSend : JikaOpen), request: request, file: file, expecting: sending ? "saved" : "opened")))
 }
 
 func commandReply(_ mode: Int8, request: [String: String] = [:], file: Int32 = -1, expecting key: String) throws -> String {
@@ -136,11 +143,11 @@ do {
         guard jika_send_mode(fd, Int8(JikaMCP), -1) == 0 else { throw POSIXError(.EPIPE) }
         DispatchQueue.global().async { relay(STDIN_FILENO, to: fd); shutdown(fd, SHUT_WR) }
         relay(fd, to: STDOUT_FILENO)
-    case "list" where args.count == 1: print(try commandReply(Int8(JikaList), expecting: "devices"))
+    case "list" where args.count == 1: print(terminalSafe(try commandReply(Int8(JikaList), expecting: "devices")))
     case let command? where ["send", "open", "browser"].contains(command): try runPeerCommand(command, args: args.dropFirst())
     default: throw CommandError(usage)
     }
 } catch {
-    FileHandle.standardError.write(Data(("jika: " + error.localizedDescription + "\n").utf8))
+    FileHandle.standardError.write(Data(("jika: " + terminalSafe(error.localizedDescription) + "\n").utf8))
     exit(1)
 }

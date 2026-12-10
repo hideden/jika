@@ -174,6 +174,77 @@ final class MacConnectPushTests: XCTestCase {
         XCTAssertTrue(filename.hasSuffix(".txt"), filename)
     }
 
+    func testDirectStatusNamesTheNetworkThatQualifies() throws {
+        var rules = LANConnectionRules()
+        rules.isEnabled = true
+        rules.addSSID("home-5G")
+        let onListedWiFi = LANDirectStatus(allowed: true, currentSSIDs: ["home-5G"], rules: rules)
+        XCTAssertEqual(onListedWiFi, .wifi("home-5G"))
+        XCTAssertTrue(onListedWiFi.qualifies)
+        // A listed gateway qualifies a network whose Wi-Fi name is not on the list, or that has none.
+        XCTAssertEqual(LANDirectStatus(allowed: true, currentSSIDs: ["cafe"], rules: rules), .network)
+        XCTAssertEqual(LANDirectStatus(allowed: true, currentSSIDs: [], rules: rules), .network)
+        let elsewhere = LANDirectStatus(allowed: false, currentSSIDs: ["cafe"], rules: rules)
+        XCTAssertEqual(elsewhere, .unlistedWiFi("cafe"))
+        XCTAssertFalse(elsewhere.qualifies)
+        XCTAssertEqual(LANDirectStatus(allowed: false, currentSSIDs: [], rules: rules), .unavailable)
+        // The monitor decides. A listed name alone does not claim that a direct connection works.
+        XCTAssertEqual(LANDirectStatus(allowed: false, currentSSIDs: ["home-5G"], rules: rules), .unavailable)
+    }
+
+    func testNetworkListStaysFoldedUntilDirectConnectionsAreOn() async throws {
+        let controller = NSHostingController(rootView: Form {
+            LANConnectionSettings { EmptyView() }
+        }.formStyle(.grouped))
+        controller.sizingOptions = []
+        let window = NSWindow(contentViewController: controller)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.setContentSize(NSSize(width: 660, height: 620))
+        window.makeKeyAndOrderFront(nil)
+        try await Task.sleep(for: .milliseconds(300))
+
+        _ = try label(L("lan.direct.enabled"), in: window)
+        // The list follows the app-wide switch, which this test leaves as it found it.
+        if LANConnectionMonitor.shared.rules.isEnabled {
+            _ = try label(L("lan.manual.add"), in: window)
+        } else {
+            XCTAssertFalse(try isShowing(L("lan.manual.add"), in: window))
+            XCTAssertFalse(try isShowing(L("lan.gateway.access"), in: window))
+        }
+        // Manual entry opens only on request, so its type picker is hidden either way.
+        XCTAssertFalse(try isShowing(L("lan.entry.type"), in: window))
+    }
+
+    func testHelpMenuOpensTheSiteAndThePrivacyPolicy() throws {
+        let local = try identity()
+        let defaults = try preferences()
+        let setup = SessionModel(role: .mac, identityProvider: { local }, cloudPreferences: defaults,
+                                 pushRouteStore: TestPushRoutes())
+        let delegate = JIKAAppDelegate(model: setup, preferences: defaults)
+        let oldMenu = NSApp.mainMenu, oldWindows = NSApp.windowsMenu, oldServices = NSApp.servicesMenu
+        let oldHelp = NSApp.helpMenu
+        defer {
+            NSApp.windowsMenu = oldWindows
+            NSApp.servicesMenu = oldServices
+            NSApp.helpMenu = oldHelp
+            NSApp.mainMenu = oldMenu
+        }
+        delegate.installMainMenu()
+        let help = try XCTUnwrap(NSApp.mainMenu?.item(withTitle: L("menu.help"))?.submenu)
+        XCTAssertTrue(NSApp.helpMenu === help)
+        for title in [L("about.support"), L("about.privacy")] {
+            let item = try XCTUnwrap(help.item(withTitle: title), title)
+            XCTAssertTrue(item.target === delegate)
+            XCTAssertTrue(delegate.validateMenuItem(item))
+        }
+        XCTAssertEqual(JIKALinks.site(for: Locale(identifier: "ja_JP")).absoluteString, "https://jika.hideden.dev/")
+        XCTAssertEqual(JIKALinks.site(for: Locale(identifier: "en_US")).absoluteString, "https://jika.hideden.dev/en/")
+        XCTAssertEqual(JIKALinks.privacy(for: Locale(identifier: "ja_JP")).absoluteString, "https://jika.hideden.dev/privacy/")
+        XCTAssertEqual(JIKALinks.privacy(for: Locale(identifier: "fr_FR")).absoluteString, "https://jika.hideden.dev/en/privacy/")
+        XCTAssertEqual(JIKALinks.docs(for: Locale(identifier: "ja_JP")).absoluteString, "https://jika.hideden.dev/docs/")
+    }
+
     func testAddButtonOpensRegistrationWithQRAndInvitationCodeChoices() async throws {
         let local = try identity()
         let setup = SessionModel(role: .mac, identityProvider: { local }, cloudPreferences: try preferences(),
@@ -277,6 +348,18 @@ final class MacConnectPushTests: XCTestCase {
                 try click(label(L("action.done"), in: sheet), in: sheet)
                 try await Task.sleep(for: .milliseconds(250))
                 XCTAssertNil(window.attachedSheet)
+
+                // The Gatekeeper check for files from this Mac closes the device settings.
+                func scrollViews(in view: NSView) -> [NSScrollView] {
+                    (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrollViews(in:))
+                }
+                let detail = try XCTUnwrap(scrollViews(in: try XCTUnwrap(window.contentView))
+                    .max { $0.documentView?.frame.height ?? 0 < $1.documentView?.frame.height ?? 0 })
+                let document = try XCTUnwrap(detail.documentView)
+                document.scroll(NSPoint(x: 0, y: document.isFlipped ? document.frame.height : 0))
+                try await Task.sleep(for: .milliseconds(200))
+                _ = try label(L("files.gatekeeper.check"), in: window)
+                try attachImage(of: window, named: "mac-paired-detail-gatekeeper")
             }
             try click(label(L("connection.connect.other.mac"), in: window), in: window)
             try await Task.sleep(for: .milliseconds(150))
@@ -358,12 +441,13 @@ final class MacConnectPushTests: XCTestCase {
         _ = try label(L("mcp.device.permissions"), in: window, region: detail)
         _ = try label(L("mcp.viewer.incoming"), in: window, region: detail)
         _ = try label(L("connection.connect"), in: window, region: detail)
+        try attachImage(of: window, named: "paired-mac-device-settings")
         let guestSection = CGRect(x: 0, y: 0, width: sidebar.width, height: 0.65)
-        try await select(L("screen.share.this.mac"), region: guestSection)
+        try await select(L("guest.invite.action"), region: guestSection)
         try await select(L("exchange.manual.receive"), region: sidebar)
         XCTAssertEqual(navigation.destination, .guestInvitation(.manual))
         XCTAssertNotNil(guests.pending(.manual))
-        try await select(L("screen.share.this.mac"), region: guestSection)
+        try await select(L("guest.invite.action"), region: guestSection)
         try await select(L("device.add.new"), region: sidebar)
         try await select(L("invitation.code.issue"), region: sidebar)
         XCTAssertNotNil(window.attachedSheet)
@@ -477,23 +561,36 @@ final class MacConnectPushTests: XCTestCase {
 
     // SwiftUI does not vend NSButton instances for plain sidebar or sheet buttons.
     // Locate the pixels rendered by this test window so that clicks track its actual layout.
-    private func label(_ title: String, in window: NSWindow, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) throws -> NSPoint {
+    private func recognizedLines(in window: NSWindow, region: CGRect) throws -> [VNRecognizedText] {
         let content = try XCTUnwrap(window.contentView)
         content.layoutSubtreeIfNeeded()
         content.displayIfNeeded()
         let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds),
-                                   "Could not render \(title) at \(content.bounds)")
+                                   "Could not render the window at \(content.bounds)")
         content.cacheDisplay(in: content.bounds, to: bitmap)
         let image = try XCTUnwrap(bitmap.cgImage)
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["ja-JP", "en-US"]
         try VNImageRequestHandler(cgImage: image).perform([request])
-        let lines = (request.results ?? []).filter {
+        return (request.results ?? []).filter {
             region.contains(CGPoint(x: $0.boundingBox.midX, y: $0.boundingBox.midY))
         }.compactMap { $0.topCandidates(1).first }
-        let search = title.filter { !$0.isWhitespace }
-        let match = try XCTUnwrap(lines.first { $0.string.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(search) },
+    }
+
+    private func matches(_ line: VNRecognizedText, _ title: String) -> Bool {
+        line.string.filter { !$0.isWhitespace }.localizedCaseInsensitiveContains(title.filter { !$0.isWhitespace })
+    }
+
+    /// For absence checks: unlike `label`, a missing title records no failure.
+    private func isShowing(_ title: String, in window: NSWindow) throws -> Bool {
+        try recognizedLines(in: window, region: CGRect(x: 0, y: 0, width: 1, height: 1)).contains { matches($0, title) }
+    }
+
+    private func label(_ title: String, in window: NSWindow, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)) throws -> NSPoint {
+        let content = try XCTUnwrap(window.contentView)
+        let lines = try recognizedLines(in: window, region: region)
+        let match = try XCTUnwrap(lines.first { matches($0, title) },
                                   "Visible text: " + lines.map(\.string).joined(separator: " • "))
         let rect = try XCTUnwrap(match.boundingBox(for: match.string.startIndex..<match.string.endIndex)?.boundingBox)
         let bounds = content.bounds

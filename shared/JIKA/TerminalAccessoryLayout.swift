@@ -79,8 +79,10 @@ struct TerminalAccessoryLayout: Equatable {
         return [
             key("dictation", L("keyboard.dictation"), L("keyboard.dictation")),
             key("paste", L("action.paste"), L("action.paste")),
-            key("escape", "Esc", L("keyboard.escape")), key("tab", "Tab", L("keyboard.tab")),
-            key("backtab", "⇧Tab", L("keyboard.shift.tab")),
+            key("escape", "Esc", L("keyboard.escape")),
+            // Tab and ⇧Tab are off by default; they can be added back in the row's settings.
+            key("tab", "Tab", L("keyboard.tab"), optional: true),
+            key("backtab", "⇧Tab", L("keyboard.shift.tab"), optional: true),
             key("left", "←", L("keyboard.left")), key("down", "↓", L("keyboard.down")),
             key("up", "↑", L("keyboard.up")), key("right", "→", L("keyboard.right")),
             key("commandEnter", "⌘⏎", "Command+Enter"), key("enter", "⏎", L("keyboard.return")),
@@ -138,14 +140,17 @@ struct TerminalAccessoryLayout: Equatable {
 final class TerminalAccessoryPreferences: ObservableObject {
     static let shared = TerminalAccessoryPreferences()
     static let screenClosed = TerminalAccessoryPreferences(scope: .screenClosed)
+    /// Version 2 took Tab and ⇧Tab out of the screen-sharing closed row's defaults.
+    private static let storageVersion = 2
     @Published private(set) var layout: TerminalAccessoryLayout
     private let defaults: UserDefaults
 
     init(scope: TerminalAccessoryLayout.Scope = .terminal, defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let stored = defaults.dictionary(forKey: scope.storageKey),
-           let order = stored["order"] as? [String], let hidden = stored["hidden"] as? [String] {
-            layout = TerminalAccessoryLayout(scope: scope, order: order, hidden: Set(hidden))
+           let order = stored["order"] as? [String], var hidden = (stored["hidden"] as? [String]).map(Set.init) {
+            if scope == .screenClosed, (stored["version"] as? Int ?? 1) < 2 { hidden.formUnion(["tab", "backtab"]) }
+            layout = TerminalAccessoryLayout(scope: scope, order: order, hidden: hidden)
         } else {
             layout = TerminalAccessoryLayout(scope: scope)
         }
@@ -153,7 +158,8 @@ final class TerminalAccessoryPreferences: ObservableObject {
 
     func save(_ next: TerminalAccessoryLayout) {
         guard next.scope == layout.scope, next != layout else { return }
-        defaults.set(["order": next.order, "hidden": next.hidden.sorted()], forKey: next.scope.storageKey)
+        defaults.set(["order": next.order, "hidden": next.hidden.sorted(), "version": Self.storageVersion] as [String: Any],
+                     forKey: next.scope.storageKey)
         layout = next
     }
 }

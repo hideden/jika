@@ -49,6 +49,15 @@
     </array>
     <key>LSSupportsOpeningDocumentsInPlace</key>
     <true/>
+    <key>ITSAppUsesNonExemptEncryption</key>
+    <false/>
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+        <key>UISceneConfigurations</key>
+        <dict/>
+    </dict>
     <key>JIKACloudKitContainerIdentifier</key>
     <string>$(JIKA_CLOUDKIT_CONTAINER)</string>
     <key>NSFaceIDUsageDescription</key>

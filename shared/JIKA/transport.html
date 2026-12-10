@@ -336,7 +336,9 @@
             guestControlGrant: "", guestAdvertisedGrant: "", guestInputSequence: 0,
             guestDefinitionInput: false, guestDirectTrackpad: false, advertisedDirectTrackpad: false, guestThreeFingerTrackpad: false,
             takeInputCredit: packetBudget(guestInputBurst, guestInputsPerSecond),
-            takeOutputCredit: packetBudget(8, 60)
+            takeOutputCredit: packetBudget(8, 60),
+            takeMessageCredit: packetBudget(8, 2),
+            takeNameCredit: packetBudget(6, 0.5)
         };
         active = session;
         if (stunURL && window.webkit?.messageHandlers?.gatewayMapping) {
@@ -1586,6 +1588,8 @@
                 channel.close();
                 return;
             }
+            // The app persists every accepted name; excess frames are dropped.
+            if (!session.takeNameCredit()) return;
             // Manual peers may finish their fingerprint confirmation at different times.
             session.receivedPeerName = true;
             if (session.localDisplayName) emit(session, "peerDisplayName", data);
@@ -1890,7 +1894,7 @@
                 fail(session, "transport.message.too.large");
                 return;
             }
-            if (session.route) emit(session, "message", event.data);
+            if (session.route) { if (session.takeMessageCredit()) emit(session, "message", event.data); }
             else if (session.pending.length < 8) session.pending.push(event.data);
             else fail(session, "transport.message.unverified.limit");
         };
@@ -1963,9 +1967,10 @@
         if (channel.readyState === "open") publishVideoViewport(session);
     }
 
+    // Clipboard sync outlives a paused viewer: it needs a shared, awake screen and the control grant, not the video.
     function clipboardAuthorized(session, grant) {
         return !!grant && session.clipboardSupported && session.guestControlGrant === grant &&
-            session.guestControl?.readyState === "open" && screenAudioAuthorized(session) && cursorScreenVisible(session);
+            session.guestControl?.readyState === "open" && screenAudioAuthorized(session) && sharedScreenAwake(session);
     }
 
     function closeClipboard(session) {
@@ -2085,9 +2090,13 @@
         cursor.announcedMode = cursor.mode;
     }
 
-    function cursorScreenVisible(session) {
-        return !session.displayAsleep && !session.viewerPaused && (session.mode === "guestScreen" ? session.screenAvailable === true :
+    function sharedScreenAwake(session) {
+        return !session.displayAsleep && (session.mode === "guestScreen" ? session.screenAvailable === true :
             Boolean(session.registeredScreenID && (session.role === "offer" || session.guestControl)));
+    }
+
+    function cursorScreenVisible(session) {
+        return !session.viewerPaused && sharedScreenAwake(session);
     }
 
     function publishCursorPosition(session) {
@@ -2164,7 +2173,6 @@
             if (data !== "viewing" && data !== "paused") { channel.close(); return; }
             countReceived(session, data);
             session.viewerPaused = data === "paused";
-            if (session.viewerPaused) closeClipboard(session);
             if (session.viewerPaused) session.guestVideoNeedsKeyframe = true;
             publishViewerActivity(session);
         };
@@ -3246,7 +3254,6 @@
                 throw Error("transport.screen.connection.missing");
             }
             session.viewerPaused = paused === "1";
-            if (session.viewerPaused) closeClipboard(session);
             session.guestVideoNeedsKeyframe = true;
             publishViewerActivity(session);
             if (session.viewerPaused && session.guestVideoPacket) session.guestVideoPacket.bytes = null;

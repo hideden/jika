@@ -8,6 +8,14 @@ import UserNotifications
 enum JIKAApp {
     @MainActor
     static func main() {
+        #if DEBUG
+        let hostsUnitTests = ProcessInfo.processInfo.environment["JIKA_UNIT_TEST_HOST"] == "1"
+        #else
+        let hostsUnitTests = false
+        #endif
+        if !hostsUnitTests {
+            MacLaunchPreferences.settleSkipShellOnLaunch(in: .standard, domain: Bundle.main.bundleIdentifier)
+        }
         let app = NSApplication.shared
         let delegate = JIKAAppDelegate()
         app.delegate = delegate
@@ -22,6 +30,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var mcpListener: MCPListener?
     private var statusItem: NSStatusItem?
     private var statusConnectionObservation: AnyCancellable?
+    private var statusIcon: MenuBarStatusIcon?
     private let hotspotAdvertiser = HotspotSignaling.Advertiser()
     private var hotspotObservation: AnyCancellable?
     private var pushRouteObservation: AnyCancellable?
@@ -64,18 +73,16 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         MacDisplayAwakeController.shared.start()
         installMainMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.button?.toolTip = JIKABrand.name
-        item.button?.setAccessibilityLabel(JIKABrand.name)
-
         item.menu = makeStatusMenu()
         statusItem = item
+        statusIcon = item.button.map(MenuBarStatusIcon.init(button:))
         statusConnectionObservation = connections.objectWillChange
             .merge(with: guestReception.objectWillChange)
             .receive(on: DispatchQueue.main)
             .map { [weak self] _ in self?.hasActiveConnection == true }
             .prepend(hasActiveConnection)
             .removeDuplicates()
-            .sink { [weak self] connected in self?.statusItem?.button?.image = MenuBarIcon.makeImage(connected: connected) }
+            .sink { [weak self] connected in self?.statusIcon?.connected = connected }
         let model = sessionModel()
         pushRouteObservation = NotificationCenter.default.publisher(for: .connectionRoutesChanged, object: preferences)
             .map { [preferences] _ in ConnectionRoute.apns.isEnabled(in: preferences) }
@@ -162,8 +169,10 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             connections.guests.sessions.contains { $0.phase == .connected }
     }
 
-    func makeStatusMenu(hasLid: Bool = MacDisplayAwakeController.hasLid) -> NSMenu {
+    func makeStatusMenu(hasLid: Bool? = nil) -> NSMenu {
+        let hasLid = hasLid ?? MacDisplayAwakeController.hasLid
         let menu = NSMenu()
+        menu.delegate = self
         let open = NSMenuItem(title: L(.menuOpenApp(JIKABrand.name)), action: #selector(openHomePage), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
@@ -187,7 +196,64 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let quit = NSMenuItem(title: L(.menuQuitApp(JIKABrand.name)), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         quit.target = NSApp
         menu.addItem(quit)
+        updateStatusMenu(menu, connections: [])
         return menu
+    }
+
+    private static let statusConnectionItem = NSUserInterfaceItemIdentifier("status.connections")
+
+    /// The menu starts with who is connected right now. With the window closed this is the only place that shows it.
+    func updateStatusMenu(_ menu: NSMenu, connections: [MacConnections.ActiveConnection]) {
+        for item in menu.items where item.identifier == Self.statusConnectionItem { menu.removeItem(item) }
+        var section: [NSMenuItem] = []
+        if connections.isEmpty {
+            let none = NSMenuItem(title: L("menu.status.none"), action: nil, keyEquivalent: "")
+            none.isEnabled = false
+            section.append(none)
+        } else {
+            let groups = [(L("connection.incoming.mac.badge"), connections.filter(\.incoming)),
+                          (L("connection.outgoing.mac.badge"), connections.filter { !$0.incoming })]
+            for (title, devices) in groups where !devices.isEmpty {
+                section.append(NSMenuItem.sectionHeader(title: title))
+                section += devices.map { statusMenuItem(for: $0) }
+            }
+            let all = NSMenuItem(title: L("menu.status.disconnect.all"), action: #selector(disconnectAllFromStatusMenu),
+                                 keyEquivalent: "")
+            all.target = self
+            section.append(all)
+        }
+        section.append(.separator())
+        for (index, item) in section.enumerated() {
+            item.identifier = Self.statusConnectionItem
+            menu.insertItem(item, at: index)
+        }
+    }
+
+    private func statusMenuItem(for connection: MacConnections.ActiveConnection) -> NSMenuItem {
+        let item = NSMenuItem(title: connection.name, action: nil, keyEquivalent: "")
+        item.image = NSImage(systemSymbolName: connection.symbol, accessibilityDescription: nil)
+        let usage = connection.usage
+        if !usage.isEmpty {
+            if #available(macOS 14.4, *) { item.subtitle = usage }
+            else { item.title = "\(connection.name) — \(usage)" }
+        }
+        let actions = NSMenu()
+        let disconnect = NSMenuItem(title: L("menu.status.disconnect.device"), action: #selector(disconnectFromStatusMenu(_:)),
+                                    keyEquivalent: "")
+        disconnect.target = self
+        disconnect.representedObject = connection.id
+        actions.addItem(disconnect)
+        item.submenu = actions
+        return item
+    }
+
+    @objc private func disconnectFromStatusMenu(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? MacConnections.ActiveConnection.ID else { return }
+        Task { await connections.disconnect(id, reception: guestReception) }
+    }
+
+    @objc private func disconnectAllFromStatusMenu() {
+        Task { await connections.disconnectAll(reception: guestReception) }
     }
 
     var isScreenLockPreventionEnabled: Bool {
@@ -234,7 +300,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc func openMainWindow() {
         if let mainWindow { present(mainWindow) }
-        else if preferences.bool(forKey: MacLaunchPreferences.skipShellOnLaunchKey) { openHomePage() }
+        else if MacLaunchPreferences.skipsShellOnLaunch(in: preferences) { openHomePage() }
         else { openTerminalWindow() }
     }
 
@@ -430,11 +496,41 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return true
     }
 
+    /// Log out, restart and shut down send a quit that carries a reason. Those must never wait for an answer.
+    static func isSystemQuit(_ event: NSAppleEventDescriptor?) -> Bool {
+        guard let event else { return false }
+        let reason = AEKeyword(kAEQuitReason)
+        return event.attributeDescriptor(forKeyword: reason) != nil || event.paramDescriptor(forKeyword: reason) != nil
+    }
+
+    static func needsQuitConfirmation(runningCommand: Bool, activeConnection: Bool, systemInitiated: Bool) -> Bool {
+        !systemInitiated && (runningCommand || activeConnection)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Without a status item the app never finished launching (hosted tests): nothing here can be lost.
+        guard statusItem != nil else { return .terminateNow }
+        guard Self.needsQuitConfirmation(
+            runningCommand: terminalWorkspace?.hasRunningCommand ?? false, activeConnection: hasActiveConnection,
+            systemInitiated: Self.isSystemQuit(NSAppleEventManager.shared().currentAppleEvent)) else { return .terminateNow }
+        let alert = NSAlert()
+        alert.messageText = L(.quitConfirmTitle(JIKABrand.name))
+        alert.informativeText = L("quit.confirm.hint")
+        let cancel = alert.addButton(withTitle: L("action.cancel"))
+        let quit = alert.addButton(withTitle: L(.menuQuitApp(JIKABrand.name)))
+        quit.hasDestructiveAction = true
+        cancel.keyEquivalent = "\u{1b}"
+        alert.window.defaultButtonCell = cancel.cell as? NSButtonCell
+        NSApp.activate()
+        return alert.runModal() == .alertSecondButtonReturn ? .terminateNow : .terminateCancel
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         hotspotObservation?.cancel()
         hotspotAdvertiser.stop()
         MacDisplayAwakeController.shared.stop()
         GuestScreenInput.releaseHeldInput()
+        MacScreenClipboard.discardUnreferencedStagedFiles()
         model?.stopPersonalDiscovery()
         model?.stopCloudListening()
         terminalWorkspace?.closeAll()
@@ -497,6 +593,13 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         GuestDiagnostics.record("push.offer.received")
         let receivedAt = Date()
         Task { @MainActor in _ = await sessionModel().receivePushSignal(signal, receivedAt: receivedAt) }
+    }
+}
+
+extension JIKAAppDelegate: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === statusItem?.menu else { return }
+        updateStatusMenu(menu, connections: connections.activeConnections(reception: guestReception))
     }
 }
 

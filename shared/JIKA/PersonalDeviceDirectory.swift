@@ -31,7 +31,7 @@ protocol PersonalDeviceDirectoryStore: AnyObject {
     func retireLegacyShares() async throws -> Bool
     func register(_ device: PersonalDevice) async throws -> [PersonalDevice]
     func devices() async throws -> [PersonalDevice]
-    func beginExchange(source: String, target: String, sourceCode: String) async throws -> PersonalDeviceExchange
+    func beginExchange(id: UUID, source: String, target: String, sourceCode: String) async throws -> PersonalDeviceExchange
     func pendingExchange(target: String) async throws -> PersonalDeviceExchange?
     func respond(to exchange: PersonalDeviceExchange, targetCode: String) async throws -> PersonalDeviceExchange
     func acknowledge(_ exchange: PersonalDeviceExchange, by fingerprint: String) async throws -> PersonalDeviceExchange
@@ -171,8 +171,8 @@ final class CloudPersonalDeviceDirectory: PersonalDeviceDirectoryStore, Personal
         return (devices, true)
     }
 
-    func beginExchange(source: String, target: String, sourceCode: String) async throws -> PersonalDeviceExchange {
-        let candidate = Inbox(id: UUID(), source: source, target: target,
+    func beginExchange(id: UUID, source: String, target: String, sourceCode: String) async throws -> PersonalDeviceExchange {
+        let candidate = Inbox(id: id, source: source, target: target,
                               expiresAt: Date().addingTimeInterval(Self.lifetime), sourceCode: sourceCode,
                               supportedProtocolVersions: JIKAProtocolVersion.supported)
         try validate(candidate, target: target)
@@ -183,14 +183,16 @@ final class CloudPersonalDeviceDirectory: PersonalDeviceDirectoryStore, Personal
                 throw PersonalDeviceDirectoryError.invalidDevice
             }
             _ = try JIKAProtocolVersion.negotiate(targetDevice.supportedProtocolVersions)
-            let id = Self.inboxID(target: target)
-            let record = try await load(id, ofType: Self.inboxType, in: database)
-                ?? CKRecord(recordType: Self.inboxType, recordID: id)
+            let recordID = Self.inboxID(target: target)
+            let record = try await load(recordID, ofType: Self.inboxType, in: database)
+                ?? CKRecord(recordType: Self.inboxType, recordID: recordID)
             if let current = try readInbox(record, target: target), current.expiresAt > Date(), let pending = current.pending {
                 guard pending.source == source, pending.sourceCode == sourceCode else {
                     throw PersonalDeviceDirectoryError.busy
                 }
-                return pending
+                // Resume only this request's own slot, as after a lost save response. The comparison
+                // code covers the id, so a slot stored under any other id is replaced, never adopted.
+                if current.id == candidate.id { return pending }
             }
             guard candidate.expiresAt > Date(), let pending = candidate.pending else {
                 throw PersonalDeviceDirectoryError.expired
@@ -296,13 +298,19 @@ final class CloudPersonalDeviceDirectory: PersonalDeviceDirectoryStore, Personal
               let inbox = try? JSONDecoder().decode(Inbox.self, from: data) else {
             throw PersonalDeviceDirectoryError.invalidExchange
         }
+        // A slot written by a clock that ran ahead reads as empty, so the next request replaces it.
+        if Self.exceedsLifetime(inbox.expiresAt, now: Date()) { return nil }
         try validate(inbox, target: target)
         return inbox
     }
 
+    static func exceedsLifetime(_ expiresAt: Date, now: Date) -> Bool {
+        expiresAt.timeIntervalSince(now) > lifetime + clockSkew
+    }
+
     private func validate(_ inbox: Inbox, target: String) throws {
         guard inbox.target == target, Self.isFingerprint(target), Self.isFingerprint(inbox.source),
-              inbox.source != target, inbox.expiresAt.timeIntervalSinceNow <= Self.lifetime + Self.clockSkew else {
+              inbox.source != target, !Self.exceedsLifetime(inbox.expiresAt, now: Date()) else {
             throw PersonalDeviceDirectoryError.invalidExchange
         }
         if let sourceCode = inbox.sourceCode {

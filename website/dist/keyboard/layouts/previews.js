@@ -47,7 +47,7 @@
     if (!boards || shown === selection) return;
     for (const panel of panels) {
       const id = panel.dataset.keyboardPreview;
-      const sample = id === "jika-toolbox";
+      const sample = id === "jika-toolbox" || id === "jika-toolbox-en";
       const subpage = sample && pagePicker.value !== "menu" ? pagePicker.value : "";
       const pageName = sample ? [pagePicker.selectedOptions[0].textContent] : [];
       for (const img of panel.querySelectorAll("img[data-orientation]")) {

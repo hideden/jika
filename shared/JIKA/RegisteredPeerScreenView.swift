@@ -34,6 +34,13 @@ struct RegisteredPeerScreenContent: View {
                 let hiddenScreen = screen ?? model.registeredScreen
                 do { try await Task.sleep(for: GuestConnectionModel.hiddenScreenDelay) } catch { return }
                 guard !Task.isCancelled else { return }
+                #if os(macOS)
+                if let hiddenScreen, hiddenScreen.keepsHiddenScreenForClipboard() {
+                    // Without video, the screen stays open until the sync stops or the tab is shown again.
+                    for await enabled in hiddenScreen.$clipboardEnabled.values where !enabled { break }
+                    guard !Task.isCancelled else { return }
+                }
+                #endif
                 if let hiddenScreen { model.closeRegisteredScreen(hiddenScreen) }
                 screen = nil
                 failure = nil
@@ -85,7 +92,7 @@ private struct RegisteredScreenContent: View {
         if screen.phase == .ended {
             ScreenUnavailable(title: L("screen.sharing.ended.title"), reason: screen.errorMessage, retry: retry)
         } else {
-            ScreenStreamView(model: screen, onReturn: onReturn)
+            ScreenStreamView(model: screen, onReturn: onReturn, reload: retry)
         }
     }
 }

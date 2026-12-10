@@ -25,7 +25,8 @@
 #include <wchar.h>
 #include <xlocale.h>
 
-enum { headerSize = 5, maxPayload = 16384, maxTitle = 255, titleIntervalMilliseconds = 100 };
+enum { headerSize = 5, maxPayload = 16384, maxTitle = 255, titleIntervalMilliseconds = 100,
+       shellGraceMilliseconds = 200, jobGraceMilliseconds = 1000 };
 static volatile sig_atomic_t stopping;
 
 struct buffer {
@@ -128,6 +129,12 @@ static bool startTerminal(struct terminal *terminal, struct winsize *size) {
         signal(SIGHUP, SIG_DFL);
         signal(SIGTERM, SIG_DFL);
         signal(SIGPIPE, SIG_DFL);
+        // Erase in canonical mode then removes a whole UTF-8 character.
+        struct termios attributes;
+        if (tcgetattr(STDIN_FILENO, &attributes) == 0) {
+            attributes.c_iflag |= IUTF8;
+            tcsetattr(STDIN_FILENO, TCSANOW, &attributes);
+        }
         const char *shell = getenv("SHELL");
         struct passwd *account = getpwuid(getuid());
         if (!shell || shell[0] != '/') {
@@ -250,6 +257,18 @@ static bool childExited(pid_t pid) {
     return pid > 0 && waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_pid == pid;
 }
 
+// Whether a job from the snapshot, other than the shell, is still running in
+// this session. An exited job can remain as a zombie until it is reaped.
+static bool sessionAlive(const struct terminal *terminal, const pid_t *jobs, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        struct proc_bsdinfo info;
+        if (jobs[i] <= 1 || jobs[i] == terminal->pid || getsid(jobs[i]) != terminal->pid) continue;
+        if (proc_pidinfo(jobs[i], PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info) &&
+            info.pbi_status != SZOMB) return true;
+    }
+    return false;
+}
+
 static void cleanupTerminal(struct terminal *terminal) {
     if (terminal->execStatus >= 0) close(terminal->execStatus);
     if (terminal->pid <= 0) return;
@@ -261,9 +280,17 @@ static void cleanupTerminal(struct terminal *terminal) {
     if (foreground > 1 && getsid(foreground) == terminal->pid) kill(-foreground, SIGHUP);
     signalJobs(terminal, jobs, jobCount, SIGHUP);
     kill(terminal->pid, SIGHUP);
-    // Give normal shells a chance to flush history and exit. SIGKILL is limited
-    // to jobs still attached to this specific session if they ignore SIGHUP.
-    for (int i = 0; i < 20 && !childExited(terminal->pid); i++) usleep(10000);
+    // Give normal shells a chance to flush history and exit, and their jobs up
+    // to a second to finish a hangup handler. The shell's own limit stays short:
+    // with output left unread it cannot finish exiting until the master closes.
+    // SIGKILL is limited to jobs still attached to this specific session if
+    // they ignore SIGHUP.
+    uint64_t start = clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1000000, waited = 0;
+    while (waited < jobGraceMilliseconds &&
+           ((waited < shellGraceMilliseconds && !childExited(terminal->pid)) || sessionAlive(terminal, jobs, jobCount))) {
+        usleep(10000);
+        waited = clock_gettime_nsec_np(CLOCK_MONOTONIC) / 1000000 - start;
+    }
     if (foreground > 1 && getsid(foreground) == terminal->pid) kill(-foreground, SIGKILL);
     signalJobs(terminal, jobs, jobCount, SIGKILL);
     free(jobs);

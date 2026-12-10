@@ -120,7 +120,7 @@ struct RemoteBrowserView: View {
                 }
                 VStack(spacing: 0) {
                     pageNotices
-                    BrowserCanvas(tab: tabs.selectedTab, bookmarks: bookmarks)
+                    BrowserCanvas(tab: tabs.selectedTab, bookmarks: bookmarks, macName: session.peerName)
                         .modifier(BrowserSiteDialogPresenter(dialogs: tabs.selectedTab.siteDialogs,
                                                              isAvailable: panel == nil && !showsMenu))
                         .id(tabs.selectedTab.id)
@@ -133,7 +133,7 @@ struct RemoteBrowserView: View {
     private var browserContent: some View {
         GeometryReader { geometry in
             ZStack {
-                BrowserCanvas(tab: tabs.selectedTab, bookmarks: bookmarks,
+                BrowserCanvas(tab: tabs.selectedTab, bookmarks: bookmarks, macName: session.peerName,
                               dockHeight: dockHeight, safeArea: geometry.safeAreaInsets,
                               inSplitPane: inSplitPane, onActivate: activateInputPane)
                     .modifier(BrowserSiteDialogPresenter(dialogs: tabs.selectedTab.siteDialogs,
@@ -481,6 +481,7 @@ private struct DuoBrowserViewportPlacement: ViewModifier {
 private struct BrowserCanvas: View {
     @ObservedObject var tab: RemoteBrowserTab
     let bookmarks: BrowserBookmarks
+    let macName: String?
     #if os(iOS)
     let dockHeight: CGFloat
     let safeArea: EdgeInsets
@@ -512,7 +513,7 @@ private struct BrowserCanvas: View {
                 #endif
             }
             if tab.url == nil {
-                BrowserStartPage(bookmarks: bookmarks, open: { tab.navigate($0) })
+                BrowserStartPage(bookmarks: bookmarks, macName: macName, open: { tab.navigate($0) })
                     #if os(iOS)
                     .padding(.bottom, dockHeight)
                     #endif
@@ -524,12 +525,65 @@ private struct BrowserCanvas: View {
 @MainActor
 private struct BrowserStartPage: View {
     @ObservedObject var bookmarks: BrowserBookmarks
+    let macName: String?
     let open: (URL) -> Void
+    private static let examples = ["localhost:3000", "192.168.1.10:8080", "example.com"]
+
+    private var route: some View {
+        Group {
+            if let macName { Text(.browserStartVia(macName)) } else { Text("browser.start.via.unnamed") }
+        }
+        .font(.title3.weight(.semibold))
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private var hint: some View {
+        Text("browser.start.hint").font(.callout).foregroundStyle(.secondary)
+    }
+
+    private var introduction: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "desktopcomputer")
+                .font(.largeTitle)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            route
+            hint
+            VStack(alignment: .leading, spacing: 6) {
+                Text("browser.start.examples").font(.caption).foregroundStyle(.secondary)
+                ForEach(Self.examples, id: \.self) { example in
+                    Text(verbatim: example).font(.callout.monospaced())
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(JIKAStyle.surface, in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
+            .accessibilityElement(children: .combine)
+            Text("browser.bookmarks.empty").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
 
     var body: some View {
         if bookmarks.items.isEmpty {
-            ContentUnavailableView("browser.bookmarks.empty", systemImage: "bookmark")
-                .accessibilityIdentifier("browser.start.empty")
+            // A short split pane keeps the sentence that says where pages are opened from.
+            ViewThatFits(in: .vertical) {
+                introduction
+                VStack(spacing: 8) { route; hint }
+                // Accessibility text sizes outgrow even the short form.
+                ScrollView { VStack(spacing: 8) { route; hint } }
+                    .scrollIndicators(.hidden)
+            }
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: 420)
+            #if os(iOS)
+            // The movable menu button rests against either side edge.
+            .padding(.horizontal, 56)
+            #else
+            .padding(.horizontal, 24)
+            #endif
+            .padding(.vertical, 12)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("browser.start.empty")
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
@@ -634,6 +688,59 @@ private struct BrowserCertificateButton: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label).font(.caption).foregroundStyle(.secondary)
             Text(verbatim: value).font(.body).textSelection(.enabled)
+        }
+    }
+}
+
+extension BrowserAddress.Display.Connection {
+    // Only an accepted certificate earns the lock. Plain HTTP gets a warning, never a lock.
+    var symbol: String {
+        switch self {
+        case .secure: return "lock.fill"
+        case .unconfirmed: return "globe"
+        case .notSecure: return "exclamationmark.triangle.fill"
+        case .local: return "desktopcomputer"
+        }
+    }
+
+    var label: LocalizedStringResource? {
+        switch self {
+        case .secure: return "browser.address.secure"
+        case .unconfirmed: return nil
+        case .notSecure: return "browser.address.not.secure"
+        case .local: return "browser.address.local"
+        }
+    }
+}
+
+/// The address while it is not being edited. Editing shows the whole URL.
+@MainActor
+struct BrowserAddressLabel: View {
+    let url: URL
+    let display: BrowserAddress.Display?
+
+    var body: some View {
+        if let display {
+            HStack(spacing: 5) {
+                icon(display.connection)
+                // A long name loses its beginning, never the end that identifies the site. An IPv6 address
+                // keeps both its network prefix and its end.
+                Text(verbatim: display.host).truncationMode(display.host.hasPrefix("[") ? .middle : .head)
+            }
+        } else {
+            Text(verbatim: url.absoluteString).truncationMode(.middle)
+        }
+    }
+
+    @ViewBuilder
+    private func icon(_ connection: BrowserAddress.Display.Connection) -> some View {
+        let image = Image(systemName: connection.symbol)
+            .imageScale(.small)
+            .foregroundStyle(connection == .notSecure ? JIKAStyle.warning : Color.secondary)
+        if let label = connection.label {
+            image.accessibilityLabel(Text(label))
+        } else {
+            image.accessibilityHidden(true)
         }
     }
 }
@@ -772,7 +879,7 @@ private struct BrowserAddressDock: View {
             Button(action: beginAddressEditing) {
                 Group {
                     if let url = tab.addressURL {
-                        Text(verbatim: url.absoluteString).truncationMode(.middle)
+                        BrowserAddressLabel(url: url, display: tab.addressDisplay)
                     } else {
                         Label("browser.url.placeholder", systemImage: "magnifyingglass")
                             .foregroundStyle(.secondary)
@@ -784,6 +891,7 @@ private struct BrowserAddressDock: View {
                 .padding(.horizontal, 5)
                 .contentShape(Rectangle())
             }
+            .accessibilityValue(Text(verbatim: tab.addressURL?.absoluteString ?? ""))
             .accessibilityIdentifier("browser.address.display")
             if tab.loading {
                 browserDockIconButton("browser.stop.loading", "xmark") { tab.stopLoading() }
@@ -836,7 +944,7 @@ private struct BrowserAddressDock: View {
 
     private func beginAddressEditing() {
         onActivate?()
-        if tab.errorText == nil || draft.isEmpty { draft = tab.addressURL?.absoluteString ?? "" }
+        if tab.pageError?.keepsTypedAddress != true || draft.isEmpty { draft = tab.addressURL?.absoluteString ?? "" }
         editing = true
     }
 

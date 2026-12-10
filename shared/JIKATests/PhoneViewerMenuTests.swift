@@ -14,12 +14,65 @@ final class PhoneViewerMenuTests: XCTestCase {
         let model = SessionModel(role: .phone, identityProvider: { identity }, cloudPreferences: defaults)
         XCTAssertTrue(model.registeredPeerFingerprints.isEmpty)
         let connections = OutgoingConnections(setup: model, localDiscovery: nil)
-        let settings = NavigationStack { PhoneSettings(connections: connections) }
+        // The fingerprint moved from the settings root to the Connections page.
+        let settings = NavigationStack { PhoneSettings(connections: connections).connectionSettings }
             .environmentObject(PhoneAppLock(defaults: defaults))
             .defaultAppStorage(defaults)
         let rows = try await renderedRows(settings, height: 560, named: "Unpaired phone settings")
         let text = rows.joined().filter { !$0.isWhitespace }
         XCTAssertTrue(text.contains(identity.fingerprint), rows.description)
+    }
+
+    func testConnectionMethodsSayWhatTheyAreForAndFoldTheWiFiList() async throws {
+        let suite = "JIKA.PhoneRouteSettings." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let identity = try PairingIdentity(keyMaterial: Data(repeating: 0, count: 64), defaults: defaults, now: Date.init)
+        let model = SessionModel(role: .phone, identityProvider: { identity }, cloudPreferences: defaults)
+        func letters(_ rows: [String]) -> String { rows.joined().lowercased().filter(\.isLetter) }
+
+        let methods = Form { ConnectionRouteSettings(model: model) }.defaultAppStorage(defaults)
+        let methodRows = try await renderedRows(methods, height: 600, named: "Connection methods")
+        for phrase in ["pushnotifications", "guestconnection", "appleaccount"] {
+            XCTAssertTrue(letters(methodRows).contains(phrase), methodRows.description)
+        }
+        XCTAssertFalse(letters(methodRows).contains("apns"), methodRows.description)
+
+        let direct = Form { LANConnectionSettings { EmptyView() } }
+        let directRows = try await renderedRows(direct, height: 420, named: "Direct connection on Wi-Fi")
+        XCTAssertTrue(letters(directRows).contains("connectdirectlyonthesamewifi"), directRows.description)
+        // The list follows the app-wide switch, which this test leaves as it found it.
+        XCTAssertEqual(letters(directRows).contains("addwifi"), LANConnectionMonitor.shared.rules.isEnabled,
+                       directRows.description)
+        if !LANConnectionMonitor.shared.rules.isEnabled {
+            XCTAssertFalse(letters(directRows).contains("ssid"), directRows.description)
+        }
+    }
+
+    func testDirectStatusNamesTheWiFiThatQualifies() {
+        var rules = LANConnectionRules()
+        rules.isEnabled = true
+        rules.addSSID("home-5G")
+        XCTAssertEqual(LANDirectStatus(allowed: true, currentSSIDs: ["home-5G"], rules: rules), .wifi("home-5G"))
+        XCTAssertEqual(LANDirectStatus(allowed: false, currentSSIDs: ["cafe"], rules: rules), .unlistedWiFi("cafe"))
+        XCTAssertEqual(LANDirectStatus(allowed: false, currentSSIDs: [], rules: rules), .unavailable)
+        XCTAssertTrue(LANDirectStatus.wifi("home-5G").qualifies)
+        XCTAssertFalse(LANDirectStatus.unlistedWiFi("cafe").qualifies)
+    }
+
+    func testScreenSharingSettingsSplitQualityAndControlWithoutRepeatingThePageTitle() async throws {
+        let suite = "JIKA.ScreenSettingsPage." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let page = Form { ScreenQualitySettings() }.defaultAppStorage(defaults)
+        let rows = try await renderedRows(page, height: 560, named: "Screen sharing settings page")
+        try assertOrder(["Quality", "Minimum frame rate", "Control", "Cursor", "swipes"], in: rows)
+        let text = rows.joined().lowercased().filter(\.isLetter)
+        XCTAssertFalse(text.contains("screensharing"), rows.description)
+        for phrase in ["sharpertext", "smoothermotion", "maccursor"] {
+            XCTAssertTrue(text.contains(phrase), rows.description)
+        }
+        XCTAssertFalse(text.contains("usethemaccursor"), rows.description)
     }
 
     func testTerminalMenuShowsSettingsConnectionDetailsAndReturn() async throws {
@@ -42,11 +95,13 @@ final class PhoneViewerMenuTests: XCTestCase {
         let terminalRows = try await renderedRows(terminal, height: 440, named: "Terminal keyboard settings")
         let screen = CustomKeyboardSettings(scope: .screen, session: KeyboardLayoutSession(.screen)).defaultAppStorage(defaults)
         let screenRows = try await renderedRows(screen, height: 440, named: "Screen sharing keyboard settings")
-        for rows in [terminalRows, screenRows] {
+        for (rows, layout) in [(terminalRows, "Terminal Standard"), (screenRows, "Screen Sharing Standard")] {
+            let text = rows.joined(separator: " ")
             XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Keyboard on tap") }, rows.description)
             XCTAssertTrue(rows.contains { $0.localizedCaseInsensitiveContains("JIKA Keyboard") }, rows.description)
-            XCTAssertTrue(rows.joined(separator: " ").localizedCaseInsensitiveContains("Change for this session"), rows.description)
-            XCTAssertTrue(rows.joined(separator: " ").localizedCaseInsensitiveContains("Edit defaults"), rows.description)
+            // The row names the layout in use, and the note says a choice here lasts only for this connection.
+            XCTAssertTrue(text.localizedCaseInsensitiveContains(layout), rows.description)
+            XCTAssertTrue(text.localizedCaseInsensitiveContains("only for this connection"), rows.description)
         }
     }
 
@@ -81,7 +136,8 @@ final class PhoneViewerMenuTests: XCTestCase {
             defaults.set(enabled, forKey: ThreeFingerSwipePreferences.enabledKey)
             let settings = ScreenViewerSettings(receivedSize: nil, directSwipeFingerCounts: [3])
                 .defaultAppStorage(defaults)
-            let rows = try await renderedRows(settings, height: 410, named: "Three-finger swipes \(enabled)")
+            // The slider's two end labels add a line to this panel.
+            let rows = try await renderedRows(settings, height: 440, named: "Three-finger swipes \(enabled)")
             let text = rows.joined().lowercased().filter(\.isLetter)
             XCTAssertTrue(text.contains("usethreefingerswipes"), rows.description)
             XCTAssertEqual(text.contains("sendas"), enabled, rows.description)

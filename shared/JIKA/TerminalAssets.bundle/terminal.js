@@ -80,12 +80,23 @@
             terminal.parser.registerCsiHandler({prefix: "?", final: "S"}, handleHostQuery)
         ];
     }
+    // xterm brackets pasted text as is. An ESC inside it could end the bracket
+    // early, and zsh drops the bracket at a Ctrl-C; either way the shell would
+    // run the rest as typed input. Keep only tab and line breaks of the controls.
+    const pasteText = text => terminal.modes.bracketedPasteMode
+        ? text.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g, "") : text;
     // A native system/keyboard paste reaches xterm as a trusted DOM event.
     // Native accessory and menu actions call terminal.paste directly.
     viewport.addEventListener("paste", event => {
+        const text = event.clipboardData?.getData("text/plain");
+        if (text && pasteText(text) !== text) {
+            // Keep the original text from xterm's own paste listeners.
+            event.preventDefault();
+            event.stopPropagation();
+            if (active) terminal.paste(pasteText(text));
+        }
         if (!event.isTrusted || !active || host || !viewportActive || draftOpen ||
             !panel.classList.contains("phone-input")) return;
-        const text = event.clipboardData?.getData("text/plain");
         if (text) notify({type: "systemPaste", text});
     }, true);
     const webLinks = installTerminalWebLinks(terminal, () => cellSize(), canOpenLinkWithMouse);
@@ -1361,7 +1372,7 @@
         },
         selectedText() { return terminal.getSelection(); },
         selectAll() { selection.cancel(); terminal.selectAll(); },
-        paste(text) { if (active) terminal.paste(text); },
+        paste(text) { if (active) terminal.paste(pasteText(text)); },
         imagePasteBracketed() { return active && !draftOpen ? terminal.modes.bracketedPasteMode : null; },
         setDraftOpen(open) {
             draftOpen = open;

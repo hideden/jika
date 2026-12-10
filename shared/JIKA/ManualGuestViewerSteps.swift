@@ -99,7 +99,7 @@ struct GuestExchangeCountdown: View {
             let remaining = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
             Label {
                 Text(verbatim: String(format: "%d:%02d", remaining / 60, remaining % 60))
-                    .foregroundStyle(JIKAStyle.muted)
+                    .foregroundStyle(remaining < 60 ? JIKAStyle.warning : JIKAStyle.muted)
             } icon: {
                 Image(systemName: "timer").foregroundStyle(JIKAStyle.accentText)
             }

@@ -268,6 +268,60 @@ final class PersonalPairingTests: XCTestCase {
         XCTAssertNil(mac.peerFingerprint)
     }
 
+    func testRequestReplacesAStoredExchangeThatUsesAnotherID() async throws {
+        let directory = InMemoryPersonalDirectory()
+        let (mac, phone) = try makePeers(directory: directory)
+        defer { stop(mac, phone) }
+
+        let selected = try await discoverMac(mac, from: phone, named: "Pairing test Mac", in: directory)
+        let planted = UUID()
+        _ = try await directory.beginExchange(id: planted, source: phone.ownFingerprint, target: mac.ownFingerprint,
+                                              sourceCode: phone.ownCode)
+        try await waitFor("the Mac to answer the stored exchange") {
+            mac.personalDiscovery.exchange?.id == planted && mac.personalPairing?.comparisonCode != nil
+        }
+        let plantedCode = try XCTUnwrap(mac.personalPairing?.comparisonCode)
+
+        phone.startPersonalPairing(with: selected)
+        try await waitFor("both devices to show the iPhone's own request") {
+            guard let shown = phone.personalDiscovery.exchange?.id, shown == mac.personalDiscovery.exchange?.id,
+                  let code = phone.personalPairing?.comparisonCode else { return false }
+            return code == mac.personalPairing?.comparisonCode
+        }
+        XCTAssertNotEqual(phone.personalDiscovery.exchange?.id, planted)
+        XCTAssertNotEqual(phone.personalPairing?.comparisonCode, plantedCode)
+        XCTAssertEqual(directory.pendingCount, 1)
+    }
+
+    func testAnExchangeIDTheRequesterDidNotChooseIsRejected() async throws {
+        let directory = InMemoryPersonalDirectory()
+        let (mac, phone) = try makePeers(directory: directory)
+        defer { stop(mac, phone) }
+
+        let selected = try await discoverMac(mac, from: phone, named: "Pairing test Mac", in: directory)
+        // Without its poll, the iPhone keeps showing the outcome of the request.
+        phone.stopPersonalDiscovery()
+        directory.substitutedExchangeID = UUID()
+        phone.startPersonalPairing(with: selected)
+        XCTAssertTrue(phone.personalDiscoveryBusy)
+        try await waitFor("the iPhone's request to finish") { !phone.personalDiscoveryBusy }
+
+        XCTAssertEqual(phone.personalDeviceStatus, PersonalDeviceDirectoryError.invalidExchange.localizedDescription)
+        XCTAssertNil(phone.personalPairing)
+        XCTAssertNil(phone.personalDiscovery.exchange)
+        phone.confirmPersonalPairing()
+        XCTAssertTrue(directory.approvers.isEmpty)
+        XCTAssertNil(phone.peerFingerprint)
+    }
+
+    func testRegistrationDeadlineBeyondLifetimeAndClockSkewIsNotHonored() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        XCTAssertFalse(CloudPersonalDeviceDirectory.exceedsLifetime(now.addingTimeInterval(-1), now: now))
+        XCTAssertFalse(CloudPersonalDeviceDirectory.exceedsLifetime(now.addingTimeInterval(5 * 60 + 60), now: now))
+        XCTAssertTrue(CloudPersonalDeviceDirectory.exceedsLifetime(now.addingTimeInterval(5 * 60 + 61), now: now))
+        XCTAssertTrue(CloudPersonalDeviceDirectory.exceedsLifetime(now.addingTimeInterval(3 * 24 * 60 * 60), now: now))
+    }
+
     func testUnreadableLocalTrustPreservesPublishedRevocations() async throws {
         let directory = InMemoryPersonalDirectory(), preferences = InMemoryPersonalPreferences()
         let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
@@ -388,7 +442,7 @@ final class InMemoryPersonalDirectory: PersonalDeviceDirectoryStore {
     }
 
     private struct Entry {
-        let id = UUID()
+        let id: UUID
         let source: String
         let target: String
         let sourceCode: String
@@ -408,6 +462,7 @@ final class InMemoryPersonalDirectory: PersonalDeviceDirectoryStore {
     private var pending: [String: Entry] = [:]
     private var completions: [UUID: (source: String, target: String)] = [:]
     var substitutedTargetCode: String?
+    var substitutedExchangeID: UUID?
     var beforeRegister: (() async throws -> Void)?
     private(set) var lastTarget: String?
     private(set) var approvers = Set<String>()
@@ -424,12 +479,12 @@ final class InMemoryPersonalDirectory: PersonalDeviceDirectoryStore {
         registered.values.sorted { $0.id < $1.id }
     }
 
-    func beginExchange(source: String, target: String, sourceCode: String) async throws -> PersonalDeviceExchange {
+    func beginExchange(id: UUID, source: String, target: String, sourceCode: String) async throws -> PersonalDeviceExchange {
         if let entry = pending[target] {
             guard entry.source == source else { throw CocoaError(.fileWriteFileExists) }
-            return entry.exchange
+            if entry.id == id { return entry.exchange }
         }
-        let entry = Entry(source: source, target: target, sourceCode: sourceCode)
+        let entry = Entry(id: substitutedExchangeID ?? id, source: source, target: target, sourceCode: sourceCode)
         pending[target] = entry
         lastTarget = target
         return entry.exchange

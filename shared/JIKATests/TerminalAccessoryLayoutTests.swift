@@ -64,7 +64,7 @@ final class TerminalAccessoryLayoutTests: XCTestCase {
             TerminalAccessoryPreferences(defaults: defaults)
         }
 
-        let expected = ["dictation", "paste", "escape", "tab", "backtab", "left", "down", "up", "right", "commandEnter", "enter"]
+        let expected = ["dictation", "paste", "escape", "left", "down", "up", "right", "commandEnter", "enter"]
         let original = screen().layout
         XCTAssertEqual(original.visibleIDs, expected)
         XCTAssertFalse(terminal().layout.order.contains("commandEnter"))
@@ -74,7 +74,7 @@ final class TerminalAccessoryLayoutTests: XCTestCase {
         var customizedOrder = previousOrder
         customizedOrder.insert("dictation", at: 2)
         let customized = TerminalAccessoryLayout(scope: .screenClosed, order: customizedOrder, hidden: original.hidden)
-        XCTAssertEqual(Array(customized.visibleIDs.prefix(4)), ["escape", "tab", "dictation", "paste"])
+        XCTAssertEqual(Array(customized.visibleIDs.prefix(4)), ["escape", "dictation", "paste", "left"])
         var terminalLayout = terminal().layout
         terminalLayout.setVisible(false, id: "ctrl")
         terminal().save(terminalLayout)
@@ -83,7 +83,7 @@ final class TerminalAccessoryLayoutTests: XCTestCase {
         var edited = original
         let enter = try XCTUnwrap(edited.order.firstIndex(of: "enter"))
         edited.move(from: IndexSet(integer: enter), to: 0)
-        edited.setVisible(false, id: "backtab")
+        edited.setVisible(true, id: "tab")
         screen().save(edited)
         XCTAssertEqual(screen().layout.visibleIDs,
                        ["enter", "dictation", "paste", "escape", "tab", "left", "down", "up", "right", "commandEnter"])
@@ -94,5 +94,14 @@ final class TerminalAccessoryLayoutTests: XCTestCase {
         screen().save(original)
         XCTAssertEqual(screen().layout.visibleIDs, expected)
         XCTAssertEqual(terminal().layout, terminalLayout)
+
+        // A row saved before Tab and ⇧Tab left the defaults loses them once; a later choice to show Tab is kept.
+        let legacy = ["dictation", "paste", "escape", "tab", "backtab", "left", "down", "up", "right", "commandEnter", "enter"]
+        defaults.set(["order": legacy, "hidden": ["enter"]], forKey: TerminalAccessoryLayout.Scope.screenClosed.storageKey)
+        var upgraded = screen().layout
+        XCTAssertEqual(upgraded.visibleIDs, ["dictation", "paste", "escape", "left", "down", "up", "right", "commandEnter"])
+        upgraded.setVisible(true, id: "tab")
+        screen().save(upgraded)
+        XCTAssertTrue(screen().layout.visibleIDs.contains("tab"))
     }
 }

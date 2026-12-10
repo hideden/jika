@@ -314,6 +314,11 @@ final class BrowserPageTestServer {
                 }
                 let content = parts[0] == "OPTIONS" ? "" : "remote API"
                 reply = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: \(corsOrigin)\r\nAccess-Control-Allow-Methods: GET, POST\r\nAccess-Control-Allow-Headers: Content-Type\r\nContent-Length: \(content.utf8.count)\r\nConnection: close\r\n\r\n\(content)"
+            } else if path == "/no-content" {
+                reply = "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n"
+            } else if path.hasSuffix(".pdf") {
+                let content = "%PDF-1.4\n%%EOF\n"
+                reply = "HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nContent-Type: application/pdf\r\nContent-Length: \(content.utf8.count)\r\nConnection: close\r\n\r\n\(content)"
             } else if path == "/cached-asset" {
                 reply = "HTTP/1.1 200 OK\r\nCache-Control: public, max-age=3600, immutable\r\nContent-Type: text/plain\r\nContent-Length: \(cachedAsset.utf8.count)\r\nConnection: close\r\n\r\n\(cachedAsset)"
             } else {

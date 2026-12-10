@@ -22,6 +22,8 @@ final class ShellHost {
     var onExit: ((String, ExitCause) -> Void)?
 
     private var process: Process?
+    /// The jika-shell helper. The login shell is its only child.
+    var processID: pid_t? { process.map(\.processIdentifier) }
     private var input: DispatchIO?
     private var output: DispatchIO?
     private var pendingInput = Data()
@@ -39,6 +41,8 @@ final class ShellHost {
     }
 
     private static let maximumPayload = 16_384
+    // Room for a large paste to wait until the PTY's reader catches up.
+    private static let maximumQueuedInput = 4 * 1024 * 1024
     private static let maximumTitlePayload = 255
     private static let invalidTitleCharacters = CharacterSet.controlCharacters.union(.newlines)
 
@@ -68,6 +72,7 @@ final class ShellHost {
         child.executableURL = executable
         child.currentDirectoryURL = directory
         var variables = environment ?? ProcessInfo.processInfo.environment
+        if environment == nil, let language = Self.defaultLanguage(for: variables) { variables["LANG"] = language }
         let addCommandToPath = preferences.object(forKey: MacLaunchPreferences.addCommandToPathKey) as? Bool
             ?? MacLaunchPreferences.addCommandToPathByDefault
         if addCommandToPath {
@@ -115,6 +120,27 @@ final class ShellHost {
             return "zsh"
         }
         return sanitizedBasename(String(path.split(separator: "/").last ?? "")) ?? "zsh"
+    }
+
+    // An app opened from Finder has no locale variables, and its shell would
+    // handle UTF-8 text as C-locale bytes. Terminal.app supplies LANG likewise.
+    static func defaultLanguage(for variables: [String: String], locale: Locale = .current,
+                                preferredLanguages: [String] = Locale.preferredLanguages) -> String? {
+        guard ["LANG", "LC_ALL", "LC_CTYPE"].allSatisfy({ variables[$0]?.isEmpty != false }) else { return nil }
+        // Locale.current speaks one of the app's own languages; the first preferred language is the user's.
+        let preferred = preferredLanguages.first.map { Locale.Language(identifier: $0) }
+        let candidates = [(preferred?.languageCode, locale.region), (preferred?.languageCode, preferred?.region),
+                          (locale.language.languageCode, locale.region)]
+        let categories = LC_COLLATE_MASK | LC_CTYPE_MASK | LC_MESSAGES_MASK | LC_MONETARY_MASK |
+            LC_NUMERIC_MASK | LC_TIME_MASK
+        for case (let language?, let region?) in candidates {
+            let name = "\(language.identifier)_\(region.identifier).UTF-8"
+            if let installed = newlocale(categories, name, nil) {
+                freelocale(installed)
+                return name
+            }
+        }
+        return "en_US.UTF-8"
     }
 
     private static func sanitizedBasename(_ name: String) -> String? {
@@ -280,7 +306,7 @@ final class ShellHost {
     private func send(_ type: Frame, payload: Data) throws {
         guard let input else { throw ShellHostError("terminal.input.closed") }
         let count = payload.count
-        guard writingBytes + pendingInput.count + 5 + count <= 256 * 1024 else {
+        guard writingBytes + pendingInput.count + 5 + count <= Self.maximumQueuedInput else {
             throw ShellHostError("terminal.input.queue.full")
         }
         pendingInput.append(contentsOf: [type.rawValue, 0, 0, UInt8(count >> 8), UInt8(truncatingIfNeeded: count)])

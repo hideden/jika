@@ -411,9 +411,14 @@
             "key-gap": screen.gap, "key-row-gap": screen.rowGap, "key-block-gap": screen.blockGap,
             "key-pitch": pitch, "key-height": screen.keyH
         };
+        // The accessory row above the system keyboard uses the closed row's key size, so the
+        // two rows look the same; it scrolls the keys that the closed row would not have room for.
+        const accessory = wrapper.ownerDocument.getElementById("keys");
         for (const [name, value] of Object.entries(metrics)) {
             wrapper.style.setProperty("--" + name, value + "px");
+            accessory?.style.setProperty("--" + name, value + "px");
         }
+        accessory?.style.setProperty("--closed-key-count", spec.closedRow.length);
         // Imported rectangles cover the safe area edge to edge, independently of the closed bar.
         for (const side of ["left", "right"]) {
             if (board) {

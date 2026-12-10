@@ -65,9 +65,19 @@ extension JIKAAppDelegate: NSMenuItemValidation {
         windows.command("home.open", #selector(openHomePage), target: self)
         windows.command("terminal.open", #selector(openTerminalWindow), target: self)
         windows.command("menu.window.bring.all.to.front", #selector(NSApplication.arrangeInFront(_:)), target: NSApp)
+
+        let help = bar.submenu("menu.help")
+        help.command("about.support", #selector(openSupportSite), target: self)
+        help.command("about.privacy", #selector(openPrivacyPolicy), target: self)
+        help.command("about.licenses", #selector(openOpenSourceLicenses), target: self)
         NSApp.mainMenu = bar
         NSApp.windowsMenu = windows
+        NSApp.helpMenu = help
     }
+
+    @objc private func openSupportSite() { NSWorkspace.shared.open(JIKALinks.docs()) }
+    @objc private func openPrivacyPolicy() { NSWorkspace.shared.open(JIKALinks.privacy()) }
+    @objc private func openOpenSourceLicenses() { MacOpenSourceLicensesWindow.shared.show() }
 
     private var selectedDisplay: TerminalDisplay? {
         activeTerminalWorkspace?.selectedDisplay

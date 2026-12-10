@@ -644,6 +644,32 @@ final class TransportRecoveryTests: XCTestCase {
             """)
     }
 
+    func testTextAndDeviceNameFramesBeyondTheReceiveBudgetAreDroppedWithoutClosing() async throws {
+        try await exercise("""
+            await start("registered", "answer");
+            const text = channels.get("peerlink.text.v1");
+            for (let i = 0; i < 20; i++) text.onmessage({data: "a" + i});
+            check(seen("message").map(e => e.value).join() === "a0,a1,a2,a3,a4,a5,a6,a7", "text burst was not limited to eight messages");
+            advance(1000);
+            for (let i = 0; i < 20; i++) text.onmessage({data: "b" + i});
+            check(seen("message").map(e => e.value).slice(8).join() === "b0,b1", "text budget did not refill at two per second");
+            check(text.readyState === "open" && !pc.closed && !seen("failed").length, "excess text ended the connection");
+
+            const names = channel("jika-device-name-v1");
+            pc.ondatachannel({channel: names});
+            names.readyState = "open"; names.onopen();
+            api.sendDisplayName(token, {name: "Mac"});
+            for (let i = 0; i < 20; i++) names.onmessage({data: i % 2 ? "B" : "A"});
+            check(seen("peerDisplayName").map(e => e.value).join() === "A,B,A,B,A,B", "name burst was not limited to six changes");
+            advance(2000);
+            names.onmessage({data: "C"}); names.onmessage({data: "D"});
+            check(seen("peerDisplayName").map(e => e.value).slice(6).join() === "C", "name budget did not refill at one per two seconds");
+            check(names.readyState === "open" && names.sent.join() === "Mac" && !pc.closed && !seen("failed").length,
+                  "excess names closed the channel");
+            return true;
+            """)
+    }
+
     func testScreenRateWireAcceptsEveryHalfStepAndRejectsNoncanonicalValues() async throws {
         try await exercise("""
             await start("guestScreen", "offer");
@@ -751,9 +777,16 @@ final class TransportRecoveryTests: XCTestCase {
             api.closeClipboard(token, {grant, revision:"2"});
             active.onmessage({data:"sample"});
             check(seen("guestClipboardFrame").at(-1)?.clipboardRevision === 3, "stale close stopped the active session");
+            // A viewer that hides the screen pauses only its video. The clipboard keeps syncing.
+            const activity = channels.get("jika-viewer-activity/" + id);
+            activity.onmessage({data:"paused"});
+            active.onmessage({data:"while hidden"});
+            check(active.readyState === "open" && seen("guestClipboardFrame").at(-1)?.value === "while hidden",
+                  "a paused viewer stopped the clipboard");
+            activity.onmessage({data:"viewing"});
             api.setRegisteredScreenGrant(token, {grant:""});
             active.onmessage({data:"late"});
-            check(active.readyState === "closed" && seen("guestClipboardFrame").length === 1, "clipboard outlived screen");
+            check(active.readyState === "closed" && seen("guestClipboardFrame").length === 2, "clipboard outlived screen");
             """)
     }
 

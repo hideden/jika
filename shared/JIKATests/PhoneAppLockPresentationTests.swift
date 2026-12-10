@@ -1,5 +1,6 @@
 #if os(iOS)
 import CryptoKit
+import LocalAuthentication
 import SwiftUI
 import XCTest
 @testable import JIKA
@@ -126,6 +127,59 @@ final class PhoneAppLockPresentationTests: XCTestCase {
         XCTAssertNil(presenter.presentedViewController)
         XCTAssertFalse(shield.isHidden)
         try XCTUnwrap(unlock)(.success(()))
+    }
+
+    func testFailedRetryExplainsHowToRestoreBiometricsAndOffersSettings() async throws {
+        let suite = "JIKA.phone.lock.recovery." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let enrollment = PhoneAppLock(defaults: defaults, evaluate: { _, _, reply in reply(.success(())) })
+        enrollment.scenePhaseChanged(.active)
+        enrollment.setEnabled(true)
+        let reason = "Biometry is not available"
+        let lock = PhoneAppLock(defaults: defaults, evaluate: { _, _, reply in
+            reply(.failure(NSError(domain: LAError.errorDomain, code: LAError.Code.biometryNotAvailable.rawValue,
+                                   userInfo: [NSLocalizedDescriptionKey: reason])))
+        })
+        lock.scenePhaseChanged(.active)
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertEqual(lock.errorMessage, reason)
+
+        func letters(_ rows: [String]) -> String { rows.joined().lowercased().filter(\.isLetter) }
+        // The first automatic attempt has failed: the screen already says what it is, how to unlock and why it failed.
+        let launch = try await renderedRows(PhoneAppLockScreen(appLock: lock), height: 480,
+                                            named: "Lock screen before a retry")
+        XCTAssertTrue(letters(launch).contains("jikaislocked"), launch.description)
+        XCTAssertTrue(letters(launch).contains("unlock"), launch.description)
+        XCTAssertTrue(letters(launch).contains(letters([reason])), launch.description)
+        XCTAssertFalse(letters(launch).contains("applockmessage"),
+                       "The explanation must come from the string catalog: \(launch)")
+        XCTAssertFalse(letters(launch).contains("opensettings"), launch.description)
+        let retried = try await renderedRows(PhoneAppLockScreen(appLock: lock, didRetry: true), height: 620,
+                                             named: "Lock screen after a failed retry")
+        XCTAssertTrue(letters(retried).contains(letters([reason])), retried.description)
+        XCTAssertTrue(letters(retried).contains("opensettings"), retried.description)
+        XCTAssertFalse(letters(retried).contains("applockunavailablehint"),
+                       "The hint must come from the string catalog: \(retried)")
+    }
+
+    func testLockScreenScrollsFromItsTitleAtTheLargestTextSize() async throws {
+        let suite = "JIKA.phone.lock.textsize." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let enrollment = PhoneAppLock(defaults: defaults, evaluate: { _, _, reply in reply(.success(())) })
+        enrollment.scenePhaseChanged(.active)
+        enrollment.setEnabled(true)
+        let lock = PhoneAppLock(defaults: defaults, evaluate: { _, _, reply in
+            reply(.failure(LAError(.userCancel)))
+        })
+        lock.scenePhaseChanged(.active)
+
+        // Centered without scrolling, content this tall would push its title above the screen.
+        XCTAssertFalse(lock.needsDeviceSettings, "A cancelled prompt is retried, not fixed in Settings.")
+        let screen = PhoneAppLockScreen(appLock: lock, didRetry: true).dynamicTypeSize(.accessibility5)
+        let rows = try await renderedRows(screen, height: 480, named: "Lock screen at the largest text size")
+        XCTAssertTrue(rows.joined().lowercased().filter(\.isLetter).contains("jikaislocked"), rows.description)
     }
 
     private func visibleShield(above window: UIWindow) -> UIWindow? {

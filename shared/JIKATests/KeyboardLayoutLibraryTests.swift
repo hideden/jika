@@ -281,6 +281,74 @@ final class KeyboardLayoutLibraryTests: XCTestCase {
         XCTAssertEqual(screen.effectiveChoice(in: restored), choice)
     }
 
+    func testOnlyAChangedLayoutWithAStoredNameCountsAsAReplacement() throws {
+        let suite = UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer { prefs.removePersistentDomain(forName: suite); try? FileManager.default.removeItem(at: directory) }
+        let store = KeyboardLayoutLibrary(directory: directory, preferences: prefs)
+
+        let empty = store.revisions
+        XCTAssertTrue(empty.isEmpty)
+        let first = try store.add(setData([gameSlot]))
+        XCTAssertFalse(KeyboardLayoutLibrary.isReplacement(before: empty, imported: first))
+        let stored = store.revisions
+        XCTAssertEqual(stored, [first.id: first.revision])
+
+        let unchanged = try store.add(setData([gameSlot]))
+        XCTAssertFalse(KeyboardLayoutLibrary.isReplacement(before: stored, imported: unchanged))
+        let changed = try store.add(setData([gameSlot(keys: gameKeys, height: 31)]))
+        XCTAssertEqual(changed.id, first.id)
+        XCTAssertTrue(KeyboardLayoutLibrary.isReplacement(before: stored, imported: changed))
+
+        let beforeOther = store.revisions
+        let other = try store.add(setData([gameSlot], name: "Other"))
+        XCTAssertFalse(KeyboardLayoutLibrary.isReplacement(before: beforeOther, imported: other))
+    }
+
+    func testLayoutsOpenedBehindTheLockAreHeldInOrderUpToTheLimitAndReturnedOnce() {
+        var requests = KeyboardLayoutOpenRequests()
+        let urls = (0...KeyboardLayoutOpenRequests.capacity).map { URL(fileURLWithPath: "/tmp/board-\($0).jikakey.json") }
+        let accepted = Array(urls.dropLast())
+        for url in accepted { XCTAssertTrue(requests.hold(url)) }
+        XCTAssertFalse(requests.hold(urls[urls.count - 1]), "A full queue must refuse another file")
+        XCTAssertEqual(requests.held, accepted)
+
+        XCTAssertEqual(requests.drain(), accepted)
+        XCTAssertTrue(requests.drain().isEmpty, "A file handed over once must not be returned again")
+        XCTAssertTrue(requests.hold(urls[urls.count - 1]))
+    }
+
+    func testAbandoningHeldLayoutsRemovesOnlyTheirInboxCopies() throws {
+        let suite = UUID().uuidString
+        let fm = FileManager.default
+        let temp = fm.temporaryDirectory.appendingPathComponent(suite, isDirectory: true)
+        let inbox = temp.appendingPathComponent("Documents/Inbox", isDirectory: true)
+        let folder = inbox.appendingPathComponent("folder.jikakey.json", isDirectory: true)
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite); try? fm.removeItem(at: temp) }
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = KeyboardLayoutLibrary(directory: temp.appendingPathComponent("KeyboardLayouts", isDirectory: true),
+                                          preferences: prefs, inbox: inbox)
+        let bytes = try setData([gameSlot])
+        let copy = inbox.appendingPathComponent("board.jikakey-1.json")
+        let inPlace = temp.appendingPathComponent("board.jikakey.json")
+        let child = folder.appendingPathComponent("board.jikakey.json")
+        for url in [copy, inPlace, child] { try bytes.write(to: url) }
+
+        var requests = KeyboardLayoutOpenRequests()
+        for url in [copy, inPlace, folder] { XCTAssertTrue(requests.hold(url)) }
+        // The app left the foreground before it was unlocked.
+        for url in requests.drain() { store.discardIncoming(url) }
+
+        XCTAssertTrue(requests.drain().isEmpty, "A later unlock must find nothing to import")
+        XCTAssertFalse(fm.fileExists(atPath: copy.path))
+        XCTAssertEqual(try Data(contentsOf: inPlace), bytes, "A document opened in place belongs to its provider")
+        XCTAssertEqual(try Data(contentsOf: child), bytes, "A directory in the Inbox must keep its contents")
+        store.discardIncoming(copy)
+        XCTAssertTrue(store.files.isEmpty)
+    }
+
     func testInvalidHeightReportCanBeCopiedAfterTheInboxCopyIsRemoved() async throws {
         let fm = FileManager.default
         let suite = UUID().uuidString

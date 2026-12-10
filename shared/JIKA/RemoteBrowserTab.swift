@@ -183,11 +183,17 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
         let id = UUID()
         let message: String
         var certificate: BrowserCertificate? = nil
+        // False for a notice about something the page did, which says nothing about a typed address.
+        var keepsTypedAddress = true
     }
 
     @Published private(set) var pageError: PageError?
     var errorText: String? { pageError?.message }
     private var currentNavigation: WKNavigation?
+    // A navigation has started and its page has not committed.
+    private var uncommitted = false
+    // The main frame's response was accepted. WebKit can still refuse to show it.
+    private var responseAccepted = false
 
     private let session: BrowserTunnelSession
     private let gateway: BrowserLocalGateway
@@ -213,9 +219,23 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     var suggestedPorts: [UInt16] { detectedPorts.filter { !additionalPorts.contains($0) } }
 
+    // WebKit's own URL names a navigation before it commits. Ahead of the page it
+    // belongs to, show only an address the user requested.
     var addressURL: URL? {
-        if loading { return webView?.url.map(displayURL) ?? requestedGETURL ?? url }
+        if loading { return requestedGETURL ?? url ?? webView?.url.map(displayURL) }
         return retryURL ?? url
+    }
+
+    // WebKit keeps the certificate chain it accepted for the committed page. A requested,
+    // restored or failed address is not that page, and neither is one with insecure content.
+    var addressCertificateAccepted: Bool {
+        guard let view = webView, let shown = addressURL, shown == url,
+              view.isLoading || view.url.map(displayURL) == shown else { return false }
+        return view.serverTrust != nil && view.hasOnlySecureContent
+    }
+
+    var addressDisplay: BrowserAddress.Display? {
+        addressURL.flatMap { BrowserAddress.display(for: $0, certificateAccepted: addressCertificateAccepted) }
     }
 
     private var navigationTask: Task<Void, Never>?
@@ -283,6 +303,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
                 }
             } catch {
                 if !stopped {
+                    startup = nil
                     loading = false
                     pageError = PageError(message: error.localizedDescription)
                 }
@@ -356,6 +377,8 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
             pendingRequest = request
             progress = 0
             loading = true
+            // Nothing else retries a start that failed.
+            if startup == nil { Task { await start() } }
             return
         }
         prepare(destination) { $0.load(request) }
@@ -364,6 +387,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
     func traverse(forward: Bool) {
         guard let view = webView,
               let item = forward ? view.backForwardList.forwardItem : view.backForwardList.backItem else { return }
+        requestedGETURL = nil
         prepare(Self.restoringLocalPort(in: item.url)) { $0.go(to: item) }
     }
 
@@ -372,6 +396,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
             if let destination = retryURL ?? url { load(URLRequest(url: destination)) }
             return
         }
+        requestedGETURL = nil
         prepare(Self.restoringLocalPort(in: current.url)) { $0.reload() }
     }
 
@@ -414,11 +439,22 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
                     if let port = destination.port, let failure = error as? NWError, case .posix(.EADDRINUSE) = failure {
                         pageError = PageError(message: L(.browserPortInUse(port)))
                     } else {
-                        pageError = PageError(message: error.localizedDescription)
+                        pageError = PageError(message: Self.errorMessage(for: error, destination: destination))
                     }
                 }
+                // Nothing was started. A load the page begins later is not this request.
+                if sequence == generation { requestedGETURL = nil }
             }
         }
+    }
+
+    static func errorMessage(for error: Error, destination: URL) -> String {
+        guard (error as? URLError)?.code == .unsupportedURL,
+              let host = destination.host?.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "[]")),
+              ["localhost", "127.0.0.1", "::1"].contains(host), (destination.port ?? 0) == 0 else {
+            return error.localizedDescription
+        }
+        return L("browser.localhost.port.hint")
     }
 
     private func origin(for destination: URL) throws -> BrowserLoopbackOrigin? {
@@ -543,15 +579,28 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
         }
         observations = [observation(\.url), observation(\.title), observation(\.isLoading), observation(\.estimatedProgress),
                         observation(\.canGoBack), observation(\.canGoForward)]
+        // The address bar reads WebKit's verdict on the connection when it draws its icon.
+        func redraw<Value>(_ path: KeyPath<WKWebView, Value>) -> NSKeyValueObservation {
+            view.observe(path) { [weak self] _, _ in
+                Task { @MainActor [weak self] in self?.objectWillChange.send() }
+            }
+        }
+        observations += [redraw(\.serverTrust), redraw(\.hasOnlySecureContent)]
     }
 
     private func updatePageState() {
         guard let view = webView, !stopped else { return }
-        if let destination = view.backForwardList.currentItem.map({ displayURL($0.url) }),
-           url != destination || title != view.title {
-            url = destination
-            title = view.title
-            pageDidChange?()
+        // WebKit moves its history position when a traversal starts and can leave it there
+        // if that page never commits. Its own URL names the displayed page once nothing is
+        // loading, and during a load only after the commit.
+        if let item = view.backForwardList.currentItem, let shown = view.url,
+           !view.isLoading || (!uncommitted && shown == item.url) {
+            let destination = displayURL(shown)
+            if url != destination || title != view.title {
+                url = destination
+                title = view.title
+                pageDidChange?()
+            }
         }
         let preparing = navigationTask?.isCancelled == false
         loading = view.isLoading || preparing
@@ -577,8 +626,13 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
     }
 
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-        guard view === webView, !stopped, session.allowed, let target = action.request.url,
-              !action.shouldPerformDownload else { return .cancel }
+        guard view === webView, !stopped, session.allowed, let target = action.request.url else { return .cancel }
+        if action.shouldPerformDownload {
+            if action.targetFrame?.isMainFrame != false {
+                pageError = PageError(message: L("browser.download.unsupported"), keepsTypedAddress: false)
+            }
+            return .cancel
+        }
         if let frame = action.targetFrame, !frame.isMainFrame,
            ["about", "blob", "data"].contains(target.scheme?.lowercased()) { return .allow }
         guard BrowserAddress.isWebURL(target) else { return .cancel }
@@ -600,7 +654,9 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
                 try await select(nil, sequence: generation)
             }
         } catch {
-            if action.targetFrame?.isMainFrame != false { pageError = PageError(message: error.localizedDescription) }
+            if action.targetFrame?.isMainFrame != false {
+                pageError = PageError(message: Self.errorMessage(for: error, destination: target))
+            }
             return .cancel
         }
         if action.targetFrame == nil {
@@ -611,7 +667,25 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
             }
             return .cancel
         }
+        // A traversal moves the history position before its page commits.
+        if action.navigationType == .backForward, action.targetFrame?.isMainFrame == true { uncommitted = true }
         return .allow
+    }
+
+    // The same decision WebKit makes without a delegate, plus a notice for the main frame.
+    func webView(_ view: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        if response.canShowMIMEType {
+            // 204 and 205 end the same way as a file WebKit cannot show, and are not one.
+            if view === webView, !stopped, response.isForMainFrame {
+                let status = (response.response as? HTTPURLResponse)?.statusCode
+                responseAccepted = status != 204 && status != 205
+            }
+            return .allow
+        }
+        if view === webView, !stopped, response.isForMainFrame {
+            pageError = PageError(message: L("browser.download.unsupported"), keepsTypedAddress: false)
+        }
+        return .cancel
     }
 
     func webView(_ view: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
@@ -633,6 +707,11 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     func webView(_ view: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard view === webView, !stopped else { return }
+        uncommitted = true
+        responseAccepted = false
+        // A navigation the page started replaces the one the user requested,
+        // unless that request is still being prepared and will replace it in turn.
+        if navigation !== currentNavigation, navigationTask == nil { requestedGETURL = nil }
         currentNavigation = navigation
         pageError = nil
     }
@@ -642,9 +721,13 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
     }
 
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
-        guard view === webView, !stopped, currentNavigation == nil || navigation === currentNavigation else { return }
+        guard view === webView, !stopped else { return }
+        uncommitted = false
+        responseAccepted = false
+        guard currentNavigation == nil || navigation === currentNavigation else { return }
         pageError = nil
-        requestedGETURL = nil
+        // A request still being prepared has not reached WebKit and keeps its address.
+        if navigationTask == nil { requestedGETURL = nil }
         retryURL = nil
         updatePageState()
         portDiscovery.committed(in: view)
@@ -656,10 +739,21 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     private func report(_ error: Error, in view: WKWebView, navigation: WKNavigation?) {
         let reason = error as NSError
-        guard !stopped, view === webView, currentNavigation == nil || currentNavigation === navigation,
-              !(reason.domain == NSURLErrorDomain && reason.code == NSURLErrorCancelled),
-              !(reason.domain == "WebKitErrorDomain" && reason.code == 102) else { return }
-        if webView?.backForwardList.currentItem == nil { retryURL = requestedGETURL }
+        guard !stopped, view === webView, currentNavigation == nil || currentNavigation === navigation else { return }
+        uncommitted = false
+        let refused = responseAccepted
+        responseAccepted = false
+        // This navigation is over, even when the page itself stopped it. A request
+        // still being prepared has not reached WebKit and keeps its address.
+        let requested = requestedGETURL
+        if navigationTask == nil { requestedGETURL = nil }
+        guard !(reason.domain == NSURLErrorDomain && reason.code == NSURLErrorCancelled) else { return }
+        if reason.domain == "WebKitErrorDomain", reason.code == 102 {
+            // WebKit accepted the response and then could not show it, such as a PDF in this tab.
+            if refused { pageError = PageError(message: L("browser.download.unsupported"), keepsTypedAddress: false) }
+            return
+        }
+        if webView?.backForwardList.currentItem == nil { retryURL = requested }
         pageError = PageError(message: reason.localizedDescription, certificate: BrowserCertificate(error: reason))
     }
 }

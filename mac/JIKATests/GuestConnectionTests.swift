@@ -46,9 +46,6 @@ final class GuestConnectionTests: XCTestCase {
         let fresh = try hosts.open(.qr) { nil }
         XCTAssertNotEqual(fresh.id, qr.id)
         XCTAssertNil(fresh.model.keyInvitation)
-        XCTAssertNil(fresh.services.displayID)
-        XCTAssertFalse(fresh.services.screenControl)
-        XCTAssertEqual(fresh.services.terminal, .off)
     }
 
     func testSingleGuestQRConnectsWithoutRegistrationOrSharingAndCannotBeReused() async throws {
@@ -159,7 +156,57 @@ final class GuestConnectionTests: XCTestCase {
         XCTAssertTrue(owner.registeredPeerFingerprints.isEmpty)
     }
 
+    func testCodeInvitationConnectsWithEveryPermissionOffAfterBothComparisons() async throws {
+        let stun = try LoopbackSTUN()
+        let guests = MacGuestReception()
+        let entry = try guests.open(.code) { stun.url }
+        let host = entry.model
+        let viewer = GuestConnectionModel()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 192, height: 80),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            guests.remove(entry)
+            viewer.stop()
+            window.close()
+            stun.stop()
+        }
+        let container = try XCTUnwrap(window.contentView)
+        for (index, peer) in [host, viewer].enumerated() {
+            peer.transport.webView.frame = NSRect(x: index * 96, y: 0, width: 96, height: 80)
+            container.addSubview(peer.transport.webView)
+        }
+        let stunURL = stun.url
+        let (_, invite, notice) = try issueKeyInvitation(host: host, method: .code)
+        let (hostSocket, viewerSocket) = GuestTestSocket.pair()
+        let receiving = Task { await host.acceptGuestKeyRequest(notice, stunURL: stunURL) { _, _ in hostSocket } }
+        let joining = Task {
+            await viewer.joinGuestKeyInvitation(invite.qr, source: .transferred, stunURL: stunURL, method: .code) { _ in viewerSocket }
+        }
+        try await waitFor("Host compares codes before the code guest connects") { host.phase == .hostApproval }
+        let accepted = await receiving.value
+        XCTAssertTrue(accepted)
+        XCTAssertNil(host.terminalSession)
+        await host.approve(stunURL: stunURL)
+        await joining.value
+        await viewer.approve(stunURL: stunURL)
+        try await waitForConnection(host: host, viewer: viewer)
+        let terminal = try XCTUnwrap(viewer.terminalSession)
+        let hostTerminal = try XCTUnwrap(host.terminalSession)
+        try await waitFor("The terminal channel opens") { hostTerminal.terminalChannelReady && terminal.terminalChannelReady }
+        try await Task.sleep(for: .milliseconds(300))
+        // Like a QR guest, a compared code guest starts with nothing allowed.
+        XCTAssertFalse(hostTerminal.guestTerminalAllowed)
+        XCTAssertFalse(terminal.remoteTerminalAllowed)
+        XCTAssertFalse(host.isSharing)
+        hostTerminal.setGuestTerminalAllowed(true, acceptsInput: false)
+        try await waitFor("The host grants the terminal after the guest has connected") {
+            terminal.remoteTerminalAllowed && !terminal.remoteTerminalInputAllowed
+        }
+    }
+
     private func issueKeyInvitation(host: GuestConnectionModel, method: KeyRegistrationMethod = .qr) throws -> (PairingIdentity, KeyExchangeInvite, KeyExchangeNotice) {
+        try allowTestGateways("https://gateway.example")
         let defaults = try XCTUnwrap(UserDefaults(suiteName: UUID().uuidString))
         let owner = try PairingIdentity(keyMaterial: Curve25519.Signing.PrivateKey().rawRepresentation +
                                         Curve25519.KeyAgreement.PrivateKey().rawRepresentation, defaults: defaults, now: Date.init)
@@ -329,6 +376,50 @@ final class GuestConnectionTests: XCTestCase {
             try await waitFor("The next share becomes available") { viewer.canRequestScreenAudio }
             XCTAssertFalse(viewer.screenAudioEnabled)
             XCTAssertFalse(host.transport.screenAudioRequested)
+        }
+    }
+
+    func testScreenAudioPreferenceOffRefusesListenersAndKeepsTheScreenConnected() async throws {
+        let suite = "JIKA.ScreenAudioPreference." + UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        XCTAssertTrue(MacScreenSharingPreferences.sharesAudio(in: preferences), "A Mac that never chose keeps sharing its audio")
+        MacScreenSharingPreferences.setSharesAudio(false, in: preferences)
+        XCTAssertFalse(MacScreenSharingPreferences.sharesAudio(in: preferences))
+        try await withPeers(hostPreferences: preferences) { host, viewer, stun in
+            host.startHost()
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            try await waitForConnection(host: host, viewer: viewer)
+
+            // Announce a test screen without capturing the test machine's output.
+            host.captureDidStart(nil)
+            try await waitFor("The viewer can request audio") { viewer.canRequestScreenAudio }
+            viewer.setScreenAudioEnabled(true)
+            XCTAssertTrue(viewer.screenAudioEnabled)
+            try await waitFor("The host answers that its audio is unavailable") {
+                !viewer.screenAudioEnabled && viewer.screenAudioMessage == L("screen.audio.unavailable") &&
+                    !host.transport.screenAudioRequested
+            }
+            XCTAssertFalse(host.isSendingScreenAudio)
+            XCTAssertEqual(viewer.phase, .connected)
+            XCTAssertTrue(viewer.canRequestScreenAudio)
+
+            MacScreenSharingPreferences.setSharesAudio(true, in: preferences)
+            viewer.setScreenAudioEnabled(true)
+            try await waitFor("The next request is accepted once the setting is on") { host.transport.screenAudioRequested }
+            XCTAssertTrue(viewer.screenAudioEnabled)
+            // No display is visible in this test, so nothing is captured or sent.
+            XCTAssertFalse(host.isSendingScreenAudio)
+
+            MacScreenSharingPreferences.setSharesAudio(false, in: preferences)
+            try await waitFor("Turning the setting off ends a subscription that is already open") {
+                !host.transport.screenAudioRequested && !viewer.screenAudioEnabled && viewer.screenAudioMessage != nil
+            }
+            XCTAssertFalse(host.isSendingScreenAudio)
+            XCTAssertEqual(host.phase, .connected)
+            XCTAssertEqual(viewer.phase, .connected)
         }
     }
 
@@ -767,6 +858,64 @@ final class GuestConnectionTests: XCTestCase {
                 !host.transport.guestVideoViewerPaused && viewer.receivedImage != nil &&
                     (viewer.receivedVideoCounters?.packetBytes ?? 0) > pausedBytes
             }
+        }
+    }
+
+    func testGuestScreenTabKeepsClipboardSyncWhileHiddenAndClosingTheTabEndsIt() async throws {
+        try await withPeers { host, viewer, stun in
+            let local = NSPasteboard.withUniqueName()
+            let remote = NSPasteboard.withUniqueName()
+            defer { local.releaseGlobally(); remote.releaseGlobally() }
+            viewer.screenPasteboard = local
+            host.screenPasteboard = remote
+            host.startHost()
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            try await waitForConnection(host: host, viewer: viewer)
+            let recording = try await startSyntheticDisplay(on: host, allowControl: true)
+            try recording.emitFrame(1, width: 320, height: 192)
+            try await waitFor("Guest screen is available") { viewer.remoteScreenAvailable }
+
+            let terminal = try XCTUnwrap(viewer.terminalSession)
+            let workspace = TerminalWorkspace(model: terminal)
+            defer { workspace.closeAll() }
+            let pane = NSHostingView(rootView: TerminalWorkspaceView(workspace: workspace))
+            pane.frame = CGRect(x: 0, y: 0, width: 600, height: 400)
+            try XCTUnwrap(viewer.transport.webView.superview).addSubview(pane)
+            let other = try XCTUnwrap(workspace.createLocalTerminalForPeer(environment: ["SHELL":"/bin/sh", "PATH":"/bin:/usr/bin"]))
+            let tab = try XCTUnwrap(workspace.openTool(.screen, for: .init(session: terminal, name: "Guest Mac", guest: viewer)))
+            try await waitFor("The selected guest screen decodes the desktop") { viewer.receivedImage != nil }
+            try await waitFor("Host can offer control") { host.canOfferRemoteControl }
+            await host.setRemoteControlAllowed(true)
+            try await waitFor("The viewer can sync the clipboard") { viewer.canSyncClipboard }
+            viewer.setClipboardEnabled(true)
+            try await waitFor("Host starts its clipboard session") { host.clipboardEnabled }
+
+            workspace.selectTab(other)
+            try await waitFor("Host pauses video when the tab stays hidden") { host.transport.guestVideoViewerPaused }
+            XCTAssertTrue(viewer.clipboardEnabled && host.clipboardEnabled, "Hiding the screen keeps the clipboard in sync")
+            local.clearContents()
+            local.setString("hidden viewer copy", forType: .string)
+            try await waitFor("A copy on the viewer reaches the host while the screen is hidden") {
+                remote.string(forType: .string) == "hidden viewer copy"
+            }
+            remote.clearContents()
+            remote.setString("hidden host copy", forType: .string)
+            try await waitFor("A copy on the host reaches the viewer while the screen is hidden") {
+                local.string(forType: .string) == "hidden host copy"
+            }
+
+            workspace.selectTab(tab.id)
+            try await waitFor("The visible tab resumes video") { !host.transport.guestVideoViewerPaused && viewer.receivedImage != nil }
+            XCTAssertTrue(viewer.clipboardEnabled)
+            workspace.closeTab(tab.id)
+            try await waitFor("Closing the screen tab ends the sync on both Macs") { !viewer.clipboardEnabled && !host.clipboardEnabled }
+            XCTAssertEqual(viewer.phase, .connected)
+            local.clearContents()
+            local.setString("after the tab closed", forType: .string)
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertEqual(remote.string(forType: .string), "hidden host copy")
         }
     }
 

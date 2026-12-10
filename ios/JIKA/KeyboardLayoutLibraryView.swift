@@ -43,6 +43,7 @@ struct KeyboardLayoutLibraryView: View {
                 KeyboardLayoutDefaultPicker(target: .terminal, library: library)
                 KeyboardLayoutDefaultPicker(target: .screen, library: library)
             }
+            .listRowBackground(JIKAStyle.surface)
             Section {
                 Button { importing = true } label: {
                     Label("keyboard.library.import", systemImage: "square.and.arrow.down")
@@ -62,6 +63,7 @@ struct KeyboardLayoutLibraryView: View {
                 .tint(.primary)
                 .accessibilityIdentifier("keyboard.library.download")
             }
+            .listRowBackground(JIKAStyle.surface)
             if !files.isEmpty {
                 Section("keyboard.library.available") {
                     ForEach(files) { file in
@@ -71,8 +73,10 @@ struct KeyboardLayoutLibraryView: View {
                         for index in indices { remove(files[index].id) }
                     }
                 }
+                .listRowBackground(JIKAStyle.surface)
             }
         }
+        .phoneGroupedSurface()
         .navigationTitle("keyboard.library.title")
         .toolbar { if !files.isEmpty { EditButton() } }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.jikaKeyboardLayout, .json]) { result in
@@ -98,9 +102,32 @@ struct KeyboardLayoutLibraryView: View {
     }
 }
 
+/// Layout files opened from outside while the app-lock shield is up. Nothing is read or stored
+/// until the same visit is unlocked, so someone who cannot unlock cannot queue a change for the owner.
+struct KeyboardLayoutOpenRequests {
+    static let capacity = 4
+    private(set) var held: [URL] = []
+
+    /// Returns false when the queue is full and the file should be discarded instead.
+    mutating func hold(_ url: URL) -> Bool {
+        guard held.count < Self.capacity else { return false }
+        held.append(url)
+        return true
+    }
+
+    /// Empties the queue and returns its files in arrival order.
+    mutating func drain() -> [URL] {
+        defer { held.removeAll() }
+        return held
+    }
+}
+
 /// A file opened from Files or from another app is copied into the same local library as an in-app import.
 struct KeyboardLayoutDocumentOpening: ViewModifier {
+    @ObservedObject var appLock: PhoneAppLock
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var feedback = KeyboardImportFeedback()
+    @State private var requests = KeyboardLayoutOpenRequests()
 
     func body(content: Content) -> some View {
         content
@@ -108,7 +135,25 @@ struct KeyboardLayoutDocumentOpening: ViewModifier {
                 // Files advertises the final extension (public.json). Only importFile
                 // decides whether a document has the full keyboard filename suffix.
                 guard url.isFileURL, url.pathExtension.lowercased() == "json" else { return }
-                Task { await feedback.read(url, into: .shared) }
+                // The shield also covers the moment before a return to the app is checked against the grace period.
+                guard appLock.isShielded else {
+                    Task { await feedback.read(url, into: .shared) }
+                    return
+                }
+                if !requests.hold(url) { KeyboardLayoutLibrary.shared.discardIncoming(url) }
+            }
+            // Watching the queue as well covers a shield that dropped before this view saw the held file.
+            .onChange(of: !appLock.isShielded && !requests.held.isEmpty) { _, ready in
+                guard ready else { return }
+                // One task per request, as for a file opened while unlocked, so requests for the same copy share its import.
+                for url in requests.drain() {
+                    Task { await feedback.read(url, into: .shared) }
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                // Leaving without unlocking abandons the files opened during this visit.
+                guard phase == .background else { return }
+                for url in requests.drain() { KeyboardLayoutLibrary.shared.discardIncoming(url) }
             }
             .alert(item: $feedback.notice) { $0.alert }
             .keyboardImportFailureSheet($feedback.failure)
@@ -121,9 +166,12 @@ private final class KeyboardImportFeedback: ObservableObject {
     @Published var failure: KeyboardImportFailure?
 
     func read(_ url: URL, into library: KeyboardLayoutLibrary) async {
+        let before = library.revisions
         do {
             let file = try await library.importFile(at: url)
-            notice = KeyboardImportNotice(title: "keyboard.library.imported", message: library.title(for: file))
+            let replaced = KeyboardLayoutLibrary.isReplacement(before: before, imported: file)
+            notice = KeyboardImportNotice(title: replaced ? "keyboard.library.replaced" : "keyboard.library.imported",
+                                          message: library.title(for: file))
         } catch {
             failure = KeyboardImportFailure(fileName: url.lastPathComponent, error: error)
         }

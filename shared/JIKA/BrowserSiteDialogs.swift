@@ -20,6 +20,12 @@ final class BrowserSiteDialogs: NSObject, ObservableObject, WKUIDelegate {
     func setAvailable(_ available: Bool) {
         self.available = available
         if !available, let request { finish(request.id, response: nil) }
+        #if os(macOS)
+        if !available, let panel = openPanel {
+            finishOpenPanel(panel, urls: nil)
+            panel.cancel(nil)
+        }
+        #endif
     }
 
     func present(_ kind: Request.Kind, origin: String?, message: String, defaultText: String? = nil,
@@ -69,6 +75,41 @@ final class BrowserSiteDialogs: NSObject, ObservableObject, WKUIDelegate {
                  completionHandler: @escaping @MainActor (String?) -> Void) {
         present(.prompt, origin: origin(of: frame), message: prompt, defaultText: defaultText, reply: completionHandler)
     }
+
+    #if os(macOS)
+    private var openPanel: NSOpenPanel?
+    private var openPanelReply: (@MainActor ([URL]?) -> Void)?
+
+    // Without this method WebKit on macOS treats every file input as cancelled.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        chooseFiles(in: webView.window, multiple: parameters.allowsMultipleSelection,
+                    directories: parameters.allowsDirectories, reply: completionHandler)
+    }
+
+    func chooseFiles(in window: NSWindow?, multiple: Bool, directories: Bool,
+                     reply: @escaping @MainActor ([URL]?) -> Void) {
+        guard available, openPanel == nil, let window else { return reply(nil) }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = directories
+        panel.allowsMultipleSelection = multiple
+        openPanel = panel
+        openPanelReply = reply
+        panel.beginSheetModal(for: window) { response in
+            self.finishOpenPanel(panel, urls: response == .OK ? panel.urls : nil)
+        }
+    }
+
+    // WebKit requires exactly one reply, whether the sheet or a tab change ends the panel first.
+    private func finishOpenPanel(_ panel: NSOpenPanel, urls: [URL]?) {
+        guard openPanel === panel else { return }
+        let reply = openPanelReply
+        openPanel = nil
+        openPanelReply = nil
+        reply?(urls)
+    }
+    #endif
 }
 
 @MainActor

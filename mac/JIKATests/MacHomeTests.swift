@@ -22,6 +22,8 @@ final class MacHomeTests: XCTestCase {
 
         let key = MacScreenSharingPreferences.blockScreenControlOfJIKAKey
         for expected in [false, true] {
+            // The audio switch starts opposite to the three toggles below, wherever the section places it.
+            MacScreenSharingPreferences.setSharesAudio(!expected, in: defaults)
             let settings = MacPreferencesView(section: .constant(.screen), connections: connections)
             let controller = NSHostingController(rootView: settings.defaultAppStorage(defaults))
             controller.sizingOptions = []
@@ -29,12 +31,20 @@ final class MacHomeTests: XCTestCase {
             window.setContentSize(size)
             window.makeKeyAndOrderFront(nil)
             window.contentView?.layoutSubtreeIfNeeded()
+            var audioIndex: Int?
             func visibleSwitches() -> [NSSwitch] {
-                views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }.sorted {
+                var switches = views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }.sorted {
                     $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY
                 }
+                if let audioIndex, switches.indices.contains(audioIndex) { switches.remove(at: audioIndex) }
+                return switches
             }
-            try await waitUntil { visibleSwitches().count == 3 }
+            try await waitUntil { visibleSwitches().count == 4 }
+            let audioPosition = try XCTUnwrap(visibleSwitches().firstIndex { $0.state == (expected ? .off : .on) })
+            let audio = visibleSwitches()[audioPosition]
+            try click(audio.convert(NSPoint(x: audio.bounds.midX, y: audio.bounds.midY), to: nil), in: window)
+            try await waitUntil { MacScreenSharingPreferences.sharesAudio(in: defaults) == expected }
+            audioIndex = audioPosition
             let toggle = try XCTUnwrap(visibleSwitches().first)
             XCTAssertEqual(toggle.state, expected ? .on : .off)
             XCTAssertEqual(defaults.bool(forKey: key), expected)
@@ -143,6 +153,7 @@ final class MacHomeTests: XCTestCase {
     }
 
     func testGuestInvitationQRStaysScannableWhenTheSidebarAppears() async throws {
+        try allowTestGateways("https://example.invalid")
         let suite = "JIKA.GuestInvitationLayout." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -314,8 +325,9 @@ final class MacHomeTests: XCTestCase {
             try await control(in: window) { toggle in
                 let segment = terminal.convert(terminal.bounds, to: nil)
                 let frame = toggle.convert(toggle.bounds, to: nil)
+                // The line describing the selected level sits between the picker and this switch.
                 return toggle.isEnabled == enabled && frame.midX >= segment.minX && frame.midX <= segment.maxX &&
-                    (0..<42).contains(segment.minY - frame.midY)
+                    (0..<96).contains(segment.minY - frame.midY)
             }
         }
         let disabled = try await imageSwitch(enabled: false)
@@ -411,9 +423,9 @@ final class MacHomeTests: XCTestCase {
         XCTAssertFalse(model.receiverServices(for: phone.fingerprint).terminalInputAllowed)
         XCTAssertFalse(model.receiverServices(for: phone.fingerprint).screenEnabled)
 
-        let files = try await picker("DL/UL")
+        let files = try await picker(L("files.access.read.write"))
         XCTAssertEqual(files.label(forSegment: 0), L("setting.off"))
-        XCTAssertEqual(files.label(forSegment: 1), "DL")
+        XCTAssertEqual(files.label(forSegment: 1), L("files.access.read"))
         XCTAssertEqual(files.selectedSegment, 0)
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("JIKA-Share-\(UUID())", isDirectory: true)
         let folder = scratch.appendingPathComponent("Samples", isDirectory: true)
@@ -421,10 +433,11 @@ final class MacHomeTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: scratch) }
         try model.setSharedFolder(folder, access: .readOnly, for: phone.fingerprint)
         let downloads: NSSegmentedControl = try await control(in: window) {
-            $0.segmentCount == 3 && $0.label(forSegment: 2) == "DL/UL" && $0.selectedSegment == 1
+            $0.segmentCount == 3 && $0.label(forSegment: 2) == L("files.access.read.write") && $0.selectedSegment == 1
         }
         let pickerFrame = downloads.convert(downloads.bounds, to: nil)
-        let folderLine = NSRect(x: pickerFrame.minX, y: pickerFrame.minY - 32, width: pickerFrame.width, height: 32)
+        // Only the folder button: the note under it, cut off at the edge, confuses text recognition.
+        let folderLine = NSRect(x: pickerFrame.minX, y: pickerFrame.minY - 24, width: pickerFrame.width, height: 24)
         let folderText = try visibleText(in: window, rect: folderLine)
         XCTAssertTrue(folderText.localizedCaseInsensitiveContains(folder.lastPathComponent), folderText)
         downloads.selectedSegment = 2
@@ -440,7 +453,7 @@ final class MacHomeTests: XCTestCase {
         browser.selectedSegment = 1
         XCTAssertTrue(browser.sendAction(browser.action, to: browser.target))
         try await waitUntil { model.browserAllowed(for: phone.fingerprint) }
-        let uploads = try await picker("DL/UL")
+        let uploads = try await picker(L("files.access.read.write"))
         uploads.selectedSegment = 0
         XCTAssertTrue(uploads.sendAction(uploads.action, to: uploads.target))
         try await waitUntil { model.sharedFolder(for: phone.fingerprint) == nil }
@@ -497,30 +510,6 @@ final class MacHomeTests: XCTestCase {
             XCTAssertEqual(toggle.state, .on)
             try click(toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil), in: window)
             try await waitUntil { !route.isEnabled(in: defaults) }
-        }
-    }
-
-    func testLANSettingsShowBothListsAndAnEntryPicker() async throws {
-        let controller = NSHostingController(rootView: Form {
-            LANConnectionSettings { EmptyView() }
-        }.formStyle(.grouped))
-        controller.sizingOptions = []
-        let window = NSWindow(contentViewController: controller)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let size = NSSize(width: 660, height: 620)
-        window.setContentSize(size)
-        window.makeKeyAndOrderFront(nil)
-
-        try await waitUntil { !self.views(of: NSSwitch.self, in: window).isEmpty }
-        let bounds = NSRect(origin: .zero, size: size)
-        let text = try visibleText(in: window, rect: bounds)
-        func normalized(_ text: String) -> String {
-            text.folding(options: [.widthInsensitive, .caseInsensitive], locale: nil)
-                .filter { $0.isLetter || $0.isNumber }
-        }
-        for label in [L("lan.ssid.name"), L("lan.gateway.name"), L("lan.entry.type")] {
-            XCTAssertTrue(normalized(text).contains(normalized(label)), text)
         }
     }
 
@@ -734,7 +723,8 @@ final class MacHomeTests: XCTestCase {
         model.setReceiverTerminalImagePasteAllowed(true, for: peer.fingerprint)
         model.setBrowserAllowed(true, for: peer.fingerprint)
 
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1_180, height: 650),
+        // Tall enough for the four stacked cards.
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1_180, height: 720),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
@@ -755,12 +745,16 @@ final class MacHomeTests: XCTestCase {
         }
 
         for (width, columns, name) in [(1_180.0, 2, "wide"), (390.0, 1, "compact")] {
-            window.setContentSize(NSSize(width: width, height: 650))
+            window.setContentSize(NSSize(width: width, height: 720))
             try await waitUntil {
                 let frames = permissionFrames()
                 return frames.count == 4 && Set(frames.map { Int($0.midX.rounded()) }).count == columns
             }
             XCTAssertTrue(permissionFrames().allSatisfy(content.bounds.contains))
+            // Image paste and the Gatekeeper check, each on one line inside its card.
+            let switches = views(of: NSSwitch.self, in: window).map { $0.convert($0.bounds, to: content) }
+            XCTAssertEqual(switches.count, 2)
+            XCTAssertTrue(switches.allSatisfy(content.bounds.contains))
 
             content.displayIfNeeded()
             let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
@@ -771,6 +765,22 @@ final class MacHomeTests: XCTestCase {
             screenshot.lifetime = .keepAlways
             add(screenshot)
         }
+    }
+
+    func testSharedFolderIsShownAsAPathFromTheHomeFolder() {
+        let home = "/Users/me"
+        XCTAssertEqual(MacSharedFolderGrant.abbreviatingHome(in: "/Users/me/Documents/Shared", home: home), "~/Documents/Shared")
+        XCTAssertEqual(MacSharedFolderGrant.abbreviatingHome(in: home, home: home), "~")
+        XCTAssertEqual(MacSharedFolderGrant.lastComponents(of: "~/Documents/Shared"), "~/Documents/Shared")
+        XCTAssertEqual(MacSharedFolderGrant.lastComponents(of: "~/Documents/Work/Shared"), "~/Documents/Work/Shared")
+        XCTAssertEqual(MacSharedFolderGrant.lastComponents(of: "~/Documents/Projects/Work/Shared"), "…/Work/Shared")
+        XCTAssertEqual(MacSharedFolderGrant.lastComponents(of: "/Volumes/Data/Shared"), "/Volumes/Data/Shared")
+        XCTAssertEqual(MacSharedFolderGrant.lastComponents(of: "/private/var/folders/x/T/Samples"), "…/T/Samples")
+        XCTAssertEqual(MacSharedFolderGrant.lastComponents(of: "/private/var/T/JIKA-Share-74D2A1C0-0000-4000-8000-000000000000/Samples"),
+                       "…/Samples")
+        // Only whole path components match, and folders outside the home folder keep their full path.
+        XCTAssertEqual(MacSharedFolderGrant.abbreviatingHome(in: "/Users/me-work/Shared", home: home), "/Users/me-work/Shared")
+        XCTAssertEqual(MacSharedFolderGrant.abbreviatingHome(in: "/Volumes/Data/Shared", home: home), "/Volumes/Data/Shared")
     }
 
     func testPendingGuestOffersAreScopedByMethodAndCanBeCancelledIndependently() throws {
@@ -821,11 +831,7 @@ final class MacHomeTests: XCTestCase {
                 })
         window.orderFront(nil)
         XCTAssertTrue(guests.connected.isEmpty)
-        XCTAssertEqual(manual.services.terminal, .off)
-        XCTAssertEqual(entry.services.terminal, .off)
-        XCTAssertNil(entry.services.displayID)
-        manual.services.terminal = .interact
-        entry.services.terminal = .view
+        // No invitation carries permissions. The host grants them from this row after the guest connects.
         entry.model.startHost()
         await viewer.receive(entry.model.outboundCode, source: .directCamera, stunURL: stun.url)
         await entry.model.receive(viewer.outboundCode, source: .directCamera, stunURL: stun.url)
@@ -838,16 +844,25 @@ final class MacHomeTests: XCTestCase {
         XCTAssertTrue(setup.registeredPeerFingerprints.isEmpty)
         XCTAssertTrue(setup.terminalPeople.isEmpty)
         let terminal = try XCTUnwrap(viewer.terminalSession)
-        try await waitUntil { self.views(of: NSSegmentedControl.self, in: window).filter { $0.segmentCount == 3 }.count == 2 && terminal.terminalChannelReady }
-        try await waitUntil { terminal.remoteTerminalAllowed && !terminal.remoteTerminalInputAllowed }
+        let hostTerminal = try XCTUnwrap(entry.model.terminalSession)
+        try await waitUntil {
+            self.views(of: NSSegmentedControl.self, in: window).filter { $0.segmentCount == 3 }.count == 2 &&
+                terminal.terminalChannelReady && hostTerminal.terminalChannelReady
+        }
         let terminalPicker: NSSegmentedControl = try await control(in: window) {
-            $0.segmentCount == 3 && $0.label(forSegment: 2) == L("terminal.input.title") && $0.selectedSegment == 1
+            $0.segmentCount == 3 && $0.label(forSegment: 2) == L("terminal.input.title") && $0.isEnabled
         }
         let screenPicker: NSSegmentedControl = try await control(in: window) {
             $0.segmentCount == 3 && $0.label(forSegment: 2) == L("control.title")
         }
+        XCTAssertEqual(terminalPicker.selectedSegment, 0)
         XCTAssertEqual(screenPicker.selectedSegment, 0)
-        let hostTerminal = try XCTUnwrap(entry.model.terminalSession)
+        XCTAssertFalse(hostTerminal.guestTerminalAllowed)
+        XCTAssertFalse(terminal.remoteTerminalAllowed)
+        XCTAssertFalse(entry.model.isSharing)
+        terminalPicker.selectedSegment = 1
+        XCTAssertTrue(terminalPicker.sendAction(terminalPicker.action, to: terminalPicker.target))
+        try await waitUntil { terminal.remoteTerminalAllowed && !terminal.remoteTerminalInputAllowed }
         XCTAssertFalse(hostTerminal.allowRemoteTerminalInput)
         terminalPicker.selectedSegment = 0
         XCTAssertTrue(terminalPicker.sendAction(terminalPicker.action, to: terminalPicker.target))
@@ -867,6 +882,48 @@ final class MacHomeTests: XCTestCase {
         }
         XCTAssertTrue(guests.connected.isEmpty)
         XCTAssertTrue(setup.terminalPeople.isEmpty)
+    }
+
+    func testStatusMenuListsAConnectedGuestAndDisconnectsIt() async throws {
+        let stun = try LoopbackSTUN()
+        defer { stun.stop() }
+        let preferencesKey = "JIKA.GuestMenu.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: preferencesKey))
+        defer { defaults.removePersistentDomain(forName: preferencesKey) }
+        let owner = try identity(defaults: defaults)
+        let setup = SessionModel(role: .mac, identityProvider: { owner }, cloudPreferences: defaults)
+        let connections = MacConnections(setup: setup)
+        let guests = MacGuestReception()
+        let entry = try guests.open(.qr) { stun.url }
+        let viewer = GuestConnectionModel()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { guests.remove(entry); viewer.stop(); window.close() }
+        window.contentViewController = NSHostingController(rootView:
+            ZStack {
+                MacReceivingGuestTransports(reception: guests)
+                TransportView(transport: viewer.transport)
+            }
+            .frame(width: 1, height: 1))
+        window.orderFront(nil)
+        XCTAssertTrue(connections.activeConnections(reception: guests).isEmpty)
+        entry.model.startHost()
+        await viewer.receive(entry.model.outboundCode, source: .directCamera, stunURL: stun.url)
+        await entry.model.receive(viewer.outboundCode, source: .directCamera, stunURL: stun.url)
+        await viewer.receive(entry.model.outboundCode, source: .directCamera, stunURL: stun.url)
+        try await waitUntil { guests.connected.map(\.id) == [entry.id] && viewer.phase == .connected }
+
+        let listed = connections.activeConnections(reception: guests)
+        XCTAssertEqual(listed.map(\.id), [.receivedGuest(entry.id)])
+        XCTAssertEqual(listed.first?.incoming, true)
+        XCTAssertEqual(listed.first?.symbol, "person")
+
+        // The menu's "Disconnect All" goes through the same per-device disconnect.
+        await connections.disconnectAll(reception: guests)
+        XCTAssertFalse(guests.entries.contains { $0.id == entry.id })
+        XCTAssertTrue(connections.activeConnections(reception: guests).isEmpty)
+        try await waitUntil { viewer.phase != .connected }
     }
 
     private func identity(defaults: UserDefaults) throws -> PairingIdentity {

@@ -6,6 +6,7 @@ struct PhoneTerminalTabStrip<SplitControl: View>: View {
     let selectedTab: UUID?
     let leftPaneTab: UUID?
     let rightPaneTab: UUID?
+    var viewOnly = false
     let select: (UUID) -> Void
     let add: () -> Void
     let splitControl: SplitControl?
@@ -17,6 +18,7 @@ struct PhoneTerminalTabStrip<SplitControl: View>: View {
     @ScaledMetric(relativeTo: .subheadline) private var minTabWidth: CGFloat = 88
     @ScaledMetric(relativeTo: .subheadline) private var tabWidth: CGFloat = 152
     private let actionWidth: CGFloat = 44
+    @State private var viewOnlyWidth: CGFloat = 0
 
     var body: some View {
         let tabs = model.remoteTerminalTabs
@@ -24,7 +26,8 @@ struct PhoneTerminalTabStrip<SplitControl: View>: View {
             (model.creatingRemoteTerminalTab && model.remoteTerminalInputAllowed)
         if !tabs.isEmpty || showAdd || splitControl != nil {
             GeometryReader { area in
-                let controlsWidth = (showAdd ? actionWidth : 0) + (splitControl == nil ? 0 : actionWidth)
+                let controlsWidth = (showAdd ? actionWidth : 0) + (splitControl == nil ? 0 : actionWidth) +
+                    (viewOnly ? viewOnlyWidth : 0)
                 let availableWidth = max(0, area.size.width - controlsWidth)
                 HStack(spacing: 0) {
                     if !tabs.isEmpty {
@@ -53,6 +56,12 @@ struct PhoneTerminalTabStrip<SplitControl: View>: View {
                         }
                     } else {
                         Spacer(minLength: 0)
+                    }
+                    if viewOnly {
+                        TerminalViewOnlyChip()
+                            .padding(.horizontal, 8)
+                            .frame(height: rowHeight)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { viewOnlyWidth = $0 }
                     }
                     if showAdd { addButton }
                     splitControl

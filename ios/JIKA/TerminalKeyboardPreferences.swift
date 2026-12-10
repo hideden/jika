@@ -53,7 +53,8 @@ struct CustomKeyboardSettings: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("keyboard.custom.title").font(.headline).accessibilityAddTraits(.isHeader)
             if let session {
-                SessionKeyboardLayoutSettings(session: session, defaultsButton: defaultsButton) { isBuiltIn in
+                SessionKeyboardLayoutSettings(session: session, defaultsID: defaultsID,
+                                              editDefaults: { showsLayoutDefaults = true }) { isBuiltIn in
                     modeControls(isBuiltIn: isBuiltIn)
                 }
             } else {
@@ -75,17 +76,19 @@ struct CustomKeyboardSettings: View {
         }
     }
 
+    private var defaultsID: String { "\(scope.rawValue).settings.keyboard.defaults" }
+
     private var defaultsButton: some View {
         Button {
             showsLayoutDefaults = true
         } label: {
-            Label("keyboard.library.change.defaults", systemImage: "gearshape")
+            Label("keyboard.session.edit.defaults", systemImage: "gearshape")
                 .font(.subheadline)
                 .frame(minHeight: 44)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("\(scope.rawValue).settings.keyboard.defaults")
+        .accessibilityIdentifier(defaultsID)
     }
 
     @ViewBuilder private func modeControls(isBuiltIn: Bool) -> some View {

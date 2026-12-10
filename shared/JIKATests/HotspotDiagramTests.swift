@@ -39,7 +39,7 @@ final class HotspotDiagramTests: XCTestCase {
     func testSelectingFallbackRedrawsTheServiceAndRestoresItsSTUNSetting() throws {
         let local = ConnectionProgress(method: .local(.hotspot), usesSTUN: true, stage: .waitingForAnswer)
         let localPixels = try pixels(local)
-        for (method, name) in [(SessionModel.OutgoingSignalingMethod.cloud, "iCloud"), (.push, "APNs")] {
+        for (method, name) in [(SessionModel.OutgoingSignalingMethod.cloud, "iCloud"), (.push, L("connection.method.push.sentence"))] {
             let fallback = ConnectionProgress(method: method, usesSTUN: true, stage: .waitingForAnswer, fallbackFrom: .hotspot)
             let withoutSTUN = ConnectionProgress(method: method, usesSTUN: false, stage: .waitingForAnswer)
             XCTAssertTrue(fallback.caption.contains(name))

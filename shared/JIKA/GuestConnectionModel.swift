@@ -125,6 +125,8 @@ final class GuestConnectionModel: ObservableObject {
     private var clipboardChannel: Transport.ClipboardChannel?
     lazy var screenPasteboard = NSPasteboard.general
     private var clipboard: MacScreenClipboard?
+    /// The registered connection this screen runs on. A guest has none, so its files always get Gatekeeper's check.
+    private weak var registeredOwner: SessionModel?
     var canSyncClipboard: Bool {
         guard let grant = draftInputGrant else { return false }
         return transport.clipboardGrant == grant
@@ -132,6 +134,9 @@ final class GuestConnectionModel: ObservableObject {
     private var guestWorkspace: TerminalWorkspace?
     private var capture: GuestScreenCapture?
     private var audioSender: ScreenAudioSender?
+    private var audioSharingSetting: AnyCancellable?
+    /// The host shows this while the viewer is receiving this Mac's sound.
+    @Published private(set) var isSendingScreenAudio = false
     private var cursorUpdates: Task<Void, Never>?
     private(set) var sharedDisplay: GuestScreenDisplay?
     // The host can select a sleeping display before Quartz supplies its input geometry.
@@ -171,6 +176,9 @@ final class GuestConnectionModel: ObservableObject {
         #endif
         transport = registeredSession.transport
         registeredScreenID = id
+        #if os(macOS)
+        registeredOwner = registeredSession
+        #endif
         self.isHost = isHost
         onRegisteredEnd = onEnd
         connectedAt = registeredSession.connectedAt
@@ -251,6 +259,9 @@ final class GuestConnectionModel: ObservableObject {
             } else {
                 errorMessage = L("guest.code.unreadable")
             }
+            return
+        } catch APNSGatewayError.invalidURL {
+            errorMessage = L("invitation.gateway.refused")
             return
         } catch APNSGatewayError.expired where method == .code {
             errorMessage = L("guest.code.expired")
@@ -740,6 +751,8 @@ final class GuestConnectionModel: ObservableObject {
             try await transport.sendClipboard(frame, on: channel, screenID: registeredScreenID)
         }, report: { [weak self] failure in
             if self?.clipboardChannel == channel { self?.clipboardMessage = failure?.message }
+        }, gatekeeper: { [weak self] in
+            self?.registeredOwner?.checksPeerFilesWithGatekeeper ?? true
         })
     }
 
@@ -786,6 +799,10 @@ final class GuestConnectionModel: ObservableObject {
             #if os(macOS)
             audioSender = ScreenAudioSender(transport: transport, screenID: registeredScreenID)
             transport.onScreenAudioRequested = { [weak self] _ in self?.updateHostScreenAudio() }
+            // Turning the setting off stops sound that is already being sent.
+            audioSharingSetting = NotificationCenter.default.publisher(for: MacScreenSharingPreferences.audioSharingDidChange)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in self?.updateHostScreenAudio() }
             #endif
             return
         }
@@ -806,17 +823,27 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     #if os(macOS)
-    /// Guest video shares a transport with the rest of the guest session.
+    /// Guest video shares a transport with the rest of the guest session, so only the video pauses out of view.
+    /// A registered screen's view decides whether it closes instead.
     func setGuestScreenVisible(_ visible: Bool, presentation: UUID) {
-        guard registeredScreenID == nil, !isHost, phase == .connected else { return }
+        guard !isHost, phase == .connected else { return }
         if visible {
             visibleGuestScreens.insert(presentation)
             hiddenGuestScreen?.cancel()
             hiddenGuestScreen = nil
             video?.resumeViewer()
-        } else if visibleGuestScreens.remove(presentation) != nil {
+        } else if visibleGuestScreens.remove(presentation) != nil, registeredScreenID == nil {
             scheduleGuestVideoPauseIfHidden()
         }
+    }
+
+    /// A registered screen out of view closes to save resources. While it syncs the clipboard,
+    /// only its video pauses, so copies keep flowing for as long as the connection lasts.
+    func keepsHiddenScreenForClipboard() -> Bool {
+        guard registeredScreenID != nil, !isHost, phase == .connected, clipboardEnabled,
+              visibleGuestScreens.isEmpty else { return false }
+        video?.suspendViewer()
+        return true
     }
 
     private func scheduleGuestVideoPauseIfHidden() {
@@ -1148,8 +1175,16 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     private func updateHostScreenAudio() {
-        let shouldCapture = phase == .connected && displayVisible && transport.screenAudioRequested
-        audioSender?.setDisplay(shouldCapture ? sharingDisplayID : nil)
+        let requested = phase == .connected && transport.screenAudioRequested
+        let permitted = MacScreenSharingPreferences.sharesAudio(in: qualityPreferences)
+        let display = requested && permitted && displayVisible ? sharingDisplayID : nil
+        audioSender?.setDisplay(display)
+        let sending = display != nil && audioSender != nil
+        if isSendingScreenAudio != sending { isSendingScreenAudio = sending }
+        if requested && !permitted {
+            // The viewer sees the same message as when this Mac cannot capture sound.
+            Task { [transport, registeredScreenID] in await transport.reportScreenAudioUnavailable(screenID: registeredScreenID) }
+        }
     }
 
     func stopScreenSharing() {
@@ -1706,6 +1741,8 @@ final class GuestConnectionModel: ObservableObject {
         capture = nil
         audioSender?.setDisplay(nil)
         audioSender = nil
+        audioSharingSetting = nil
+        isSendingScreenAudio = false
         #endif
         audioRequest?.cancel()
         audioRequest = nil

@@ -40,14 +40,21 @@ final class SignalQRImageTests: XCTestCase {
 
     @MainActor
     func testMacRegistrationAndGuestInvitesScanAsOneQR() throws {
+        try allowTestGateways("https://jika-apns.example.workers.dev")
         let owner = try identity()
         let guest = try GuestIdentity.Host()
-        for (mode, kind) in [(KeyExchangeMode.registration, SignalQR.Kind.keyRegistration), (.guest, .keyGuest)] {
+        // A development build adds its delivery topic to the signed ticket. Its guest invite is one QR version
+        // denser than the shipped app's, so it is read here with a sharper simulated camera.
+        let cases = [(APNSGateway.App.mac.rawValue, 512), (APNSGateway.App.mac.developmentTopic, 640)].flatMap { topic, camera in
+            [(topic, camera, KeyExchangeMode.registration, SignalQR.Kind.keyRegistration), (topic, camera, .guest, .keyGuest)]
+        }
+        for (topic, camera, mode, kind) in cases {
             let invite = try KeyExchangeBridge.makeInvite(identity: owner, token: String(repeating: "ab", count: 32),
                                                           environment: "sandbox", gatewayURL: "https://jika-apns.example.workers.dev",
-                                                          mode: mode, guestCode: mode == .guest ? guest.invitation.token : nil)
-            XCTAssertEqual(try SignalQR.frames(for: invite.qr, kind: kind).count, 1)
-            let code = try scan(invite.qr, kind: kind, screenPixels: 960, cameraPixels: 512)
+                                                          mode: mode, guestCode: mode == .guest ? guest.invitation.token : nil,
+                                                          topic: topic)
+            XCTAssertEqual(try SignalQR.frames(for: invite.qr, kind: kind).count, 1, "\(topic) \(mode)")
+            let code = try scan(invite.qr, kind: kind, screenPixels: 960, cameraPixels: camera)
             XCTAssertEqual(try KeyExchangeBridge.readInvite(code, mode: mode).id, invite.id)
             XCTAssertThrowsError(try KeyExchangeBridge.readInvite(code, mode: mode == .guest ? .registration : .guest))
         }
@@ -55,6 +62,7 @@ final class SignalQRImageTests: XCTestCase {
 
     @MainActor
     func testPushPairingQRsSurviveCameraDecodingInBothDirections() throws {
+        try allowTestGateways("https://jika-apns.example.workers.dev")
         let phone = try identity()
         let mac = try identity()
         let phoneToken = String(repeating: "ab", count: 32)

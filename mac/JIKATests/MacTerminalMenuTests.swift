@@ -218,6 +218,98 @@ final class MacTerminalMenuTests: XCTestCase {
         XCTAssertFalse(defaults.bool(forKey: MacScreenSharingPreferences.keepAwakeWithLidClosedKey))
     }
 
+    func testStatusMenuStartsWithConnectedDevicesWhatTheyUseAndDisconnect() throws {
+        let delegate = try isolatedDelegate()
+        let menu = delegate.makeStatusMenu(hasLid: false)
+        let open = try XCTUnwrap(menu.item(withTitle: L(.menuOpenApp(JIKABrand.name))))
+        let fixed = Array(menu.items[menu.index(of: open)...])
+        func section() -> [NSMenuItem] { Array(menu.items[..<menu.index(of: open)]) }
+        // What a device uses is a subtitle where the system has one, and part of the title before that.
+        func shown(_ item: NSMenuItem) -> String {
+            if #available(macOS 14.4, *), let usage = item.subtitle, !usage.isEmpty { return "\(item.title) — \(usage)" }
+            return item.title
+        }
+
+        XCTAssertEqual(section().map(\.title), [L("menu.status.none"), ""])
+        let none = try XCTUnwrap(section().first)
+        XCTAssertNil(none.action)
+        XCTAssertFalse(none.isEnabled)
+        XCTAssertFalse(none.hasSubmenu)
+        XCTAssertEqual(section().last?.isSeparatorItem, true)
+
+        let phone = MacConnections.ActiveConnection(id: .registered("phone"), incoming: true, name: "Test iPhone",
+                                                    symbol: "iphone", uses: [.screenControl, .terminal])
+        let guest = MacConnections.ActiveConnection(id: .receivedGuest(7), incoming: true, name: "Guest", symbol: "person")
+        let mac = MacConnections.ActiveConnection(id: .link("mac"), incoming: false, name: "Test Mac",
+                                                  symbol: "laptopcomputer", uses: [.terminal, .tool(.files)])
+        delegate.updateStatusMenu(menu, connections: [phone, guest, mac])
+        let listed = section()
+        XCTAssertEqual(listed.map { shown($0) }, [
+            L("connection.incoming.mac.badge"),
+            "Test iPhone — \(L("menu.status.screen.controlling")) · \(L("terminal.title"))",
+            "Guest",
+            L("connection.outgoing.mac.badge"),
+            "Test Mac — \(L("terminal.title")) · \(L("files.sharing.title"))",
+            L("menu.status.disconnect.all"),
+            "",
+        ])
+        guard listed.count == 7 else { return }
+        XCTAssertTrue(listed[0].isSectionHeader)
+        XCTAssertTrue(listed[3].isSectionHeader)
+        XCTAssertNotNil(listed[1].image)
+        for (row, connection) in [(listed[1], phone), (listed[2], guest), (listed[4], mac)] {
+            XCTAssertEqual(row.submenu?.items.count, 1)
+            let disconnect = try XCTUnwrap(row.submenu?.items.first)
+            XCTAssertEqual(disconnect.title, L("menu.status.disconnect.device"))
+            XCTAssertEqual(disconnect.representedObject as? MacConnections.ActiveConnection.ID, connection.id)
+            XCTAssertTrue(disconnect.target === delegate)
+            XCTAssertNotNil(disconnect.action)
+            XCTAssertTrue(delegate.validateMenuItem(disconnect))
+        }
+        XCTAssertTrue(listed[5].target === delegate)
+        XCTAssertNotNil(listed[5].action)
+        XCTAssertTrue(delegate.validateMenuItem(listed[5]))
+        XCTAssertTrue(menu.items.dropFirst(listed.count).elementsEqual(fixed) { $0 === $1 })
+
+        // Each update replaces the section and leaves the rest of the menu alone.
+        delegate.updateStatusMenu(menu, connections: [mac])
+        XCTAssertEqual(section().map(\.title).first, L("connection.outgoing.mac.badge"))
+        XCTAssertEqual(section().count, 4)
+        delegate.updateStatusMenu(menu, connections: [])
+        XCTAssertEqual(section().map(\.title), [L("menu.status.none"), ""])
+        XCTAssertTrue(menu.items.dropFirst(2).elementsEqual(fixed) { $0 === $1 })
+    }
+
+    func testQuitIsConfirmedOnlyWhenSomethingWouldBeLostAndNeverForASystemQuit() throws {
+        for running in [false, true] {
+            for connected in [false, true] {
+                XCTAssertEqual(JIKAAppDelegate.needsQuitConfirmation(runningCommand: running, activeConnection: connected,
+                                                                     systemInitiated: false), running || connected)
+                XCTAssertFalse(JIKAAppDelegate.needsQuitConfirmation(runningCommand: running, activeConnection: connected,
+                                                                     systemInitiated: true))
+            }
+        }
+
+        func quitEvent() -> NSAppleEventDescriptor {
+            NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEQuitApplication),
+                                   targetDescriptor: nil, returnID: AEReturnID(kAutoGenerateReturnID),
+                                   transactionID: AETransactionID(kAnyTransactionID))
+        }
+        XCTAssertFalse(JIKAAppDelegate.isSystemQuit(nil))
+        XCTAssertFalse(JIKAAppDelegate.isSystemQuit(quitEvent()))
+        // The system says why when it quits the app to log out, restart or shut down. A quit from the menu or the Dock does not.
+        for why in [kAEReallyLogOut, kAERestart, kAEShutDown, kAEQuitAll] {
+            let attribute = quitEvent(), parameter = quitEvent()
+            attribute.setAttribute(NSAppleEventDescriptor(enumCode: OSType(why)), forKeyword: AEKeyword(kAEQuitReason))
+            parameter.setParam(NSAppleEventDescriptor(enumCode: OSType(why)), forKeyword: AEKeyword(kAEQuitReason))
+            XCTAssertTrue(JIKAAppDelegate.isSystemQuit(attribute))
+            XCTAssertTrue(JIKAAppDelegate.isSystemQuit(parameter))
+        }
+
+        // A delegate that never showed its menu bar item is not running as the app, which is how every hosted test runs.
+        XCTAssertEqual(try isolatedDelegate().applicationShouldTerminate(NSApp), .terminateNow)
+    }
+
     func testMenusSwitchPagesInOneWindowAndPreserveTheSelectedSettingsPane() async throws {
         let delegate = try isolatedDelegate()
         let oldMenu = NSApp.mainMenu
@@ -643,6 +735,36 @@ final class MacTerminalMenuTests: XCTestCase {
         XCTAssertEqual(window.workspace.localTerminals.count, 1)
     }
 
+    func testNewInstallsStartOnHomeAndExistingInstallsKeepTheirStartupShell() throws {
+        let key = MacLaunchPreferences.skipShellOnLaunchKey
+        func defaults() throws -> (UserDefaults, String) {
+            let suite = "JIKA.LaunchPreferenceTest." + UUID().uuidString
+            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+            addTeardownBlock { @MainActor in defaults.removePersistentDomain(forName: suite) }
+            return (defaults, suite)
+        }
+
+        let (fresh, freshSuite) = try defaults()
+        XCTAssertTrue(MacLaunchPreferences.skipsShellOnLaunch(in: fresh))
+        MacLaunchPreferences.settleSkipShellOnLaunch(in: fresh, domain: freshSuite)
+        XCTAssertEqual(fresh.object(forKey: key) as? Bool, true)
+
+        // An install that has run before but never changed the setting.
+        let (existing, existingSuite) = try defaults()
+        existing.set(true, forKey: MacScreenSharingPreferences.displayAwakeEnabledKey)
+        MacLaunchPreferences.settleSkipShellOnLaunch(in: existing, domain: existingSuite)
+        XCTAssertEqual(existing.object(forKey: key) as? Bool, false)
+        XCTAssertFalse(MacLaunchPreferences.skipsShellOnLaunch(in: existing))
+
+        // A saved choice is never replaced.
+        existing.set(true, forKey: key)
+        fresh.set(false, forKey: key)
+        MacLaunchPreferences.settleSkipShellOnLaunch(in: existing, domain: existingSuite)
+        MacLaunchPreferences.settleSkipShellOnLaunch(in: fresh, domain: freshSuite)
+        XCTAssertEqual(existing.object(forKey: key) as? Bool, true)
+        XCTAssertEqual(fresh.object(forKey: key) as? Bool, false)
+    }
+
     private func workspaceWindow(of delegate: JIKAAppDelegate) throws -> UnifiedWorkspaceWindow {
         let windows = NSApp.windows.compactMap { $0 as? UnifiedWorkspaceWindow }.filter { $0.delegate === delegate && $0.isVisible }
         XCTAssertEqual(windows.count, 1)
@@ -653,7 +775,7 @@ final class MacTerminalMenuTests: XCTestCase {
                                   terminalPasteboard: NSPasteboard = .general) throws -> JIKAAppDelegate {
         let suite = "JIKA.WorkspaceMenuTest." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        if skipShellOnLaunch { defaults.set(true, forKey: MacLaunchPreferences.skipShellOnLaunchKey) }
+        defaults.set(skipShellOnLaunch, forKey: MacLaunchPreferences.skipShellOnLaunchKey)
         func identity() throws -> PairingIdentity {
             try PairingIdentity(keyMaterial: Curve25519.Signing.PrivateKey().rawRepresentation
                                 + Curve25519.KeyAgreement.PrivateKey().rawRepresentation, defaults: defaults, now: Date.init)

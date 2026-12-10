@@ -48,7 +48,8 @@ enum SignalQR {
         return kind.usesURLAlphabet ? "JIKA2" : "JIKA1"
     }
     private static func partSize(for kind: Kind) -> Int {
-        if kind.isKeyExchange { return 1600 }
+        // A development build adds its delivery topic to a guest invitation; 1700 still keeps that in one code.
+        if kind.isKeyExchange { return 1700 }
         return kind.usesURLAlphabet ? 704 : 448
     }
     private static func payloadLimit(for kind: Kind) -> Int { kind.isPush || kind.isKeyExchange ? 4096 : maximumPayloadSize }

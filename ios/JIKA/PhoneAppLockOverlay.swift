@@ -113,9 +113,11 @@ struct PhoneAppLockOverlay: UIViewRepresentable {
     }
 }
 
-private struct PhoneAppLockScreen: View {
+// Internal, with a settable retry state, so the hosted test can render the screen that follows a failed retry.
+struct PhoneAppLockScreen: View {
     @ObservedObject var appLock: PhoneAppLock
-    @State private var didRetry = false
+    @State var didRetry = false
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         ViewThatFits(in: .vertical) {
@@ -131,22 +133,48 @@ private struct PhoneAppLockScreen: View {
 
     private var controls: some View {
         VStack(spacing: 18) {
+            JIKABrandBadge(size: 76)
+            VStack(spacing: 6) {
+                Text("app.lock.title")
+                    .font(.title3.bold())
+                    .foregroundStyle(JIKAStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text("app.lock.message")
+                    .font(.subheadline)
+                    .foregroundStyle(JIKAStyle.muted)
+            }
+            .frame(maxWidth: 480)
             Button {
                 didRetry = true
                 appLock.retryUnlock()
             } label: {
-                JIKABrandBadge(size: 76)
-                    .contentShape(Rectangle())
+                Label("app.lock.unlock", systemImage: "lock.open").frame(maxWidth: 320)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(JIKAPrimaryButtonStyle())
             .disabled(appLock.isAuthenticating)
             .accessibilityLabel("app.lock.unlock")
             .accessibilityValue("app.lock.title")
             .accessibilityIdentifier("phone.appLock.unlock")
-            if didRetry, let error = appLock.errorMessage {
+            if let error = appLock.errorMessage {
                 Text(verbatim: error)
                     .font(.callout)
-                    .foregroundStyle(JIKAStyle.muted)
+                    .foregroundStyle(JIKAStyle.danger)
+                    .frame(maxWidth: 480)
+                if didRetry && appLock.needsDeviceSettings {
+                    // The passcode stands in by itself when biometrics cannot be used, so what is left is a device
+                    // with no passcode, or an owner who would rather switch Face ID back on.
+                    Text("app.lock.unavailable.hint")
+                        .font(.footnote)
+                        .foregroundStyle(JIKAStyle.muted)
+                        .frame(maxWidth: 480)
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        Button("settings.open") { openURL(url) }
+                            .buttonStyle(.bordered)
+                            // The shield window is outside the app's view tree and does not inherit its tint.
+                            .tint(JIKAStyle.accentText)
+                            .accessibilityIdentifier("phone.appLock.openSettings")
+                    }
+                }
             }
         }
         .multilineTextAlignment(.center)

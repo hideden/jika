@@ -121,11 +121,22 @@ struct PhoneGuestConnectionMethods: View {
             }
             .padding(.top, 8)
         } label: {
-            Label("guest.connect.action", systemImage: "person")
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(JIKAStyle.ink)
-                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
-                .contentShape(Rectangle())
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("guest.connect.action")
+                        .font(.callout.weight(.semibold))
+                    Text("guest.connect.summary")
+                        .font(.footnote)
+                        .foregroundStyle(JIKAStyle.muted)
+                }
+            } icon: {
+                Image(systemName: "person")
+                    .font(.callout.weight(.semibold))
+            }
+            .foregroundStyle(JIKAStyle.ink)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Rectangle())
         }
         .padding(.horizontal, 14)
     }
@@ -170,9 +181,11 @@ struct PhoneGuestPeerDetail: View {
     @Environment(\.dismiss) private var dismiss
     @State private var tool: PhonePeerTool?
     @State private var screenAvailable = false
+    private let openSettings: (() -> Void)?
 
-    init(session: OutgoingGuest, initialTool: PhonePeerTool? = nil) {
+    init(session: OutgoingGuest, initialTool: PhonePeerTool? = nil, openSettings: (() -> Void)? = nil) {
         self.session = session
+        self.openSettings = openSettings
         _displayName = State(initialValue: session.name)
         _screenAvailable = State(initialValue: session.model.remoteScreenAvailable)
         _tool = State(initialValue: initialTool)
@@ -195,6 +208,7 @@ struct PhoneGuestPeerDetail: View {
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
+        .phoneSettingsToolbarButton(id: "guest.settings", action: openSettings)
         .fullScreenCover(item: $tool) { selected in
             switch selected {
             case .screen:
@@ -261,7 +275,7 @@ struct PhonePeerActions: View {
                     Button("files.transfer.title", systemImage: "folder") { showingFiles = true }
                         .labelStyle(PhoneToolTileStyle(tool: .files, allowsInput: files.access == .readWrite))
                         .accessibilityLabel("files.transfer.title")
-                        .accessibilityValue(Text(verbatim: files.access == .readWrite ? L("files.transfer.upload.and.download") : L("files.permission.read.only.title")))
+                        .accessibilityValue(Text(verbatim: PhoneToolKind.files.accessCaption(allowsInput: files.access == .readWrite)))
                         .accessibilityIdentifier("peer.files.open")
                 }
                 if browser.allowed {
@@ -271,37 +285,112 @@ struct PhonePeerActions: View {
                 }
             }
             .buttonStyle(.plain)
-            .sheet(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
+            .fullScreenCover(isPresented: $showingFiles) { RemoteFileBrowser(model: model) }
             .fullScreenCover(isPresented: $showingBrowser) {
                 RemoteBrowserView(session: browser)
             }
         } else {
-            Label("guest.mac.permission.pending", systemImage: "clock")
-                .font(.callout)
-                .foregroundStyle(JIKAStyle.muted)
-                .padding(.horizontal, 16)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .phoneCard()
+            PhonePendingPermissions(guest: model.isGuestTerminal)
+                .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("peer.actions.waiting")
         }
     }
 }
 
-private struct PhoneToolTileStyle: LabelStyle {
-    enum Tool {
-        case terminal, screen, files, browser
+/// What a Mac can allow, in the order the tiles appear.
+enum PhoneToolKind: CaseIterable {
+    case terminal, screen, files, browser
 
-        var title: String {
-            switch self {
-            case .terminal: L("terminal.title")
-            case .screen: L("screen.sharing.title")
-            case .files: L("files.transfer.title")
-            case .browser: L("browser.title")
-            }
+    var title: String {
+        switch self {
+        case .terminal: L("terminal.title")
+        case .screen: L("screen.sharing.title")
+        case .files: L("files.transfer.title")
+        case .browser: L("browser.title")
         }
     }
 
-    let tool: Tool
+    var symbol: String {
+        switch self {
+        case .terminal: "terminal"
+        case .screen: "display"
+        case .files: "folder"
+        case .browser: "globe"
+        }
+    }
+
+    /// The granted level, in the words the Mac's permission list uses.
+    func accessCaption(allowsInput: Bool) -> String {
+        switch self {
+        case .terminal, .screen: allowsInput ? L("peer.tool.access.control") : L("peer.tool.access.view.only")
+        case .files: allowsInput ? L("files.permission.read.write") : L("files.permission.read.only")
+        case .browser: L("browser.via.connected.mac")
+        }
+    }
+}
+
+// A new registration starts with everything off, so this is the first thing a new user sees after connecting.
+private struct PhonePendingPermissions: View {
+    let guest: Bool
+    @ScaledMetric(relativeTo: .body) private var tileWidth: CGFloat = 132
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("peer.permissions.pending.title")
+                    .font(.headline)
+                    .foregroundStyle(JIKAStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text(verbatim: guest ? L("peer.permissions.pending.guest")
+                    : L(.peerPermissionsPendingHint(DeviceConnectionDiagram.localDeviceModel)))
+                    .font(.subheadline)
+                    .foregroundStyle(JIKAStyle.muted)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: tileWidth), spacing: 10, alignment: .top)], spacing: 10) {
+                // A guest can be given the terminal and the screen, never files or the browser.
+                ForEach(guest ? [.terminal, .screen] : PhoneToolKind.allCases, id: \.self) { tool in
+                    tile(tool)
+                }
+            }
+            Label("peer.permissions.pending.automatic", systemImage: "info.circle")
+                .font(.footnote)
+                .foregroundStyle(JIKAStyle.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .phoneCard()
+    }
+
+    // Not a button: there is nothing to open until the Mac allows it.
+    private func tile(_ tool: PhoneToolKind) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 6) {
+                ConnectionGlyph(systemName: tool.symbol, connected: false, size: 38)
+                Spacer(minLength: 0)
+                Text("peer.tool.not.allowed")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(JIKAStyle.muted)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(JIKAStyle.raised, in: Capsule())
+            }
+            Text(verbatim: tool.title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(JIKAStyle.tertiary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay {
+            RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius)
+                .strokeBorder(JIKAStyle.separatorStrong, style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: tool.title))
+        .accessibilityValue(Text("peer.tool.not.allowed"))
+    }
+}
+
+private struct PhoneToolTileStyle: LabelStyle {
+    let tool: PhoneToolKind
     var tabs: [TerminalTabInfo] = []
     var preview: ScreenThumbnailStore.Snapshot?
     let allowsInput: Bool
@@ -349,11 +438,7 @@ private struct PhoneToolTileStyle: LabelStyle {
                         .lineLimit(1, reservesSpace: true)
                         .minimumScaleFactor(0.8)
                         .foregroundStyle(JIKAStyle.ink)
-                    Text(verbatim: caption)
-                        .font(.caption.monospacedDigit())
-                        .lineLimit(1, reservesSpace: true)
-                        .minimumScaleFactor(0.85)
-                        .foregroundStyle(JIKAStyle.muted)
+                    caption
                 }
                 Spacer(minLength: 0)
             }
@@ -368,21 +453,38 @@ private struct PhoneToolTileStyle: LabelStyle {
         }
         .contentShape(RoundedRectangle(cornerRadius: JIKAStyle.cardRadius))
     }
-    private var caption: String {
-        if tool == .browser { return L("browser.via.connected.mac") }
-        if tool == .terminal {
-            if tabs.isEmpty { return allowsInput ? L("control.available") : L("control.view.only") }
-            return tabs.count == 1 ? L("terminal.tab.single") : L(.terminalTabsCount(tabs.count))
+
+    @ViewBuilder
+    private var caption: some View {
+        let access = tool.accessCaption(allowsInput: allowsInput)
+        if let detail {
+            // The permission always shows. The tab count or picture size joins it where the tile is wide enough.
+            ViewThatFits(in: .horizontal) {
+                captionLine(access + " · " + detail)
+                captionLine(access)
+            }
+        } else {
+            captionLine(access)
         }
-        if tool == .files {
-            return allowsInput ? "UP/DOWN" : "DOWN"
-        }
-        if let preview {
-            return "\(preview.sourceWidth) × \(preview.sourceHeight)"
-        }
-        return allowsInput ? L("control.available") : L("display.title")
     }
 
+    private func captionLine(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.caption.monospacedDigit())
+            .lineLimit(1, reservesSpace: true)
+            .minimumScaleFactor(0.85)
+            .foregroundStyle(JIKAStyle.muted)
+    }
+
+    private var detail: String? {
+        if tool == .terminal, !tabs.isEmpty {
+            return tabs.count == 1 ? L("terminal.tab.single") : L(.terminalTabsCount(tabs.count))
+        }
+        if tool == .screen, let preview {
+            return "\(preview.sourceWidth) × \(preview.sourceHeight)"
+        }
+        return nil
+    }
 }
 
 private struct PhoneGuestConfigurationError: View {

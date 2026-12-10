@@ -58,6 +58,19 @@ final class RegistrationTestSocket: RegistrationChannel, GuestExchangeChannel {
     func close() { outbound.finish() }
 }
 
+extension XCTestCase {
+    /// Fixtures name placeholder hosts, so no request a test builds can address a hosted gateway.
+    /// The app accepts the listed ones until the test ends. Without this call the shipped list applies.
+    func allowTestGateways(_ gateways: String...) throws {
+#if DEBUG
+        for gateway in gateways {
+            APNSGateway.testEndpoints.insert(try APNSGateway.endpointURL(gateway).absoluteString)
+        }
+        addTeardownBlock { APNSGateway.testEndpoints.removeAll() }
+#endif
+    }
+}
+
 @MainActor
 final class APNSGatewayTests: XCTestCase {
     let phoneToken = String(repeating: "4a", count: 32)
@@ -93,6 +106,7 @@ final class APNSGatewayTests: XCTestCase {
     }
 
     private func pairing(gateway: String? = nil, macEnvironment: String = "sandbox") throws -> (phone: PairingIdentity, mac: PairingIdentity, toMac: APNSRoute, toPhone: APNSRoute, reply: String) {
+        try allowTestGateways(endpoint)
         let phone = try device(), mac = try device()
         let first = try APNSGateway.phoneQR(identity: phone, token: phoneToken, environment: "sandbox")
         let result = try APNSGateway.acceptPhoneQR(first, identity: mac, token: macToken, environment: macEnvironment, gatewayURL: gateway ?? endpoint,
@@ -199,13 +213,63 @@ final class APNSGatewayTests: XCTestCase {
         }
     }
 
-    func testLegacyTransportMatchesOnlyTheExactFirstPartyEndpoint() throws {
+    func testOnlyTheHostedGatewaysAndTheExactLegacyEndpointCarryRequests() throws {
         let old = "https://jika-apns.jika-apns.workers.dev"
-        for url in [old + ".example", old + ":8443", endpoint] {
+        let development = try APNSGateway.endpointURL(APNSGateway.serviceURL(for: "sandbox"))
+        let production = try APNSGateway.endpointURL(APNSGateway.serviceURL(for: "production"))
+        XCTAssertEqual(development.absoluteString, "https://jika-apns-dev.hideden.dev/push")
+        XCTAssertEqual(production.absoluteString, "https://jika-apns.hideden.dev/push")
+        for hosted in [development, production] {
+            XCTAssertTrue(APNSGateway.isFirstParty(hosted))
+            XCTAssertEqual(try APNSGateway.transportEndpoint(hosted, environment: "sandbox"), hosted)
+        }
+        // Routes and QR data signed by earlier versions keep this URL. Only its transport changes.
+        let legacy = try APNSGateway.endpointURL(old)
+        XCTAssertTrue(APNSGateway.isFirstParty(legacy))
+        XCTAssertEqual(try APNSGateway.transportEndpoint(legacy, environment: "sandbox"), development)
+        XCTAssertEqual(try APNSGateway.transportEndpoint(legacy, environment: "production"), production)
+        for url in [old + ".example", old + ":8443", "https://jika-apns.hideden.dev.example",
+                    "https://jika-apns-dev.hideden.dev:8443", "https://hideden.dev", endpoint] {
             let signed = try APNSGateway.endpointURL(url)
-            XCTAssertEqual(try APNSGateway.transportEndpoint(signed, environment: "sandbox"), signed)
+            XCTAssertFalse(APNSGateway.isFirstParty(signed), url)
+            XCTAssertThrowsError(try APNSGateway.transportEndpoint(signed, environment: "sandbox"), url) {
+                guard case APNSGatewayError.invalidURL = $0 else { return XCTFail("Expected an invalid endpoint, got \($0)") }
+            }
         }
         XCTAssertThrowsError(try APNSGateway.serviceURL(for: ""))
+    }
+
+    func testPairingRepliesAndSavedRoutesNamingAnotherGatewayAreRefused() throws {
+        let phone = try device(), mac = try device()
+        let other = "https://gateway.example"
+        func reply(gateway: String) throws -> String {
+            let qr = try APNSGateway.phoneQR(identity: phone, token: phoneToken, environment: "sandbox")
+            return try XCTUnwrap(APNSGateway.acceptPhoneQR(qr, identity: mac, token: macToken, environment: "sandbox",
+                                                           gatewayURL: gateway).replyQR)
+        }
+        func assertInvalidEndpoint(_ error: Error, file: StaticString = #filePath, line: UInt = #line) {
+            guard case APNSGatewayError.invalidURL = error else {
+                return XCTFail("Expected an invalid endpoint, got \(error)", file: file, line: line)
+            }
+        }
+        // The Mac's signature is valid here. Only the gateway it names is not one of ours.
+        XCTAssertThrowsError(try APNSGateway.acceptMacQR(reply(gateway: other), identity: phone, token: phoneToken,
+                                                         environment: "sandbox")) { assertInvalidEndpoint($0) }
+
+        let saved = try APNSGateway.acceptMacQR(reply(gateway: "https://jika-apns.jika-apns.workers.dev"), identity: phone,
+                                                token: phoneToken, environment: "sandbox").route
+        XCTAssertEqual(saved.gatewayURL.absoluteString, "https://jika-apns.jika-apns.workers.dev/push")
+        try phone.pair(with: mac.pairingCode)
+        let offer = try phone.makeOffer(sdp: "v=0")
+        let request = try APNSGateway.pushRequest(offer.token, expires: offer.deadline, route: saved, identity: phone, now: now)
+        XCTAssertEqual(request.url?.absoluteString, "https://jika-apns-dev.hideden.dev/push")
+
+        var fields = try object(JSONEncoder().encode(saved))
+        fields["gatewayURL"] = other + "/push"
+        let redirected = try JSONDecoder().decode(APNSRoute.self, from: JSONSerialization.data(withJSONObject: fields))
+        XCTAssertEqual(redirected.gatewayURL.host, "gateway.example")
+        XCTAssertThrowsError(try APNSGateway.pushRequest(offer.token, expires: offer.deadline, route: redirected,
+                                                         identity: phone, now: now)) { assertInvalidEndpoint($0) }
     }
 
     func testBothAPNsTopicsCarrySignedRepliesToTheInitiatorsOwnEnvironment() throws {
@@ -313,6 +377,7 @@ final class APNSGatewayTests: XCTestCase {
     }
 
     func testRegistrationMessagesAreBoundToInvitationAttemptIdentityAndMode() throws {
+        try allowTestGateways(endpoint)
         let mac = try device(), phone = try device(), another = try device()
         func issue() throws -> KeyExchangeInvite {
             try KeyExchangeBridge.makeInvite(identity: mac, token: macToken, environment: "sandbox",

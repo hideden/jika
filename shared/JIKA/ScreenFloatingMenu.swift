@@ -104,7 +104,8 @@ struct ScreenFloatingMenu: View {
         let layout: ViewerMenuLayout = switch page {
         case .pasteHistory: .pasteHistory
         case .settings: .menu(title: "screen.settings.title", height: 460)
-        case .main, nil: .menu(title: "screen.sharing.title", height: 230 + (target == nil ? 0 : ViewerMenuPasteActions.idealHeight))
+        // The stream statistics take two rows of labelled values.
+        case .main, nil: .menu(title: "screen.sharing.title", height: 286 + (target == nil ? 0 : ViewerMenuPasteActions.idealHeight))
         }
         let back = ViewerMenuBackButton(label: "screen.menu.back", id: "screen.controls.settings.back") { page = .main }
         return ViewerMenuPanel(layout: layout, back: page == .main ? nil : back,

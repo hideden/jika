@@ -4,8 +4,22 @@ import SwiftUI
 
 enum MacLaunchPreferences {
     static let skipShellOnLaunchKey = "mac.launch.skipShell"
+    // A new install opens Home, so the first window isn't an unexplained shell.
+    static let skipShellOnLaunchByDefault = true
     static let addCommandToPathKey = "mac.terminal.addCommandToPath"
     static let addCommandToPathByDefault = true
+
+    /// Run before anything writes preferences, while a new install still has none.
+    /// Earlier versions opened a shell when this was unset, so existing installs keep doing that.
+    static func settleSkipShellOnLaunch(in defaults: UserDefaults, domain: String?) {
+        guard defaults.object(forKey: skipShellOnLaunchKey) == nil else { return }
+        let existingInstall = domain.flatMap(defaults.persistentDomain(forName:))?.isEmpty == false
+        defaults.set(existingInstall ? false : skipShellOnLaunchByDefault, forKey: skipShellOnLaunchKey)
+    }
+
+    static func skipsShellOnLaunch(in defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: skipShellOnLaunchKey) as? Bool ?? skipShellOnLaunchByDefault
+    }
 }
 
 enum MacDisplayAwakeMode: String, Codable, CaseIterable, Sendable {
@@ -146,13 +160,19 @@ struct MacPreferencesView: View {
     }
 
     private var versionFooter: some View {
-        Text(.appVersionBuild(JIKABrand.version, JIKABrand.build))
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .textSelection(.enabled)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 8)
-            .accessibilityIdentifier("mac.settings.appVersion")
+        VStack(alignment: .leading, spacing: 3) {
+            Text(.appVersionBuild(JIKABrand.version, JIKABrand.build))
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
+                .accessibilityIdentifier("mac.settings.appVersion")
+            Button("about.licenses") { MacOpenSourceLicensesWindow.shared.show() }
+                .buttonStyle(.plain)
+                .foregroundStyle(JIKAStyle.accentText)
+                .accessibilityIdentifier("mac.settings.licenses")
+        }
+        .font(.caption)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 8)
     }
 
     @ViewBuilder private var form: some View {
@@ -193,6 +213,9 @@ struct MacPreferencesView: View {
                                 Text("screen.lock.closed.lid")
                                 Text("screen.lock.closed.lid.hint")
                                     .font(.caption).foregroundStyle(.secondary)
+                                Text("screen.lock.closed.lid.caution")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                                 if keepAwakeWithLidClosed && displayAwakeController.lidStatus == .requiresApproval {
                                     Text("screen.lock.closed.lid.approval")
                                         .font(.caption).foregroundStyle(.secondary)
@@ -243,6 +266,7 @@ struct MacPreferencesView: View {
                     .onChange(of: blockScreenControlOfJIKA) { _, blocked in
                         if blocked { GuestScreenInput.releaseHeldInput() }
                     }
+                    MacScreenAudioPreferenceToggle()
                 } header: { Text("device.this.mac") }
                 Section("screen.keyboard.section") {
                     Toggle(isOn: $sendShortcuts) {
@@ -268,7 +292,7 @@ struct MacPreferencesView: View {
                 Section("device.this.mac") {
                     OwnFingerprintRow(model: model)
                 }
-                RegisteredConnectionSettings(model: model)
+                ConnectionRouteSettings(model: model)
                 CloudDeviceDirectorySettings(model: model)
                 PairingResetSection(connections: connections)
                 if let error = model.error {
@@ -325,7 +349,7 @@ private struct MacLoginItemSettings: View {
 @MainActor
 private struct MacTerminalSettings: View {
     @ObservedObject private var store = TerminalProfileStore.shared
-    @AppStorage(MacLaunchPreferences.skipShellOnLaunchKey) private var skipShellOnLaunch = false
+    @AppStorage(MacLaunchPreferences.skipShellOnLaunchKey) private var skipShellOnLaunch = MacLaunchPreferences.skipShellOnLaunchByDefault
     @AppStorage(MacLaunchPreferences.addCommandToPathKey) private var addCommandToPath = MacLaunchPreferences.addCommandToPathByDefault
 
     var body: some View {
@@ -339,7 +363,7 @@ private struct MacTerminalSettings: View {
         }
         Section {
             Toggle("terminal.inline.images", isOn: Binding(get: { store.inlineImagesEnabled },
-                                                          set: store.setInlineImagesEnabled))
+                                                          set: { store.setInlineImagesEnabled($0) }))
                 .accessibilityIdentifier("terminal.settings.inlineImages")
             Text("terminal.inline.images.mac.hint").font(.caption).foregroundStyle(.secondary)
         }
@@ -425,11 +449,12 @@ private struct MacTerminalSettings: View {
         }
         Section {
             Button("terminal.settings.reset") {
-                skipShellOnLaunch = false
+                skipShellOnLaunch = MacLaunchPreferences.skipShellOnLaunchByDefault
                 addCommandToPath = MacLaunchPreferences.addCommandToPathByDefault
                 store.save(.standard)
             }
-            .disabled(store.profile == .standard && !skipShellOnLaunch && addCommandToPath == MacLaunchPreferences.addCommandToPathByDefault)
+            .disabled(store.profile == .standard && skipShellOnLaunch == MacLaunchPreferences.skipShellOnLaunchByDefault
+                      && addCommandToPath == MacLaunchPreferences.addCommandToPathByDefault)
         }
     }
 

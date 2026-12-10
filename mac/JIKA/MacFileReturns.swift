@@ -163,9 +163,9 @@ final class MacFileReturns {
         try check()
         let length = try temp.resourceValues(forKeys: [.fileSizeKey]).fileSize
         guard length.map(Int64.init) == size else { throw FileTransferError.invalidResponse }
-        guard renamex_np(temp.path, destination.path, replacing ? 0 : UInt32(RENAME_EXCL)) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-        }
+        let code = replacing ? (renamex_np(temp.path, destination.path, 0) == 0 ? 0 : errno)
+            : ExclusiveRename.move(AT_FDCWD, temp.path, AT_FDCWD, destination.path)
+        guard code == 0 else { throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO) }
     }
 
     private static func chooseSaveLocation(_ name: String, _ size: Int64, _ peer: String) async -> URL? {

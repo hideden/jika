@@ -194,7 +194,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "端末間で接続中"
+            "value": "端末どうしをつないでいます"
           }
         }
       }

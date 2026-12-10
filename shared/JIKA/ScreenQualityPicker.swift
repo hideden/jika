@@ -2,20 +2,40 @@ import Combine
 import SwiftUI
 
 struct ScreenQualitySettings: View {
+    #if os(iOS)
+    @AppStorage(ThreeFingerSwipePreferences.enabledKey) private var threeFingerSwipes = false
+    #endif
+
     var body: some View {
+        #if os(macOS)
         Section {
             ScreenQualityPicker(direction: .receive)
-            #if os(macOS)
             ScreenQualityPicker(direction: .send)
-            #elseif os(iOS)
-            ScreenCursorPicker()
-            ScreenSwipeModePicker()
-            #endif
         } header: {
             Text("screen.sharing.title")
         } footer: {
             Text("screen.quality.minimum.frame.rate.hint")
         }
+        #elseif os(iOS)
+        // The page title already says Screen Sharing. The minimum frame rate is the last row
+        // of its section, so the footer sits right under the slider it explains.
+        Section {
+            ScreenQualityPicker(direction: .receive)
+        } header: {
+            Text("screen.quality.title")
+        } footer: {
+            Text("screen.quality.minimum.frame.rate.floor.hint")
+        }
+        Section {
+            ScreenCursorPicker()
+            ScreenSwipeModePicker()
+        } header: {
+            Text("screen.control.section")
+        } footer: {
+            // Once the switch is on, the send method below it carries its own explanation.
+            if !threeFingerSwipes { Text("screen.trackpad.three.finger.swipes.hint") }
+        }
+        #endif
     }
 }
 
@@ -24,12 +44,18 @@ struct ScreenCursorPicker: View {
     @AppStorage(ScreenCursorPreferences.key) private var mode: GuestCursorMode = .embedded
 
     var body: some View {
-        Picker("terminal.cursor.title", selection: Binding(get: { mode }, set: { ScreenCursorPreferences.save($0) })) {
-            Text("screen.cursor.use.mac").tag(GuestCursorMode.embedded)
-            Text("screen.cursor.draw.on.ios").tag(GuestCursorMode.local)
+        let drawnLocally: LocalizedStringKey = UIDevice.current.userInterfaceIdiom == .pad
+            ? "screen.cursor.draw.on.ipad" : "screen.cursor.draw.on.iphone"
+        // Outside a Form, a menu picker shows only its selection. The viewer's settings menu is not a Form.
+        LabeledContent("terminal.cursor.title") {
+            Picker("terminal.cursor.title", selection: Binding(get: { mode }, set: { ScreenCursorPreferences.save($0) })) {
+                Text("screen.cursor.use.mac").tag(GuestCursorMode.embedded)
+                Text(drawnLocally).tag(GuestCursorMode.local)
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("screen.cursor.mode")
         }
-        .pickerStyle(.menu)
-        .accessibilityIdentifier("screen.cursor.mode")
     }
 }
 #endif
@@ -61,7 +87,16 @@ struct ScreenQualityPicker: View {
             }
         } else {
             VStack(alignment: .leading, spacing: 5) {
+                #if os(iOS)
+                // Outside a Form, a menu picker shows only its selection. The viewer's settings menu is not a Form.
+                LabeledContent {
+                    picker.labelsHidden().pickerStyle(.menu)
+                } label: {
+                    Text(verbatim: pickerTitle)
+                }
+                #else
                 picker.pickerStyle(.menu)
+                #endif
                 Text(verbatim: L(.screenQualityLimitFormat(quality.maximumSize.long, quality.maximumSize.short, Int(quality.framesPerSecond))))
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -93,8 +128,12 @@ struct ScreenQualityPicker: View {
         }
     }
 
+    private var pickerTitle: String {
+        direction == .receive ? L("screen.quality.receive") : L("screen.quality.send.limit")
+    }
+
     private var picker: some View {
-        Picker(direction == .receive ? L("screen.quality.receive") : L("screen.quality.send.limit"),
+        Picker(pickerTitle,
                selection: Binding(get: { quality }, set: { ScreenQualityPreferences.save($0, for: direction) })) {
             ForEach(GuestVideoQuality.allCases, id: \.self) { option in
                 let megabits = Double(option.maximumBitRate) / 1_000_000
@@ -124,22 +163,53 @@ private struct ScreenMinimumFrameRatePicker: View {
                 Text(verbatim: value).monospacedDigit()
             }
             .accessibilityHidden(true)
-            Slider(value: Binding(get: { displayedFPS }, set: { fps in
-                if draftFPS != nil { draftFPS = fps }
-                else { ScreenQualityPreferences.saveMinimumFPS(fps) }
-            }), in: ScreenQualityPreferences.minimumFPSRange, step: ScreenQualityPreferences.minimumFPSStep) {
-                Text("screen.quality.minimum.frame.rate")
-            } onEditingChanged: { editing in
-                if editing { draftFPS = displayedFPS }
-                else if let draftFPS {
-                    ScreenQualityPreferences.saveMinimumFPS(draftFPS)
-                    self.draftFPS = nil
+            slider
+                .labelsHidden()
+                .accessibilityValue(Text(verbatim: value))
+                .accessibilityHint(Text("screen.quality.minimum.frame.rate.hint"))
+                #if os(iOS)
+                .accessibilityAdjustableAction { direction in
+                    let step = ScreenQualityPreferences.minimumFPSStep
+                    switch direction {
+                    case .increment: ScreenQualityPreferences.saveMinimumFPS(displayedFPS + step)
+                    case .decrement: ScreenQualityPreferences.saveMinimumFPS(displayedFPS - step)
+                    @unknown default: break
+                    }
                 }
+                #endif
+                .accessibilityIdentifier("screen.quality.minimumFPS")
+            HStack {
+                Text("screen.quality.minimum.frame.rate.sharp")
+                Spacer(minLength: 8)
+                Text("screen.quality.minimum.frame.rate.smooth")
             }
-            .labelsHidden()
-            .accessibilityValue(Text(verbatim: value))
-            .accessibilityIdentifier("screen.quality.minimumFPS")
+            .font(.caption).foregroundStyle(.secondary)
+            .accessibilityHidden(true)
         }
+    }
+
+    private var slider: some View {
+        let selection = Binding(get: { displayedFPS }, set: { value in
+            // The iOS slider has no step of its own, so every value is snapped here.
+            let fps = ScreenQualityPreferences.normalizedMinimumFPS(value)
+            if draftFPS != nil { draftFPS = fps }
+            else { ScreenQualityPreferences.saveMinimumFPS(fps) }
+        })
+        let editingChanged: (Bool) -> Void = { editing in
+            if editing { draftFPS = displayedFPS }
+            else if let draftFPS {
+                ScreenQualityPreferences.saveMinimumFPS(draftFPS)
+                self.draftFPS = nil
+            }
+        }
+        #if os(iOS)
+        // A stepped slider draws a dot for each of its 60 steps on iOS.
+        return Slider(value: selection, in: ScreenQualityPreferences.minimumFPSRange,
+                      label: { Text("screen.quality.minimum.frame.rate") }, onEditingChanged: editingChanged)
+        #else
+        return Slider(value: selection, in: ScreenQualityPreferences.minimumFPSRange, step: ScreenQualityPreferences.minimumFPSStep,
+                      label: { Text("screen.quality.minimum.frame.rate") }, onEditingChanged: editingChanged)
+        #endif
     }
 }
 

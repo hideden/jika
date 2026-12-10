@@ -22,6 +22,8 @@ struct FileTransferEntry: Codable, Hashable, Identifiable {
     let name: String
     let isDirectory: Bool
     let size: Int64
+    /// Whole seconds. A host that predates this field leaves it out.
+    var modified: Date? = nil
     var id: String { name }
 }
 
@@ -177,6 +179,7 @@ final class FileTransferSession: ObservableObject {
     private var hostIsUploadingTerminalImage: Bool { hostOperationGrant != nil && hostOperationGrant == hostImageGrant }
     private var hostTask: Task<Void, Never>?
     private var queuedRequests: [(id: UUID, request: FileTransferRequest)] = []
+    private var pendingRejections = 0
     private var hostExpiry: Task<Void, Never>?
     private var permissionObserver: AnyCancellable?
     #endif
@@ -184,8 +187,12 @@ final class FileTransferSession: ObservableObject {
     private(set) var canRequestPresentation = false
     private(set) var supportsOfferedPreviews = false
     private(set) var viewerSupportsSecureLocalhost = false
-    private weak var viewerPresentation: PeerPresentationRequest?
+    /// Requests on screen. A Mac shows each in its own window, so several can wait for the channel in turn.
+    private var viewerPresentations: [UUID: ShownPresentation] = [:]
+    private struct ShownPresentation { weak var request: PeerPresentationRequest? }
     private var previewDownload: UUID?
+    /// How long a presentation waits for another window's transfer, or the file browser's, to finish.
+    static let presentationQueueTimeout: Duration = .seconds(60)
     private(set) var presentations: [UUID: PeerPresentationState] = [:]
     private var presentationOrder: [UUID] = []
 
@@ -215,6 +222,11 @@ final class FileTransferSession: ObservableObject {
 
     init(session: SessionModel) { self.session = session }
 
+    #if os(macOS)
+    /// Whether a file taken from the connected device gets Gatekeeper's check, like an upload from it does.
+    var checksDownloadsWithGatekeeper: Bool { session?.checksPeerFilesWithGatekeeper ?? true }
+    #endif
+
     private var isViewer: Bool {
         guard let session, session.phase == .connected, !session.isGuestTerminal, session.isConnectingToPeer,
               let peer = session.peerPublicKeys?.fingerprint else { return false }
@@ -241,8 +253,8 @@ final class FileTransferSession: ObservableObject {
         canRequestPresentation = false
         supportsOfferedPreviews = false
         viewerSupportsSecureLocalhost = false
-        viewerPresentation?.cancelled = true
-        viewerPresentation = nil
+        for shown in viewerPresentations.values { shown.request?.cancelled = true }
+        viewerPresentations.removeAll()
         previewDownload = nil
         presentationOrder.removeAll()
         presentations.removeAll()
@@ -259,6 +271,7 @@ final class FileTransferSession: ObservableObject {
         permissionObserver = nil
         stopHostOperation()
         host = nil
+        pendingRejections = 0
         #endif
     }
 
@@ -277,15 +290,20 @@ final class FileTransferSession: ObservableObject {
             }
             #endif
         case .cancelPresentation(let id):
-            if isViewer, viewerPresentation?.id == id { viewerPresentation?.cancelled = true }
+            if isViewer { viewerPresentations[id]?.request?.cancelled = true }
         case let .present(id, content):
             guard isViewer, let session else { return }
             let request = PeerPresentationRequest(id: id, content: content, model: session)
             guard content.allowed(in: session) else { request.report(.unavailable); return }
             guard request.policy != .deny else { request.report(.declined); return }
+            viewerPresentations = viewerPresentations.filter { $0.value.request != nil }
+            // A window that opens automatically starts its download while it is being shown, before the post returns.
+            viewerPresentations[id] = ShownPresentation(request: request)
             NotificationCenter.default.post(name: PeerPresentationRequest.received, object: request)
-            if request.claimed { viewerPresentation = request }
-            else { request.report(.unavailable) }
+            if !request.claimed {
+                if viewerPresentations[id]?.request === request { viewerPresentations[id] = nil }
+                request.report(.unavailable)
+            }
         case let .presentationResult(id, state):
             if presentations[id] == .requested, state != .requested { presentations[id] = state }
         case let .permission(newGrant, level, name, imageGrant, pathRoots, additional, home):
@@ -321,7 +339,7 @@ final class FileTransferSession: ObservableObject {
         case let .response(id, response):
             guard isViewer, let waiting, let index = waiting.indices.removeValue(forKey: id) else { return }
             if case let .failure(reason) = response {
-                resolve(.failure(FileTransferError.remote(String(reason.prefix(512)))))
+                resolve(.failure(FileTransferError.remote(Self.remoteReason(reason))))
             } else {
                 waiting.responses[index] = response
                 waiting.lastActivity = .now
@@ -368,8 +386,13 @@ final class FileTransferSession: ObservableObject {
     }
 
     private func rejectHostRequest(_ id: UUID) {
-        guard let session else { return }
-        Task { try? await session.transport.sendFileFrame(.response(id: id, body: .failure(FileTransferError.unavailable.localizedDescription))) }
+        // A peer that stops reading must not pile up replies. One full request window still gets every answer.
+        guard let session, pendingRejections < Self.maximumChunkWindow else { return }
+        pendingRejections += 1
+        Task { [weak self] in
+            try? await session.transport.sendFileFrame(.response(id: id, body: .failure(FileTransferError.unavailable.localizedDescription)))
+            if let self { self.pendingRejections = max(0, self.pendingRejections - 1) }
+        }
     }
 
     private func publishPermission() {
@@ -547,10 +570,20 @@ final class FileTransferSession: ObservableObject {
         #endif
     }
 
-    func downloadPreview(id: UUID, name: String, size: Int64, to destination: URL) async throws {
-        guard viewerPresentation?.id == id, previewDownload == nil,
-              viewerPresentation?.content == .offeredFile(name: name, size: size),
-              viewerPresentation?.current == true else { throw FileTransferError.unavailable }
+    /// Whether this request is the one on screen for its ID.
+    func isShowing(_ request: PeerPresentationRequest) -> Bool {
+        viewerPresentations[request.id]?.request === request
+    }
+
+    func downloadPreview(_ request: PeerPresentationRequest, to destination: URL) async throws {
+        guard case let .offeredFile(name, size) = request.content else { throw FileTransferError.invalidResponse }
+        let deadline = ContinuousClock.now + Self.presentationQueueTimeout
+        while operation != nil || previewDownload != nil {
+            guard ContinuousClock.now < deadline else { throw FileTransferError.busy }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        guard isShowing(request), request.current else { throw FileTransferError.unavailable }
+        let id = request.id
         previewDownload = id
         defer { if previewDownload == id { previewDownload = nil } }
         try await download([name], to: destination, maximumSize: size, folder: id)
@@ -625,6 +658,15 @@ final class FileTransferSession: ObservableObject {
 
     func hasFolder(_ token: UUID) -> Bool { sharedFolders.contains { $0.grant == token } }
 
+    /// A cancelled request releases the channel on the next main-actor turn. A new request waits for that, briefly.
+    func waitUntilIdle(timeout: Duration = .seconds(2)) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while operation != nil {
+            guard ContinuousClock.now < deadline else { throw FileTransferError.busy }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+    }
+
     func list(_ path: [String], folder: UUID? = nil) async throws -> [FileTransferEntry] {
         let op = try start(folder: folder)
         do {
@@ -647,6 +689,16 @@ final class FileTransferSession: ObservableObject {
             abort(op)
             throw error
         }
+    }
+
+    /// Failure text from the other device is untrusted. It can reach a terminal through the `jika` command.
+    nonisolated static func remoteReason(_ reason: String) -> String {
+        String(String.UnicodeScalarView(reason.prefix(512).unicodeScalars.map { scalar -> Unicode.Scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .format, .lineSeparator, .paragraphSeparator: return "\u{FFFD}"
+            default: return scalar
+            }
+        }))
     }
 
     nonisolated static func validComponent(_ value: String) -> Bool {
@@ -739,6 +791,9 @@ final class FileTransferSession: ObservableObject {
             }
             guard case .ok = try await request(.finish, for: op) else { throw FileTransferError.invalidResponse }
             try file.close()
+            #if os(macOS)
+            if checksDownloadsWithGatekeeper { GatekeeperCheck.mark(destination) }
+            #endif
             complete(op)
         } catch {
             if created { try? FileManager.default.removeItem(at: destination) }

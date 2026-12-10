@@ -9,6 +9,49 @@ enum MacServiceLevel: Int {
     }
 }
 
+private extension MacServiceLevel {
+    /// A guest gets a tab of its own; a registered device sees the tabs already open on this Mac.
+    func terminalNote(guest: Bool = false) -> LocalizedStringKey {
+        switch self {
+        case .off: "terminal.level.off.hint"
+        case .view: guest ? "terminal.level.view.guest.hint" : "terminal.level.view.hint"
+        case .interact: "terminal.level.input.hint"
+        }
+    }
+
+    var screenNote: LocalizedStringKey {
+        switch self {
+        case .off: "screen.level.off.hint"
+        case .view: "screen.level.view.hint"
+        case .interact: "screen.level.control.hint"
+        }
+    }
+}
+
+/// The line under a permission picker that says what the selected level lets the other device do.
+struct MacPermissionNote: View {
+    let text: LocalizedStringKey
+    // Levels that let the other device type, control this Mac or write files stand out.
+    let strong: Bool
+
+    init(_ text: LocalizedStringKey, strong: Bool = false) {
+        self.text = text
+        self.strong = strong
+    }
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if strong { Image(systemName: "exclamationmark.triangle.fill").accessibilityHidden(true) }
+            Text(text)
+        }
+        .font(.caption)
+        .foregroundStyle(strong ? JIKAStyle.warning : JIKAStyle.muted)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: MacServicePicker.width, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct MacServicePicker: View {
     nonisolated static let width: CGFloat = 146
     let title: String
@@ -56,6 +99,8 @@ struct MacPermissionPicker<Option: Hashable>: View {
                     let line = grantsControl ? Color.clear : grantsService ? JIKAStyle.accentLine : JIKAStyle.separator
                     Text(verbatim: option.title)
                         .font(.system(size: 11, weight: .semibold))
+                        // Four-character levels such as 読み取り only just fit a third of the track.
+                        .lineLimit(1).minimumScaleFactor(0.8)
                         .foregroundStyle(ink)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(fill, in: RoundedRectangle(cornerRadius: JIKAStyle.insetRadius))
@@ -94,13 +139,16 @@ struct MacReceiverServices: View {
 
     var body: some View {
         let services = model.receiverServices(for: fingerprint)
+        // These are the owner's own devices, so what each level allows is a tooltip rather than a line under every picker.
+        let terminalLevel = MacServiceLevel(enabled: services.terminalEnabled, input: services.terminalInputAllowed)
         let terminal = VStack(alignment: .leading, spacing: 5) {
             MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: Binding(get: {
                 MacServiceLevel(enabled: services.terminalEnabled, input: services.terminalInputAllowed)
             }, set: { level in
                 model.setReceiverTerminalPermissions(enabled: level != .off, allowsInput: level == .interact, for: fingerprint)
             }))
-            .help("terminal.input.permission.hint")
+            .help(terminalLevel.terminalNote())
+            .accessibilityHint(Text(terminalLevel.terminalNote()))
             .accessibilityIdentifier("receive.terminal")
 
             Toggle("terminal.image.paste.allow", isOn: Binding(
@@ -115,8 +163,10 @@ struct MacReceiverServices: View {
             .accessibilityIdentifier("receive.terminal.imagePaste")
             .frame(maxWidth: layout == .detail ? 204 : nil, alignment: .leading)
         }
+        let hosting = model.incomingRegisteredSession(for: fingerprint) ?? (model.registeredScreenPeer == fingerprint ? model : nil)
         let screen = ReceiverScreenControls(enabled: services.screenEnabled, displayID: services.screenDisplayID,
                                             allowsControl: services.screenControlAllowed, showsDisplayPicker: showsDisplayPicker,
+                                            hostedScreen: hosting?.registeredScreen,
                                             setDisplay: { model.setReceiverScreenDisplay($0, for: fingerprint) },
                                             setControl: { model.setReceiverScreenControlAllowed($0, for: fingerprint) })
         let files = MacSharedFolderControls(model: model, peer: fingerprint)
@@ -137,7 +187,14 @@ struct MacReceiverServices: View {
             LazyVGrid(columns: [column], alignment: .leading, spacing: 12) {
                 permissionCard("terminal.title", icon: "terminal") { terminal }
                 permissionCard("screen.sharing.title", icon: "display") { screen }
-                permissionCard("files.sharing.title", icon: "folder") { files }
+                permissionCard("files.sharing.title", icon: "folder") {
+                    files
+                    // The clipboard and files taken from this device follow it too, so it stays usable with sharing off.
+                    if let registration = model.mcpRegistration(for: fingerprint) {
+                        GatekeeperCheckToggle(registration: registration, defaults: model.cloudPreferences)
+                            .frame(maxWidth: 204, alignment: .leading)
+                    }
+                }
                 permissionCard("browser.title", icon: "globe") { browser }
             }
         case .columns:
@@ -178,18 +235,20 @@ struct MacReceiverServices: View {
 @MainActor
 struct MacGuestServices: View {
     @ObservedObject var guest: GuestConnectionModel
-    var invitation: MacGuestReception.InvitationServices? = nil
     var showsDisplayPicker = true
+    var showsLevelNotes = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if let terminal = guest.terminalSession { GuestTerminalControls(model: terminal, willChange: { invitation?.cancelPendingTerminal() }) }
+            if let terminal = guest.terminalSession {
+                GuestTerminalControls(model: terminal, showsLevelNote: showsLevelNotes)
+            }
             LabeledContent("screen.sharing.title") {
                 ReceiverScreenControls(enabled: guest.isSharing, displayID: guest.sharingDisplayID,
                                        allowsControl: guest.guestControlRequested, showsDisplayPicker: showsDisplayPicker,
+                                       showsLevelNote: showsLevelNotes, hostedScreen: guest,
                                        preparing: guest.isSelectingScreen,
                                        allowsDisplayChangeWhileSharing: false,
-                                       willChange: { invitation?.cancelPendingScreen() },
                                        setDisplay: { display in
                                            if let display { await guest.startSharingAndWaitForDisplay(displayID: display) }
                                            else { guest.stopScreenSharing() }
@@ -207,19 +266,22 @@ struct MacGuestServices: View {
 @MainActor
 private struct GuestTerminalControls: View {
     @ObservedObject var model: SessionModel
-    let willChange: () -> Void
+    let showsLevelNote: Bool
 
     var body: some View {
+        let level = MacServiceLevel(enabled: model.guestTerminalAllowed, input: model.guestTerminalInputConsent)
         LabeledContent("terminal.title") {
-            MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: Binding(get: {
-                MacServiceLevel(enabled: model.guestTerminalAllowed, input: model.guestTerminalInputConsent)
-            }, set: { level in
-                willChange()
-                model.setGuestTerminalAllowed(level != .off, acceptsInput: level == .interact)
-            }))
-            .disabled(!model.terminalChannelReady)
-            .help("terminal.input.permission.hint")
-            .accessibilityIdentifier("receive.terminal")
+            VStack(alignment: .leading, spacing: 5) {
+                MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: Binding(get: {
+                    MacServiceLevel(enabled: model.guestTerminalAllowed, input: model.guestTerminalInputConsent)
+                }, set: { level in
+                    model.setGuestTerminalAllowed(level != .off, acceptsInput: level == .interact)
+                }))
+                .disabled(!model.terminalChannelReady)
+                .help("terminal.input.permission.hint")
+                .accessibilityIdentifier("receive.terminal")
+                if showsLevelNote { MacPermissionNote(level.terminalNote(guest: true), strong: level == .interact) }
+            }
         }
     }
 }
@@ -254,11 +316,14 @@ struct ReceiverScreenControls: View {
     let displayID: CGDirectDisplayID?
     let allowsControl: Bool
     var showsDisplayPicker = true
+    var showsLevelNote = false
+    /// The live screen session, when this Mac is hosting one for the device.
+    var hostedScreen: GuestConnectionModel? = nil
     var preparing = false
     var allowsDisplayChangeWhileSharing = true
-    var willChange: () -> Void = {}
     let setDisplay: (CGDirectDisplayID?) async -> Void
     let setControl: (Bool) async -> Void
+    @AppStorage(MacScreenSharingPreferences.shareAudioKey) private var sharesAudio = true
     @State private var displays: [GuestScreenDisplayOption] = []
     @State private var selection: CGDirectDisplayID?
     @State private var permissionIssue: ReceiverPermissionIssue?
@@ -271,12 +336,16 @@ struct ReceiverScreenControls: View {
     }
 
     var body: some View {
+        let level = MacServiceLevel(enabled: enabled, input: allowsControl)
         VStack(alignment: .leading, spacing: 5) {
             MacServicePicker(title: L("screen.sharing.title"), interaction: L("control.title"), level: Binding(get: {
                 MacServiceLevel(enabled: enabled, input: allowsControl)
             }, set: { change($0) }))
             .disabled(changing || preparing || (!enabled && selectedDisplay == nil))
+            .help(level.screenNote)
+            .accessibilityHint(Text(level.screenNote))
             .accessibilityIdentifier("receive.screen")
+            if showsLevelNote { MacPermissionNote(level.screenNote, strong: level == .interact) }
             if showsDisplayPicker && (displays.count > 1 || (enabled && selectedDisplay == nil)) {
                 Picker("screen.display.select", selection: Binding(get: { selectedDisplay?.id }, set: { id in
                     selection = id
@@ -291,6 +360,11 @@ struct ReceiverScreenControls: View {
                 .controlSize(.small)
                 .disabled(preparing || changing || (enabled && !allowsDisplayChangeWhileSharing))
                 .accessibilityLabel("screen.display.select")
+            }
+            // With the preference off no sound leaves this Mac, so there is nothing to disclose.
+            if enabled && sharesAudio {
+                if let hostedScreen { HostedScreenAudioNote(screen: hostedScreen, showsHint: showsLevelNote) }
+                else if showsLevelNote { ScreenAudioNote() }
             }
             if let permissionIssue {
                 Text(permissionIssue.message).font(.caption).foregroundStyle(JIKAStyle.danger)
@@ -339,7 +413,6 @@ struct ReceiverScreenControls: View {
                 return
             }
         }
-        willChange()
         changing = true
         Task {
             if level == .off { await setDisplay(nil) }
@@ -361,6 +434,37 @@ struct ReceiverScreenControls: View {
     private func refreshDisplays() {
         displays = GuestScreenCapture.displayOptions()
         if let selection, !displays.contains(where: { $0.id == selection }) { self.selection = nil }
+    }
+}
+
+/// Sound follows the screen permission, so the row says so and shows when it is leaving this Mac.
+@MainActor
+private struct ScreenAudioNote: View {
+    var sending = false
+    /// Without the hint, only a viewer that is listening right now is shown.
+    var showsHint = true
+
+    var body: some View {
+        Group {
+            if sending {
+                Label("screen.audio.sending", systemImage: "speaker.wave.2.fill").foregroundStyle(JIKAStyle.warning)
+            } else if showsHint {
+                Text("screen.sharing.audio.hint").foregroundStyle(JIKAStyle.muted)
+            }
+        }
+        .font(.caption)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: MacServicePicker.width, alignment: .leading)
+    }
+}
+
+@MainActor
+private struct HostedScreenAudioNote: View {
+    @ObservedObject var screen: GuestConnectionModel
+    var showsHint = true
+
+    var body: some View {
+        ScreenAudioNote(sending: screen.isSendingScreenAudio, showsHint: showsHint)
     }
 }
 

@@ -64,6 +64,11 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     var onShellExit: (() -> Void)?
 
     private let host = ShellHost()
+    /// Where this shell's jika commands are approved. A guest's shell has none, so its commands always ask.
+    private let trusted: TrustedTerminals?
+    // The helper reports the foreground process as the title. The login shell's own name means an idle prompt.
+    private var shellTitle: String
+    var isRunningCommand: Bool { state == .active && title != shellTitle }
     private(set) var localGrid = (columns: 80, rows: 24)
     private var terminalGrid = Grid(columns: 80, rows: 24)
     private var terminalPixels: CGSize?
@@ -77,11 +82,14 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         remoteAttachments.count > 1 || (remoteGridLocked && resizeOwner == nil)
     }
 
-    init(directory: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    init(directory: URL = FileManager.default.homeDirectoryForCurrentUser, trusted: TrustedTerminals? = .shared) {
         number = Self.nextNumber
         Self.nextNumber += 1
         self.directory = directory
-        title = TerminalTabInfo(id: id, number: number, title: ShellHost.defaultTitle()).title
+        self.trusted = trusted
+        let shell = TerminalTabInfo(id: id, number: number, title: ShellHost.defaultTitle()).title
+        title = shell
+        shellTitle = shell
         host.onOutput = { [weak self] bytes in
             guard let self else { return }
             self.display.append(bytes)
@@ -103,6 +111,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     func start(environment: [String: String]? = nil) {
         guard state != .active else { return }
         updateTitle(ShellHost.defaultTitle(environment: environment))
+        shellTitle = title
         display.reset()
         do {
             try host.launch(in: directory, environment: environment,
@@ -113,6 +122,8 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             terminalGrid = grid
             terminalPixels = pixels
             state = .active
+            // Each shell session starts approved for jika commands until it closes or its approval is revoked.
+            if let helper = host.processID { trusted?.add(self, processID: helper) }
         } catch { finish(reason: (error as? ShellHostError)?.key ?? error.localizedDescription) }
     }
 
@@ -189,6 +200,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             updateMacViewport()
             publishOwnership()
         }
+        refreshOutputPause()
     }
 
     func sendInput(_ data: Data, from id: UUID) {
@@ -286,8 +298,10 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         let snapshotBackpressured = bootstrap.map {
             !$0.invalidated && ($0.bytes >= 96 * 1024 || $0.tail.count >= 3072)
         } ?? false
+        // A view-only device must not be able to hold the shell. When it falls
+        // too far behind, the sender's queue limit ends its attachment instead.
         host.setOutputPaused(display.isOutputBackpressured || snapshotBackpressured ||
-                             remoteAttachments.values.contains(where: \.outputPaused))
+                             remoteAttachments.values.contains { $0.outputPaused && $0.writable })
     }
 
     private func relay(_ update: RemoteUpdate, byteCount: Int = 0) {
@@ -368,6 +382,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     }
 
     private func finish(reason: String, shellExited: Bool = false) {
+        trusted?.remove(id)
         host.stop()
         let attachments = remoteAttachments.values
         remoteAttachments.removeAll()

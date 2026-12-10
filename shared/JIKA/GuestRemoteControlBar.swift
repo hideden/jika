@@ -23,6 +23,7 @@ struct GuestRemoteControlBar: View {
     @State private var inlineHeight = ScreenRepeatKeyboard.initialHeight
     @State private var renderedKeys = false
     @AppStorage("screen.keyboard.prefersLetterRepeat") private var prefersLetterRepeat = true
+    @ObservedObject private var closedRow = TerminalAccessoryPreferences.screenClosed
 
     private var showsSoftwareKeyboard: Bool { keyboardRequest != nil }
     private var inputEnabled: Bool { controlEnabled && !menuPresented && !draftPresented && scenePhase == .active }
@@ -112,51 +113,58 @@ struct GuestRemoteControlBar: View {
                                 openSystem: { openKeyboard(custom: false) }, openDictation: { beginEditor { openDictation(false) } },
                                 openPassword: { beginEditor(openPassword) })
             } else if controlEnabled {
-                Button {
-                    input.dismissCommands()
-                    keyboardRequest = keyboardVisible ? nil : UUID()
-                } label: {
-                    keyboardControlIcon(keyboardVisible ? ScreenKeyboardIcon.hide : ScreenKeyboardIcon.system)
-                }
-                .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
-                .accessibilityLabel(keyboardVisible ? L("screen.keyboard.hide") : L("screen.keyboard.show"))
-                .accessibilityIdentifier("screen.controls.keyboard")
+                // The same key width and gap as the closed row, so opening a keyboard keeps the keys' size.
+                GeometryReader { geometry in
+                    let unit = ScreenClosedRow.keyWidth(in: geometry.size.width, keyCount: closedRow.layout.visibleKeys.count)
+                    HStack(spacing: ScreenClosedRow.gap) {
+                        Button {
+                            input.dismissCommands()
+                            keyboardRequest = keyboardVisible ? nil : UUID()
+                        } label: {
+                            keyboardControlIcon(keyboardVisible ? ScreenKeyboardIcon.hide : ScreenKeyboardIcon.system, width: unit)
+                        }
+                        .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
+                        .accessibilityLabel(keyboardVisible ? L("screen.keyboard.hide") : L("screen.keyboard.show"))
+                        .accessibilityIdentifier("screen.controls.keyboard")
 
-                Button {
-                    input.dismissCommands()
-                    prefersLetterRepeat.toggle()
-                } label: {
-                    keyboardControlIcon(prefersLetterRepeat ? ScreenKeyboardIcon.system : ScreenKeyboardIcon.custom)
-                }
-                .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
-                .accessibilityLabel(prefersLetterRepeat ? L("screen.keyboard.system.switch") : L("screen.keyboard.repeat.switch"))
-                .accessibilityIdentifier("screen.controls.letterRepeat")
+                        Button {
+                            input.dismissCommands()
+                            prefersLetterRepeat.toggle()
+                        } label: {
+                            keyboardControlIcon(prefersLetterRepeat ? ScreenKeyboardIcon.system : ScreenKeyboardIcon.custom, width: unit)
+                        }
+                        .buttonStyle(ScreenKeyStyle(isKeyboardControl: true))
+                        .accessibilityLabel(prefersLetterRepeat ? L("screen.keyboard.system.switch") : L("screen.keyboard.repeat.switch"))
+                        .accessibilityIdentifier("screen.controls.letterRepeat")
 
-                if !prefersLetterRepeat {
-                    ScreenDictationKey(width: 44, id: "screen.controls.openDictation",
-                                      action: { beginEditor { openDictation(true) } }, openPassword: { beginEditor(openPassword) })
-                    RemotePasteKey(width: 44, id: "screen.controls.paste", send: paste)
-                }
+                        if !prefersLetterRepeat {
+                            ScreenDictationKey(width: unit, id: "screen.controls.openDictation",
+                                              action: { beginEditor { openDictation(true) } }, openPassword: { beginEditor(openPassword) })
+                            RemotePasteKey(width: unit, id: "screen.controls.paste", send: paste)
+                        }
 
-                ScrollView(.horizontal) {
-                    HStack(spacing: 6) {
-                        modifier(.command, "⌘", "Command")
-                        modifier(.shift, "⇧", "Shift")
-                        modifier(.option, "⌥", "Option")
-                        modifier(.control, "⌃", "Control")
-                        key("Esc", L("keyboard.escape"), .escape)
-                        key("Tab", L("keyboard.tab"), .tab)
-                        key("←", L("keyboard.left"), .leftArrow)
-                        key("↓", L("keyboard.down"), .downArrow)
-                        key("↑", L("keyboard.up"), .upArrow)
-                        key("→", L("keyboard.right"), .rightArrow)
+                        ScrollView(.horizontal) {
+                            HStack(spacing: ScreenClosedRow.gap) {
+                                modifier(.command, "⌘", "Command", width: unit)
+                                modifier(.shift, "⇧", "Shift", width: unit)
+                                modifier(.option, "⌥", "Option", width: unit)
+                                modifier(.control, "⌃", "Control", width: unit)
+                                key("Esc", L("keyboard.escape"), .escape, width: unit)
+                                key("Tab", L("keyboard.tab"), .tab, width: unit)
+                                key("←", L("keyboard.left"), .leftArrow, width: unit)
+                                key("↓", L("keyboard.down"), .downArrow, width: unit)
+                                key("↑", L("keyboard.up"), .upArrow, width: unit)
+                                key("→", L("keyboard.right"), .rightArrow, width: unit)
+                            }
+                        }
+                        .scrollIndicators(.hidden)
+                        .frame(maxWidth: .infinity)
+                        if !keyboardVisible {
+                            key("⏎", L("keyboard.return"), .returnKey, width: unit)
+                        }
                     }
                 }
-                .scrollIndicators(.hidden)
-                .frame(maxWidth: .infinity)
-                if !keyboardVisible {
-                    key("⏎", L("keyboard.return"), .returnKey)
-                }
+                .frame(height: 44)
             } else {
                 Text(hasControlGrant ? L("control.permission.active") : L("control.view.only"))
                     .font(.caption)
@@ -175,25 +183,26 @@ struct GuestRemoteControlBar: View {
         }
     }
 
-    private func modifier(_ modifier: GuestInputFrame.Modifier, _ symbol: String, _ label: String) -> some View {
+    private func modifier(_ modifier: GuestInputFrame.Modifier, _ symbol: String, _ label: String, width: CGFloat) -> some View {
         let state = input.state(of: modifier)
-        return ScreenModifierKey(symbol: symbol, label: label, id: "screen.controls.modifier." + modifier.rawValue,
+        return ScreenModifierKey(symbol: symbol, label: label, id: "screen.controls.modifier." + modifier.rawValue, width: width,
                                  state: state, tap: { count in sendAccessoryInput { input.tap(modifier, count: count) } })
     }
 
-    private func keyboardControlIcon(_ image: UIImage) -> some View {
+    private func keyboardControlIcon(_ image: UIImage, width: CGFloat) -> some View {
         Image(uiImage: image).renderingMode(.template)
             .resizable().scaledToFit()
-            .frame(width: 22, height: 21)
-            .frame(width: 44)
+            .frame(width: min(22, width), height: 21)
+            .frame(width: width)
     }
 
-    private func key(_ title: String, _ label: String, _ key: GuestInputFrame.Key) -> some View {
+    private func key(_ title: String, _ label: String, _ key: GuestInputFrame.Key, width: CGFloat) -> some View {
         Button { sendAccessoryInput { input.send(.key(key, modifiers: [])) } } label: {
             Text(verbatim: title)
-                .font(ScreenKeyStyle.legendFont(title))
-                .padding(.horizontal, 5)
-                .frame(minWidth: 44)
+                .font(ScreenKeyStyle.legendFont(title, width: width))
+                .lineLimit(1).minimumScaleFactor(0.5)
+                .padding(.horizontal, 2)
+                .frame(width: width)
         }
         .buttonStyle(ScreenKeyStyle())
         .buttonRepeatBehavior(key == .returnKey ? .disabled : .enabled)
@@ -208,7 +217,7 @@ struct ScreenClosedRow: View {
     @ObservedObject var preferences: TerminalAccessoryPreferences = .screenClosed
     var keysOverride: [TerminalAccessoryLayout.Key]? = nil
     var keyHeight: CGFloat = 44
-    var gap: CGFloat = 3
+    var gap: CGFloat = Self.gap
     var showCommands: (() -> Void)? = nil
     var identifierPrefix = "screen.controls"
     var hideSystemKeyboard: (() -> Void)? = nil
@@ -219,15 +228,22 @@ struct ScreenClosedRow: View {
     let openDictation: () -> Void
     var openPassword: (() -> Void)? = nil
 
+    static let gap: CGFloat = 3
+
+    /// Up to 13 keys always fit, including the two keyboard switches. When more are enabled, the
+    /// switches stay anchored and the overflow scrolls on narrow screens.
+    static func keyWidth(in width: CGFloat, keyCount: Int, gap: CGFloat = Self.gap) -> CGFloat {
+        let capacity = max(13, Int((width + gap) / (44 + gap)))
+        let slots = min(capacity, keyCount + 2)
+        return max(0, (width - CGFloat(slots - 1) * gap) / CGFloat(slots))
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let keys = keysOverride ?? preferences.layout.visibleKeys
             let count = keys.count + 2
-            // Always fit the default keys. When more are enabled, keep the two
-            // keyboard switches anchored and scroll the overflow on narrow screens.
             let capacity = max(13, Int((geometry.size.width + gap) / (44 + gap)))
-            let slots = min(capacity, count)
-            let width = max(0, (geometry.size.width - CGFloat(slots - 1) * gap) / CGFloat(slots))
+            let width = Self.keyWidth(in: geometry.size.width, keyCount: keys.count, gap: gap)
             HStack(spacing: gap) {
                 if let hideSystemKeyboard {
                     keyboardSwitch(ScreenKeyboardIcon.hide, label: L("keyboard.hide"),
@@ -472,9 +488,9 @@ struct ScreenKeyStyle: ButtonStyle {
         let ink = isKeyboardControl ? JIKAStyle.keyboardControlInk : JIKAStyle.ink
         let fill = isKeyboardControl ? JIKAStyle.keyboardControlFill : JIKAStyle.specialKeyFill
         return label
-            .foregroundStyle(selected ? JIKAStyle.primaryButtonInk : ink)
+            .foregroundStyle(selected ? JIKAStyle.latchedKeyInk : ink)
             .frame(height: height)
-            .background(selected ? JIKAStyle.primaryButtonFill : pressed ? JIKAStyle.accentSoft : fill,
+            .background(selected ? JIKAStyle.latchedKeyFill : pressed ? JIKAStyle.accentSoft : fill,
                         in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)
@@ -482,7 +498,7 @@ struct ScreenKeyStyle: ButtonStyle {
             }
             .overlay(alignment: .bottom) {
                 if locked {
-                    Capsule().fill(JIKAStyle.primaryButtonInk)
+                    Capsule().fill(JIKAStyle.latchedKeyInk)
                         .frame(width: 14, height: 2).padding(.bottom, 6)
                 }
             }

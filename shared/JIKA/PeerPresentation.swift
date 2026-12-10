@@ -79,10 +79,13 @@ final class PeerPresentationRequest: ObservableObject {
         case let .preview(folder, path):
             guard let name = path.last else { throw FileTransferError.invalidResponse }
             copy = try PresentationFileCopy(name: name)
+            // Another window may be downloading. Each takes its turn on the one channel.
+            try await model.files.waitUntilIdle(timeout: FileTransferSession.presentationQueueTimeout)
+            guard current else { throw FileTransferError.unavailable }
             try await model.files.download(path, to: copy.url, maximumSize: PeerPresentation.maximumPreviewBytes, folder: folder)
-        case let .offeredFile(name, size):
+        case let .offeredFile(name, _):
             copy = try PresentationFileCopy(name: name)
-            try await model.files.downloadPreview(id: id, name: name, size: size, to: copy.url)
+            try await model.files.downloadPreview(self, to: copy.url)
         case .browser: throw FileTransferError.invalidResponse
         }
         try Task.checkCancellation()

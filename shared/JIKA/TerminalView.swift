@@ -1388,6 +1388,8 @@ struct RemoteTerminalPane: View {
                     .controlSize(.small)
                     .padding(8)
                     .accessibilityIdentifier("terminal.fitToDevice")
+                } else if TerminalViewOnlyChip.isShown(state: attachment.state, inputAllowed: model.remoteTerminalInputAllowed) {
+                    TerminalViewOnlyChip().padding(8)
                 }
             }
         }
@@ -1629,6 +1631,26 @@ private struct ShellConnectionProgress: View {
 }
 #endif
 
+/// Says why typing does nothing on a terminal that the host lets this device watch but not control.
+struct TerminalViewOnlyChip: View {
+    nonisolated static func isShown(state: TerminalState, inputAllowed: Bool) -> Bool {
+        state == .active && !inputAllowed
+    }
+
+    var body: some View {
+        Label("control.view.only", systemImage: "eye")
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(.regularMaterial, in: Capsule())
+            .fixedSize()
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("terminal.viewOnly")
+    }
+}
+
 @MainActor
 struct TerminalLaunchButton: View {
     @ObservedObject var model: SessionModel
@@ -1751,7 +1773,7 @@ struct PhoneTerminalPane: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .environment(\.layoutDirection, .leftToRight)
         .background(Color(terminalHex: appearance.background).ignoresSafeArea())
-        .sheet(item: $fileLocation) { RemoteFileBrowser(model: model, opening: $0) }
+        .fullScreenCover(item: $fileLocation) { RemoteFileBrowser(model: model, opening: $0) }
         .accessibilityHidden(display.inputDraft != nil)
         .overlay {
             if let request = display.inputDraft {
@@ -1871,7 +1893,7 @@ struct PhoneTerminalPane: View {
                 Divider()
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("terminal.inline.images", isOn: Binding(get: { profiles.inlineImagesEnabled },
-                                                                  set: profiles.setInlineImagesEnabled))
+                                                                  set: { profiles.setInlineImagesEnabled($0) }))
                         .accessibilityIdentifier("terminal.settings.inlineImages")
                     Text("terminal.inline.images.ios.hint").font(.caption).foregroundStyle(.secondary)
                 }

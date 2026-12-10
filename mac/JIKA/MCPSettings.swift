@@ -187,10 +187,28 @@ enum MCPRegistrationClient: String, CaseIterable {
     }
 }
 
+/// The terminal's tab label, kept current as its foreground command changes.
+private struct ApprovedTerminalName: View {
+    @ObservedObject var terminal: LocalTerminalSession
+
+    var body: some View { Text(verbatim: "\(terminal.number)  \(terminal.title)") }
+}
+
 @MainActor
 struct MCPSettingsView: View {
-    @ObservedObject var settings = MCPSettings.shared
+    @ObservedObject var settings: MCPSettings
+    @ObservedObject var terminals: TrustedTerminals
     @State private var error: String?
+
+    init(settings: MCPSettings? = nil, terminals: TrustedTerminals? = nil) {
+        _settings = ObservedObject(wrappedValue: settings ?? .shared)
+        _terminals = ObservedObject(wrappedValue: terminals ?? .shared)
+    }
+
+    /// What kind of session a row is, and when it was approved.
+    private static func detail(_ kind: String, since date: Date) -> Text {
+        Text(verbatim: kind + " · " + date.formatted(.dateTime.hour().minute().second()))
+    }
 
     var body: some View {
         Section {
@@ -200,11 +218,13 @@ struct MCPSettingsView: View {
             Text("mcp.device.location").font(.callout).foregroundStyle(.secondary)
         }
         Section("mcp.sessions") {
-            let count = settings.approvedProcessCount
+            // Each approved terminal is one shell process.
+            let mcp = settings.approvedProcessCount
+            let terminalRows = terminals.terminals
             LabeledContent {
-                Text(count ?? settings.sessions.count, format: .number).monospacedDigit()
+                Text((mcp ?? settings.sessions.count) + terminalRows.count, format: .number).monospacedDigit()
             } label: {
-                Text(count == nil ? LocalizedStringKey("mcp.sessions.approved") : "mcp.sessions.processes")
+                Text(mcp == nil ? LocalizedStringKey("mcp.sessions.approved") : "mcp.sessions.processes")
             }
             .accessibilityIdentifier("mcp.approved.process.count")
             ForEach(settings.sessions) { session in
@@ -212,9 +232,20 @@ struct MCPSettingsView: View {
                     Button("mcp.sessions.revoke") { settings.revokeSession(session.id) }
                 } label: {
                     Text(verbatim: session.clientName)
-                    Text(session.approvedAt, format: .dateTime.hour().minute().second())
+                    Self.detail(L("mcp.sessions.kind.mcp"), since: session.approvedAt)
                 }
             }
+            ForEach(terminalRows) { entry in
+                if let terminal = entry.terminal {
+                    LabeledContent {
+                        Button("mcp.sessions.revoke") { terminals.remove(entry.id) }
+                    } label: {
+                        ApprovedTerminalName(terminal: terminal)
+                        Self.detail(L("mcp.sessions.kind.terminal"), since: entry.approvedAt)
+                    }
+                }
+            }
+            Text("mcp.sessions.terminal.note").font(.callout).foregroundStyle(.secondary)
         }
         Section("mcp.common.permissions") {
             ForEach(MCPCommonAccess.allCases, id: \.self) { access in
@@ -247,24 +278,48 @@ struct MCPSettingsView: View {
                 }
             }
         }
-        Section("mcp.exportfolder") {
-            if let folder = settings.config.exportFolder { Text(folder.selectedPath ?? folder.name) }
-            Button("mcp.choosefolder") {
-                let panel = NSOpenPanel()
-                panel.canChooseDirectories = true
-                panel.canChooseFiles = false
-                if panel.runModal() == .OK, let url = panel.url {
-                    do {
-                        let grant = try MacSharedFolderGrant(url: url, access: .readOnly)
-                        settings.update { $0.exportFolder = grant }
-                    } catch { self.error = error.localizedDescription }
+        Section {
+            let folder = settings.config.exportFolder
+            LabeledContent {
+                HStack(spacing: 8) {
+                    Button(folder == nil ? LocalizedStringKey("mcp.choosefolder") : "mcp.exportfolder.change",
+                           action: chooseExportFolder)
+                        .accessibilityIdentifier("mcp.exportfolder.choose")
+                    if folder != nil {
+                        Button("action.remove") { settings.update { $0.exportFolder = nil } }
+                            .accessibilityIdentifier("mcp.exportfolder.remove")
+                    }
+                }
+                .fixedSize()
+            } label: {
+                if let folder {
+                    Label(folder.displayPath, systemImage: "folder")
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(folder.selectedPath ?? folder.name)
+                } else {
+                    Text("mcp.exportfolder.none").foregroundStyle(.secondary)
                 }
             }
-            if settings.config.exportFolder != nil {
-                Button("action.remove") { settings.update { $0.exportFolder = nil } }
-            }
             if let error { Text(error).foregroundStyle(.red) }
+        } header: {
+            Text("mcp.exportfolder")
+        } footer: {
+            Text("mcp.exportfolder.note")
         }
+    }
+
+    private func chooseExportFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.message = L("mcp.exportfolder.choose")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let grant = try MacSharedFolderGrant(url: url, access: .readOnly)
+            settings.update { $0.exportFolder = grant }
+            error = nil
+        } catch { self.error = error.localizedDescription }
     }
 }
 
@@ -298,6 +353,10 @@ struct MCPDeviceControls: View {
                 .padding(16)
                 Divider()
                 PeerPresentationPreferences(registration: peer.registration, defaults: connections.setup.cloudPreferences)
+                    .padding(16)
+                Divider()
+                GatekeeperCheckToggle(registration: peer.registration, defaults: connections.setup.cloudPreferences,
+                                      compact: false)
                     .padding(16)
             }
             .dashboardSurface()

@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import UIKit
 
@@ -143,13 +144,32 @@ private struct HelperTextField: UIViewRepresentable {
     }
 
     final class Field: UITextField, UITextFieldDelegate {
+        private var sceneActivity = Set<AnyCancellable>()
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             guard window != nil else { return }
+            // Keep what is being typed out of the app switcher. SwiftUI can deliver scenePhase after UIKit
+            // has started taking the snapshot. The text itself stays, so a visit to a password app keeps it.
+            if sceneActivity.isEmpty {
+                let center = NotificationCenter.default
+                center.publisher(for: UIScene.willDeactivateNotification)
+                    .sink { [weak self] in self?.sceneChanged($0, isActive: false) }.store(in: &sceneActivity)
+                center.publisher(for: UIScene.didActivateNotification)
+                    .sink { [weak self] in self?.sceneChanged($0, isActive: true) }.store(in: &sceneActivity)
+            }
+            // A missed activation would leave invisible text that can still be sent, so match the scene again here.
+            let scene = window?.windowScene
+            alpha = scene == nil || scene?.activationState == .foregroundActive ? 1 : 0
             Task { @MainActor [weak self] in
                 guard let self, window != nil else { return }
                 becomeFirstResponder()
             }
+        }
+
+        private func sceneChanged(_ change: Notification, isActive: Bool) {
+            guard let scene = window?.windowScene, (change.object as? UIScene) === scene else { return }
+            alpha = isActive ? 1 : 0
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool { false }

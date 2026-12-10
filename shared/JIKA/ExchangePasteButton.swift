@@ -34,7 +34,6 @@ private struct PhonePasteButton: UIViewRepresentable {
         private var showsCompactControl = false
         var onPaste: ((String) -> Void)?
         var identifier = ""
-        var showsBorder = false
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -62,8 +61,6 @@ private struct PhonePasteButton: UIViewRepresentable {
             let control = UIPasteControl(configuration: configuration)
             control.layer.cornerRadius = JIKAStyle.buttonRadius
             control.layer.cornerCurve = .continuous
-            control.layer.borderColor = UIColor(JIKAStyle.accentLine)
-                .resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)).cgColor
             return control
         }
 
@@ -80,7 +77,6 @@ private struct PhonePasteButton: UIViewRepresentable {
             let visible = compact ? compactControl : labeledControl
             if compact { visible.frame = bounds }
             visible.accessibilityIdentifier = identifier
-            visible.layer.borderWidth = showsBorder ? 1 : 0
             visible.target = isUserInteractionEnabled ? self : nil
         }
 
@@ -100,9 +96,7 @@ private struct PhonePasteButton: UIViewRepresentable {
     }
 
     func updateUIView(_ view: PasteTarget, context: Context) {
-        let light = context.environment.colorScheme == .light
-        view.overrideUserInterfaceStyle = light ? .light : .dark
-        view.showsBorder = light
+        view.overrideUserInterfaceStyle = context.environment.colorScheme == .light ? .light : .dark
         view.onPaste = onPaste
         view.identifier = identifier
         view.isUserInteractionEnabled = context.environment.isEnabled

@@ -13,6 +13,103 @@ enum ScreenClipboardItem: Codable, Sendable {
     case file(name: String, data: Data)
 }
 
+// Receive-only mirrors of the wire format above. A binary plist can reference one object from many
+// slots, so list lengths and total bytes are bounded while decoding instead of afterwards.
+private final class ReceivedClipboardBudget: @unchecked Sendable {
+    static let key = CodingUserInfoKey(rawValue: "dev.hideden.jika.screen-clipboard.budget")!
+    var bytes = ScreenClipboardContents.maxBytes
+}
+
+private struct ReceivedClipboardData: Decodable {
+    let value: Data
+
+    init(from decoder: Decoder) throws {
+        value = try decoder.singleValueContainer().decode(Data.self)
+        guard let budget = decoder.userInfo[ReceivedClipboardBudget.key] as? ReceivedClipboardBudget,
+              value.count <= budget.bytes else { throw ScreenClipboardFailure.tooLarge }
+        budget.bytes -= value.count
+    }
+}
+
+private struct ReceivedClipboardList<Element: Decodable>: Decodable {
+    let values: [Element]
+
+    init(from decoder: Decoder) throws {
+        var list = try decoder.unkeyedContainer()
+        guard (1...64).contains(list.count ?? 1) else { throw ScreenClipboardFailure.unsupported }
+        var values: [Element] = []
+        while !list.isAtEnd {
+            guard values.count < 64 else { throw ScreenClipboardFailure.unsupported }
+            values.append(try list.decode(Element.self))
+        }
+        self.values = values
+    }
+}
+
+// Opening a dictionary costs time in proportion to its width, and one dictionary can be referenced from
+// every slot of the lists. Any string is a key here, so every distinct name is counted and a wide one ends the decode.
+private struct ReceivedClipboardKey: CodingKey {
+    let stringValue: String
+    var intValue: Int? { nil }
+
+    init(_ name: String) { stringValue = name }
+    init?(stringValue: String) { self.stringValue = stringValue }
+    init?(intValue: Int) { nil }
+
+    static func fields(of decoder: Decoder) throws -> KeyedDecodingContainer<Self> {
+        try narrow(decoder.container(keyedBy: Self.self))
+    }
+
+    static func narrow(_ fields: KeyedDecodingContainer<Self>) throws -> KeyedDecodingContainer<Self> {
+        // The sender writes at most two fields; the rest is room for later versions. A name is read again on
+        // every reference to its dictionary, so a long one ends the decode as well.
+        let names = fields.allKeys
+        guard names.count <= 8, names.allSatisfy({ $0.stringValue.utf8.count <= 64 }) else { throw ScreenClipboardFailure.unsupported }
+        return fields
+    }
+}
+
+private struct ReceivedClipboardRepresentation: Decodable {
+    let type: String
+    let data: ReceivedClipboardData
+
+    init(from decoder: Decoder) throws {
+        let fields = try ReceivedClipboardKey.fields(of: decoder)
+        type = try fields.decode(String.self, forKey: .init("type"))
+        // Each slot keeps its own copy of the text. prepare() refuses a longer type anyway.
+        guard type.utf8.count <= 255 else { throw ScreenClipboardFailure.unsupported }
+        data = try fields.decode(ReceivedClipboardData.self, forKey: .init("data"))
+    }
+}
+
+private enum ReceivedClipboardItem: Decodable {
+    case object(ReceivedClipboardList<ReceivedClipboardRepresentation>)
+    case file(name: String, data: ReceivedClipboardData)
+
+    // The sender's synthesized form: {"object": {"_0": [...]}} or {"file": {"name": ..., "data": ...}}.
+    init(from decoder: Decoder) throws {
+        let cases = try ReceivedClipboardKey.fields(of: decoder)
+        let object = ReceivedClipboardKey("object"), file = ReceivedClipboardKey("file")
+        guard cases.contains(object) != cases.contains(file) else { throw ScreenClipboardFailure.unsupported }
+        if cases.contains(object) {
+            let fields = try ReceivedClipboardKey.narrow(cases.nestedContainer(keyedBy: ReceivedClipboardKey.self, forKey: object))
+            self = .object(try fields.decode(ReceivedClipboardList<ReceivedClipboardRepresentation>.self, forKey: .init("_0")))
+        } else {
+            let fields = try ReceivedClipboardKey.narrow(cases.nestedContainer(keyedBy: ReceivedClipboardKey.self, forKey: file))
+            let name = try fields.decode(String.self, forKey: .init("name"))
+            guard name.utf8.count <= 255 else { throw ScreenClipboardFailure.unsupported }
+            self = .file(name: name, data: try fields.decode(ReceivedClipboardData.self, forKey: .init("data")))
+        }
+    }
+
+    var item: ScreenClipboardItem {
+        switch self {
+        case .object(let list): .object(list.values.map { .init(type: $0.type, data: $0.data.value) })
+        case let .file(name, data): .file(name: name, data: data.value)
+        }
+    }
+}
+
 enum ScreenClipboardFailure: String, Error {
     case unsupported, tooLarge, transfer
 
@@ -28,6 +125,13 @@ enum ScreenClipboardFailure: String, Error {
 enum ScreenClipboardContents {
     static let maxBytes = 32 * 1024 * 1024
     static let maxWireBytes = maxBytes + 1024 * 1024
+    /// Received files wait here to be pasted. Not in the item replacement folder: macOS lets only the app that
+    /// created a file there open it, so other apps given the pasted file could not read it.
+    static var stagingRoot: URL {
+        FileManager.default.temporaryDirectory
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "JIKA", isDirectory: true)
+            .appendingPathComponent("Clipboard", isDirectory: true)
+    }
     static let marker = NSPasteboard.PasteboardType("dev.hideden.jika.screen-clipboard")
     private static let appKitObjectTypes: Set<NSPasteboard.PasteboardType> = [.color, .font, .ruler, .sound, .multipleTextSelection]
     private static let ignoredTypes: Set<String> = [
@@ -58,7 +162,8 @@ enum ScreenClipboardContents {
     }
 
     private static func portableValue(_ data: Data, type: String) -> Bool {
-        guard type == NSPasteboard.PasteboardType.URL.rawValue else { return true }
+        // Type identifiers compare case-insensitively, and the received spelling is written as is.
+        guard type.lowercased() == NSPasteboard.PasteboardType.URL.rawValue || UTType(type) == .url else { return true }
         guard let string = String(data: data, encoding: .utf8), let url = URL(string: string),
               let scheme = url.scheme else { return false }
         return ["https", "http", "mailto"].contains(scheme.lowercased())
@@ -126,10 +231,36 @@ enum ScreenClipboardContents {
         }
     }
 
-    nonisolated static func prepare(_ payload: Data) async throws -> Prepared {
+    // Pairs that repeat a key collapse when a dictionary is opened, yet every reference to it pays for all of
+    // them. The stored pair counts are therefore read from the object table before anything is decoded.
+    private static func storesOnlyNarrowDictionaries(_ payload: Data) -> Bool {
+        payload.withUnsafeBytes { bytes in
+            func number(at start: Int, width: Int) -> Int? {
+                guard start >= 0, (1...8).contains(width), start <= bytes.count - width else { return nil }
+                return Int(exactly: bytes[start..<start + width].reduce(UInt64(0)) { $0 << 8 | UInt64($1) })
+            }
+            // Trailer, 32 bytes: offset width at 6, object count at 8, offset table position at 24.
+            let trailer = bytes.count - 32
+            guard trailer >= 8, let count = number(at: trailer + 8, width: 8),
+                  let table = number(at: trailer + 24, width: 8) else { return false }
+            let width = Int(bytes[trailer + 6])
+            guard (1...8).contains(width), (8...trailer).contains(table), count <= (trailer - table) / width else { return false }
+            for index in 0..<count {
+                guard let object = number(at: table + index * width, width: width), object < table else { return false }
+                // 0xD_ is a dictionary. The low half is its pair count, where 15 announces a longer count.
+                if bytes[object] & 0xF0 == 0xD0, bytes[object] & 0x0F > 8 { return false }
+            }
+            return true
+        }
+    }
+
+    /// `gatekeeper` says whether received files get Gatekeeper's mark, as the sending device's setting decides.
+    nonisolated static func prepare(_ payload: Data, gatekeeper: Bool = true) async throws -> Prepared {
         guard payload.count <= maxWireBytes else { throw ScreenClipboardFailure.tooLarge }
-        guard payload.starts(with: "bplist00".utf8) else { throw ScreenClipboardFailure.unsupported }
-        let items = try PropertyListDecoder().decode([ScreenClipboardItem].self, from: payload)
+        guard payload.starts(with: "bplist00".utf8), storesOnlyNarrowDictionaries(payload) else { throw ScreenClipboardFailure.unsupported }
+        let decoder = PropertyListDecoder()
+        decoder.userInfo[ReceivedClipboardBudget.key] = ReceivedClipboardBudget()
+        let items = try decoder.decode(ReceivedClipboardList<ReceivedClipboardItem>.self, from: payload).values.map(\.item)
         guard (1...64).contains(items.count) else { throw ScreenClipboardFailure.unsupported }
         let fm = FileManager.default
         var directory: URL?
@@ -151,8 +282,10 @@ enum ScreenClipboardContents {
                     guard data.count <= maxBytes - total else { throw ScreenClipboardFailure.tooLarge }
                     total += data.count
                     if directory == nil {
-                        directory = try fm.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                               appropriateFor: fm.temporaryDirectory, create: true)
+                        let staging = stagingRoot.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                        try fm.createDirectory(at: staging, withIntermediateDirectories: true,
+                                               attributes: [.posixPermissions: 0o700])
+                        directory = staging
                     }
                     // Distinct source folders can contain identically named files.
                     guard let directory else { throw ScreenClipboardFailure.transfer }
@@ -160,8 +293,10 @@ enum ScreenClipboardContents {
                     try fm.createDirectory(at: folder, withIntermediateDirectories: false)
                     let file = folder.appendingPathComponent(name, isDirectory: false)
                     try data.write(to: file, options: .withoutOverwriting)
-                    try (file as NSURL).setResourceValue([kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload],
-                                                         forKey: .quarantinePropertiesKey)
+                    if gatekeeper {
+                        try (file as NSURL).setResourceValue([kLSQuarantineTypeKey as String: kLSQuarantineTypeOtherDownload],
+                                                             forKey: .quarantinePropertiesKey)
+                    }
                     return .file(file)
                 }
             }
@@ -199,6 +334,7 @@ final class MacScreenClipboard {
     private let host: Bool
     private let send: Send
     private let report: (ScreenClipboardFailure?) -> Void
+    private let gatekeeper: @MainActor () -> Bool
     private var count: Int
     private var clock = 0
     private var hostWon = false
@@ -210,12 +346,14 @@ final class MacScreenClipboard {
     // A Finder paste can occur after disconnect. The current files must outlive the session.
     private static var stagedDirectories: [NSPasteboard.Name: URL] = [:]
 
+    /// `gatekeeper` is read when files arrive: whether the other device's files get Gatekeeper's check.
     init(board: NSPasteboard = .general, host: Bool, send: @escaping Send,
-         report: @escaping (ScreenClipboardFailure?) -> Void) {
+         report: @escaping (ScreenClipboardFailure?) -> Void, gatekeeper: @escaping @MainActor () -> Bool = { true }) {
         self.board = board
         self.host = host
         self.send = send
         self.report = report
+        self.gatekeeper = gatekeeper
         count = board.changeCount
     }
 
@@ -237,6 +375,23 @@ final class MacScreenClipboard {
         sender?.cancel()
         receiver?.cancel()
         incoming = nil
+        Self.discardUnreferencedStagedFiles()
+    }
+
+    /// Removes received files once their pasteboard no longer offers them. A copy that can still be pasted stays.
+    static func discardUnreferencedStagedFiles() {
+        for (name, directory) in stagedDirectories {
+            // An unreadable pasteboard may still reference the files.
+            guard let items = NSPasteboard(name: name).pasteboardItems else { continue }
+            let prefix = directory.resolvingSymlinksInPath().path + "/"
+            let referenced = items.contains { item in
+                item.string(forType: .fileURL).flatMap { URL(string: $0) }?
+                    .resolvingSymlinksInPath().path.hasPrefix(prefix) == true
+            }
+            guard !referenced else { continue }
+            try? FileManager.default.removeItem(at: directory)
+            stagedDirectories[name] = nil
+        }
     }
 
     func poll() {
@@ -302,9 +457,10 @@ final class MacScreenClipboard {
         incoming?.data.append(bytes)
         guard bytes.count == remaining, let complete = incoming else { return }
         incoming = nil
+        let checks = gatekeeper()
         receiver = Task { [weak self] in
             do {
-                let prepared = try await ScreenClipboardContents.prepare(complete.data)
+                let prepared = try await ScreenClipboardContents.prepare(complete.data, gatekeeper: checks)
                 guard let self, !Task.isCancelled, active, clock == complete.version, count == board.changeCount else {
                     prepared.discard()
                     return

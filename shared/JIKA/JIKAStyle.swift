@@ -28,15 +28,18 @@ enum JIKAStyle {
     static let accentLine = color(light: 0x16964A, dark: 0x72EC7A, lightAlpha: 0.30, darkAlpha: 0.32)
     static let separator = color(light: 0x0C1410, dark: 0xFFFFFF, lightAlpha: 0.09, darkAlpha: 0.08)
     static let separatorStrong = color(light: 0x0C1410, dark: 0xFFFFFF, lightAlpha: 0.18, darkAlpha: 0.16)
-    static let danger = color(light: 0xD93A2B, dark: 0xFF6B5E)
-    static let dangerSoft = color(light: 0xD93A2B, dark: 0xFF6B5E, lightAlpha: 0.09, darkAlpha: 0.13)
+    static let danger = color(light: 0xC4301F, dark: 0xFF6B5E)
+    static let dangerSoft = color(light: 0xC4301F, dark: 0xFF6B5E, lightAlpha: 0.09, darkAlpha: 0.13)
     static let warning = color(light: 0x8F5F08, dark: 0xF2B94B)
     static let terminalBackground = Color(.sRGB, red: 17 / 255, green: 20 / 255, blue: 22 / 255)
     static let sessionToolbar = Color(.sRGB, red: 22 / 255, green: 26 / 255, blue: 25 / 255)
     static let brandGreen = Color(.sRGB, red: 114 / 255, green: 236 / 255, blue: 122 / 255)
     // An opaque fill keeps the action readable even over a custom terminal background.
-    static let primaryButtonFill = color(light: 0xDBEADF, dark: 0x72EC7A)
-    static let primaryButtonInk = color(light: 0x0D7137, dark: 0x062A10)
+    static let primaryButtonFill = color(light: 0x0D7137, dark: 0x72EC7A)
+    static let primaryButtonInk = color(light: 0xFFFFFF, dark: 0x062A10)
+    /// A latched modifier key. Matches --kb-accent / --kb-on-accent in terminal-keyboard-layout.css.
+    static let latchedKeyFill = color(light: 0xDBEADF, dark: 0x72EC7A)
+    static let latchedKeyInk = color(light: 0x0D7137, dark: 0x062A10)
     // Access that lets a peer change this Mac stands apart from view-only access.
     static let controlGrantFill = color(light: 0x0D7137, dark: 0x72EC7A)
     static let controlGrantInk = color(light: 0xFFFFFF, dark: 0x062A10)
@@ -159,14 +162,12 @@ struct JIKABrandBadge: View {
 
 struct JIKAPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
-    @Environment(\.colorScheme) private var colorScheme
     #if os(macOS)
     var toolbar = false
     #endif
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius)
-        let light = colorScheme == .light
         configuration.label
             #if os(macOS)
             .font(toolbar ? .system(size: 13, weight: .semibold) : .body.bold())
@@ -178,12 +179,8 @@ struct JIKAPrimaryButtonStyle: ButtonStyle {
             .frame(minHeight: 52)
             #endif
             .foregroundStyle(JIKAStyle.primaryButtonInk)
-            .background {
-                shape.fill(JIKAStyle.primaryButtonFill)
-                if light && configuration.isPressed { shape.fill(JIKAStyle.accentSoft) }
-            }
-            .overlay { if light { shape.strokeBorder(JIKAStyle.accentLine).allowsHitTesting(false) } }
-            .opacity(enabled ? (configuration.isPressed && !light ? 0.8 : 1) : 0.45)
+            .background(JIKAStyle.primaryButtonFill, in: shape)
+            .opacity(enabled ? (configuration.isPressed ? 0.8 : 1) : 0.45)
     }
 }
 

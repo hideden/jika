@@ -148,7 +148,16 @@ struct MacUnifiedView: View {
         .sheet(item: $registration, onDismiss: model.cancelKeyRegistration) { sheet in
             switch sheet {
             case .share(let method):
-                MacDeviceRegistrationSheet(model: model, initialMethod: method)
+                MacDeviceRegistrationSheet(model: model, initialMethod: method, openPermissions: { id in
+                    registration = nil
+                    destination = connections.permissionDevices.contains { $0.id == id } ? .permissionDevice(id) : .permissions
+                }, unregister: { id in
+                    registration = nil
+                    Task {
+                        await model.unregisterDevice(id)
+                        await connections.registered.disconnect(id)
+                    }
+                })
             case .connect(let method):
                 MacOutgoingRegistrationSheet(model: model, initialMethod: method) { registration = nil }
             }
@@ -229,7 +238,9 @@ struct MacUnifiedView: View {
                                incomingGuests: guestReception.connected,
                                outgoingGuests: connectedGuests,
                                guestMethods: GuestExchangeMethod.allCases.filter { $0.isEnabled(in: model.cloudPreferences) },
-                               canRegister: model.canSetUpPush, destination: Binding(get: { destination }, set: { route in
+                               canRegister: model.canSetUpPush, registrationBlocker: MacRegistrationBlocker(model),
+                               openConnectionSettings: openConnectionSettings,
+                               destination: Binding(get: { destination }, set: { route in
                                    if case .device = route { deviceList = .pairedMacs }
                                    destination = route
                                }),
@@ -272,7 +283,7 @@ struct MacUnifiedView: View {
             invitation(method: method).id(method)
         case .macConnections:
             MacOutgoingDeviceList(connections: connections, open: { deviceList = .macConnections; destination = $0 },
-                                  addMac: { registration = .connect(nil) })
+                                  addMac: { registration = .connect(nil) }, openConnectionSettings: openConnectionSettings)
         case .pairedMacs:
             MacPairedDeviceList(connections: connections.registered) { id in
                 deviceList = .pairedMacs
@@ -300,7 +311,10 @@ struct MacUnifiedView: View {
                         MacRegisteredDetail(link: link, model: link.model, mcpControls: controls, workspace: terminalWorkspace,
                                             showWorkspace: { navigation.page = .terminal }, startingLocalRoute: connections.registered.startingLocalRoute(id),
                                             openTerminal: openTerminal,
-                                            disconnect: { await connections.registered.disconnect(id) })
+                                            disconnect: { await connections.registered.disconnect(id) },
+                                            canRetry: connections.registered.canConnect(to: id),
+                                            retry: { connections.registered.connect(to: id) },
+                                            starting: connections.registered.isStartingConnection(to: id))
                     } else {
                         connectionPrompt(target, mcpControls: controls)
                     }
@@ -313,8 +327,12 @@ struct MacUnifiedView: View {
 
     private func permissions(focusedID: String? = nil) -> some View {
         MacReceiveTab(model: model, connections: connections, guests: guestReception,
-                      focusedID: focusedID, openDevice: { destination = .permissionDevice($0) }, expanded: $expanded)
+                      focusedID: focusedID, openDevice: { destination = .permissionDevice($0) },
+                      addDevice: { registration = .share($0) }, openConnectionSettings: openConnectionSettings,
+                      expanded: $expanded)
     }
+
+    private func openConnectionSettings() { navigation.showPreferences(.connection) }
 
     private func invitation(method: GuestExchangeMethod? = nil) -> some View {
         MacGuestReceptionSection(reception: guestReception, setup: model, initialMethod: method) { entry in

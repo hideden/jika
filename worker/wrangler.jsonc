@@ -1,26 +1,22 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "jika-gateway-example",
+  "name": "jika-apns",
   "main": "src/index.js",
   "compatibility_date": "2026-11-01",
   "workers_dev": false,
   "preview_urls": false,
   "routes": [
-    {
-      "pattern": "jika-apns.example.com",
-      "zone_name": "example.com",
-      "custom_domain": true
-    }
+    { "pattern": "jika-apns.hideden.dev", "zone_name": "hideden.dev", "custom_domain": true }
+  ],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["AnswerRoom"] },
+    { "tag": "v2", "new_sqlite_classes": ["KeyExchangeRoom"] },
+    { "tag": "v3", "new_sqlite_classes": ["PushLimit"] },
+    { "tag": "v4", "deleted_classes": ["PushLimit"] },
+    { "tag": "v5", "deleted_classes": ["AnswerRoom", "KeyExchangeRoom"] }
   ],
   "ratelimits": [
-    {
-      "name": "PUSH_DESTINATION_LIMIT",
-      "namespace_id": "1",
-      "simple": {
-        "limit": 10,
-        "period": 60
-      }
-    }
+    { "name": "PUSH_DESTINATION_LIMIT", "namespace_id": "231501", "simple": { "limit": 10, "period": 60 } }
   ],
   "vars": {
     "APNS_ENVIRONMENT": "production"
@@ -30,26 +26,13 @@
   },
   "env": {
     "development": {
-      "name": "jika-gateway-example-dev",
+      "name": "jika-apns-dev",
       "routes": [
-        {
-          "pattern": "jika-apns-dev.example.com",
-          "zone_name": "example.com",
-          "custom_domain": true
-        }
+        { "pattern": "jika-apns-dev.hideden.dev", "zone_name": "hideden.dev", "custom_domain": true }
       ],
-      "vars": {
-        "APNS_ENVIRONMENT": "sandbox"
-      },
+      "vars": { "APNS_ENVIRONMENT": "sandbox" },
       "ratelimits": [
-        {
-          "name": "PUSH_DESTINATION_LIMIT",
-          "namespace_id": "2",
-          "simple": {
-            "limit": 10,
-            "period": 60
-          }
-        }
+        { "name": "PUSH_DESTINATION_LIMIT", "namespace_id": "231511", "simple": { "limit": 10, "period": 60 } }
       ]
     }
   }

@@ -83,6 +83,21 @@ final class BrowserSiteDialogTests: XCTestCase {
         XCTAssertEqual(replies, [nil, nil, nil, ""])
     }
 
+    #if os(macOS)
+    func testFileChooserRepliesOnceWhenItCannotBeShown() {
+        let dialogs = BrowserSiteDialogs()
+        var replies: [[URL]?] = []
+        dialogs.chooseFiles(in: NSWindow(), multiple: true, directories: false) { replies.append($0) }
+        XCTAssertEqual(replies, [nil])
+        dialogs.setAvailable(true)
+        dialogs.chooseFiles(in: nil, multiple: false, directories: true) { replies.append($0) }
+        XCTAssertEqual(replies, [nil, nil])
+        dialogs.setAvailable(false)
+        dialogs.setAvailable(false)
+        XCTAssertEqual(replies, [nil, nil])
+    }
+    #endif
+
     func testOriginLabelsDistinguishSchemeAndPortAndHandleIPv6() {
         XCTAssertEqual(BrowserSiteDialogs.origin(scheme: "https", host: "example.com", port: 443),
                        "https://example.com")

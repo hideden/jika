@@ -32,7 +32,7 @@ struct ManualGuestHostSteps: View {
                              state: model.phase == .hostApproval ? .active : model.phase == .connecting ? .complete : .pending) {
                     if let code = model.comparisonCode {
                         PairingCodePanel(code: code, peerName: model.peerDisplayName ?? L("guest.title"),
-                                         peerSymbol: "iphone", identifier: "guest.comparison")
+                                         peerSymbol: "iphone", identifier: "guest.comparison", confirmed: model.phase != .hostApproval)
                         if model.phase == .hostApproval {
                             PairingDecisionButtons(title: L("guest.codes.match.allow"), confirmIdentifier: "guest.approve.host",
                                                    cancelIdentifier: "guest.exchange.cancel", confirm: {

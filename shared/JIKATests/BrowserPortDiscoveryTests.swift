@@ -67,6 +67,16 @@ final class BrowserPortDiscoveryTests: XCTestCase {
         XCTAssertTrue(ports.isEmpty)
     }
 
+    func testSecureLocalPagesAreObservedLikePlainOnes() throws {
+        for address in ["https://localhost:2345/", "https://127.0.0.1:8443/", "http://[::1]:3000/", "http://localhost:3000/a"] {
+            try XCTAssertTrue(BrowserPortDiscovery.isLocalPage(XCTUnwrap(URL(string: address))), address)
+        }
+        for address in ["https://example.com/", "https://a.localhost:2345/", "file:///x", "about:blank"] {
+            try XCTAssertFalse(BrowserPortDiscovery.isLocalPage(XCTUnwrap(URL(string: address))), address)
+        }
+        XCTAssertFalse(BrowserPortDiscovery.isLocalPage(nil))
+    }
+
     private func waitUntil(_ condition: () -> Bool, line: UInt = #line) async throws {
         let deadline = ContinuousClock.now + .seconds(8)
         while !condition() {

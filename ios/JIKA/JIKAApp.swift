@@ -23,7 +23,7 @@ struct JIKAApp: App {
             Color.clear
         } else {
             ContentView(connections: appDelegate.connections, lifecycle: appDelegate.connectionLifecycle, appLock: appLock)
-                .modifier(KeyboardLayoutDocumentOpening())
+                .modifier(KeyboardLayoutDocumentOpening(appLock: appLock))
         }
     }
 

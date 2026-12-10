@@ -46,6 +46,127 @@ private final class SSIDLocationAccess: NSObject, ObservableObject, @preconcurre
     }
 }
 
+/// Whether the network this device is on right now qualifies for a direct connection.
+enum LANDirectStatus: Equatable {
+    /// Qualifies through a listed Wi-Fi name.
+    case wifi(String)
+    /// Qualifies through a listed gateway.
+    case network
+    /// On a Wi-Fi network that is not on the list.
+    case unlistedWiFi(String)
+    case unavailable
+
+    /// `allowed` is the monitor's verdict. The Wi-Fi names only decide which line describes it.
+    init(allowed: Bool, currentSSIDs: [String], rules: LANConnectionRules) {
+        func listed(_ ssid: String) -> Bool { rules.ssids.contains { $0.utf8.elementsEqual(ssid.utf8) } }
+        if allowed {
+            self = currentSSIDs.first(where: listed).map(Self.wifi) ?? .network
+        } else if let ssid = currentSSIDs.first(where: { !listed($0) }) {
+            self = .unlistedWiFi(ssid)
+        } else {
+            self = .unavailable
+        }
+    }
+
+    var qualifies: Bool {
+        switch self {
+        case .wifi, .network: true
+        case .unlistedWiFi, .unavailable: false
+        }
+    }
+
+    var message: LocalizedStringResource {
+        switch self {
+        case .wifi(let name): .lanStatusMatchedWifi(name)
+        case .network: "lan.status.matched.network"
+        case .unlistedWiFi(let name): .lanStatusUnlistedWifi(name)
+        case .unavailable: "lan.status.unmatched"
+        }
+    }
+}
+
+private enum ConnectionRouteText {
+    #if os(macOS)
+    static let icloud: LocalizedStringKey = "connection.route.icloud.mac.hint"
+    static let push: LocalizedStringKey = "connection.route.push.mac.hint"
+    static let guest: LocalizedStringKey = "connection.route.guest.mac.hint"
+    static let hotspot: LocalizedStringKey = "connection.route.hotspot.mac.hint"
+    static let lanTitle: LocalizedStringKey = "lan.direct.enabled"
+    static let lan: LocalizedStringKey = "lan.direct.hint"
+    #else
+    static let icloud: LocalizedStringKey = "connection.route.icloud.ios.hint"
+    static let push: LocalizedStringKey = "connection.route.push.ios.hint"
+    static let guest: LocalizedStringKey = "connection.route.guest.ios.hint"
+    @MainActor static var hotspot: LocalizedStringKey {
+        UIDevice.current.userInterfaceIdiom == .pad
+            ? "connection.route.hotspot.ipad.hint" : "connection.route.hotspot.iphone.hint"
+    }
+    // iOS matches Wi-Fi names only, so the switch can say Wi-Fi.
+    static let lanTitle: LocalizedStringKey = "lan.direct.wifi.enabled"
+    static let lan: LocalizedStringKey = "lan.direct.ssid.hint"
+    #endif
+}
+
+/// A connection method's switch label: its name and one line on what it is for.
+struct ConnectionRouteLabel: View {
+    let title: Text
+    let hint: LocalizedStringKey
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            title
+            Text(hint)
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// The connection methods with what each is for, then the choice between iCloud and push.
+@MainActor
+struct ConnectionRouteSettings: View {
+    @ObservedObject var model: SessionModel
+    private func enabled(_ route: ConnectionRoute) -> Binding<Bool> {
+        Binding(get: { route.isEnabled(in: model.cloudPreferences) },
+                set: { route.setEnabled($0, in: model.cloudPreferences) })
+    }
+
+    var body: some View {
+        LANConnectionSettings {
+            Toggle(isOn: enabled(.icloud)) {
+                ConnectionRouteLabel(title: Text(verbatim: "iCloud"), hint: ConnectionRouteText.icloud)
+            }
+            .accessibilityIdentifier("settings.connection.icloud")
+            Toggle(isOn: enabled(.apns)) {
+                ConnectionRouteLabel(title: Text("connection.method.push"), hint: ConnectionRouteText.push)
+            }
+            .accessibilityIdentifier("settings.connection.apns")
+            Toggle(isOn: enabled(.guest)) {
+                ConnectionRouteLabel(title: Text("guest.connection.title"), hint: ConnectionRouteText.guest)
+            }
+            .accessibilityIdentifier("settings.connection.guest")
+            Toggle(isOn: enabled(.hotspot)) {
+                ConnectionRouteLabel(title: Text("connection.hotspot.enabled"), hint: ConnectionRouteText.hotspot)
+            }
+            .accessibilityIdentifier("settings.connection.hotspotDirect")
+        }
+        if enabled(.icloud).wrappedValue && enabled(.apns).wrappedValue {
+            Section {
+                Picker("connection.method.preferred", selection: $model.prefersAPNsOverICloud) {
+                    Text(verbatim: "iCloud").tag(false)
+                    Text("connection.method.push").tag(true)
+                }
+                .pickerStyle(.menu)
+                .accessibilityIdentifier("settings.connection.preferredSignaling")
+            } header: {
+                Text("connection.paired.macs.title")
+            } footer: {
+                Text("connection.method.fallback.hint")
+            }
+        }
+    }
+}
+
 @MainActor
 struct LANConnectionSettings<OtherRoutes: View>: View {
     @ViewBuilder let otherRoutes: () -> OtherRoutes
@@ -54,6 +175,7 @@ struct LANConnectionSettings<OtherRoutes: View>: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
     @State private var explainingPermission = false
+    @State private var enteringManually = false
     @State private var draft = ""
     #if os(macOS)
     private enum EntryType: Hashable { case ssid, gateway }
@@ -78,57 +200,145 @@ struct LANConnectionSettings<OtherRoutes: View>: View {
     var body: some View {
         Section {
             otherRoutes()
-            Toggle("lan.direct.enabled", isOn: $monitor.rules.isEnabled)
-                .accessibilityIdentifier("settings.connection.lanDirect")
+            Toggle(isOn: $monitor.rules.isEnabled) {
+                ConnectionRouteLabel(title: Text(ConnectionRouteText.lanTitle), hint: ConnectionRouteText.lan)
+            }
+            .accessibilityIdentifier("settings.connection.lanDirect")
+            .alert("lan.permission.title", isPresented: $explainingPermission) {
+                Button("action.cancel", role: .cancel) {}
+                Button("lan.permission.continue") {
+                    location.requestAfterExplanation()
+                }
+            } message: {
+                #if os(iOS)
+                Text("lan.permission.ios")
+                #else
+                Text("lan.permission.mac")
+                #endif
+            }
+            .onChange(of: location.status) { _, _ in Task { await monitor.refresh() } }
+            .task(id: scenePhase) {
+                if scenePhase == .active {
+                    location.refresh()
+                    await monitor.refresh()
+                }
+            }
+            // Turning the switch off only hides the list. The saved entries stay.
+            if monitor.rules.isEnabled {
+                Group { directNetworks }
+                    #if os(macOS)
+                    .padding(.leading, 16)
+                    #endif
+            }
         } header: {
             Text("connection.routes.title")
         } footer: {
-            #if os(macOS)
-            Text("lan.direct.hint")
-            #else
-            Text("lan.direct.ssid.hint")
-            #endif
+            Text("connection.routes.hint")
         }
+    }
 
-        Section("lan.ssid.name") {
-            if monitor.rules.ssids.isEmpty { Text("lan.list.empty").foregroundStyle(.secondary) }
-            ForEach(monitor.rules.ssids, id: \.utf8Data) { ssid in
-                entryRow(ssid) { monitor.rules.removeSSID(ssid) }
-            }
-            if monitor.rules.isEnabled && location.status != .granted &&
-                (addingSSID || !monitor.rules.ssids.isEmpty) {
-                Text("lan.permission.required").font(.footnote).foregroundStyle(.secondary)
-                if location.status != .denied {
-                    Button("lan.permission.review") { explainingPermission = true }
-                }
-                if location.status == .denied || location.status == .reduced {
-                    Button("settings.open", action: openLocationSettings)
-                }
-            }
+    @ViewBuilder
+    private var directNetworks: some View {
+        let status = LANDirectStatus(allowed: !monitor.allowedInterfaces.isEmpty,
+                                     currentSSIDs: monitor.currentSSIDs, rules: monitor.rules)
+        Label {
+            Text(status.message)
+        } icon: {
+            Image(systemName: status.qualifies ? "checkmark.circle.fill" : "minus.circle")
+                .foregroundStyle(status.qualifies ? JIKAStyle.accentText : JIKAStyle.muted)
         }
-        .alert("lan.permission.title", isPresented: $explainingPermission) {
-            Button("action.cancel", role: .cancel) {}
-            Button("lan.permission.continue") {
-                location.requestAfterExplanation()
-            }
-        } message: {
-            #if os(iOS)
-            Text("lan.permission.ios")
-            #else
-            Text("lan.permission.mac")
-            #endif
-        }
-        .onChange(of: location.status) { _, _ in Task { await monitor.refresh() } }
-        .task(id: scenePhase) {
-            if scenePhase == .active {
-                location.refresh()
-                await monitor.refresh()
-            }
-        }
-
+        #if os(iOS)
+        .font(.subheadline)
+        #endif
+        .accessibilityIdentifier("settings.connection.lanStatus")
+        registeredNetworks
+        locationPermission
+        currentNetworks
+        manualEntry
         #if os(macOS)
-        gatewaySection
-        Section {
+        gatewayAccess
+        #endif
+    }
+
+    @ViewBuilder
+    private var registeredNetworks: some View {
+        ForEach(monitor.rules.ssids, id: \.utf8Data) { ssid in
+            entryRow(ssid, symbol: "wifi",
+                     current: monitor.currentSSIDs.contains { $0.utf8.elementsEqual(ssid.utf8) }) {
+                monitor.rules.removeSSID(ssid)
+            }
+        }
+        #if os(macOS)
+        ForEach(monitor.rules.gateways, id: \.self) { gateway in
+            entryRow(gateway.displayName, symbol: "wifi.router",
+                     current: monitor.currentGateways.contains(gateway)) {
+                monitor.rules.remove(gateway)
+            }
+        }
+        ForEach(monitor.rules.legacyGatewayIPs, id: \.self) { ip in
+            entryRow(ip, symbol: "wifi.router", current: false) { monitor.rules.removeLegacyGateway(ip: ip) }
+        }
+        if !monitor.rules.legacyGatewayIPs.isEmpty {
+            Text("lan.gateway.legacy").font(.footnote).foregroundStyle(.secondary)
+        }
+        #endif
+    }
+
+    @ViewBuilder
+    private var locationPermission: some View {
+        if location.status != .granted && (addingSSID || !monitor.rules.ssids.isEmpty) {
+            Text("lan.permission.required").font(.footnote).foregroundStyle(.secondary)
+            if location.status != .denied {
+                Button("lan.permission.review") { explainingPermission = true }
+            }
+            if location.status == .denied || location.status == .reduced {
+                Button("settings.open", action: openLocationSettings)
+            }
+        }
+    }
+
+    // The network this device is on now can be added without typing, so it comes before manual entry.
+    @ViewBuilder
+    private var currentNetworks: some View {
+        ForEach(monitor.currentSSIDs.filter(monitor.rules.canAddSSID), id: \.utf8Data) { ssid in
+            Button {
+                Task {
+                    await monitor.refresh()
+                    guard monitor.rules.isEnabled,
+                          monitor.currentSSIDs.contains(where: { $0.utf8.elementsEqual(ssid.utf8) }) else { return }
+                    monitor.rules.addSSID(ssid)
+                }
+            } label: { Label(.lanAddCurrentSsid(ssid), systemImage: "plus.circle") }
+            #if os(macOS)
+            .buttonStyle(JIKAPrimaryButtonStyle())
+            #endif
+        }
+        #if os(macOS)
+        if monitor.rules.canReadGateways {
+            ForEach(monitor.currentGateways.filter { !monitor.rules.gateways.contains($0) }, id: \.self) { gateway in
+                Button {
+                    Task {
+                        await monitor.refresh()
+                        guard monitor.rules.canReadGateways, monitor.currentGateways.contains(gateway) else { return }
+                        monitor.rules.add(gateway)
+                    }
+                } label: { Label(.lanAddCurrentGateway(gateway.displayName), systemImage: "plus.circle") }
+                .buttonStyle(JIKAPrimaryButtonStyle())
+            }
+            if monitor.currentGateways.isEmpty {
+                Text("lan.gateway.unavailable").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        #endif
+        if monitor.currentSSIDs.isEmpty && monitor.allowedInterfaces.isEmpty && location.status == .granted {
+            Text("lan.ssid.unavailable").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @ViewBuilder
+    private var manualEntry: some View {
+        #if os(macOS)
+        DisclosureGroup("lan.manual.add", isExpanded: $enteringManually) {
             Picker("lan.entry.type", selection: $entryType) {
                 Text("lan.ssid.name").tag(EntryType.ssid)
                 Text("lan.gateway.name").tag(EntryType.gateway)
@@ -142,30 +352,18 @@ struct LANConnectionSettings<OtherRoutes: View>: View {
                     explainingGatewayAccess = true
                 }
             }
-            if addingSSID { ssidEditor } else { gatewayEditor }
+            if addingSSID { ssidField } else if monitor.rules.gatewayAccessGranted { gatewayFields }
         }
+        .accessibilityIdentifier("settings.connection.lanManual")
         #else
-        Section { ssidEditor }
+        Button { enteringManually.toggle() } label: { Label("lan.ssid.add", systemImage: "plus") }
+            .accessibilityValue(enteringManually ? L("disclosure.expanded") : L("disclosure.collapsed.label"))
+            .accessibilityIdentifier("settings.connection.lanAdd")
+        if enteringManually { ssidField }
         #endif
     }
 
-    @ViewBuilder
-    private var ssidEditor: some View {
-        if monitor.rules.isEnabled {
-            ForEach(monitor.currentSSIDs.filter(monitor.rules.canAddSSID), id: \.utf8Data) { ssid in
-                Button {
-                    Task {
-                        await monitor.refresh()
-                        guard monitor.rules.isEnabled, addingSSID,
-                              monitor.currentSSIDs.contains(where: { $0.utf8.elementsEqual(ssid.utf8) }) else { return }
-                        monitor.rules.addSSID(ssid)
-                    }
-                } label: { Label(.lanAddCurrentSsid(ssid), systemImage: "plus.circle") }
-            }
-            if monitor.currentSSIDs.isEmpty && location.status == .granted {
-                Text("lan.ssid.unavailable").font(.footnote).foregroundStyle(.secondary)
-            }
-        }
+    private var ssidField: some View {
         HStack {
             TextField("lan.ssid.name", text: $draft)
                 .accessibilityIdentifier("settings.connection.lanEntry")
@@ -183,34 +381,38 @@ struct LANConnectionSettings<OtherRoutes: View>: View {
     }
 
     #if os(macOS)
-    private var gatewaySection: some View {
-        Section {
-            if monitor.rules.gateways.isEmpty && monitor.rules.legacyGatewayIPs.isEmpty {
-                Text("lan.list.empty").foregroundStyle(.secondary)
+    private var gatewayFields: some View {
+        HStack {
+            VStack(alignment: .leading) {
+                TextField("lan.gateway.input", text: $draft)
+                    .accessibilityIdentifier("settings.connection.lanEntry")
+                TextField("lan.gateway.mac", text: $macDraft)
+                    .accessibilityIdentifier("settings.connection.lanMAC")
             }
-            ForEach(monitor.rules.gateways, id: \.self) { gateway in
-                entryRow(gateway.displayName) { monitor.rules.remove(gateway) }
-            }
-            ForEach(monitor.rules.legacyGatewayIPs, id: \.self) { ip in
-                entryRow(ip) { monitor.rules.removeLegacyGateway(ip: ip) }
-            }
-            if !monitor.rules.legacyGatewayIPs.isEmpty {
-                Text("lan.gateway.legacy").font(.footnote).foregroundStyle(.secondary)
-            }
-            if monitor.rules.isEnabled && (entryType == .gateway || monitor.rules.gatewayAccessGranted ||
-                !monitor.rules.gateways.isEmpty || !monitor.rules.legacyGatewayIPs.isEmpty) {
-                Button(monitor.rules.gatewayAccessGranted ? L("lan.gateway.revoke") : L("lan.gateway.access")) {
-                    if monitor.rules.gatewayAccessGranted {
-                        monitor.rules.gatewayAccessGranted = false
-                    } else {
-                        explainingGatewayAccess = true
-                    }
-                }
-                .accessibilityIdentifier("settings.connection.gatewayAccess")
-            }
-        } header: {
-            Text("lan.gateway.name")
+            .autocorrectionDisabled()
+            .onSubmit(addGateway)
+            Button("action.add", action: addGateway)
+                .disabled(gatewayDraft.map(monitor.rules.gateways.contains) ?? true)
         }
+    }
+
+    private func addGateway() {
+        if let gatewayDraft, monitor.rules.add(gatewayDraft) {
+            draft = ""
+            macDraft = ""
+        }
+    }
+
+    // Always offered while direct connections are on: a wired network can only be added through its gateway.
+    private var gatewayAccess: some View {
+        Button(monitor.rules.gatewayAccessGranted ? L("lan.gateway.revoke") : L("lan.gateway.access")) {
+            if monitor.rules.gatewayAccessGranted {
+                monitor.rules.gatewayAccessGranted = false
+            } else {
+                explainingGatewayAccess = true
+            }
+        }
+        .accessibilityIdentifier("settings.connection.gatewayAccess")
         .alert("lan.gateway.permission.title", isPresented: $explainingGatewayAccess) {
             Button("action.cancel", role: .cancel) {}
             Button("lan.gateway.permission.allow") {
@@ -222,52 +424,24 @@ struct LANConnectionSettings<OtherRoutes: View>: View {
             Text("lan.gateway.permission.message")
         }
     }
-
-    @ViewBuilder
-    private var gatewayEditor: some View {
-        if monitor.rules.canReadGateways {
-            ForEach(monitor.currentGateways.filter { !monitor.rules.gateways.contains($0) }, id: \.self) { gateway in
-                Button {
-                    Task {
-                        await monitor.refresh()
-                        guard monitor.rules.canReadGateways, entryType == .gateway,
-                              monitor.currentGateways.contains(gateway) else { return }
-                        monitor.rules.add(gateway)
-                    }
-                } label: { Label(.lanAddCurrentGateway(gateway.displayName), systemImage: "plus.circle") }
-            }
-            if monitor.currentGateways.isEmpty {
-                Text("lan.gateway.unavailable").font(.footnote).foregroundStyle(.secondary)
-            }
-        }
-        if !monitor.rules.isEnabled || monitor.rules.gatewayAccessGranted {
-            HStack {
-                VStack(alignment: .leading) {
-                    TextField("lan.gateway.input", text: $draft)
-                        .accessibilityIdentifier("settings.connection.lanEntry")
-                    TextField("lan.gateway.mac", text: $macDraft)
-                        .accessibilityIdentifier("settings.connection.lanMAC")
-                }
-                .autocorrectionDisabled()
-                .onSubmit(addGateway)
-                Button("action.add", action: addGateway)
-                    .disabled(gatewayDraft.map(monitor.rules.gateways.contains) ?? true)
-            }
-        }
-    }
-
-    private func addGateway() {
-        if let gatewayDraft, monitor.rules.add(gatewayDraft) {
-            draft = ""
-            macDraft = ""
-        }
-    }
     #endif
 
-    private func entryRow(_ label: String, remove: @escaping () -> Void) -> some View {
+    private func entryRow(_ label: String, symbol: String, current: Bool, remove: @escaping () -> Void) -> some View {
         HStack {
+            #if os(macOS)
+            // The Mac lists Wi-Fi names and gateways together.
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 18).accessibilityHidden(true)
+            #endif
             Text(verbatim: label)
             Spacer()
+            if current {
+                Text("lan.entry.current")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(JIKAStyle.accentText)
+                    .padding(.horizontal, 9).padding(.vertical, 4)
+                    .background(JIKAStyle.accentSoft, in: Capsule())
+                    .fixedSize()
+            }
             Button(role: .destructive, action: remove) { Image(systemName: "trash") }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(Text(.lanRemoveEntry(label)))

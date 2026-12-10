@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a16">
+  <title>プライバシーポリシー — JIKA</title>
+  <meta name="description" content="JIKA（iOS・iPadOS・macOS）のプライバシーポリシー。JIKA は利用者の個人情報を収集しません。">
+  <link rel="canonical" href="https://jika.hideden.dev/privacy/">
+  <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/privacy/">
+  <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/privacy/">
+  <link rel="icon" href="/assets/jika.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <style>
+    .policy{max-width:760px;margin:0 auto;padding:56px 0 88px;line-height:1.85}
+    .policy h1{font-size:clamp(28px,4vw,38px);line-height:1.3;margin:0 0 8px}
+    .policy h2{font-size:20px;margin:44px 0 10px}
+    .policy p,.policy li{font-size:16px}
+    .policy ul{padding-left:1.3em}
+    .policy li{margin:8px 0}
+    .policy .updated{opacity:.7;font-size:14px;margin:0 0 28px}
+    .policy .summary{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:16px 20px;margin:0 0 8px}
+  </style>
+</head>
+<body>
+  <header><div class="wrap nav"><a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a><nav aria-label="メインナビゲーション">
+    <a class="language-link" lang="en" hreflang="en" href="/en/privacy/">English</a><a class="nav-cta" href="/#download">無料で入手</a>
+  </nav></div></header>
+  <main id="main"><div class="wrap"><article class="policy">
+    <h1>プライバシーポリシー</h1>
+    <p class="updated">最終更新日：2026年12月8日</p>
+
+    <div class="summary">
+      <p><strong>JIKA は、利用者の個人情報を収集しません。</strong>アカウント登録・広告・アクセス解析・トラッキングはありません。ターミナルや画面の内容は端末どうしで直接やり取りし、開発者のサーバーを通りません。</p>
+    </div>
+
+    <p>このポリシーは、iPhone・iPad・Mac 用アプリ「JIKA」（以下「本アプリ」）と公式サイト jika.hideden.dev に適用されます。本アプリは個人の開発者（hideden）が提供しています。</p>
+
+    <h2>1. 端末どうしで直接やり取りするデータ</h2>
+    <p>ターミナルの入出力、画面の映像と音声、キーボード・マウスの操作、クリップボード、ファイル、Mac を経由したブラウザの通信は、WebRTC（暗号化された通信）で接続中の端末どうしが直接やり取りします。開発者はこれらを受け取らず、中継サーバー（TURN）も使用しません。</p>
+
+    <h2>2. 接続を始めるために利用する外部サービス</h2>
+    <ul>
+      <li><strong>iCloud（Apple）</strong>：同じ Apple Account の端末を見つけるための端末名と公開鍵、および暗号化した接続情報を、利用者自身の iCloud のプライベートデータベースに保存します。開発者はこのデータを閲覧できません。設定で iCloud による接続をオフにできます。</li>
+      <li><strong>プッシュ通知の中継（開発者が Cloudflare 上で運用）</strong>：QR コードや招待コードでの登録、ゲスト接続、登録済みの端末の呼び出しのとき、宛先のプッシュ通知トークン、端末の公開鍵と署名、通知に表示する端末名、暗号化した接続情報を受け取り、Apple のプッシュ通知サービス（APNs）へ転送します。中継サーバーは内容を保存せず、ログも記録しません。同じ宛先への送信回数を制限するため、件数だけを短時間数えます。接続情報は端末間で暗号化されており、中継サーバーと Apple は内容を読めません。</li>
+      <li><strong>STUN サーバー（Cloudflare・Google）</strong>：インターネット越しに端末どうしを直接つなぐため、外部から見える IP アドレスとポート番号を確認します。このとき各サーバーに利用者の IP アドレスが伝わります。テザリングや同じ Wi-Fi での直結、手動接続では使用しません。</li>
+      <li><strong>接続相手の端末</strong>：直接接続するために、接続相手へこちらの IP アドレスと端末名が伝わります。</li>
+    </ul>
+
+    <h2>3. 端末の中に保存するデータ</h2>
+    <p>暗号鍵、登録した端末、許可の設定は端末の Keychain に保存します。アプリの設定、貼り付け履歴、ブックマーク、ブラウザで開いたページのウェブサイトデータ（Cookie・サイトのストレージ・キャッシュ。Mac ごとに分けて保存）、取り込んだキーボード配列、デバッグログは端末内に保存します。貼り付け履歴の保存は設定でオフにでき、オフにすると保存済みの履歴も削除されます。デバッグログは、利用者が自分で保存または共有したときだけ端末の外に出ます。iPhone・iPad では、設定・履歴・ウェブサイトデータ・ログはアプリを削除すると消えます。暗号鍵、登録した端末、許可の設定、アプリロックがオンであることは端末の Keychain に残るため、アプリを入れ直しても引き継がれます。Mac では、アプリを削除してもデータは消えません。登録した端末の情報と許可は、接続設定の「すべての登録を解除」で消去できます。Mac では、接続した端末から共有フォルダに届いたファイルに、ダウンロードしたファイルと同じ macOS の検疫属性を付けます。</p>
+
+    <h2>4. 本アプリが求める許可</h2>
+    <ul>
+      <li><strong>カメラ</strong>：QR コードを読み取るため。映像は保存も送信もしません。</li>
+      <li><strong>位置情報</strong>：接続中の Wi-Fi 名（SSID）を読み取り、利用者が登録した Wi-Fi にいるかどうかを端末内で判定するためだけに使います（OS の仕様上、Wi-Fi 名の取得に位置情報の許可が必要です）。位置そのものは取得・保存・送信しません。この機能は初期設定ではオフです。</li>
+      <li><strong>ローカルネットワーク</strong>：同じネットワーク上の Mac を見つけて直接接続するため。</li>
+      <li><strong>マイク・音声認識（iPhone・iPad）</strong>：マイクをタップして下書きを音声入力するため。音声は端末内で文字に変換し、音声そのものは保存も送信もしません。文字は利用者が挿入したときだけ送ります。</li>
+      <li><strong>Face ID・Touch ID</strong>：アプリロックの解除のため。生体情報は OS が処理し、本アプリは受け取りません。</li>
+      <li><strong>通知</strong>：接続リクエストや承認の依頼を知らせるため。</li>
+      <li><strong>Mac の画面収録・システム音声・アクセシビリティ</strong>：利用者が許可した端末に Mac の画面と音声を送り、その端末からの操作を Mac に反映するため。</li>
+    </ul>
+
+    <h2>5. 第三者への提供</h2>
+    <p>上記 2 に記載した、接続のために必要な範囲を除き、データを第三者に提供・販売・共有しません。広告や行動追跡のための SDK は組み込んでいません。</p>
+
+    <h2>6. 公式サイト</h2>
+    <p>jika.hideden.dev は Cloudflare を通じて配信しています。配信の過程で、Cloudflare が IP アドレスなどのアクセス情報を処理します。サイトにアクセス解析のタグや広告は設置しておらず、Cookie も使用していません。</p>
+
+    <h2>7. お子さまの利用</h2>
+    <p>本アプリは子ども向けに設計されたものではなく、子どもの個人情報を意図的に収集することはありません。</p>
+
+    <h2>8. 変更</h2>
+    <p>このポリシーを変更した場合は、このページを更新し、最終更新日を改めます。</p>
+
+    <h2>9. お問い合わせ</h2>
+    <p>ご質問は、<a href="https://github.com/hideden/jika/issues">GitHub の Issues</a> または <a href="https://discord.gg/way3w8HHer">Discord</a> でお寄せください。ソースコードは <a href="https://github.com/hideden/jika">GitHub</a> で公開しており、ここに記載した動作を確認できます。</p>
+  </article></div></main>
+  <footer><div class="wrap footer-inner"><a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
+    <nav class="footer-links" aria-label="フッター"><a href="/keyboard/layouts/">キーボード配列</a><a href="/docs/">使い方</a><a href="/privacy/">プライバシーポリシー</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Discordでサポート</a></nav>
+  </div></footer>
+</body>
+</html>

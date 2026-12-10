@@ -174,6 +174,53 @@ final class ShellHostTests: XCTestCase {
         XCTAssertTrue(String(decoding: output, as: UTF8.self).contains("RESTART"), String(decoding: output, as: UTF8.self))
     }
 
+    func testDefaultLanguageFillsOnlyAMissingLocale() {
+        let japan = Locale(identifier: "ja_JP")
+        func language(_ variables: [String: String], _ locale: Locale, _ preferred: [String]) -> String? {
+            ShellHost.defaultLanguage(for: variables, locale: locale, preferredLanguages: preferred)
+        }
+        XCTAssertEqual(language([:], japan, ["ja-JP"]), "ja_JP.UTF-8")
+        XCTAssertEqual(language(["LANG": "", "LC_MESSAGES": "C"], japan, ["ja-JP"]), "ja_JP.UTF-8")
+        // macOS has no locale definition for this language together with this region.
+        XCTAssertEqual(language([:], Locale(identifier: "en_JP"), ["en-JP", "ja-JP"]), "en_US.UTF-8")
+        XCTAssertEqual(language([:], Locale(identifier: "en_JP"), []), "en_US.UTF-8")
+        // The app has no German text, so its locale is English; the shell still gets the user's language.
+        XCTAssertEqual(language([:], Locale(identifier: "en_DE"), ["de-DE", "en-DE"]), "de_DE.UTF-8")
+        XCTAssertEqual(language([:], Locale(identifier: "en_JP"), ["de-DE"]), "de_DE.UTF-8")
+        XCTAssertEqual(language([:], Locale(identifier: "en_TW"), ["zh-Hant-TW"]), "zh_TW.UTF-8")
+        for name in ["LANG", "LC_ALL", "LC_CTYPE"] {
+            XCTAssertNil(language([name: "C"], japan, ["ja-JP"]))
+        }
+        XCTAssertNil(ShellHost.defaultLanguage(for: ["LC_CTYPE": "UTF-8"]))
+    }
+
+    func testLargePasteWhileForegroundJobIsNotReadingKeepsTheShell() async throws {
+        let host = ShellHost()
+        defer { host.stop() }
+        let context = try shellContext()
+        var output = Data()
+        var exits = 0
+        host.onOutput = { output.append($0) }
+        host.onExit = { _, _ in exits += 1 }
+        try host.launch(in: context.directory, environment: context.environment)
+        try host.open(columns: 80, rows: 24)
+        try host.write(Data("stty -echo; printf '%s%s\\n' PASTE READY\n".utf8))
+        try await waitFor { String(decoding: output, as: UTF8.self).contains("PASTEREADY") }
+
+        // Nothing reads the terminal during the sleep, so the input waits in the host.
+        try host.write(Data("sleep 1; wc -c; printf '%s%s\\n' PASTE DONE\n".utf8))
+        let chunk = Data(String(repeating: String(repeating: "x", count: 255) + "\n", count: 32).utf8)
+        for _ in 0..<75 { try host.write(chunk) }
+        try host.write(Data([4]))
+        XCTAssertTrue(host.isReady)
+
+        try await waitFor(timeout: 20) { String(decoding: output, as: UTF8.self).contains("PASTEDONE") }
+        let transcript = String(decoding: output, as: UTF8.self)
+        XCTAssertTrue(transcript.contains("\(75 * chunk.count)\r\n"), transcript)
+        XCTAssertTrue(host.isReady)
+        XCTAssertEqual(exits, 0)
+    }
+
     func testPhoneJoinsAnExistingLocalTerminalAndDetaches() async throws {
         try await checkRemoteTerminal(initiatorRole: .phone)
     }
@@ -198,6 +245,44 @@ final class ShellHostTests: XCTestCase {
 
     func testRemoteTerminalWaitsForRenderingDuringLargeOutputAndStaysOpen() async throws {
         try await checkRemoteTerminal(initiatorRole: .phone, exerciseOutputBurst: true)
+    }
+
+    func testViewOnlyDeviceThatStopsRenderingIsDroppedWithoutHoldingTheShell() async throws {
+        try await checkRemoteTerminal(initiatorRole: .phone, viewOnlyBurst: .viewOnlyFromTheStart)
+    }
+
+    func testRevokingInputFromAStalledDeviceReleasesTheShell() async throws {
+        try await checkRemoteTerminal(initiatorRole: .phone, viewOnlyBurst: .inputRevokedWhileStalled)
+    }
+
+    func testOnlyAForegroundCommandInAnyWindowCountsAsRunning() async throws {
+        let identity = try isolatedIdentity()
+        let model = SessionModel(role: .mac, identityProvider: { identity }, cloudPreferences: try isolatedPreferences())
+        let workspace = TerminalWorkspace(model: model), other = workspace.makeSibling()
+        defer { workspace.closeAll() }
+        let context = try shellContext(shell: "/bin/zsh")
+        _ = try XCTUnwrap(workspace.createLocalTerminalForPeer(in: context.directory, environment: context.environment))
+        let id = try XCTUnwrap(other.createLocalTerminalForPeer(in: context.directory, environment: context.environment))
+        let terminal = try XCTUnwrap(other.localTerminals.first { $0.id == id })
+        XCTAssertFalse(LocalTerminalSession(directory: context.directory).isRunningCommand)
+
+        terminal.sendInput(Data("/bin/sleep 30\n".utf8))
+        try await waitFor { terminal.title == "sleep" }
+        XCTAssertTrue(terminal.isRunningCommand)
+        // Quitting closes every window, so the command in the other window counts here too.
+        XCTAssertTrue(workspace.hasRunningCommand)
+        XCTAssertTrue(other.hasRunningCommand)
+
+        terminal.sendInput(Data([0x03]))
+        try await waitFor { terminal.title == "zsh" }
+        XCTAssertFalse(terminal.isRunningCommand)
+        try await waitFor { !workspace.hasRunningCommand }
+
+        terminal.sendInput(Data("/bin/sleep 30\n".utf8))
+        try await waitFor { workspace.hasRunningCommand }
+        terminal.close()
+        XCTAssertFalse(terminal.isRunningCommand)
+        try await waitFor { !workspace.hasRunningCommand }
     }
 
     func testReceiverServicesPersistAndAreScopedToOneDeviceInTheSamePerson() throws {
@@ -1352,7 +1437,10 @@ final class ShellHostTests: XCTestCase {
         XCTAssertNil(workspace.selectedTabID)
     }
 
-    private func checkRemoteTerminal(initiatorRole: SessionModel.Role, exerciseOutputBurst: Bool = false, exerciseSplit: Bool = false) async throws {
+    private enum ViewOnlyBurst { case viewOnlyFromTheStart, inputRevokedWhileStalled }
+
+    private func checkRemoteTerminal(initiatorRole: SessionModel.Role, exerciseOutputBurst: Bool = false, exerciseSplit: Bool = false,
+                                     viewOnlyBurst: ViewOnlyBurst? = nil) async throws {
         let macIdentity = try isolatedIdentity(), clientIdentity = try isolatedIdentity()
         let profiles = TerminalProfileStore(defaults: try isolatedPreferences())
         var hostProfile = profiles.profile
@@ -1463,6 +1551,13 @@ final class ShellHostTests: XCTestCase {
         }
         if exerciseOutputBurst {
             try await checkOutputBurst(client: client, local: local, attachment: try XCTUnwrap(currentAttachment))
+            await client.reset()
+            await mac.reset()
+            return
+        }
+        if let viewOnlyBurst {
+            try await checkViewOnlyBurst(viewOnlyBurst, client: client, mac: mac, local: local,
+                                         attachment: try XCTUnwrap(currentAttachment))
             await client.reset()
             await mac.reset()
             return
@@ -1660,21 +1755,7 @@ final class ShellHostTests: XCTestCase {
 
     private func checkOutputBurst(client: SessionModel, local: LocalTerminalSession, attachment: UUID) async throws {
         try await waitForScreen(client.terminalDisplay, "LOCAL=before")
-        let renderer = try XCTUnwrap(client.terminalDisplay.desktopWebView)
-        _ = try await renderer.evaluateJavaScript("""
-            (() => {
-                const write = peerTerminal.write;
-                let resume = null;
-                peerTerminal.write = bytes => new Promise(resolve => {
-                    resume = () => resolve(write(bytes));
-                });
-                window.resumeBurstRendering = () => {
-                    peerTerminal.write = write;
-                    resume?.();
-                };
-                return true;
-            })()
-            """)
+        let resumeRendering = try await holdRendering(of: client.terminalDisplay)
         var bytes = Data()
         let receive = client.transport.onEvent
         client.transport.onEvent = { event in
@@ -1695,7 +1776,7 @@ final class ShellHostTests: XCTestCase {
         XCTAssertLessThanOrEqual(bytes.count, TerminalFrame.outputWindow)
         XCTAssertEqual(client.terminalState, .active)
 
-        _ = try await renderer.evaluateJavaScript("window.resumeBurstRendering()")
+        try await resumeRendering()
         let marker = Data("\r\nJIKA-BURST-END\r\n".utf8)
         try await waitFor(timeout: 30) { bytes.range(of: marker) != nil }
         let lines = String(decoding: bytes, as: UTF8.self).split(whereSeparator: \.isNewline)
@@ -1712,8 +1793,86 @@ final class ShellHostTests: XCTestCase {
         try await waitForScreen(client.terminalDisplay, "STILL-RESPONDING")
     }
 
-    private func waitForScreen(_ display: TerminalDisplay, _ marker: String) async throws {
-        let deadline = ContinuousClock.now + .seconds(8)
+    /// A device that may only watch must not be able to hold the Mac's shell by falling behind.
+    private func checkViewOnlyBurst(_ burst: ViewOnlyBurst, client: SessionModel, mac: SessionModel,
+                                    local: LocalTerminalSession, attachment: UUID) async throws {
+        let peer = try XCTUnwrap(mac.peerFingerprint)
+        try await waitForScreen(client.terminalDisplay, "LOCAL=before")
+        if burst == .viewOnlyFromTheStart {
+            mac.setReceiverTerminalInputAllowed(false, for: peer)
+            try await waitFor { !client.remoteTerminalInputAllowed }
+        }
+        let resumeRendering = try await holdRendering(of: client.terminalDisplay)
+        var received = 0
+        var endReason: String?
+        let receive = client.transport.onEvent
+        client.transport.onEvent = { event in
+            switch event {
+            case let .terminal(.output(id, chunk)) where id == attachment: received += chunk.count
+            case let .terminal(.ended(id, reason)) where id == attachment: endReason = reason
+            default: break
+            }
+            receive?(event)
+        }
+        defer { client.transport.onEvent = receive }
+
+        // The end marker is split in the command, so only awk's output contains it.
+        let command = #"/usr/bin/awk 'BEGIN { for (i=1; i<=65000; i++) printf "JIKA-FLOOD-%07d-abcdefghijklmnop\n", i; print "JIKA-VIEW" "-DONE" }'"#
+        local.sendInput(Data((command + "\n").utf8))
+        if burst == .inputRevokedWhileStalled {
+            // While the device may type, the shell waits for it instead of dropping it.
+            try await waitFor(timeout: 10) { received >= TerminalFrame.outputWindow - TerminalFrame.maxChunk }
+            try await Task.sleep(for: .seconds(1))
+            XCTAssertNil(endReason)
+            XCTAssertEqual(client.terminalState, .active)
+            let held = String(decoding: try await local.display.snapshot(), as: UTF8.self)
+            XCTAssertFalse(held.contains("JIKA-VIEW-DONE"))
+            mac.setReceiverTerminalInputAllowed(false, for: peer)
+        }
+
+        try await waitFor(timeout: 30) { endReason != nil }
+        XCTAssertEqual(endReason, "screen.sharing.backpressure")
+        XCTAssertLessThanOrEqual(received, TerminalFrame.outputWindow)
+        try await waitFor { client.terminalState == .closed(TerminalFrame.localizedEndReason("screen.sharing.backpressure")) }
+        XCTAssertFalse(mac.remoteTerminalAttached)
+        try await waitForScreen(local.display, "JIKA-VIEW-DONE", timeout: 30)
+        let finished = String(decoding: try await local.display.snapshot(), as: UTF8.self)
+        XCTAssertTrue(finished.contains("JIKA-FLOOD-0065000-"))
+        XCTAssertNil(local.display.renderError)
+        XCTAssertEqual(local.state, .active)
+        local.sendInput(Data("printf '%s%s\\n' STILL RESPONDING\n".utf8))
+        try await waitForScreen(local.display, "STILLRESPONDING")
+
+        // Nothing reopens the tab for the device. Selecting it again attaches a new stream.
+        try await resumeRendering()
+        XCTAssertFalse(client.remoteTerminalInputAllowed)
+        client.selectRemoteTerminalTab(local.id)
+        try await waitFor(timeout: 12) { client.terminalState == .active && mac.remoteTerminalAttached }
+        try await waitForScreen(client.terminalDisplay, "STILLRESPONDING")
+    }
+
+    /// Holds the viewer's next write, as a device whose renderer has stalled would. Returns the way to let it go.
+    private func holdRendering(of display: TerminalDisplay) async throws -> () async throws -> Void {
+        let renderer = try XCTUnwrap(display.desktopWebView)
+        _ = try await renderer.evaluateJavaScript("""
+            (() => {
+                const write = peerTerminal.write;
+                let resume = null;
+                peerTerminal.write = bytes => new Promise(resolve => {
+                    resume = () => resolve(write(bytes));
+                });
+                window.resumeBurstRendering = () => {
+                    peerTerminal.write = write;
+                    resume?.();
+                };
+                return true;
+            })()
+            """)
+        return { _ = try await renderer.evaluateJavaScript("window.resumeBurstRendering(); true") }
+    }
+
+    private func waitForScreen(_ display: TerminalDisplay, _ marker: String, timeout: Int = 8) async throws {
+        let deadline = ContinuousClock.now + .seconds(timeout)
         while true {
             let snapshot = try await display.snapshot()
             let screen = String(decoding: snapshot, as: UTF8.self)

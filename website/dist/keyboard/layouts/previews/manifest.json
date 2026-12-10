@@ -612,5 +612,271 @@
         }
       }
     }
+  },
+  "jika-toolbox-en": {
+    "iphone": {
+      "portrait": {
+        "width": 402,
+        "height": 149,
+        "mode": "full",
+        "fallback": false,
+        "pages": {
+          "letters": {
+            "width": 402,
+            "height": 235
+          },
+          "symbols": {
+            "width": 402,
+            "height": 283
+          },
+          "numpad": {
+            "width": 402,
+            "height": 341
+          },
+          "shortcuts": {
+            "width": 402,
+            "height": 294
+          },
+          "snippets": {
+            "width": 402,
+            "height": 245
+          },
+          "commands": {
+            "width": 402,
+            "height": 245
+          }
+        }
+      },
+      "landscape": {
+        "width": 874,
+        "height": 73,
+        "mode": "full",
+        "fallback": false,
+        "pages": {
+          "letters": {
+            "width": 874,
+            "height": 168
+          },
+          "symbols": {
+            "width": 874,
+            "height": 203
+          },
+          "numpad": {
+            "width": 874,
+            "height": 246
+          },
+          "shortcuts": {
+            "width": 874,
+            "height": 237
+          },
+          "snippets": {
+            "width": 874,
+            "height": 197
+          },
+          "commands": {
+            "width": 874,
+            "height": 197
+          }
+        }
+      }
+    },
+    "ipad": {
+      "portrait": {
+        "width": 834,
+        "height": 156,
+        "mode": "full",
+        "fallback": false,
+        "pages": {
+          "letters": {
+            "width": 834,
+            "height": 221
+          },
+          "symbols": {
+            "width": 834,
+            "height": 268
+          },
+          "numpad": {
+            "width": 834,
+            "height": 347
+          },
+          "shortcuts": {
+            "width": 834,
+            "height": 301
+          },
+          "snippets": {
+            "width": 834,
+            "height": 251
+          },
+          "commands": {
+            "width": 834,
+            "height": 251
+          }
+        }
+      },
+      "landscape": {
+        "width": 1194,
+        "height": 92,
+        "mode": "full",
+        "fallback": false,
+        "pages": {
+          "letters": {
+            "width": 1194,
+            "height": 223
+          },
+          "symbols": {
+            "width": 1194,
+            "height": 272
+          },
+          "numpad": {
+            "width": 1194,
+            "height": 317
+          },
+          "shortcuts": {
+            "width": 1194,
+            "height": 291
+          },
+          "snippets": {
+            "width": 1194,
+            "height": 242
+          },
+          "commands": {
+            "width": 1194,
+            "height": 242
+          }
+        }
+      }
+    },
+    "duo-outer": {
+      "portrait": {
+        "width": 466,
+        "height": 150,
+        "mode": "full",
+        "fallback": false,
+        "pages": {
+          "letters": {
+            "width": 466,
+            "height": 223
+          },
+          "symbols": {
+            "width": 466,
+            "height": 267
+          },
+          "numpad": {
+            "width": 466,
+            "height": 312
+          },
+          "shortcuts": {
+            "width": 466,
+            "height": 285
+          },
+          "snippets": {
+            "width": 466,
+            "height": 238
+          },
+          "commands": {
+            "width": 466,
+            "height": 238
+          }
+        }
+      },
+      "landscape": {
+        "width": 678,
+        "height": 80,
+        "mode": "full",
+        "fallback": false,
+        "pages": {
+          "letters": {
+            "width": 678,
+            "height": 192
+          },
+          "symbols": {
+            "width": 678,
+            "height": 233
+          },
+          "numpad": {
+            "width": 678,
+            "height": 271
+          },
+          "shortcuts": {
+            "width": 678,
+            "height": 252
+          },
+          "snippets": {
+            "width": 678,
+            "height": 210
+          },
+          "commands": {
+            "width": 678,
+            "height": 210
+          }
+        }
+      }
+    },
+    "duo-inner": {
+      "portrait": {
+        "width": 669,
+        "height": 153,
+        "mode": "full",
+        "fallback": false,
+        "pages": {
+          "letters": {
+            "width": 669,
+            "height": 224
+          },
+          "symbols": {
+            "width": 669,
+            "height": 272
+          },
+          "numpad": {
+            "width": 669,
+            "height": 333
+          },
+          "shortcuts": {
+            "width": 669,
+            "height": 297
+          },
+          "snippets": {
+            "width": 669,
+            "height": 248
+          },
+          "commands": {
+            "width": 669,
+            "height": 248
+          }
+        }
+      },
+      "landscape": {
+        "width": 951,
+        "height": 87,
+        "mode": "full",
+        "fallback": false,
+        "pages": {
+          "letters": {
+            "width": 951,
+            "height": 224
+          },
+          "symbols": {
+            "width": 951,
+            "height": 273
+          },
+          "numpad": {
+            "width": 951,
+            "height": 322
+          },
+          "shortcuts": {
+            "width": 951,
+            "height": 298
+          },
+          "snippets": {
+            "width": 951,
+            "height": 248
+          },
+          "commands": {
+            "width": 951,
+            "height": 248
+          }
+        }
+      }
+    }
   }
 }

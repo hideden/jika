@@ -21,6 +21,22 @@ final class BrowserLoopbackTests: XCTestCase {
         }
     }
 
+    func testLocalAddressWithoutAPortExplainsWhatToEnter() throws {
+        let unsupported = URLError(.unsupportedURL)
+        func message(_ error: Error, _ address: String) throws -> String {
+            try RemoteBrowserTab.errorMessage(for: error, destination: XCTUnwrap(URL(string: address)))
+        }
+        for address in ["http://localhost", "https://localhost/path", "http://127.0.0.1", "http://[::1]/", "http://localhost:0"] {
+            XCTAssertEqual(try message(unsupported, address), L("browser.localhost.port.hint"), address)
+        }
+        for address in ["https://localhost:2345", "http://a.localhost", "http://127.0.0.2", "https://example.com"] {
+            XCTAssertEqual(try message(unsupported, address), unsupported.localizedDescription, address)
+        }
+        let refused = URLError(.cannotConnectToHost)
+        XCTAssertEqual(try message(refused, "http://localhost"), refused.localizedDescription)
+        XCTAssertNotEqual(L("browser.localhost.port.hint"), unsupported.localizedDescription)
+    }
+
     func testLoopbackCredentialsAndRequestFraming() throws {
         let origin = try XCTUnwrap(BrowserLoopbackOrigin(URL(string: "http://localhost:3210")!))
         let name = BrowserLoopbackGrant.cookiePrefix + "test"

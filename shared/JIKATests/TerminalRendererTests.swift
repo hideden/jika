@@ -88,6 +88,17 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
+    func testViewOnlyChipShowsOnlyOnALiveTerminalThatRefusesInput() {
+        XCTAssertTrue(TerminalViewOnlyChip.isShown(state: .active, inputAllowed: false))
+        XCTAssertFalse(TerminalViewOnlyChip.isShown(state: .active, inputAllowed: true))
+        // Before the host has answered, and after the terminal ended, the pane already says what is going on.
+        for state in [TerminalState.idle, .opening, .closed("ended")] {
+            XCTAssertFalse(TerminalViewOnlyChip.isShown(state: state, inputAllowed: false))
+            XCTAssertFalse(TerminalViewOnlyChip.isShown(state: state, inputAllowed: true))
+        }
+    }
+
+    @MainActor
     func testTerminalWebLinksMarkOnlyVisibleWebAddressesAcrossSoftWraps() async throws {
         try await withBundledTerminal { web, events in
             var opened = [String]()
@@ -331,6 +342,49 @@ final class TerminalRendererTests: XCTestCase {
                 """#, arguments: [:], in: nil, contentWorld: .page)
             await fulfillment(of: [finished], timeout: 4)
             XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "\u{1b}[200~一\r二\u{1b}[201~plain")
+        }
+    }
+
+    @MainActor
+    func testTerminalPasteCannotEndBracketedPasteEarly() async throws {
+        try await withBundledTerminal { web, events in
+            let finished = expectation(description: "Paste bytes reached the renderer bridge")
+            var bytes = Data()
+            events.input = { bytes.append($0) }
+            events.receive = { if $0["type"] as? String == "pasteTestDone" { finished.fulfill() } }
+            let intercepted = try await web.callAsyncJavaScript(#"""
+                const textarea = document.querySelector('.xterm-helper-textarea');
+                // Returns whether the renderer took the system paste away from xterm.
+                function systemPaste(text) {
+                    const event = new Event('paste', {bubbles: true, cancelable: true});
+                    Object.defineProperty(event, 'clipboardData', {
+                        value: {getData: type => type === 'text/plain' ? text : ''}
+                    });
+                    return !textarea.dispatchEvent(event);
+                }
+                peerTerminal.setHost(false, true);
+                peerTerminal.setActive(true);
+                await peerTerminal.write(btoa('\x1b[?2004h'));
+                peerTerminal.paste('a\x1b[201~\nb');
+                const results = [systemPaste('c\x1b[201~d'), systemPaste('|e\x9bf|'), systemPaste('system')];
+                // zsh abandons a bracketed paste at Ctrl-C and reads what follows as typed input.
+                peerTerminal.paste('k\x03l\x7fm\tn\x00');
+                results.push(systemPaste('o\x03p'));
+                peerTerminal.setActive(false);
+                results.push(systemPaste('read\x1b[201~only'));
+                peerTerminal.setActive(true);
+                await peerTerminal.write(btoa('\x1b[?2004l'));
+                peerTerminal.paste('g\x1bh');
+                results.push(systemPaste('i\x1bj'));
+                window.webkit.messageHandlers.terminalEvents.postMessage({type:'pasteTestDone'});
+                return results;
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            await fulfillment(of: [finished], timeout: 4)
+            XCTAssertEqual(intercepted as? [Bool], [true, true, false, true, true, false])
+            XCTAssertEqual(String(decoding: bytes, as: UTF8.self),
+                           "\u{1b}[200~a[201~\rb\u{1b}[201~" + "\u{1b}[200~c[201~d\u{1b}[201~" +
+                           "\u{1b}[200~|ef|\u{1b}[201~" + "\u{1b}[200~system\u{1b}[201~" +
+                           "\u{1b}[200~klm\tn\u{1b}[201~" + "\u{1b}[200~op\u{1b}[201~" + "g\u{1b}h" + "i\u{1b}j")
         }
     }
 
@@ -1502,11 +1556,9 @@ final class TerminalRendererTests: XCTestCase {
                 peerTerminal.setKeyboardVisible(true);
                 click(accessory, 'keyboard');
                 peerTerminal.setKeyboardVisible(false);
-                click(closed, 'Tab');
-                click(closed, 'ShiftTab');
                 click(closed, 'Enter');
                 const terminalDefaults = before ===
-                    'OpenCustom,OpenSystem,Dictation,Paste,Esc,Tab,ShiftTab,Left,Down,Up,Right,Enter';
+                    'OpenCustom,OpenSystem,Dictation,Paste,Esc,Left,Down,Up,Right,Enter';
                 return {customFocus, customOnly, matchingKeyFonts, portraitCompact, rotated, liveSettings, terminalDefaults,
                         keptEditor, systemOnly, closedFromSystem, sameClosed, defaultAllowed, waitedForClick,
                         reopened, adjacentSwitch, directlySwitched, globeIcons};
@@ -1514,7 +1566,7 @@ final class TerminalRendererTests: XCTestCase {
             await fulfillment(of: [returnKey], timeout: 3)
             let states = try XCTUnwrap(result as? [String: Bool])
             for (check, passed) in states { XCTAssertTrue(passed, check) }
-            XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "b" + JapaneseSample.text("country.language") + "\t\u{1b}[Z\r")
+            XCTAssertEqual(String(decoding: bytes, as: UTF8.self), "b" + JapaneseSample.text("country.language") + "\r")
         }
     }
 
@@ -2512,7 +2564,12 @@ final class TerminalRendererTests: XCTestCase {
                 const left = keyboard.getBoundingClientRect();
                 strip.scrollLeft = strip.scrollWidth;
                 const scrolled = strip.scrollLeft > 0;
-                const fixed = left.width >= 44 && left.x === keyboard.getBoundingClientRect().x;
+                // The fixed keys share the closed row's key width, which the layout publishes on the row.
+                const metric = name => parseFloat(keys.style.getPropertyValue(name));
+                const count = Number(keys.style.getPropertyValue('--closed-key-count'));
+                const closedWidth = (document.documentElement.clientWidth - metric('--key-left') - metric('--key-right') -
+                    (count - 1) * metric('--key-gap')) / count;
+                const fixed = count === 10 && Math.abs(left.width - closedWidth) < 0.5 && left.x === keyboard.getBoundingClientRect().x;
                 const viewport = strip.getBoundingClientRect();
                 strip.scrollLeft = 0;
                 await new Promise(requestAnimationFrame);
@@ -3414,7 +3471,7 @@ final class TerminalRendererTests: XCTestCase {
         capture.name = "Terminal after tapping the closed-row microphone"
         capture.lifetime = .keepAlways
         add(capture)
-        XCTAssertTrue(try terminalDraftHasTwelveKeyBodies(image))
+        XCTAssertTrue(try terminalDraftHasTenKeyBodies(image))
         try await waitForWebKit { (try? await terminalViewport()) == closedViewport }
         let localField = try XCTUnwrap(floatingField as? VoiceDraftTextView)
         func localKeyboard(in view: UIView) -> ScreenRepeatKeyboard? {
@@ -3463,7 +3520,7 @@ final class TerminalRendererTests: XCTestCase {
         let dockedKey = systemDraftPaste.convert(systemDraftPaste.bounds, to: window)
         let keyboardTop = reopened.view.convert(reopened.view.keyboardLayoutGuide.layoutFrame, to: window).minY
         XCTAssertEqual(dockedKey.maxY, keyboardTop - 6, accuracy: 1)
-        // All twelve keys should still span the usable width above the system keyboard.
+        // All ten keys should still span the usable width above the system keyboard.
         let usableWidthValue = try await renderer.evaluateJavaScript("""
             (() => {
                 const deck = getComputedStyle(document.getElementById('terminal-closed-keys'));
@@ -3472,7 +3529,7 @@ final class TerminalRendererTests: XCTestCase {
             })()
             """)
         let usableWidth = try XCTUnwrap(usableWidthValue as? CGFloat)
-        XCTAssertEqual(dockedKey.width * 12 + 11 * 3, usableWidth, accuracy: 2)
+        XCTAssertEqual(dockedKey.width * 10 + 9 * 3, usableWidth, accuracy: 2)
         localField.modeChanged(.closed)
         try await waitForWebKit {
             (try? await terminalViewport()) == closedViewport && reportedRows == closedViewport[2]
@@ -3600,8 +3657,8 @@ final class TerminalRendererTests: XCTestCase {
     }
 
     @MainActor
-    private func terminalDraftHasTwelveKeyBodies(_ image: UIImage) throws -> Bool {
-        // SwiftUI draws these buttons into one view. Look for their twelve distinct
+    private func terminalDraftHasTenKeyBodies(_ image: UIImage) throws -> Bool {
+        // SwiftUI draws these buttons into one view. Look for their ten distinct
         // key backgrounds in the bottom strip of the actual mounted terminal.
         let source = try XCTUnwrap(image.cgImage)
         let rows = min(150, source.height)
@@ -3621,7 +3678,7 @@ final class TerminalRendererTests: XCTestCase {
                 if length >= width / 24 && length <= width / 10 { keys += 1 }
                 start = x
             }
-            if keys == 12 { return true }
+            if keys == 10 { return true }
         }
         return false
     }
@@ -4943,7 +5000,7 @@ extension TerminalRendererTests {
                     closed.hidden = false;
                     const closedButtons = Array.from(closed.children);
                     if (closedButtons.map(button => button.dataset.key).join() !==
-                        'OpenCustom,OpenSystem,Dictation,Paste,Esc,Tab,ShiftTab,Left,Down,Up,Right,Enter') {
+                        'OpenCustom,OpenSystem,Dictation,Paste,Esc,Left,Down,Up,Right,Enter') {
                         failures.push('closed key order');
                     }
                     const firstWidth = closedButtons[0].getBoundingClientRect().width;

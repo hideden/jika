@@ -659,6 +659,11 @@ final class SessionModel: ObservableObject {
         }
     }
 
+    /// The device keys cannot be read while the device is locked, as when a push starts the app in the background.
+    func reloadIdentityIfUnavailable() {
+        if identityError != nil { loadIdentity() }
+    }
+
     func pair() {
         guard phase == .idle, !cloudBusy, personalPairing == nil,
               !personalDiscoveryBusy else { return }
@@ -1379,9 +1384,16 @@ final class SessionModel: ObservableObject {
         cloudListener = watchCloudOffers(from: registered)
     }
 
+    /// An idle listener notices an Offer within ten seconds for up to four registered devices.
+    /// Larger lists wait longer, up to the earlier 30 seconds, to stay near 0.4 CloudKit fetches a second.
+    static func cloudIdleCap(mailboxes: Int) -> Double {
+        min(30, max(10, 2.5 * Double(mailboxes)))
+    }
+
     private func watchCloudOffers(from peers: Set<String>) -> Task<Void, Never> {
         let initialStore = makeCloudStore()
         let mailboxes = peers.sorted().map { (peer: $0, pair: "\($0)-\(ownFingerprint)") }
+        let idleCap = Self.cloudIdleCap(mailboxes: mailboxes.count)
         return Task { [weak self, pollInterval = cloudPollInterval] in
             var store = initialStore
             var idleDelay = 2.0
@@ -1413,7 +1425,7 @@ final class SessionModel: ObservableObject {
                     if let mailboxError { throw mailboxError }
                     self?.updateListenerIssue(nil)
                     try await Task.sleep(for: pollInterval ?? .seconds(idleDelay))
-                    idleDelay = min(30, idleDelay * 1.5)
+                    idleDelay = min(idleCap, idleDelay * 1.5)
                 } catch {
                     guard !Task.isCancelled else { return }
                     let retry = CloudSignalStoreError.retryDelay(for: error)
@@ -1965,6 +1977,14 @@ final class SessionModel: ObservableObject {
         guard !isGuestTerminal, role == .mac, phase == .connected, !isConnectingToPeer, incomingCloudAccount != .revoked,
               let peer = authenticatedIncomingTerminalPeer, registeredPeerFingerprints.contains(peer) else { return nil }
         return peer
+    }
+
+    /// Whether files that reach this Mac from the device on the other end, whichever side connected,
+    /// get Gatekeeper's check. A guest, or a device that is not registered, always does.
+    var checksPeerFilesWithGatekeeper: Bool {
+        guard !isGuestTerminal, let peer = isConnectingToPeer ? peerPublicKeys?.fingerprint : registeredScreenPeer,
+              let registration = (deviceListOwner ?? self).mcpRegistration(for: peer) else { return true }
+        return GatekeeperCheck.enabled(for: registration, in: cloudPreferences)
     }
 
     func receiverServices(for fingerprint: String) -> ReceiverServices {
@@ -3183,6 +3203,9 @@ extension SessionModel {
             } else {
                 registrationError = L("invitation.code.unreadable")
             }
+            return false
+        } catch APNSGatewayError.invalidURL {
+            registrationError = L("invitation.gateway.refused")
             return false
         } catch APNSGatewayError.expired where method == .code {
             registrationError = L("invitation.code.destination.expired")

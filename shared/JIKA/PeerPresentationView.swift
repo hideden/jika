@@ -21,10 +21,21 @@ struct PeerPresentationPreferences: View {
         preferenceRow("browser.title", icon: "globe", selection: $browser)
         preferenceRow("mcp.viewer.files", icon: "doc", selection: $file)
         #else
-        DisclosureGroup("mcp.viewer.incoming") {
-            picker("browser.title", selection: $browser)
-            picker("mcp.viewer.files", selection: $file)
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("mcp.viewer.incoming")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(JIKAStyle.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Text("mcp.viewer.open.hint")
+                    .font(.callout)
+                    .foregroundStyle(JIKAStyle.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            preferenceRow("browser.title", icon: "globe", selection: $browser)
+            preferenceRow("mcp.viewer.files", icon: "doc", selection: $file)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         #endif
     }
 
@@ -63,6 +74,24 @@ struct PeerPresentationPreferences: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(title))
         .accessibilityValue(Text(selection.wrappedValue.title))
+    }
+    #else
+    private func preferenceRow(_ title: LocalizedStringKey, icon: String, selection: Binding<PeerPresentationPolicy>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(JIKAStyle.accentText)
+                .frame(width: 26, height: 26)
+                .background(JIKAStyle.accentSoft, in: RoundedRectangle(cornerRadius: 7))
+                .accessibilityHidden(true)
+            Text(title).font(.system(size: 13)).foregroundStyle(JIKAStyle.ink)
+            Spacer(minLength: 12)
+            picker(title, selection: selection)
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .fixedSize()
+        }
+        .frame(minHeight: 30)
     }
     #endif
 }
@@ -220,12 +249,19 @@ final class PhonePeerPresenter: ObservableObject {
     private weak var showing: UIViewController?
     private var requestID: UUID?
 
+    /// One request at a time fills the screen. A newer request replaces the one shown.
     func present(_ request: PeerPresentationRequest) {
-        guard !request.claimed, terminalRequest == nil, showing?.presentingViewController == nil, request.current,
+        guard !request.claimed, request.current,
               let window = owningWindow ?? request.model.transport.webView.window,
-              window.windowScene?.activationState == .foregroundActive,
-              var parent = window.rootViewController else { return }
+              window.windowScene?.activationState == .foregroundActive else { return }
         owningWindow = window
+        if let shown = showing as? UIHostingController<AnyView>, shown.presentingViewController != nil, !shown.isBeingDismissed {
+            request.claimed = true
+            requestID = request.id
+            shown.rootView = view(for: request)
+            return
+        }
+        guard var parent = window.rootViewController else { return }
         while let presented = parent.presentedViewController { parent = presented }
         guard !parent.isBeingDismissed, !(parent is UIAlertController) else { return }
         request.claimed = true
@@ -235,12 +271,18 @@ final class PhonePeerPresenter: ObservableObject {
             terminalRequest = request
             return
         }
-        let controller = UIHostingController(rootView: PeerPresentationView(request: request) { [weak self, id = request.id] in
-            if self?.requestID == id { self?.dismiss() }
-        })
+        terminalRequest = nil
+        let controller = UIHostingController(rootView: view(for: request))
         controller.modalPresentationStyle = .fullScreen
         showing = controller
         parent.present(controller, animated: true)
+    }
+
+    // The identity resets the view's state when a newer request takes the same screen.
+    private func view(for request: PeerPresentationRequest) -> AnyView {
+        AnyView(PeerPresentationView(request: request) { [weak self, id = request.id] in
+            if self?.requestID == id { self?.dismiss() }
+        }.id(request.id))
     }
 
     func dismiss() {
@@ -277,27 +319,45 @@ private struct PresentationPreview: NSViewRepresentable {
     func updateNSView(_ view: QLPreviewView, context: Context) {}
 }
 
+/// Each request opens its own window, so an agent can show several files side by side.
 @MainActor
 final class MacPeerPresenter: NSObject, NSWindowDelegate {
-    private var window: NSWindow?
+    /// Requests can arrive in bursts. Past this many windows, the oldest closes to make room.
+    static let maximumWindows = 10
+    /// Oldest first.
+    private(set) var windows: [NSWindow] = []
+
     func present(_ request: PeerPresentationRequest) {
-        guard window == nil, request.current else { return }
+        guard request.current else { return }
         request.claimed = true
+        while windows.count >= Self.maximumWindows { windows.removeFirst().close() }
+        weak var shown: NSWindow?
         let window = NSWindow(contentViewController: NSHostingController(rootView:
-            PeerPresentationView(request: request) { [weak self] in self?.window?.close() }))
+            PeerPresentationView(request: request) { shown?.close() }))
+        shown = window
         window.title = request.model.peerDisplayName ?? JIKABrand.name
         window.styleMask.insert(.resizable)
         window.setContentSize(NSSize(width: 720, height: 520))
         window.isReleasedWhenClosed = false
         window.delegate = self
-        self.window = window
-        window.center()
+        if let previous = windows.last(where: \.isVisible) {
+            // Offset from the newest window so each title bar stays reachable.
+            window.setFrameTopLeftPoint(NSPoint(x: previous.frame.minX + 24, y: previous.frame.maxY - 24))
+            if let screen = previous.screen ?? NSScreen.main {
+                window.setFrame(window.constrainFrameRect(window.frame, to: screen), display: false)
+            }
+        } else {
+            window.center()
+        }
+        windows.append(window)
         window.makeKeyAndOrderFront(nil)
     }
+
     func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow else { return }
         // AppKit may retain the closed window. Release its preview and temporary file now.
-        window?.contentViewController = nil
-        window = nil
+        window.contentViewController = nil
+        windows.removeAll { $0 === window }
     }
 }
 #endif

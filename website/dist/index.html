@@ -30,25 +30,161 @@
 <body>
   <a class="skip" href="#main">本文へ移動</a>
   <header><div class="wrap nav"><a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a><nav aria-label="メインナビゲーション">
-    <a class="nav-text" href="#commute">使い方</a>
-    <a class="nav-text" href="#connection">接続のしくみ</a>
     <a class="nav-text" href="#features">機能</a>
+    <a class="nav-text" href="#connection">接続のしくみ</a>
+    <a class="nav-text" href="#commute">使い方</a>
     <a class="language-link" lang="en" hreflang="en" href="/en/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>English</a><a class="nav-cta" href="#download">無料で入手</a>
   </nav></div></header>
   <main id="main">
     <section class="hero" aria-labelledby="hero-title">
-      <div class="hero-photo"><img src="/assets/scene-train-strap.webp" width="1536" height="1024" alt="通勤電車のロングシートで、膝のかばんの上に持ったiPad miniのターミナルを読む。席のすぐ前では、こちら側のつり革を握った乗客がスマートフォンを見ている" fetchpriority="high"></div>
       <div class="wrap hero-inner"><div class="hero-copy">
-        <p class="platform">リモートターミナル・画面共有アプリ</p>
-        <h1 id="hero-title">iPhone・iPadから、<br><em>Macを操作する。</em></h1>
-        <p class="hero-lead">Macで開いているターミナルやデスクトップを、iPhone・iPadから操作できます。通勤電車では、テザリングでつないだMacBookをかばんに入れたまま、iPad miniでコーディングエージェントの返事を読み、次の指示を送れます。</p>
-        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-0.8.0-build139-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Mac版をダウンロード</span><span class="compact-label">Mac版を入手</span></a>
-              <a class="button ios-action" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span class="desktop-label">iPhone・iPadで試す</span><span class="compact-label">TestFlightで試す</span></a></div>
-      </div></div>
-      <a class="hero-screen-link" href="/assets/train-terminal-screen.webp"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#zoom"/></svg>手元の画面を拡大</a>
+        <h1 id="hero-title">iPhone・<wbr><span class="nowrap">iPadから、</span><br><em>Macを操作する。</em></h1>
+        <p class="hero-lead">Macで開いているターミナルやデスクトップを、iPhone・iPadから操作できます。</p>
+        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-1.0.0-build141-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Mac版をダウンロード</span><span class="compact-label">Mac版を入手</span></a>
+              <a class="button ios-action" href="https://apps.apple.com/app/id6839673618"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span class="desktop-label">App Storeからダウンロード</span><span class="compact-label">iOS版を入手</span></a></div>
+      </div>
+      <figure class="hero-devices"><img src="/assets/hero-devices.webp" width="1700" height="1060" alt="MacBookにMacのデスクトップ。手前のiPadには同じ画面を画面共有で、iPhoneにはJIKAのターミナルを表示している" fetchpriority="high"></figure></div>
     </section>
-    <section class="scenes" aria-label="台所と外出先での使い方">
+    <section id="features" class="features" aria-labelledby="features-title">
+      <div class="wrap">
+        <div class="feature-intro">
+          <div>
+            <div class="chapter"><span>機能</span><h2 id="features-title"><span class="nowrap">Macにつないで、</span><span class="nowrap">できること。</span></h2></div>
+            <p class="section-lead">iPhone・iPadのJIKAで接続先のMacを選ぶと、次の4つの機能を使えます。</p>
+            <ul class="tool-list">
+              <li><a href="#terminal"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg></span><span><strong>ターミナル</strong><small>Macで開いているターミナルを、表示も入力も共有</small></span></a></li>
+              <li><a href="#screen"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg></span><span><strong>画面共有</strong><small>Macのデスクトップを表示して、クリックやキーで操作</small></span></a></li>
+              <li><a href="#files"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg></span><span><strong>ファイル転送</strong><small>Macで選んだフォルダと、ファイルを受け渡し</small></span></a></li>
+              <li><a href="#browser"><span class="tool-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg></span><span><strong>ブラウザ</strong><small>Macのlocalhostで動くサイトを表示</small></span></a></li>
+            </ul>
+          </div>
+          <figure id="devices" class="shot-stage">
+            <a class="feature-shot phone-shot" href="/assets/feature-devices.webp">
+              <img src="/assets/feature-devices.webp" alt="iPhoneのJIKAの端末一覧。接続済みのMacBook Proに、ターミナル・画面共有・ファイル転送・ブラウザのボタンが並び、下に未接続のMac Studioがある" width="1206" height="2622" loading="lazy">
+              <span>画像を拡大</span>
+            </a>
+          </figure>
+        </div>
+        <div class="feature-rows">
+          <article id="terminal" class="feature-row" aria-labelledby="terminal-title">
+            <figure class="shot-stage">
+              <a class="feature-shot" href="/assets/feature-terminal.webp">
+                <img src="/assets/feature-terminal.webp" alt="iPadのJIKAターミナルで、コーディングエージェントがボタンの色と余白を変えた差分と、確認用のURLを返した画面" width="2064" height="1548" loading="lazy">
+                <span>画像を拡大</span>
+              </a>
+            </figure>
+            <div class="feature-text">
+              <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg>ターミナル</p>
+              <h3 id="terminal-title"><span class="nowrap">Macのターミナルを、</span><span class="nowrap">そのまま手元に。</span></h3>
+              <p>Mac版JIKAで開いたターミナルの表示と入力を共有します。Macで動いているコーディングエージェントの返事を読んで、そのまま次の指示を送れます。</p>
+              <ul class="feature-points"><li>SSHログインは不要。tmuxも使えます。</li><li>閲覧だけにするか、入力も許すかは、Macで端末ごとに選べます。</li></ul>
+              <a class="text-link" href="#ssh-and-jika">SSHとの違い<span aria-hidden="true"> →</span></a>
+            </div>
+          </article>
+          <article id="screen" class="feature-row" aria-labelledby="screen-title">
+            <figure class="shot-stage">
+              <a class="feature-shot" href="/assets/feature-screen.webp">
+                <img src="/assets/feature-screen.webp" alt="横向きのiPhoneでMacのデスクトップを画面共有。エディタと開発中のサイトのウインドウが開き、下にはiPhone側の操作キーが並んでいる" width="2622" height="1206" loading="lazy">
+                <span>画像を拡大</span>
+              </a>
+            </figure>
+            <div class="feature-text">
+              <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg>画面共有</p>
+              <h3 id="screen-title"><span class="nowrap">Macのデスクトップを、</span><span class="nowrap">指で操作。</span></h3>
+              <p>デスクトップを表示して、アプリをクリック。⌘キーを使ったコピーやペーストもできます。デスクトップアプリで動かしているコーディングエージェントにも、そのまま指示を送れます。</p>
+              <ul class="feature-points"><li>初めて使うときは、macOSで画面収録の許可が必要です。</li></ul>
+              <a class="text-link" href="#mac-permissions">Macでの準備<span aria-hidden="true"> →</span></a>
+            </div>
+          </article>
+          <article id="files" class="feature-row" aria-labelledby="files-title">
+            <figure class="shot-stage">
+              <a class="feature-shot phone-shot" href="/assets/feature-files.webp">
+                <img src="/assets/feature-files.webp" alt="iPhoneでMacの共有フォルダ「website」を開き、各ファイルの右にダウンロードボタンが並んでいる画面" width="1206" height="2622" loading="lazy">
+                <span>画像を拡大</span>
+              </a>
+            </figure>
+            <div class="feature-text">
+              <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg>ファイル転送</p>
+              <h3 id="files-title"><span class="nowrap">Macのファイルを、</span><span class="nowrap">iPhone・iPadで受け渡し。</span></h3>
+              <p>Macで共有するフォルダを選ぶと、iPhone・iPadから中のファイルをダウンロードできます。Macでアップロードも許可すれば、「写真」や「ファイル」から選んで同じフォルダに送れます。</p>
+              <ul class="feature-points"><li>右上の＋でアップロード、各ファイルの右端の矢印でダウンロードできます。</li></ul>
+            </div>
+          </article>
+          <article id="browser" class="feature-row" aria-labelledby="browser-title">
+            <figure class="shot-stage">
+              <a class="feature-shot phone-shot" href="/assets/feature-browser.webp">
+                <img src="/assets/feature-browser.webp" alt="iPhoneのJIKAブラウザでMacの開発サイトを表示した画面。下のアドレスバーには localhost:3000 と表示されている" width="1206" height="2622" loading="lazy">
+                <span>画像を拡大</span>
+              </a>
+            </figure>
+            <div class="feature-text">
+              <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>ブラウザ</p>
+              <h3 id="browser-title"><span class="nowrap">Macのlocalhostを、</span><span class="nowrap">そのまま開く。</span></h3>
+              <p>iPhoneのJIKAで <code>http://localhost:3000</code> を開くと、Macの <code>localhost:3000</code> につながります。Macでコーディングエージェントが起動した開発中のサイトも、そのままiPhoneで見られます。</p>
+              <ul class="feature-points"><li>Macと同じネットワークにあるサイトも、Mac経由で開けます。</li></ul>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+    <section id="agents" class="agents" aria-labelledby="agents-title"><div class="wrap">
+      <div class="chapter"><span>コーディングエージェント向け</span><h2 id="agents-title"><span class="nowrap">頼んで、</span><span class="nowrap">確かめて、</span><span class="nowrap">直してもらう。</span></h2></div>
+      <div class="agent-grid">
+        <article id="split" class="agent-card" aria-labelledby="split-title">
+          <figure class="shot-stage">
+            <a class="feature-shot" href="/assets/feature-split.webp">
+              <img src="/assets/feature-split.webp" alt="横向きのiPadで、左にコーディングエージェントのターミナル、右にMacの開発サイト（localhost:3000）を開いたJIKAの分割画面" width="2064" height="1548" loading="lazy">
+              <span>画像を拡大</span>
+            </a>
+          </figure>
+          <div class="feature-text">
+            <p class="feature-kicker"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M12 4v16"/></svg>分割表示</p>
+            <h3 id="split-title"><span class="nowrap">エージェントに指示して、</span><span class="nowrap">その場で確認。</span></h3>
+            <p>iPhoneやiPadを横にして、左でコーディングエージェントに指示を出し、右でMacの開発サイトを確認。右側には別のターミナルタブも開けます。</p>
+          </div>
+        </article>
+        <article id="image-paste" class="agent-card" aria-labelledby="image-paste-title">
+          <figure class="shot-stage">
+            <a class="feature-shot" href="/assets/feature-image-paste.webp">
+              <img src="/assets/feature-image-paste.webp" alt="iPadのJIKAターミナルで、丸を付けたスクリーンショットを貼り付け、コーディングエージェントへの依頼の後に画像ファイルのパスが入った画面" width="2064" height="1548" loading="lazy">
+              <span>画像を拡大</span>
+            </a>
+          </figure>
+          <div class="feature-text">
+            <p class="feature-kicker"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8" cy="8" r="1.4"/><path d="m3 17 5-5 3 3 4-5 6 7"/></svg>画像貼り付け</p>
+            <h3 id="image-paste-title"><span class="nowrap">スクショに丸を付けて、</span><span class="nowrap">そのままエージェントへ。</span></h3>
+            <p>スクリーンショットに指で丸を付けてコピー。JIKAのターミナルに貼り付けると、画像をMacに保存し、CLIの入力欄にそのファイルのパスを挿入します。</p>
+            <p class="feature-note">Macの「アクセス許可」で、接続する端末のターミナルを「入力」にして「画像貼り付けを許可」をオンにします。</p>
+          </div>
+        </article>
+      </div>
+      <article id="custom-keyboard" class="feature-row keyboard-row" aria-labelledby="keyboard-title">
+        <figure class="shot-stage">
+          <a class="feature-shot keyboard-demo" href="/keyboard/?definition=jika-toolbox&amp;display=iphone&amp;orientation=portrait">
+            <img src="/keyboard/layouts/previews/jika-toolbox/letters/iphone-portrait.webp" alt="ToolboxのiPhone縦向き英字面。Q・A・Zの段が少しずつ右にずれ、下段には記号面と定型文を開くキーがある" width="603" height="353" loading="lazy">
+            <span>Toolboxをシミュレーターで試す</span>
+          </a>
+        </figure>
+        <div class="feature-text">
+          <p class="feature-kicker"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>キーボード</p>
+          <h3 id="keyboard-title"><span class="nowrap">キーボードは、</span><span class="nowrap">好きな配列に。</span></h3>
+          <p>よく使う記号をフリックに割り当てたり、英字面からテンキーや定型文のページに切り替えたりできます。キーの位置・大きさ・長押しの動作は、端末や縦横の向きごとにカスタマイズできます。</p>
+          <p class="feature-note">ダウンロードした <code>.jikakey.json</code> を「ファイル」の共有メニューからJIKAで開きます。「設定 → キーボード配列」でターミナル用と画面共有用の既定を選べます。今の接続だけ変えるときは、「…」から開く各設定の「配列」で選びます。</p>
+          <div class="text-links"><a class="text-link" href="/keyboard/layouts/">キーボード配列をダウンロード<span aria-hidden="true"> →</span></a><a class="text-link" href="/keyboard/?display=iphone&amp;theme=dark">JIKAキーボードをブラウザで試す<span aria-hidden="true"> →</span></a></div>
+        </div>
+      </article>
+    </div></section>
+    <section class="scenes" aria-label="通勤中・自宅・外出先での使い方">
       <div class="wrap scenes-grid">
+        <article class="scene" aria-labelledby="train-title">
+          <img class="scene-photo" src="/assets/scene-train-strap.webp" width="1536" height="1024" loading="lazy" alt="通勤電車のロングシートで、膝のかばんの上に持ったiPad miniのターミナルを読む。席のすぐ前では、こちら側のつり革を握った乗客がスマートフォンを見ている">
+          <div class="scene-copy">
+            <p class="scene-place">通勤電車で</p>
+            <h2 id="train-title">かばんの中のMacに、次の指示。</h2>
+            <p>テザリングでつないだMacBookをかばんに入れたまま、iPad miniでコーディングエージェントの返事を読み、次の指示を送れます。</p>
+            <a class="scene-link" href="#hotspot">テザリングでつなぐ準備<span aria-hidden="true"> →</span></a>
+          </div>
+        </article>
         <article class="scene" aria-labelledby="kitchen-title">
           <img class="scene-photo" src="/assets/scene-kitchen.webp" width="1536" height="1024" loading="lazy" alt="台所で鍋のそばに立ち、iPhoneを見る人">
           <div class="scene-copy">
@@ -69,80 +205,6 @@
         </article>
       </div>
     </section>
-    <section id="features" class="features">
-      <div class="wrap feature-layout" data-showcase>
-        <div class="feature-copy">
-          <h2 class="section-title">iPhone・iPadで使える機能</h2>
-          <div class="feature-choices" aria-label="機能の画面を選ぶ">
-            <a class="feature-choice" id="choose-split" href="#split"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2.5"/><path d="M12 4v16"/></svg><span><strong>分割表示</strong><small>iPhoneやiPadを横にして、左でコーディングエージェントに指示を出し、右でMacの開発サイトを確認。右側には別のターミナルタブも開けます。</small></span></a>
-            <a class="feature-choice" id="choose-image-paste" href="#image-paste"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2.5"/><circle cx="8" cy="8" r="1.4"/><path d="m3 17 5-5 3 3 4-5 6 7"/></svg><span><strong>画像貼付け</strong><small>スクリーンショットに指で丸を付けてコピー。JIKAのターミナルに貼り付けると、画像をMacに保存し、CLIの入力欄にそのファイルのパスを挿入します。</small></span></a>
-            <a class="feature-choice" id="choose-terminal" href="#terminal"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#terminal"/></svg><span><strong>ターミナル</strong><small>Mac版JIKAで開いたターミナルの表示と入力を共有します。実行中のCLIにそのまま指示を送れます。SSHログインは不要で、tmuxも使えます。</small></span></a>
-            <a class="feature-choice" id="choose-custom-keyboard" href="#custom-keyboard"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg><span><strong>キーボード</strong><small>よく使う記号をフリックに割り当てたり、英字面からテンキーや定型文のページに切り替えたりできます。キーの位置・大きさ・長押しの動作は、端末や縦横の向きごとにカスタマイズできます。</small></span></a>
-            <a class="feature-choice" id="choose-screen" href="#screen"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#monitor"/></svg><span><strong>画面共有</strong><small>デスクトップを表示して、アプリをクリック。⌘キーを使ったコピーやペーストもできます。</small></span></a>
-            <a class="feature-choice" id="choose-files" href="#files"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#folder"/></svg><span><strong>ファイル転送</strong><small>Macで共有するフォルダを選ぶと、iPhoneから中のファイルをダウンロードできます。Macでアップロードも許可すれば、iPhoneの「ファイル」から選んで同じフォルダに送れます。</small></span></a>
-            <a class="feature-choice" id="choose-browser" href="#browser"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span><strong>ブラウザ</strong><small>iPhoneのJIKAで <code>http://localhost:3000</code> を開くと、Macの <code>localhost:3000</code> につながります。Macでコーディングエージェントが起動した開発中のサイトも、そのままiPhoneで見られます。</small></span></a>
-            <a class="feature-choice" id="choose-devices" href="#devices"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#devices"/></svg><span><strong>端末管理</strong><small>登録したMacを選んで接続。画面やターミナルの操作をどこまで許すか、Mac側で選べます。</small></span></a>
-          </div>
-          <a class="demo-link" href="/keyboard/?display=iphone&amp;theme=dark"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#keyboard"/></svg>JIKAキーボードをブラウザで試す</a>
-        </div>
-        <div class="screens">
-          <figure id="split" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-split.webp">
-              <img src="/assets/feature-split.webp" alt="横向きのiPadで、左にターミナル、右にブラウザを開いたJIKAの分割画面" width="2316" height="1512" loading="lazy">
-              <span>画像を拡大</span>
-            </a>
-          </figure>
-          <figure id="image-paste" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-image-paste.webp">
-              <img src="/assets/feature-image-paste.webp" alt="iPadのJIKAターミナルで、画像を貼り付けた後、codex --image の後にPNGファイルのパスが入った画面" width="2316" height="1512" loading="lazy">
-              <span>画像を拡大</span>
-            </a>
-            <figcaption>Macの「アクセス許可」で、接続する端末のターミナルを「入力」にして「画像貼り付けを許可」をオンにします。</figcaption>
-          </figure>
-          <figure id="terminal" class="showcase-panel">
-            <a class="feature-shot" href="/assets/train-terminal-screen.webp">
-              <img src="/assets/train-terminal-screen.webp" alt="iPad miniのJIKAターミナルで、コーディングエージェントのテスト結果を読み、次の指示を入力している画面" width="2316" height="1512" loading="lazy">
-              <span>画像を拡大</span>
-            </a>
-          </figure>
-          <figure id="custom-keyboard" class="showcase-panel">
-            <a class="feature-shot keyboard-demo" href="/keyboard/?definition=jika-toolbox&amp;display=iphone&amp;orientation=portrait">
-              <img src="/keyboard/layouts/previews/jika-toolbox/letters/iphone-portrait.webp" alt="ToolboxのiPhone縦向き英字面。Q・A・Zの段が少しずつ右にずれ、下段には記号面と定型文を開くキーがある" width="603" height="353" loading="lazy">
-              <span>Toolboxをシミュレーターで試す</span>
-            </a>
-            <figcaption>
-              <p>ダウンロードした <code>.jikakey.json</code> を「ファイル」の共有メニューからJIKAで開きます。「設定 → キーボード配列」でターミナル用と画面共有用の既定を選べます。今のセッションだけ変更するには「…」から各設定を開きます。</p>
-              <a class="source-link" href="/keyboard/layouts/">キーボード配列をダウンロード<span aria-hidden="true"> →</span></a>
-            </figcaption>
-          </figure>
-          <figure id="screen" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-screen.webp">
-              <img src="/assets/feature-screen.webp" alt="横向きのiPhoneでMacのデスクトップを画面共有。FinderでJIKAフォルダが開き、Dockの下にはiPhone側の操作キーが並んでいる" width="2000" height="921" loading="lazy">
-              <span>画像を拡大</span>
-            </a>
-          </figure>
-          <figure id="files" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-files.webp">
-              <img src="/assets/feature-files.webp" alt="iPhoneでMacの共有フォルダ「Website」を開き、各ファイルの右にダウンロードボタンが並んでいる画面" width="1206" height="2622" loading="lazy">
-              <span>画像を拡大</span>
-            </a>
-            <figcaption>右上のボタンでアップロード、各ファイルの右端の矢印でダウンロードできます。</figcaption>
-          </figure>
-          <figure id="browser" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-browser.webp">
-              <img src="/assets/feature-browser.webp" alt="iPhoneのJIKAブラウザでMacの開発サイトを表示した画面。下のアドレスバーには http://localhost:3000/ と表示されている" width="1206" height="2622" loading="lazy">
-              <span>画像を拡大</span>
-            </a>
-          </figure>
-          <figure id="devices" class="showcase-panel">
-            <a class="feature-shot" href="/assets/feature-devices.webp">
-              <img src="/assets/feature-devices.webp" alt="iPhoneのJIKAの端末一覧に、登録済みのMac StudioとMacBook Airが並ぶ画面" width="1206" height="2622" loading="lazy">
-              <span>画像を拡大</span>
-            </a>
-          </figure>
-        </div>
-      </div>
-    </section>
     <nav class="highlights" aria-label="JIKAの特長"><div class="wrap">
       <a href="#local-route"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg><span>自宅LANだけで接続</span></a>
       <a href="#remote-route"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#route"/></svg><span>ポート開放もデータ中継も不要</span></a>
@@ -156,7 +218,7 @@
             <h3>接続も操作も、自宅LANの中で。</h3>
             <div class="path" aria-hidden="true"><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg></span><span>iPhone</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg></span><span>自宅ルーター</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg></span><span>Mac</span></span></div>
             <p class="route-text">自宅のネットワークを両端末に登録。ローカル直結に成功すると、相手を見つけるところから画面共有まで、JIKAの接続はLAN内で完結します。インターネット回線がなくても使えます。</p>
-            <details><summary>自宅LANの登録方法</summary><p>両端末の接続設定で「同一ネットワークの時に直結する」をオンにし、自宅のWi-Fi名（SSID）を登録します。有線のMacはルーターのIPアドレスを登録できます。「使用する接続方法」では、iCloud、プッシュ通知（APNs）、ゲスト接続、テザリング直結が初期設定でオンです。同一ネットワークでの直結は初期設定でオフです。オフにした経路は再接続にも使いません。</p></details>
+            <details><summary>自宅LANの登録方法</summary><p>両端末の接続設定で「同じWi-Fiでは直結」（Macでは「同じネットワークでは直結」）をオンにし、自宅のWi-Fi名（SSID）を登録します。有線のMacは、ルーター（ゲートウェイ）のIPアドレスとMACアドレスで登録できます。「使用する接続方法」では、iCloud、プッシュ通知（APNs）、ゲスト接続、テザリング直結が初期設定でオンです。同じネットワークでの直結は初期設定でオフです。オフにした経路は再接続にも使いません。</p></details>
           </article>
         <article id="remote-route" class="route remote">
             <p class="route-place">外出先から自宅へ</p>
@@ -199,13 +261,13 @@
         <figure class="product-shot"><a href="/assets/jika-workspace.jpg" aria-label="MacとiPhoneの操作例を拡大"><img src="/assets/jika-workspace.jpg" width="1840" height="1210" loading="lazy" alt="MacのCodexとJIKAのターミナル、そのビルド結果を表示したiPhone"></a><figcaption>Macで実行したビルドの結果を、iPhoneで確認。</figcaption></figure>
         <div class="instructions"><ol><li id="mac-permissions">
             <h3>Macで、どの端末に何を許すか選ぶ</h3>
-            <p>iPhone・iPadを登録したら、Mac版JIKAのサイドバーで「この Mac を共有」→「アクセス許可」を開き、その端末の行を確認します。デスクトップアプリを使うなら「画面共有」を「操作」に、CLIに指示を送るなら「ターミナル」を「入力」にします。見るだけなら、どちらも「閲覧」を選べます。</p>
+            <p>iPhone・iPadを登録したら、Mac版JIKAのサイドバーで「このMacを共有」→「アクセス許可」を開き、その端末の行を確認します。デスクトップアプリを使うなら「画面共有」を「操作」に、CLIに指示を送るなら「ターミナル」を「入力」にします。見るだけなら、どちらも「閲覧」を選べます。</p>
           </li>
           <li>
             <h3>初めて画面を共有するときは、macOSでも許可する</h3>
-            <p>ZoomやGoogle Meetで画面を共有するときと同じように、macOSが画面収録の許可を求めます。JIKAの「システム設定を開く」から「プライバシーとセキュリティ」→「画面収録とシステムオーディオ録音」でJIKAをオンにします。</p>
+            <p>ZoomやGoogle Meetで画面を共有するときと同じように、macOSが画面収録の許可を求めます。JIKAの「システム設定を開く」から「プライバシーとセキュリティ」→「画面収録とシステムオーディオ録音」（macOS 14では「画面収録」）でJIKAをオンにします。</p>
             <p>再起動を求められたときや、許可しても画面が映らないときは、Mac版JIKAを一度終了して開き直します。「アクセス許可」で「閲覧」または「操作」をもう一度選んでください。「操作」を使う場合は、同じ「プライバシーとセキュリティ」内の「アクセシビリティ」でもJIKAをオンにし、JIKAに戻って「操作」を選びます。ターミナルだけ使う場合、この手順は不要です。</p>
-          </li><li><h3>テザリングにつないで、ふたを閉じる</h3><p>デスクトップアプリかMac版JIKAのターミナルで、コーディングエージェントを起動します。MacをiPhoneのインターネット共有につなぎます。Mac版JIKAで「画面ロックを防止する」を「JIKA起動中は防止」にし、「ふたを閉じてもスリープしない」をオンにします。</p></li><li><h3>iPhoneから次の指示を送る</h3><p>接続先のMacを選びます。デスクトップアプリなら「画面共有」で作業中のウィンドウへ。CLIなら「ターミナル」で出発前のタブを開くと、会話の続きを入力できます。</p></li></ol><p class="setup-note">初回はMacのシステム設定でJIKAのバックグラウンド動作を許可してください。持ち運ぶときはMacBookの通気を確保してください。</p></div>
+          </li><li id="hotspot"><h3>テザリングにつないで、ふたを閉じる</h3><p>デスクトップアプリかMac版JIKAのターミナルで、コーディングエージェントを起動します。MacをiPhoneのインターネット共有につなぎます。Mac版JIKAで「画面ロックを防止する」を「JIKA起動中は防止」にし、「ふたを閉じてもスリープしない」をオンにします。</p></li><li><h3>iPhoneから次の指示を送る</h3><p>接続先のMacを選びます。デスクトップアプリなら「画面共有」で作業中のウィンドウへ。CLIなら「ターミナル」で出発前のタブを開くと、会話の続きを入力できます。</p></li></ol><p class="setup-note">初回はMacのシステム設定でJIKAのバックグラウンド動作を許可してください。持ち運ぶときはMacBookの通気を確保してください。</p></div>
       </div>
     </div></section>
     <section id="download" class="download"><div class="wrap download-layout">
@@ -214,13 +276,13 @@
         <a class="source-link" href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg>GitHubでソースコードを読む</a>
       </div>
               <div class="downloads">
-          <a class="download-item" href="/downloads/JIKA-0.8.0-build139-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>macOS版をダウンロード</strong><small>macOS 14以降 · 0.8.0 (139) · ZIP 8.2 MB</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
-          <a class="download-item" href="https://testflight.apple.com/join/xZ9u78Dg"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>iPhone・iPad版をTestFlightで入手</strong><small>iOS 17以降・iPadOS 17以降 · ベータ版</small></span></a>
+          <a class="download-item" href="/downloads/JIKA-1.0.0-build141-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>macOS版をダウンロード</strong><small>macOS 14以降 · 1.0.0 (141) · ZIP 8.7 MB</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
+          <a class="download-item" href="https://apps.apple.com/app/id6839673618"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>iPhone・iPad版をApp Storeで入手</strong><small>iOS 17以降・iPadOS 17以降</small></span></a>
         </div>
     </div></section>
   </main>
   <footer><div class="wrap footer-inner"><a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
-    <nav class="footer-links" aria-label="フッター"><a href="/keyboard/layouts/">キーボード配列</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Discordでサポート</a><a class="language-link" lang="en" hreflang="en" href="/en/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>English</a></nav>
+    <nav class="footer-links" aria-label="フッター"><a href="/keyboard/layouts/">キーボード配列</a><a href="/docs/">使い方</a><a href="/privacy/">プライバシーポリシー</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Discordでサポート</a><a class="language-link" lang="en" hreflang="en" href="/en/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>English</a></nav>
   </div></footer>
 </body>
 </html>

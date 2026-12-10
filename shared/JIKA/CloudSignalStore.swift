@@ -60,6 +60,8 @@ enum CloudSignalStoreError: LocalizedError {
 final class PrivateCloudSignalStore: CloudSignalStore {
     private lazy var container = CKContainer(identifier: PrivateCloudKit.containerIdentifier)
     private var privateAccount: CKRecord.ID?
+    // The listener keeps polling a skipped Offer until the next one replaces it; note each once.
+    private static var skippedOffers = Set<UUID>()
 
     func checkAccount() async throws {
         try await PrivateCloudKit.withRetry {
@@ -170,7 +172,13 @@ final class PrivateCloudSignalStore: CloudSignalStore {
         guard let rawID = record["attempt"] as? String, let id = UUID(uuidString: rawID),
               let deadline = record["expiresAt"] as? Date else { throw CloudSignalStoreError.invalidRecord }
         guard deadline > now else { return nil }
-        guard deadline.timeIntervalSince(now) <= 330 else { throw CloudSignalStoreError.invalidRecord }
+        // No Offer may carry a deadline this far ahead, so the writer's clock ran ahead of this one.
+        guard deadline.timeIntervalSince(now) <= 330 else {
+            if skippedOffers.insert(id).inserted {
+                GuestDiagnostics.record("icloud.offer.skipped reason=deadline-ahead session=\(id)")
+            }
+            return nil
+        }
         return try CloudSignal(id: id, offer: token(record["offer"]), expiresAt: deadline,
                                answer: record["answer"].map { try token($0) })
     }
@@ -194,7 +202,12 @@ final class PrivateCloudSignalStore: CloudSignalStore {
                     guard record["offer"] as? Data == bytes else { throw CloudSignalStoreError.replaced }
                     return false
                 }
-                if let currentDeadline, currentDeadline >= signal.expiresAt { throw CloudSignalStoreError.replaced }
+                // A deadline no Offer may carry was left by a clock that ran ahead; it must not
+                // hold the pair until that date.
+                if let currentDeadline, currentDeadline >= signal.expiresAt,
+                   currentDeadline.timeIntervalSince(now) <= 330 {
+                    throw CloudSignalStoreError.replaced
+                }
                 record["attempt"] = signal.id.uuidString
                 record["expiresAt"] = signal.expiresAt
                 record["offer"] = bytes

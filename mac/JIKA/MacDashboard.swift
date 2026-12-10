@@ -26,6 +26,44 @@ extension View {
     }
 }
 
+/// Says why a nearby control is unavailable, with the way to JIKA's settings when the fix is there.
+struct MacDisabledReason: View {
+    let message: String
+    var centered = false
+    var openSettings: (() -> Void)? = nil
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                text
+                settings
+            }
+            VStack(alignment: centered ? .center : .leading, spacing: 3) {
+                text.fixedSize(horizontal: false, vertical: true)
+                settings
+            }
+        }
+        .font(.system(size: 11.5))
+        .multilineTextAlignment(centered ? .center : .leading)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var text: some View {
+        Text(verbatim: message).foregroundStyle(JIKAStyle.muted)
+    }
+
+    @ViewBuilder private var settings: some View {
+        if let openSettings {
+            Button(action: openSettings) {
+                Text("settings.open").fontWeight(.semibold).foregroundStyle(JIKAStyle.accentText)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).fixedSize()
+            .accessibilityIdentifier("disabled.reason.settings")
+        }
+    }
+}
+
 struct MacDeviceListHeader: View {
     let title: LocalizedStringKey
     let total: Int

@@ -481,6 +481,49 @@ final class PairingTests: XCTestCase {
     }
 
     @MainActor
+    func testOneRegistrationCannotExhaustTheConsumedOfferRecord() throws {
+        var date = Date()
+        func device(_ versions: [Int] = JIKAProtocolVersion.supported) throws -> PairingIdentity {
+            try PairingIdentity(keyMaterial: makeKeyMaterial(), defaults: isolatedDefaults(), now: { date },
+                                supportedProtocolVersions: versions)
+        }
+        let receiver = try device(), first = try device(), second = try device(), future = try device([2])
+        for sender in [first, second, future] {
+            try receiver.pair(with: sender.pairingCode)
+            try sender.pair(with: receiver.pairingCode)
+        }
+        func assertOfferLimit(from sender: PairingIdentity, line: UInt = #line) throws {
+            let offer = try sender.makeOffer(sdp: "excess")
+            XCTAssertThrowsError(try receiver.readOffer(offer.token), line: line) {
+                guard case PairingError.offerLimit = $0 else { return XCTFail("Unexpected error: \($0)", line: line) }
+            }
+        }
+
+        // Version refusals are remembered without a registration and have their own allowance.
+        for _ in 0..<64 {
+            let offer = try future.makeOffer(sdp: "incompatible")
+            XCTAssertThrowsError(try receiver.readOffer(offer.token)) {
+                XCTAssertTrue($0 is PairingIdentity.ProtocolRejection)
+            }
+        }
+        try assertOfferLimit(from: future)
+
+        for index in 0..<128 {
+            let offer = try first.makeOffer(sdp: "offer \(index)")
+            XCTAssertEqual(try receiver.readOffer(offer.token).sdp, "offer \(index)")
+        }
+        try assertOfferLimit(from: first)
+        let other = try second.makeOffer(sdp: "other device")
+        XCTAssertEqual(try receiver.readOffer(other.token).sdp, "other device")
+        XCTAssertNoThrow(try receiver.makeAnswer(sdp: "answer", for: other.id))
+
+        // Expired records return the allowance.
+        date = date.addingTimeInterval(301)
+        let later = try first.makeOffer(sdp: "later")
+        XCTAssertEqual(try receiver.readOffer(later.token).sdp, "later")
+    }
+
+    @MainActor
     func testACompatibleOfferKeepsItsSelectedVersionAcrossAnIdentityReload() throws {
         let sender = try PairingIdentity(keyMaterial: makeKeyMaterial(), defaults: isolatedDefaults(), now: Date.init,
                                          supportedProtocolVersions: [1, 2, 4])

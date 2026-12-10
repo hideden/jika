@@ -6,7 +6,7 @@
 
 JIKA は、許可した iPhone・iPad または Mac から、別の Mac のターミナルや画面を操作できるアプリです。ファイルの送受信や、接続先の Mac を経由した Web 閲覧もできます。
 
-このリポジトリには macOS 版 0.8.0（ビルド 139）、iOS 版 0.8.0（ビルド 156）のアプリ実装と、APNs 通知を中継する Cloudflare Worker を収録しています。両アプリは [shared/](shared/) の同じ通信実装をビルドします。
+このリポジトリには macOS 版 1.0.0（ビルド 141）、iOS 版 1.0.0（ビルド 157）のアプリ実装と、APNs 通知を中継する Cloudflare Worker を収録しています。両アプリは [shared/](shared/) の同じ通信実装をビルドします。
 
 iCloud は同じ Apple Account の端末間で利用できます。以前のバージョンで発行した共有招待は、所有者が更新版を開いて iCloud に接続すると失効します。[旧招待の失効処理](shared/JIKA/LegacyCloudShareRetirement.swift)
 

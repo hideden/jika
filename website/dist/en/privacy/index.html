@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a16">
+  <title>Privacy Policy — JIKA</title>
+  <meta name="description" content="Privacy policy for JIKA on iOS, iPadOS and macOS. JIKA does not collect personal information.">
+  <link rel="canonical" href="https://jika.hideden.dev/en/privacy/">
+  <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/privacy/">
+  <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/privacy/">
+  <link rel="icon" href="/assets/jika.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <style>
+    .policy{max-width:760px;margin:0 auto;padding:56px 0 88px;line-height:1.75}
+    .policy h1{font-size:clamp(28px,4vw,38px);line-height:1.3;margin:0 0 8px}
+    .policy h2{font-size:20px;margin:44px 0 10px}
+    .policy p,.policy li{font-size:16px}
+    .policy ul{padding-left:1.3em}
+    .policy li{margin:8px 0}
+    .policy .updated{opacity:.7;font-size:14px;margin:0 0 28px}
+    .policy .summary{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:16px 20px;margin:0 0 8px}
+  </style>
+</head>
+<body>
+  <header><div class="wrap nav"><a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a><nav aria-label="Main navigation">
+    <a class="language-link" lang="ja" hreflang="ja" href="/privacy/">日本語</a><a class="nav-cta" href="/en/#download">Get it free</a>
+  </nav></div></header>
+  <main id="main"><div class="wrap"><article class="policy">
+    <h1>Privacy Policy</h1>
+    <p class="updated">Last updated: December 8, 2026</p>
+
+    <div class="summary">
+      <p><strong>JIKA does not collect personal information.</strong> There are no accounts, ads, analytics, or tracking. Terminal and screen content travels directly between your devices and never passes through the developer’s servers.</p>
+    </div>
+
+    <p>This policy covers the JIKA apps for iPhone, iPad, and Mac (“the app”) and the website jika.hideden.dev. The app is provided by an individual developer (hideden).</p>
+
+    <h2>1. Data exchanged directly between your devices</h2>
+    <p>Terminal input and output, screen video and audio, keyboard and pointer input, clipboard contents, files, and browser traffic routed through your Mac are exchanged directly between the connected devices over WebRTC (an encrypted connection). The developer does not receive this data, and no relay (TURN) server is used.</p>
+
+    <h2>2. External services used to start a connection</h2>
+    <ul>
+      <li><strong>iCloud (Apple)</strong>: To find devices on the same Apple Account, the app stores each device’s name and public key, along with encrypted connection details, in your own private iCloud database. The developer cannot read this data. You can turn off iCloud connections in Settings.</li>
+      <li><strong>Push relay (operated by the developer on Cloudflare)</strong>: To register a device with a QR code or an invitation code, to connect as a guest, and to call a registered device, the relay receives the destination’s push token, the devices’ public keys and signatures, the device name shown in the notification, and encrypted connection details, and forwards them to the Apple Push Notification service (APNs). The relay does not store this content or keep logs. It briefly counts requests per destination to enforce a rate limit. The connection details are encrypted between the devices, so neither the relay nor Apple can read them.</li>
+      <li><strong>STUN servers (Cloudflare and Google)</strong>: To connect devices directly over the internet, the app asks these servers for its externally visible IP address and port. Your IP address is visible to them when it does. STUN is not used for Personal Hotspot or same-Wi-Fi direct connections, or for manual connections.</li>
+      <li><strong>The device you connect to</strong>: A direct connection shares your IP address and device name with the other device.</li>
+    </ul>
+
+    <h2>3. Data stored on your device</h2>
+    <p>Encryption keys, registered devices, and permissions are stored in the device Keychain. App settings, paste history, bookmarks, website data for pages opened in the browser (cookies, site storage, and cache, kept separately for each Mac), imported keyboard layouts, and debug logs are stored on the device. You can turn off saving paste history in Settings; turning it off also deletes the saved history. Debug logs leave the device only when you save or share them yourself. On iPhone and iPad, settings, history, website data, and logs are removed when you delete the app; encryption keys, registered devices, permissions, and the fact that App Lock is on stay in the device Keychain and remain after the app is reinstalled. On a Mac, deleting the app does not remove its data. Registered devices and their permissions can be removed with Remove All Pairings in Connection Settings. On a Mac, files that a connected device uploads into a shared folder are marked with the macOS quarantine attribute, the same mark given to downloaded files.</p>
+
+    <h2>4. Permissions the app requests</h2>
+    <ul>
+      <li><strong>Camera</strong>: To scan QR codes. Images are not stored or sent.</li>
+      <li><strong>Location</strong>: Used only to read the current Wi-Fi name (SSID) and check, on the device, whether you are on a Wi-Fi network you listed (the operating system requires location permission to read the Wi-Fi name). The app does not obtain, store, or send your location. This feature is off by default.</li>
+      <li><strong>Local network</strong>: To find and connect directly to a Mac on the same network.</li>
+      <li><strong>Microphone and speech recognition (iPhone and iPad)</strong>: To dictate a draft when you tap the microphone. Speech is turned into text on the device; the audio is not stored or sent, and the text is sent only when you insert it.</li>
+      <li><strong>Face ID and Touch ID</strong>: To unlock App Lock. Biometric data is handled by the operating system and never reaches the app.</li>
+      <li><strong>Notifications</strong>: To alert you to connection and approval requests.</li>
+      <li><strong>Screen recording, system audio, and accessibility on Mac</strong>: To send your Mac’s screen and audio to devices you allow and to apply their input on the Mac.</li>
+    </ul>
+
+    <h2>5. Sharing with third parties</h2>
+    <p>Other than what is needed to connect as described in section 2, the app does not provide, sell, or share data with third parties. It contains no advertising or tracking SDKs.</p>
+
+    <h2>6. Website</h2>
+    <p>jika.hideden.dev is delivered through Cloudflare, which processes access information such as IP addresses to serve the site. The site has no analytics tags or ads and does not use cookies.</p>
+
+    <h2>7. Children</h2>
+    <p>The app is not directed at children and does not knowingly collect personal information from children.</p>
+
+    <h2>8. Changes</h2>
+    <p>If this policy changes, this page and the date above will be updated.</p>
+
+    <h2>9. Contact</h2>
+    <p>Send questions through <a href="https://github.com/hideden/jika/issues">GitHub Issues</a> or <a href="https://discord.gg/way3w8HHer">Discord</a>. The source code is public on <a href="https://github.com/hideden/jika">GitHub</a>, where the behavior described here can be verified.</p>
+  </article></div></main>
+  <footer><div class="wrap footer-inner"><a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
+    <nav class="footer-links" aria-label="Footer"><a href="/en/keyboard/layouts/">Keyboard layouts</a><a href="/en/docs/">Guide</a><a href="/en/privacy/">Privacy Policy</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Support on Discord</a></nav>
+  </div></footer>
+</body>
+</html>

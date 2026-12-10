@@ -94,6 +94,16 @@ struct MacRegisteredDetail: View {
     let startingLocalRoute: LocalDirectRoute?
     let openTerminal: (SessionModel, String) -> Void
     let disconnect: () async -> Void
+    var canRetry = true
+    var retry: (() -> Void)? = nil
+    /// A retry over a direct route is scheduled before the session itself changes phase.
+    var starting = false
+
+    // A failed attempt can start again only once the session has stopped working on it.
+    private var offersRetry: Bool {
+        retry != nil && model.error != nil && !starting && (model.phase == .idle || model.phase == .ended)
+            && !model.cloudBusy && !model.pushBusy
+    }
 
     var body: some View {
         if model.phase == .connected {
@@ -101,11 +111,22 @@ struct MacRegisteredDetail: View {
                          openTerminal: openTerminal,
                          disconnect: disconnect)
         } else {
-            MacPeerDetailPage(name: link.name, status: model.error == nil ? "connection.state.connecting" : "connection.failed.status",
+            MacPeerDetailPage(name: link.name, status: model.error == nil || starting ? "connection.state.connecting" : "connection.failed.status",
                               showsConnectionCard: true) {
-                Button("connection.close") { Task { await disconnect() } }
-                    .buttonStyle(MacDashboardToolbarButton())
-                if let reason = model.error {
+                HStack(spacing: 8) {
+                    if offersRetry {
+                        Button { retry?() } label: { Label("connection.retry", systemImage: "arrow.clockwise") }
+                            .buttonStyle(JIKAPrimaryButtonStyle(toolbar: true))
+                            .disabled(!canRetry)
+                            .accessibilityIdentifier("peer.retry")
+                    }
+                    Button("connection.close") { Task { await disconnect() } }
+                        .buttonStyle(MacDashboardToolbarButton())
+                }
+                if offersRetry && !canRetry {
+                    MacDisabledReason(message: L("connection.route.none"))
+                }
+                if let reason = model.error, !starting {
                     Text(reason).foregroundStyle(JIKAStyle.danger)
                 } else if let progress = model.connectionProgress ?? startingLocalRoute.map({ ConnectionProgress(method: .local($0), usesSTUN: false, stage: .discovering) }) {
                     ConnectionProgressDiagram(progress: progress, peerName: model.peerDisplayName ?? link.name)

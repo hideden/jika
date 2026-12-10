@@ -40,10 +40,10 @@ struct ConnectionProgressDiagram: View {
                 SignalWires(progress: progress, map: map, reduceMotion: reduceMotion)
                     .id(progress.stage)
                 if progress.usesSTUN {
-                    service("STUN", icon: "scope", active: progress.stage == .gathering)
+                    service(L("connection.service.stun.short"), icon: "scope", active: progress.stage == .gathering)
                         .position(map.stun)
                 }
-                service(progress.serviceName, icon: "cloud", active: progress.stage.usesExchange)
+                service(progress.serviceShortName, icon: "cloud", active: progress.stage.usesExchange)
                     .position(map.service)
                 endpoint(DeviceConnectionDiagram.localDeviceLabel, symbol: DeviceConnectionDiagram.localDeviceSymbol,
                          at: map.local, nameWidth: map.nameWidth)
@@ -104,7 +104,10 @@ struct ConnectionProgressDiagram: View {
             Text(verbatim: name).font(.system(size: 12, weight: .semibold, design: .rounded))
         }
         .foregroundStyle(active ? JIKAStyle.accentText : JIKAStyle.muted)
-        .frame(width: 76, height: 28)
+        .padding(.horizontal, 8)
+        // The wires end at the default width; a longer translation grows the capsule over them.
+        .frame(minWidth: 76, minHeight: 28)
+        .fixedSize()
         .background(active ? JIKAStyle.accentSoft : JIKAStyle.raised, in: Capsule())
         .background(JIKAStyle.surface, in: Capsule())
         .overlay { Capsule().strokeBorder(active ? JIKAStyle.accentLine : JIKAStyle.separatorStrong) }
@@ -120,8 +123,17 @@ extension ConnectionProgress {
     var serviceName: String {
         switch method {
         case .local(let route): route.title
-        case .push: "APNs"
+        // Also used inside sentences, so not the capitalised menu label.
+        case .push: L("connection.method.push.sentence")
         case .cloud: "iCloud"
+        }
+    }
+
+    /// Fits the small capsule in the diagram. The captions use the full name.
+    var serviceShortName: String {
+        switch method {
+        case .push: L("connection.service.push.short")
+        default: serviceName
         }
     }
 
@@ -132,7 +144,12 @@ extension ConnectionProgress {
         case .gathering where method.localRoute == .sameNetwork: L("connection.lan.address")
         case .gathering where method.localRoute == .hotspot: L("connection.hotspot.address")
         case .gathering: usesSTUN ? L("connection.progress.stun.hint") : L("connection.progress.gathering.hint")
-        case .sendingOffer: method.localRoute != nil ? L("connection.hotspot.sending") : L(.connectionProgressSendingCandidatesHint(serviceName))
+        case .sendingOffer:
+            switch method {
+            case .local: L("connection.hotspot.sending")
+            case .push: L("connection.progress.sending.push.hint")
+            case .cloud: L(.connectionProgressSendingCandidatesHint(serviceName))
+            }
         case .waitingForAnswer:
             switch method {
             case .local(.hotspot): L("connection.hotspot.waiting")

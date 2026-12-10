@@ -124,16 +124,19 @@ final class MCPClient {
     }
 
     private func receiveCommand(_ data: Data, mode: Int32, file: FileHandle?) {
+        // The CLI waits for this reply, so its process ID stays its own while the parent chain is read.
+        let terminal = MCPSocket.peerProcessID(socket.fileDescriptor).flatMap { service.terminals.terminal(running: $0) }
         calls["command"] = Task {
             defer { calls["command"] = nil }
             do {
                 let request = try JSONDecoder().decode([String: String].self, from: data)
                 if mode == JikaSend, let file {
-                    send(["saved": try await service.sendOnce(file: file, target: request["target"], folder: request["folder"])])
+                    send(["saved": try await service.sendOnce(file: file, target: request["target"], folder: request["folder"],
+                                                              terminal: terminal)])
                 } else if mode == JikaOpen, let file {
-                    send(["opened": try await service.presentOnce(.file(file), target: request["target"])])
+                    send(["opened": try await service.presentOnce(.file(file), target: request["target"], terminal: terminal)])
                 } else if mode == JikaBrowser, let url = request["url"] {
-                    send(["opened": try await service.presentOnce(.browser(url), target: request["target"])])
+                    send(["opened": try await service.presentOnce(.browser(url), target: request["target"], terminal: terminal)])
                 } else { throw MCPFailure("Invalid command.") }
             } catch {
                 send(["error": error.localizedDescription])

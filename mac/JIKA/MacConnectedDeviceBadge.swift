@@ -134,7 +134,8 @@ struct MacConnectedDeviceBadge: View {
                         case .registered(let id, _, _, _):
                             MacReceiverServices(model: model, fingerprint: id, showsDisplayPicker: false, layout: .popover)
                         case .guest(let entry):
-                            MacGuestServices(guest: entry.model, invitation: entry.services, showsDisplayPicker: false)
+                            MacGuestServices(guest: entry.model, showsDisplayPicker: false,
+                                             showsLevelNotes: false)
                         }
                     }
                     .padding(9)

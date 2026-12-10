@@ -22,10 +22,14 @@ final class BrowserPortDiscovery: NSObject, WKScriptMessageHandler {
                                                forMainFrameOnly: true))
     }
 
+    static func isLocalPage(_ url: URL?) -> Bool {
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased()) else { return false }
+        return ["localhost", "127.0.0.1", "[::1]", "::1"].contains(url.host)
+    }
+
     func committed(in view: WKWebView) {
         reset()
-        guard let url = view.url, url.scheme == "http",
-              ["localhost", "127.0.0.1", "[::1]", "::1"].contains(url.host) else { return }
+        guard Self.isLocalPage(view.url) else { return }
         activeView = view
         refresh(view)
     }

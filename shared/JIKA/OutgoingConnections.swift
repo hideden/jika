@@ -353,7 +353,7 @@ final class OutgoingConnections: ObservableObject {
     /// Push delivery can construct this object without opening any transport.
     func restoreVisibleTool() -> ViewerResumeTarget? {
         guard !clientAway, !checkedColdStart, let target = savedTool else { return nil }
-        if setup.identityError != nil { setup.loadIdentity() }
+        setup.reloadIdentityIfUnavailable()
         guard setup.identityError == nil else { return nil }
         checkedColdStart = true
         guard let link = selectLink(to: target.fingerprint) else {
