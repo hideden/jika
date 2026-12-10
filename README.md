@@ -1,29 +1,25 @@
 # JIKA
 
-**[JIKA 公式サイト・ダウンロード — jika.hideden.dev](https://jika.hideden.dev/)**
+[日本語](README.ja.md)
 
-[公式サイトのソースと公開手順](website/)
+JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the terminal tabs running in JIKA on your Mac, see and control the Mac's screen, move files to and from a shared folder, and open sites on the Mac's `localhost`. The devices connect directly to each other over WebRTC. Connection details are signed and encrypted, and no relay server carries your terminal or screen.
 
-JIKA は、許可した iPhone・iPad または Mac から、別の Mac のターミナルや画面を操作できるアプリです。ファイルの送受信や、接続先の Mac を経由した Web 閲覧もできます。
+**Website, downloads and docs: [jika.hideden.dev](https://jika.hideden.dev/en/)**
 
-このリポジトリには macOS 版 1.0.0（ビルド 141）、iOS 版 1.0.0（ビルド 157）のアプリ実装と、APNs 通知を中継する Cloudflare Worker を収録しています。両アプリは [shared/](shared/) の同じ通信実装をビルドします。
+- iPhone and iPad (iOS 17 or later): [App Store](https://apps.apple.com/app/id6839673618)
+- Mac (macOS 14 or later): [Download from the website](https://jika.hideden.dev/en/#download) (signed with Developer ID and notarized)
+- How to use JIKA: [User guide](https://jika.hideden.dev/en/docs/), including [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting)
+- Questions and bug reports: [GitHub Issues](https://github.com/hideden/jika/issues) or [Discord](https://discord.gg/way3w8HHer)
 
-iCloud は同じ Apple Account の端末間で利用できます。以前のバージョンで発行した共有招待は、所有者が更新版を開いて iCloud に接続すると失効します。[旧招待の失効処理](shared/JIKA/LegacyCloudShareRetirement.swift)
+This repository holds the source of JIKA for macOS 1.0.0 (build 141) and iOS 1.0.0 (build 157), the Cloudflare Worker that relays push notifications, and the website.
 
-## 接続をコードで追う
+## Build it yourself
 
-1. **端末登録と鍵の保管**　登録する端末が QR や招待コードで何を渡し、受信側がどの鍵・署名・有効期限を照合するかは [KeyExchangeBridge.swift](shared/JIKA/KeyExchangeBridge.swift) で確認できます。登録済みの相手の識別と、自端末の秘密鍵をキーチェーンから読み込む処理は [PairingIdentity.swift](shared/JIKA/PairingIdentity.swift) にあります。
-2. **接続情報の交換**　登録済みの端末は、WebRTC の接続情報（Offer・Answer）を暗号化・署名して交換します。CloudKit に保存するフィールドは [CloudSignalStore.swift](shared/JIKA/CloudSignalStore.swift)、APNs ゲートウェイへのリクエストは [APNSGateway.swift](shared/JIKA/APNSGateway.swift) にあります。iPhone のテザリング、または設定で許可した SSID・デフォルトゲートウェイ上では、登録した端末を Bonjour で探します。直結時はローカルの IP アドレスで Offer・Answer を交換します。[ネットワーク判定](shared/JIKA/LANConnectionRules.swift)・[ローカルでの接続処理](shared/JIKA/HotspotSignaling.swift)。手動ゲスト接続では、相手の鍵をまだ知らない最初の Offer は署名付きの平文で渡し、Answer を暗号化します。[GuestIdentity.swift](shared/JIKA/GuestIdentity.swift)
-3. **通知の中継**　Worker は署名と宛先を検証して APNs に転送します。通知先の端末トークン・トピック・環境や、バナーに指定した端末名は中継側でも読み取れます。宛先ごとの回数制限は APNs への送信直前に適用します。[リクエスト検証](worker/src/index.js)・[回数制限](worker/src/push-limit.js)・[APNs 送信](worker/src/apns.js)
-4. **接続後の通信と操作権限**　ターミナルの入出力と画面共有には端末間の WebRTC 接続を使います。ICE・STUN とデータチャネルの構成は [transport.html](shared/JIKA/transport.html)、アプリとの受け渡しは [Transport.swift](shared/JIKA/Transport.swift) にあります。Mac でどの操作を許可するかは [セッション管理](shared/JIKA/SessionModel.swift) と [画面入力](mac/JIKA/GuestScreenInput.swift)、シェルの起動と PTY 入出力は [ShellHost.swift](mac/JIKA/ShellHost.swift) と [シェルヘルパー](mac/ShellHelper/main.c) で追えます。
+You need a Mac with Xcode. These builds were made with Xcode 27.2. The apps target macOS 14 and iOS/iPadOS 17 or later.
 
-このソースで検証できるのはアプリと Worker の実装です。配布バイナリの来歴や、稼働中の Cloudflare ゾーン・Apple 側の設定との一致を確認するには、別途それぞれの署名・デプロイ記録が必要です。
+### Check that it compiles
 
-## 手元でビルドしてテストする
-
-### macOS・iOS
-
-対象は macOS 14 以降と iOS・iPadOS 17 以降です。以下は macOS 上の Xcode 27.2 で、配布用の署名資格情報を使わずにビルドする例です。リポジトリのルートで実行します。
+Run these from the repository root. They need no Apple Developer account.
 
 ```sh
 xcodebuild -project mac/JIKA.xcodeproj -scheme JIKA -configuration Release \
@@ -35,24 +31,81 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
   CODE_SIGNING_ALLOWED=NO build
 ```
 
-XCTest は各プロジェクトを Xcode で開き、スキーム `JIKA` で **Product → Test** を実行します。iOS では iPhone シミュレータを選びます。[共通テスト](shared/JIKATests/)に鍵交換、ゲスト招待、署名検証の事例があり、[Mac 専用テスト](mac/JIKATests/)では画面入力とシェルの動作を確認できます。macOS 版のビルド後は PTY ヘルパーも単体で検証できます。
+### Install on your own devices
 
-```sh
-python3 mac/ShellHelperTests/test_helper.py \
-  ./DerivedData/mac/Build/Products/Release/JIKA.app/Contents/MacOS/jika-shell
-```
+1. Change the bundle IDs to ones your team can register: `PRODUCT_BUNDLE_IDENTIFIER` (both lines) in [mac/Configuration/App.xcconfig](mac/Configuration/App.xcconfig) and [ios/Configuration/App.xcconfig](ios/Configuration/App.xcconfig), and the iCloud container in [shared/Configuration/CloudKit.xcconfig](shared/Configuration/CloudKit.xcconfig).
+2. Open `mac/JIKA.xcodeproj` or `ios/JIKA.xcodeproj` in Xcode, and under **Signing & Capabilities** choose your team.
+3. Choose the `JIKA` scheme and your Mac or your connected iPhone/iPad, then choose **Product → Run**.
 
-### APNs ゲートウェイ
+A build you sign yourself is a separate app from the App Store and website builds. Pairing by QR code or invitation code and push connections go through the push gateway, which only delivers to the official bundle IDs. To use them, deploy your own gateway from [worker/](worker/) and change the gateway URLs and topics in [APNSGateway.swift](shared/JIKA/APNSGateway.swift) and [worker/src/index.js](worker/src/index.js). The helper that keeps a MacBook awake with the lid closed accepts only the official signing team ([MacLidPowerClient.swift](mac/JIKA/MacLidPowerClient.swift)).
 
-Node.js 22.12 以降と npm を使用します。テストは APNs の応答をローカルで代行します。`npm run check` は本番用・開発用の両方の設定で Wrangler の dry-run を実行します。
+### Run the tests
 
-```sh
-cd worker
-npm ci
-npm test
-npm run check
-```
+- Apps: open each project in Xcode and choose **Product → Test** with the `JIKA` scheme (an iPhone simulator for iOS). Shared tests are in [shared/JIKATests/](shared/JIKATests/), Mac-only tests in [mac/JIKATests/](mac/JIKATests/).
+- Shell helper, after the Release build above: `python3 mac/ShellHelperTests/test_helper.py ./DerivedData/mac/Build/Products/Release/JIKA.app/Contents/MacOS/jika-shell`
+- Push gateway (Node.js 22.12 or later): `cd worker && npm ci && npm test && npm run check`
 
-署名付きの実機で APNs や CloudKit を使う場合は、自分の Apple Developer チームとプロビジョニングを用意し、両アプリと Worker の Bundle ID・トピック・コンテナを対応させてください。Worker のドメインとレート制限の名前空間には設定例を収録しています。[Worker 設定](worker/wrangler.jsonc)
+## Repository map
 
-端末表示に使う xterm.js とアドオンのライセンスは、対応する JavaScript ファイルと同じ [TerminalAssets.bundle](shared/JIKA/TerminalAssets.bundle/) にあります。
+This section is written so that people and AI agents can find their way around. For example, you can give an agent a request like this:
+
+> Using the source at github.com/hideden/jika and my debuglog.txt, find out why my iPhone can't connect to my Mac.
+
+| Path | Contents |
+| --- | --- |
+| [shared/JIKA/](shared/JIKA/) | Code built into both apps: pairing, signaling, the WebRTC transport, terminal, screen sharing, file transfer, browser, settings, debug log, strings (`Localizable.xcstrings`, English and Japanese) |
+| [shared/JIKA/transport.html](shared/JIKA/transport.html) | The WebRTC side: `RTCPeerConnection`, ICE, data channels. It runs in a hidden WebKit view and talks to [Transport.swift](shared/JIKA/Transport.swift) |
+| [shared/JIKA/TerminalAssets.bundle/](shared/JIKA/TerminalAssets.bundle/) | xterm.js and its add-ons (with licenses), the terminal page, and the on-screen keyboard |
+| [shared/JIKATests/](shared/JIKATests/) | XCTests for both apps. Read them for the expected behavior of pairing, signaling and the debug log |
+| [mac/JIKA/](mac/JIKA/) | Mac app: hosting terminals and the screen for other devices, permissions, menu bar, settings, AI integration (MCP) and approvals for the `jika` command |
+| [mac/ShellHelper/](mac/ShellHelper/) | `jika-shell`, the C helper that starts shells and relays PTY input and output |
+| [mac/JikaCLI/](mac/JikaCLI/), [mac/CommandSocket.swift](mac/CommandSocket.swift), [mac/CommandChannel/](mac/CommandChannel/) | The `jika` command (`jika send`, `open`, `browser`) and its socket to the Mac app |
+| [mac/LidPowerHelper/](mac/LidPowerHelper/), [mac/LidPowerProtocol.swift](mac/LidPowerProtocol.swift) | Privileged helper that keeps a MacBook awake with the lid closed |
+| [mac/JIKATests/](mac/JIKATests/), [mac/ShellHelperTests/](mac/ShellHelperTests/) | Mac-only tests |
+| [mac/Tools/TrackpadProbe/](mac/Tools/TrackpadProbe/) | Development tool for trackpad input; not part of the app |
+| [ios/JIKA/](ios/JIKA/) | iPhone and iPad app: home screen, terminal page, keyboards, dictation, app lock, background reconnection |
+| `*/Configuration/` | Build settings, bundle IDs, entitlements and `Info.plist` for each app |
+| [worker/](worker/) | Cloudflare Worker that checks signed requests and forwards them to Apple Push Notification service (APNs). It doesn't store connections |
+| [website/](website/) | Source of [jika.hideden.dev](https://jika.hideden.dev/en/) and how it's published |
+
+### Where connection code lives
+
+JIKA has five connection methods ([ConnectionRoute.swift](shared/JIKA/ConnectionRoute.swift)). Each one gets an Offer and an Answer to the other device, then WebRTC connects the two devices directly.
+
+| Step or method | Files |
+| --- | --- |
+| Choosing a method, retries, falling back from direct to push or iCloud (viewer side) | [OutgoingConnections.swift](shared/JIKA/OutgoingConnections.swift), [OutgoingDeviceState.swift](shared/JIKA/OutgoingDeviceState.swift), [mac/JIKA/MacConnectTab.swift](mac/JIKA/MacConnectTab.swift) |
+| One connection from Offer to Answer to session, on both sides | [SessionModel.swift](shared/JIKA/SessionModel.swift) |
+| Pairing and device keys (QR code, invitation code) | [KeyExchangeBridge.swift](shared/JIKA/KeyExchangeBridge.swift), [PairingIdentity.swift](shared/JIKA/PairingIdentity.swift), [ProtectedTrustStore.swift](shared/JIKA/ProtectedTrustStore.swift), `SignalQR*.swift` |
+| Push notifications (paired devices) | [APNSGateway.swift](shared/JIKA/APNSGateway.swift), [PushEnvironment.swift](shared/JIKA/PushEnvironment.swift), [PushProgress.swift](shared/JIKA/PushProgress.swift), [mac/JIKA/MacConnectionNotification.swift](mac/JIKA/MacConnectionNotification.swift), [worker/src/](worker/src/) |
+| iCloud (devices on the same Apple Account) | [CloudSignalStore.swift](shared/JIKA/CloudSignalStore.swift), [PersonalDeviceDirectory.swift](shared/JIKA/PersonalDeviceDirectory.swift), [PersonalDiscovery.swift](shared/JIKA/PersonalDiscovery.swift), [PrivateCloudKit.swift](shared/JIKA/PrivateCloudKit.swift) |
+| Personal Hotspot and same Wi-Fi (Bonjour, no internet needed) | [HotspotSignaling.swift](shared/JIKA/HotspotSignaling.swift), [LANConnectionRules.swift](shared/JIKA/LANConnectionRules.swift), [LANConnectionMonitor.swift](shared/JIKA/LANConnectionMonitor.swift), [LANInterfaceAddresses.swift](shared/JIKA/LANInterfaceAddresses.swift), [HotspotICEAddresses.swift](shared/JIKA/HotspotICEAddresses.swift), [LocalICEPortProof.swift](shared/JIKA/LocalICEPortProof.swift) |
+| Guest invitations (a Mac shared with someone else) | [GuestIdentity.swift](shared/JIKA/GuestIdentity.swift), [GuestConnectionModel.swift](shared/JIKA/GuestConnectionModel.swift), [OutgoingGuests.swift](shared/JIKA/OutgoingGuests.swift), [mac/JIKA/MacGuestReception.swift](mac/JIKA/MacGuestReception.swift) |
+| Offer and Answer contents | [RegisteredSignalDescription.swift](shared/JIKA/RegisteredSignalDescription.swift), [JIKAProtocolSDP.swift](shared/JIKA/JIKAProtocolSDP.swift), [JIKAProtocolVersion.swift](shared/JIKA/JIKAProtocolVersion.swift), [SignalCompression.swift](shared/JIKA/SignalCompression.swift) |
+| WebRTC, ICE and STUN | [transport.html](shared/JIKA/transport.html), [Transport.swift](shared/JIKA/Transport.swift), [STUNPortObservation.swift](shared/JIKA/STUNPortObservation.swift), [ConnectionStatistics.swift](shared/JIKA/ConnectionStatistics.swift) |
+| Opening a port on the home router (PCP, NAT-PMP, UPnP) | [GatewayPortMapping.swift](shared/JIKA/GatewayPortMapping.swift), [GatewayDatagramMapper.swift](shared/JIKA/GatewayDatagramMapper.swift), [UPnPPortMapper.swift](shared/JIKA/UPnPPortMapper.swift) |
+
+After a connection opens: terminal ([RemoteTerminalAttachment.swift](shared/JIKA/RemoteTerminalAttachment.swift), [mac/JIKA/ShellHost.swift](mac/JIKA/ShellHost.swift)), screen ([GuestScreenMedia.swift](shared/JIKA/GuestScreenMedia.swift), [mac/JIKA/GuestScreenInput.swift](mac/JIKA/GuestScreenInput.swift)), files ([FileTransferSession.swift](shared/JIKA/FileTransferSession.swift), [mac/JIKA/MacFileTransferHost.swift](mac/JIKA/MacFileTransferHost.swift)), browser (`Browser*.swift`).
+
+### Reading a debug log
+
+Users save the log from **Settings → Support → Debug Log** on iPhone and iPad, or **Settings → Debug Log** on the Mac. The file is named `JIKA-debug-<date>.txt`. The log is kept in memory only: up to 1,000 entries from the current launch, cleared when JIKA quits. It's written by `DebugLogStore` in [GuestDiagnostics.swift](shared/JIKA/GuestDiagnostics.swift).
+
+- The first lines give the app version and build, the OS, and when the log was saved. After that, each line is a UTC timestamp, an event name and `key=value` fields. Lines indented by two spaces are details: SDP, ICE candidates, WebRTC statistics as JSON.
+- A connection involves two devices. A log from each side shows much more than one. `session=<UUID>` is the same on both sides for one attempt. `connection=<id>` groups the `ice.*` lines of one WebRTC connection on one device.
+- To find the code that writes an event, search the source for the event name, for example `push.offer.send` or `"ice.failure"`.
+
+| Event prefix | What it records | Written in |
+| --- | --- | --- |
+| `app.launch` | App start | `ios/JIKA/JIKAApp.swift`, `mac/JIKA/JIKAApp.swift` |
+| `push.registration`, `push.gateway`, `push.offer`, `push.answer`, `push.enrollment`, `push.notification.received` | Push token, requests to the gateway with their HTTP status, Offer and Answer delivery, pairing | `SessionModel.swift`, `APNSGateway.swift`, `PushProgress.swift`, `GuestDiagnostics.swift` |
+| `icloud.offer`, `icloud.answer`, `icloud.share` | iCloud signaling and the device list | `SessionModel.swift`, `CloudSignalStore.swift`, `PersonalDeviceDirectory.swift` |
+| `direct.attempt`, `direct.skipped`, `direct.fallback`, `direct.lookup`, `direct.listener`, `direct.ice` | Personal Hotspot and same Wi-Fi: whether the network qualified, Bonjour lookup, fallback to push or iCloud | `OutgoingConnections.swift`, `HotspotSignaling.swift`, `Transport.swift` |
+| `connection.signal`, `connection.action.failed`, `connection.guest`, `connection.web-content.terminated` | Offer/Answer prepared, the phase where a connection failed, the WebKit process stopping | `SessionModel.swift`, `GuestConnectionModel.swift`, `Transport.swift` |
+| `ice.*` (`ice.network`, `ice.state`, `ice.selected`, `ice.stats`, `ice.failure`, `ice.timeout`, …) | WebRTC: local addresses, ICE and connection states, the selected candidate pair, why it failed | `transport.html`, `Transport.swift` |
+| `gateway.mapping`, `ice.gateway` | Port mapping on the router | `GatewayPortMapping.swift`, `transport.html` |
+| `viewer.*`, `host.*` | Terminal, screen and input after connecting (viewer = the device in use, host = the Mac being used) | `GuestConnectionModel.swift`, `ScreenStreamView.swift`, `mac/JIKA/GuestScreenInput.swift` |
+
+JIKA has no TURN relay. If both devices are on networks that block a direct path, ICE fails (`ice.failure`, `ice.timeout`), and the [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting) page suggests Personal Hotspot or a same Wi-Fi connection.
+
+The log has IP addresses and other connection details. Don't post it publicly without checking it first.
