@@ -1,38 +1,73 @@
 # JIKA for macOS
 
-JIKA は macOS のターミナルと画面を、許可した iPhone・iPad または Mac から利用するためのアプリです。このリポジトリには macOS 版 0.8.0（ビルド 139）の実装、シェルヘルパー、両アプリで共有する通信コード、セキュリティに関係するテストを収録しています。
+[日本語](README.ja.md) · [Repository overview](../README.md)
 
-MacBook の「ふたを閉じてもスリープしない」を使うには、初回に管理者がシステム設定の「ログイン項目と機能拡張」で JIKA のバックグラウンド実行を許可します。共有中だけ有効にするか、JIKA の起動中は有効にするかを選べます。有効な間は Apple メニューからのスリープも抑止します。[電源管理ヘルパーの実装](LidPowerHelper/)
+The Mac app has two jobs. It shares this Mac with devices you allow: the terminal tabs open in JIKA, the screen, a shared folder and sites on `localhost`. It also connects to other Macs, the same way the iPhone app does. This folder holds the Mac-only code. Pairing, signaling and the WebRTC transport are shared with the iOS app in [../shared/JIKA/](../shared/JIKA/).
 
-## ビルド
+This source is JIKA for macOS 1.0.0 (build 141). The signed and notarized app is on [the website](https://jika.hideden.dev/en/#download).
 
-macOS 14 以降が対象です。Xcode を使用し、リポジトリのルートで次を実行すると、Apple Developer アカウントへのサインインや配布用の証明書を使わずに Release ビルドをコンパイルできます。
+## Build
+
+You need macOS 14 or later and Xcode (the release was built with Xcode 27.2). From the repository root, this compiles the app without signing:
 
 ```sh
-xcodebuild -project mac/JIKA.xcodeproj -scheme JIKA \
-  -configuration Release -destination 'platform=macOS' \
-  -derivedDataPath ./DerivedData CODE_SIGNING_ALLOWED=NO build
+xcodebuild -project mac/JIKA.xcodeproj -scheme JIKA -configuration Release \
+  -destination 'platform=macOS' -derivedDataPath ./DerivedData/mac \
+  CODE_SIGNING_ALLOWED=NO build
 ```
 
-アプリは `DerivedData/Build/Products/Release/JIKA.app` に生成されます。端末表示に使う xterm.js とアドオンは [TerminalAssets.bundle](../shared/JIKA/TerminalAssets.bundle) にライセンスとともに収録しています。
+The app is built at `DerivedData/mac/Build/Products/Release/JIKA.app`. It embeds three helper programs, each its own target in the project:
 
-署名して実機で通信を試す場合は、Xcode の Signing & Capabilities で自分のチームを選んでください。APNs と CloudKit を自分の環境で使うには、そのチームが所有するアプリ ID、CloudKit コンテナ、対応するプロビジョニングプロファイルが必要です。通知ゲートウェイ、APNs topic、コンテナ識別子はクライアント・相手端末・ゲートウェイ間で揃えます。配布版が使用する公開のサービス名はソース内で確認できます。
+| Program | Source | What it does |
+| --- | --- | --- |
+| `jika-shell` | [ShellHelper/main.c](ShellHelper/main.c) | Starts each shell and relays its PTY input and output |
+| `jika` | [JikaCLI/main.swift](JikaCLI/main.swift) | The `jika send`, `open` and `browser` commands, which talk to the app over [CommandSocket.swift](CommandSocket.swift) |
+| `jika-lid-power` | [LidPowerHelper/](LidPowerHelper/) | Privileged helper that keeps a MacBook awake with the lid closed ([LidPowerProtocol.swift](LidPowerProtocol.swift)) |
 
-## セキュリティを検証する
+To run your own signed build on your Mac, see [Install on your own devices](../README.md#install-on-your-own-devices).
 
-| 確認したいこと | 実装 |
+## macOS permissions
+
+| Permission | Used for | Code |
+| --- | --- | --- |
+| Screen & System Audio Recording | Sharing the screen and its sound | [GuestScreenMedia.swift](../shared/JIKA/GuestScreenMedia.swift) |
+| Accessibility | Screen Sharing Control (clicks and keys from another device), and sending system shortcuts such as ⌘Tab to a Mac you are using | [JIKA/GuestScreenInput.swift](JIKA/GuestScreenInput.swift) |
+| Login Items (background) | The lid-closed helper; an administrator allows it once | [JIKA/MacLidPowerClient.swift](JIKA/MacLidPowerClient.swift) |
+| Notifications | Connection requests from devices | [JIKA/JIKAApp.swift](JIKA/JIKAApp.swift), [JIKA/MacConnectionNotification.swift](JIKA/MacConnectionNotification.swift) |
+| Local Network, Location | Direct connections over Personal Hotspot or the same Wi-Fi; location is only for reading the Wi-Fi name | [LANConnectionMonitor.swift](../shared/JIKA/LANConnectionMonitor.swift), [HotspotSignaling.swift](../shared/JIKA/HotspotSignaling.swift) |
+| Camera | Scanning a pairing QR code | [QRScanner.swift](../shared/JIKA/QRScanner.swift) |
+
+Every newly paired device and every guest starts with all features off. The Mac owner chooses what each device may use under **Share This Mac → Permissions**. These grants are enforced in [SessionModel.swift](../shared/JIKA/SessionModel.swift) and [JIKA/MacGuestReception.swift](JIKA/MacGuestReception.swift).
+
+## Source map
+
+| Area | Files in [JIKA/](JIKA/) |
 | --- | --- |
-| 登録端末の鍵をどう保持し、署名・暗号化された Offer と Answer をどう検証するか | [PairingIdentity.swift](../shared/JIKA/PairingIdentity.swift)、[RegisteredSignalDescription.swift](../shared/JIKA/RegisteredSignalDescription.swift) |
-| 招待コードの検証、ゲスト接続での鍵交換と承認 | [KeyExchangeBridge.swift](../shared/JIKA/KeyExchangeBridge.swift)、[GuestIdentity.swift](../shared/JIKA/GuestIdentity.swift)、[MacGuestReception.swift](JIKA/MacGuestReception.swift) |
-| 接続準備で Apple や外部サービスへ送るデータ | [APNSGateway.swift](../shared/JIKA/APNSGateway.swift)、[CloudSignalStore.swift](../shared/JIKA/CloudSignalStore.swift)、[SessionModel.swift](../shared/JIKA/SessionModel.swift) |
-| WebRTC の設定、データチャネル、Swift と WebKit 間で受け渡すメッセージ | [Transport.swift](../shared/JIKA/Transport.swift)、[transport.html](../shared/JIKA/transport.html) |
-| 画面共有の許可・失効、macOS に渡す入力イベントの制約 | [GuestScreenInput.swift](JIKA/GuestScreenInput.swift)、[ScreenHostControls.swift](JIKA/ScreenHostControls.swift)、[GuestScreenMedia.swift](../shared/JIKA/GuestScreenMedia.swift) |
-| ターミナルのアクセス権、シェルプロセスの起動と終了、PTY 入出力 | [SessionModel.swift](../shared/JIKA/SessionModel.swift)、[ShellHost.swift](JIKA/ShellHost.swift)、[main.c](ShellHelper/main.c) |
-| ローカルに記録する診断情報と書き出し内容 | [GuestDiagnostics.swift](../shared/JIKA/GuestDiagnostics.swift) |
+| App, windows, menu bar, settings | `JIKAApp.swift` (launch, notifications, incoming push offers), `ContentView.swift`, `MacDashboard.swift`, `MacHomeSidebar.swift`, `MenuBarIcon.swift`, `MacApplicationMenu.swift`, `MacPreferencesView.swift` |
+| Devices that use this Mac: pairing, requests, permissions | `MacReceiveTab.swift`, `MacConnections.swift`, `MacConnectionNotification.swift`, `MacDeviceRegistrationSheet.swift`, `MacGuestReception.swift`, `ManualGuestHostSteps.swift` |
+| Sharing terminals | `ShellHost.swift`, `LocalTerminalSession.swift`, `TerminalWorkspace.swift`, `TerminalGridWindowGeometry.swift`, `MacTerminalFindBar.swift` |
+| Sharing the screen | `ScreenHostControls.swift`, `GuestScreenInput.swift`, `MacScreenAudioPreference.swift`, `MacScreenClipboard.swift`, `GuestDisplayWake.swift`, `MacDisplayAwakeController.swift` |
+| Sharing files and the browser | `MacFileTransferHost.swift`, `MacSharedFolderControls.swift`, `MacFileReturns.swift`, `MacGatekeeper.swift`, `MacBrowserPermissions.swift` |
+| Using another Mac from this one | `MacConnectTab.swift`, `MacOutgoingDeviceList.swift`, `MacPeerToolTab.swift`, `MacConnectedDeviceBadge.swift`, `MacRemoteControlSurface.swift`, `MacScreenEventCapture.swift`, `MacVirtualTrackpad.swift`, `MacScreenShortcutPreferences.swift`, `MacScreenShortcutSettings.swift`, `MacFileBrowser.swift`, `MacBrowserChrome.swift` |
+| `jika` command and AI integration (MCP) | `MacMCPService.swift`, `MCPClient.swift`, `MCPSocket.swift`, `MCPTool.swift`, `MCPCommonOperations.swift`, `MCPSettings.swift`, `CommandApproval.swift`, `TrustedTerminals.swift` |
+| Lid closed | `MacClosedLidSession.swift`, `MacLidPowerClient.swift` |
+| Other | `LANGatewayNeighbors.swift` (finding the router for same-network connections), `MacOpenSourceLicenses.swift` |
 
-Xcode で `mac/JIKA.xcodeproj` を開き、スキーム `JIKA` の Product → Test で [共通テスト](../shared/JIKATests) と [Mac 専用テスト](JIKATests) を実行できます。ヘルパーの PTY と終了処理は Release ビルド後に Python 3 から個別に確認できます。
+For connection problems, start with [Where connection code lives](../README.md#where-connection-code-lives) and [Reading a debug log](../README.md#reading-a-debug-log).
+
+## Tests
+
+Open `mac/JIKA.xcodeproj` in Xcode and choose **Product → Test** with the `JIKA` scheme. This runs the shared tests in [../shared/JIKATests/](../shared/JIKATests/) and the Mac-only tests in [JIKATests/](JIKATests/).
+
+The helpers have their own tests. Run them from the repository root:
 
 ```sh
+# The shell helper, after the Release build above
 python3 mac/ShellHelperTests/test_helper.py \
-  ./DerivedData/Build/Products/Release/JIKA.app/Contents/MacOS/jika-shell
+  ./DerivedData/mac/Build/Products/Release/JIKA.app/Contents/MacOS/jika-shell
+
+# The lid-closed policy, against a fake pmset (no administrator rights needed)
+python3 mac/ShellHelperTests/test_closed_lid.py
 ```
+
+[Tools/TrackpadProbe/](Tools/TrackpadProbe/) is a development tool for the virtual trackpad and isn't part of the app.
