@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101a16">
+  <title>Support — JIKA</title>
+  <meta name="description" content="JIKA is built with Claude Code and Codex, and its source code is public on GitHub. Give Claude or Codex the GitHub URL, and it reads the source to answer anything: how to use JIKA, how it works, how secure it is, and why something went wrong. Request templates and how to include the debug log.">
+  <link rel="canonical" href="https://jika.hideden.dev/en/support/">
+  <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/support/">
+  <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/support/">
+  <link rel="icon" href="/assets/jika.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/site.css">
+  <style>
+    .doc{max-width:760px;margin:0 auto;padding:56px 0 88px;line-height:1.8}
+    .doc h1{font-size:clamp(28px,4vw,38px);line-height:1.3;margin:0 0 8px}
+    .doc h2{font-size:22px;line-height:1.45;margin:56px 0 12px;padding-top:24px;border-top:1px solid var(--line)}
+    .doc h3{font-size:17px;line-height:1.5;margin:32px 0 6px}
+    .doc p,.doc li{font-size:16px}
+    .doc p{margin:10px 0}
+    .doc ul,.doc ol{margin:10px 0;padding-left:1.4em}
+    .doc li{margin:6px 0}
+    .doc a{color:var(--pine);text-decoration:underline;text-underline-offset:.2em}
+    .doc a:hover{text-decoration-thickness:2px}
+    .doc .updated{opacity:.7;font-size:14px;margin:0 0 24px}
+    .doc .lead{font-size:17px}
+    .doc .toc{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:14px 20px;margin:24px 0 8px;background:#f0f3eb}
+    .doc .toc-title{font-weight:700;margin:0}
+    .doc .toc ol{columns:2;column-gap:2.2rem;margin:6px 0 0}
+    .doc .toc li{margin:4px 0;break-inside:avoid}
+    .doc .note{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:10px 18px;margin:16px 0}
+    .doc .note.caution{border-color:#d8b56e;background:#fbf6ea}
+    .doc .note p{margin:6px 0}
+    .doc .small{font-size:14px;color:var(--muted)}
+    .doc code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:#eaf0e6;border-radius:5px;padding:.1em .35em;overflow-wrap:anywhere}
+    .doc pre{background:#eaf0e6;border-radius:10px;padding:12px 16px;margin:12px 0;overflow-x:auto;line-height:1.6}
+    .doc pre code{background:none;padding:0;font-size:14px;white-space:pre;overflow-wrap:normal}
+    .doc .caption{font-size:14px;font-weight:650;color:var(--muted);margin:18px 0 -6px}
+
+    /* The three steps at the top */
+    .doc .steps{list-style:none;padding:0;margin:28px 0 8px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;counter-reset:step}
+    .doc .steps li{counter-increment:step;margin:0;padding:16px 16px 14px;border:1px solid #b1c4ad;border-radius:12px;background:#f9fbf5}
+    .doc .steps li::before{content:counter(step);display:grid;place-items:center;width:1.9rem;height:1.9rem;margin-bottom:8px;border-radius:50%;background:var(--pine);color:#fff;font:600 .9rem/1 ui-monospace,Menlo,monospace}
+    .doc .steps strong{display:block;font-size:16px;line-height:1.5}
+    .doc .steps span{display:block;margin-top:4px;font-size:14px;line-height:1.7;color:var(--muted)}
+
+    /* Request templates, each with a copy button */
+    .doc .prompt{position:relative;margin:14px 0}
+    .doc .prompt pre{margin:0;background:#16231d;color:#e6efe4;padding:52px 20px 18px;border-radius:12px}
+    .doc .prompt pre code{white-space:pre-wrap;font-size:14px;line-height:1.75}
+    .doc .prompt .label{position:absolute;left:20px;top:16px;font-size:13px;font-weight:650;color:#a8cead}
+    .doc .prompt .slot{color:#a0f4aa;font-weight:650}
+    .doc .copy{position:absolute;right:12px;top:12px;min-height:30px;padding:4px 12px;border:1px solid #a0f4aa;border-radius:6px;background:#a0f4aa;color:#102016;font:650 13px/1 var(--sans);cursor:pointer}
+    .doc .copy:hover{background:#c6ffd0}
+    .doc .copy:focus-visible,.doc .ask:focus-visible{outline:3px solid #279c63;outline-offset:2px}
+
+    /* Two ways to ask */
+    .doc .ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}
+    .doc .way{border:1px solid rgba(127,127,127,.3);border-radius:12px;padding:14px 18px}
+    .doc .way.best{border:2px solid var(--pine);background:#f3f8ef}
+    .doc .way p{margin:4px 0;font-size:15px;line-height:1.7}
+    .doc .way .tag{display:inline-block;font-size:12px;font-weight:700;color:#fff;background:var(--pine);border-radius:4px;padding:1px 7px;margin-left:6px;vertical-align:2px}
+    .doc .way strong{font-size:16px}
+
+    /* Example questions: a click copies the request with that question */
+    .doc .examples h3{font-size:15px;color:var(--pine);margin:26px 0 8px}
+    .doc .examples ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+    .doc .examples li{margin:0}
+    .doc .ask{display:flex;align-items:baseline;gap:.6em;width:100%;padding:10px 14px;border:1px solid #c3d3bf;border-radius:8px;background:#f9fbf5;color:var(--ink);font:15px/1.65 var(--sans);text-align:left;cursor:pointer}
+    .doc .ask::before{content:"›";color:var(--pine);font-weight:700}
+    .doc .ask:hover{background:#fff;border-color:#65896b}
+    .doc .ask.copied::after{content:attr(data-done);margin-left:auto;padding-left:.8em;color:var(--pine);font-size:13px;font-weight:650;white-space:nowrap}
+
+    .doc .contact{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}
+    .doc .contact a{display:block;padding:14px 18px;border:1px solid #b1c4ad;border-radius:10px;background:#f9fbf5;color:var(--ink);text-decoration:none}
+    .doc .contact a:hover{background:#fff;border-color:#65896b}
+    .doc .contact strong{display:block;color:var(--pine);font-size:16px}
+    .doc .contact span{display:block;margin-top:2px;font-size:14px;line-height:1.65;color:var(--muted)}
+    @media (max-width:700px){
+      .doc .steps,.doc .ways,.doc .contact{grid-template-columns:minmax(0,1fr)}
+    }
+    @media (max-width:600px){
+      .doc{padding:36px 0 64px}
+      .doc .toc ol{columns:1}
+      .doc h2{margin-top:44px;font-size:20px}
+      .doc .prompt pre{padding-inline:14px}
+    }
+  </style>
+</head>
+<body>
+  <header><div class="wrap nav"><a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a><nav aria-label="Main navigation">
+    <a class="language-link" lang="ja" hreflang="ja" href="/support/">日本語</a><a class="nav-cta" href="/en/#download">Get it free</a>
+  </nav></div></header>
+  <main id="main"><div class="wrap"><article class="doc">
+    <h1>JIKA support</h1>
+    <p class="updated">Last updated: December 12, 2026</p>
+
+    <p class="lead">JIKA is built with Claude Code and Codex, and all of its source code is public on GitHub. Give Claude or Codex the GitHub URL, and the same AI that built JIKA reads the same source code to answer you. From how to use it, to how it works and how secure it is, to why something went wrong: ask anything, right away, as if you’d brought the developer to your Mac.</p>
+
+    <ol class="steps" aria-label="How support works">
+      <li><strong>Open an AI</strong><span>Open Claude Code or Codex, or Claude or ChatGPT in a chat.</span></li>
+      <li><strong>Paste the request</strong><span>Add your question to the request on this page and send it. The AI downloads the source itself.</span></li>
+      <li><strong>Ask anything</strong><span>How to use it, how it works, how secure it is, why something broke. For a problem, include the debug log too.</span></li>
+    </ol>
+
+    <nav class="toc" aria-labelledby="toc-title">
+      <p class="toc-title" id="toc-title">Contents</p>
+      <ol>
+        <li><a href="#why">The developer, on your Mac</a></li>
+        <li><a href="#how">How to ask</a></li>
+        <li><a href="#examples">Things you can ask</a></li>
+        <li><a href="#troubleshoot">Track down a problem</a></li>
+        <li><a href="#tips">Tips for better answers</a></li>
+        <li><a href="#privacy">What you send to the AI</a></li>
+        <li><a href="#report">If it’s still not solved</a></li>
+      </ol>
+    </nav>
+
+    <h2 id="why">1. The developer, on your Mac</h2>
+    <p>When you ask a developer, you wait for a reply, and the answer is often generic. Let an AI agent read JIKA’s source code, and you get an answer right away, to your question, for your situation. Because the answer comes from the source code, the AI can show you which line in which file does what it describes. Anything that isn’t clear, you can ask about in the same conversation, as often as you like.</p>
+    <p>Security questions are where this shines. Instead of taking the developer’s word that “the connection is encrypted,” you can have the AI check in the code how encryption and authentication are actually implemented.</p>
+    <p>The repository’s README lays out the source, where the connection code lives, and how to read the debug log, written with AI agents in mind.</p>
+
+    <h2 id="how">2. How to ask</h2>
+    <div class="ways">
+      <div class="way best">
+        <p><strong>Claude Code or Codex</strong><span class="tag">Recommended</span></p>
+        <p>AI agents that run on your Mac. They download the source and search it themselves, and answer from all of it. This is the most accurate way.</p>
+      </div>
+      <div class="way">
+        <p><strong>Claude or ChatGPT in a chat</strong></p>
+        <p>Paste the request into a chat on the web or in an app. It’s easier, but the AI may be able to read only part of the source.</p>
+      </div>
+    </div>
+    <p>Either way, copy the request below, write your question after “Question:”, and send it. Start <a href="https://claude.com/claude-code">Claude Code</a> or <a href="https://developers.openai.com/codex">Codex</a> in an empty working folder, and it downloads the source there to look into it.</p>
+
+    <div class="prompt" id="ask-prompt">
+      <span class="label">Request (question)</span>
+      <button class="copy" type="button" data-copy="ask-text">Copy</button>
+<pre><code id="ask-text">https://github.com/hideden/jika is the source code of JIKA, an app that connects an iPhone, iPad or another Mac directly to a Mac. Read this repository (clone it if you can) and, as JIKA’s developer, answer the question below.
+
+Question: <span class="slot" id="question">(write your question here)</span>
+
+- Start with README.md; it explains how the source is organized and where the code lives.
+- Show the source file names and line numbers that support your answer.
+- Clearly mark anything that’s a guess.
+- Only investigate. Don’t change the source code or my Mac’s settings.</code></pre>
+    </div>
+    <p class="small">If the AI asks permission before running a command, such as downloading the source, allow it. If it wants to run a command that changes your Mac’s settings, or one you don’t understand, ask it what the command does before you decide. You need an account with each service to use Claude Code or Codex.</p>
+
+    <h2 id="examples">3. Things you can ask</h2>
+    <p>Click a question to copy the request with that question filled in, ready to paste into the AI.</p>
+    <div class="examples">
+      <h3>Using JIKA</h3>
+      <ul>
+        <li><button class="ask" type="button" data-done="Copied">I want to reach my Mac at home while I’m out. My iPhone is on cellular and the Mac is on home Wi-Fi. Which connection method is most reliable?</button></li>
+        <li><button class="ask" type="button" data-done="Copied">How do I send the next instruction from my iPhone to Claude Code running in my Mac’s terminal?</button></li>
+        <li><button class="ask" type="button" data-done="Copied">How do I make my MacBook reachable from outside with the lid closed?</button></li>
+      </ul>
+      <h3>How it works</h3>
+      <ul>
+        <li><button class="ask" type="button" data-done="Copied">How do the iPhone and the Mac connect directly? Is there really no relay server?</button></li>
+        <li><button class="ask" type="button" data-done="Copied">What do the iCloud and push notification connection methods each send, and where?</button></li>
+      </ul>
+      <h3>Security</h3>
+      <ul>
+        <li><button class="ask" type="button" data-done="Copied">Can the developer or anyone else see my terminal or screen? Check the encryption and authentication in the code.</button></li>
+        <li><button class="ask" type="button" data-done="Copied">What guarantees that an unknown device can’t connect to my Mac? What happens if my iPhone is stolen?</button></li>
+        <li><button class="ask" type="button" data-done="Copied">What does JIKA actually use each Mac permission it asks for (Screen Recording, Accessibility and so on) for?</button></li>
+      </ul>
+      <h3>Technical details</h3>
+      <ul>
+        <li><button class="ask" type="button" data-done="Copied">How does screen sharing capture, encode and send the screen and audio?</button></li>
+        <li><button class="ask" type="button" data-done="Copied">How is the terminal implemented? Why does the Mac’s shell keep running when the connection drops?</button></li>
+      </ul>
+      <h3>Requests and changes</h3>
+      <ul>
+        <li><button class="ask" type="button" data-done="Copied">Can JIKA do this? If not, where in the source, and how, could it be changed to do it? (describe what you want)</button></li>
+      </ul>
+    </div>
+
+    <h2 id="troubleshoot">4. Track down a problem</h2>
+    <p>When it won’t connect, the screen doesn’t appear, or something else goes wrong, include the debug log. Each line of the log has a time and an event name, and the AI follows the event name to the code that wrote the line, to find where and why things stopped. Check <a href="/en/docs/#troubleshooting">Troubleshooting</a> in the guide first, too.</p>
+
+    <h3 id="save-log">Save the debug log</h3>
+    <div class="note caution">
+      <p><strong>The log is gone when you quit JIKA.</strong> It lives only in memory and keeps the latest 1,000 entries since launch. When something goes wrong, save it before you quit JIKA or restart the device.</p>
+    </div>
+    <ul>
+      <li><strong>iPhone and iPad</strong>: near the bottom of <strong>Settings</strong>, go to <strong>Support</strong> → <strong>Debug Log</strong> and choose <strong>Save Log</strong>. To hand it to an AI on your Mac, save it to <strong>iCloud Drive</strong>, or AirDrop it to your Mac from the Files app.</li>
+      <li><strong>Mac</strong>: in JIKA’s settings (<code>⌘,</code>), choose <strong>Debug Log</strong> at the bottom of the sidebar, then <strong>Save Log</strong>.</li>
+    </ul>
+    <p>For connection problems, logs from both sides — the device that connects (such as your iPhone) and the Mac — make the cause much easier to pin down. The file is named for the time you saved it, and the top of the file says which device it came from.</p>
+<pre><code>JIKA debug log
+App: JIKA 1.0.0 (build 140)
+OS: macOS Version 27.2.1 (Build 26B131)
+Exported: 2026-12-12T09:37:36Z</code></pre>
+
+    <h3 id="prompt-trouble">Request for tracking down a problem</h3>
+    <p>In a chat, attach the log files. In Claude Code or Codex, drag a file onto the Terminal window to type its path. Leave anything under “What happened” you don’t know blank.</p>
+    <div class="prompt">
+      <span class="label">Request (problem)</span>
+      <button class="copy" type="button" data-copy="trouble-text">Copy</button>
+<pre><code id="trouble-text">https://github.com/hideden/jika is the source code of JIKA, an app that connects an iPhone, iPad or another Mac directly to a Mac. Read this repository (clone it if you can) and, as JIKA’s developer, find the cause of a problem I’m having and tell me what I can do about it.
+
+## Debug logs
+(the attached files, or their paths. The OS line at the top of each file says which device it came from)
+
+## What happened
+- What I was trying to do:
+- What actually happened (including any message shown):
+- When it happened (my local time and time zone):
+- Connection method: iCloud / push notifications / direct over Personal Hotspot / direct on the same Wi-Fi / Guest Connection / not sure
+- Each device’s network: (e.g. iPhone on cellular, Mac on home Wi-Fi)
+- How often: every time / sometimes / once
+- What I’ve already tried:
+
+## How to investigate
+1. First, read “Repository map,” “Where connection code lives” and “Reading a debug log” in README.md.
+2. Check the version and build number on the App line at the top of each log, use git log --grep "Release JIKA" to find the commit that contains that build, and investigate with that source. If none matches exactly, use the closest one.
+3. Times in the log are UTC. Find the lines around when the problem happened, search the source for each event name, and read the code that writes the line.
+4. If there are logs from both devices, match them by the session= value and identify which device stopped at which step.
+
+## What I’d like back
+- The cause, with the log lines and the source file names and line numbers that support it
+- Things I can try (settings, network, steps), most likely to help first
+- How confident you are, clearly marking anything that’s a guess
+- If it’s most likely a bug in JIKA, a report I can post to GitHub Issues (with IP addresses masked)
+
+Only investigate. Don’t change the source code or my Mac’s settings.</code></pre>
+    </div>
+
+    <h3 id="log-example">What the log shows</h3>
+    <p class="caption">Example: a Mac’s log as it accepts a connection over iCloud and starts screen sharing (shortened)</p>
+<pre><code>2026-12-10T23:51:39.164Z icloud.offer.received session=4B61DD93-…
+2026-12-10T23:51:39.337Z ice.state … ice=checking …
+2026-12-10T23:51:40.097Z icloud.answer.sent session=4B61DD93-…
+2026-12-10T23:51:41.894Z ice.selected … local=host remote=srflx …
+2026-12-10T23:51:41.896Z connection.transport.connected
+2026-12-10T23:51:43.135Z host.capture.started</code></pre>
+    <p>The Mac receives the connection request over iCloud (<code>icloud.offer.received</code>), sends its reply (<code>icloud.answer.sent</code>), settles on a direct path between the devices (<code>ice.selected</code>), finishes connecting, and starts sending its screen. When a connection fails, where this sequence stops is the clue. For example, if the iPhone logged sending a request but the Mac never logged receiving it, the request didn’t reach the Mac. If the request and reply both arrived but <code>ice.state</code> never gets past <code>checking</code> and ends in <code>ice.failure</code>, the network may be blocking direct connections between the devices.</p>
+
+    <h2 id="tips">5. Tips for better answers</h2>
+    <ul>
+      <li><strong>Check the evidence.</strong> If an answer doesn’t cite source locations or log lines, ask it to show its evidence. That keeps you away from answers that sound right but aren’t.</li>
+      <li><strong>Say which version you use.</strong> Find it under <strong>About JIKA</strong> in Settings on iPhone and iPad, or at the bottom of the settings sidebar on the Mac. Behavior can differ between versions, and the AI can look at the source for yours.</li>
+      <li><strong>Keep asking.</strong> “Show me that code in more detail,” “What happens if I do this instead?” — dig deeper in the same conversation.</li>
+      <li><strong>Quote messages exactly.</strong> Type the message as shown, or attach a screenshot, so the AI can find the code that shows it by its text.</li>
+      <li><strong>For a problem, save logs right away, from both devices.</strong> Quit and reopen JIKA, reproduce the problem, and save right after, so the log holds only what’s relevant. JIKA often stays running on the Mac, so save that one especially soon.</li>
+    </ul>
+
+    <h2 id="privacy">6. What you send to the AI</h2>
+    <p>If you only ask a question, what goes to the AI service is the text of your question and the public source code.</p>
+    <p>The debug log contains the course of each connection (times and event names), IP addresses, connection details (SDP, ICE candidates and WebRTC statistics), and the JIKA and OS versions. It doesn’t record terminal input or output, the screen image, keyboard or mouse input, the contents of the clipboard or files, or encryption keys.</p>
+    <ul>
+      <li>When you give the log to an AI, it’s sent to that service. Check how the service handles your data (such as whether it’s used for training) before you use it.</li>
+      <li>Anyone can read GitHub Issues. When you post log lines there, include only the lines needed and mask IP addresses. Whether an address is a home network address starting with <code>192.168.</code> is a useful clue, so it helps to mask only the second half (for example, <code>203.0.x.x</code>) instead of removing it entirely.</li>
+      <li>The log leaves your device only when you save or share it yourself. See the <a href="/en/privacy/">Privacy Policy</a> for details.</li>
+    </ul>
+
+    <h2 id="report">7. If it’s still not solved</h2>
+    <p>If you and the AI can’t solve it, if it looks like a bug in JIKA, or if there’s a feature you’d like, let the developer know.</p>
+    <div class="contact">
+      <a href="https://github.com/hideden/jika/issues"><strong>GitHub Issues</strong><span>Bug reports and feature requests. Paste in the report the AI wrote.</span></a>
+      <a href="https://discord.gg/way3w8HHer"><strong>Discord</strong><span>Questions and help. You can also swap tips with other users.</span></a>
+    </div>
+    <p>Include your JIKA version and build number, your devices and OS versions, the connection method, what happened, and what you’ve tried. Ask the AI to “write a report I can post to GitHub Issues,” and it will put that together, including its diagnosis and the evidence behind it. If the AI suggests a fix, including it helps get the problem fixed sooner.</p>
+  </article></div></main>
+  <footer><div class="wrap footer-inner"><a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
+    <nav class="footer-links" aria-label="Footer"><a href="/en/keyboard/layouts/">Keyboard layouts</a><a href="/en/docs/">Guide</a><a href="/en/support/">Support</a><a href="/en/privacy/">Privacy Policy</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Support on Discord</a></nav>
+  </div></footer>
+  <script>
+    // Copying needs a user gesture and may be refused; then the text is selected for ⌘C instead.
+    function selectText(element) {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      getSelection().removeAllRanges();
+      getSelection().addRange(range);
+    }
+
+    document.querySelectorAll(".copy[data-copy]").forEach(button => {
+      const label = button.textContent;
+      button.addEventListener("click", async () => {
+        const target = document.getElementById(button.dataset.copy);
+        try {
+          await navigator.clipboard.writeText(target.textContent);
+          button.textContent = "Copied";
+        } catch {
+          selectText(target);
+          button.textContent = "Press ⌘C";
+        }
+        setTimeout(() => { button.textContent = label; }, 2000);
+      });
+    });
+
+    // An example question goes into the request template, and the whole request is copied.
+    const slot = document.getElementById("question");
+    const request = document.getElementById("ask-text");
+    document.querySelectorAll(".ask").forEach(button => {
+      button.addEventListener("click", async () => {
+        slot.textContent = button.textContent.trim();
+        document.querySelectorAll(".ask.copied").forEach(other => other.classList.remove("copied"));
+        try {
+          await navigator.clipboard.writeText(request.textContent);
+          button.classList.add("copied");
+          setTimeout(() => button.classList.remove("copied"), 2000);
+        } catch {
+          document.getElementById("ask-prompt").scrollIntoView({ behavior: "smooth", block: "center" });
+          selectText(request);
+        }
+      });
+    });
+  </script>
+</body>
+</html>

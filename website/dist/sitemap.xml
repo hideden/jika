@@ -27,6 +27,18 @@
     <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/docs/"/>
   </url>
   <url>
+    <loc>https://jika.hideden.dev/support/</loc>
+    <lastmod>2026-12-12</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/support/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/support/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/en/support/</loc>
+    <lastmod>2026-12-12</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/support/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/support/"/>
+  </url>
+  <url>
     <loc>https://jika.hideden.dev/keyboard/layouts/</loc>
     <lastmod>2026-12-10</lastmod>
     <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/keyboard/layouts/"/>
