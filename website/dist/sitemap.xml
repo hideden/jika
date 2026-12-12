@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://jika.hideden.dev/</loc>
+    <lastmod>2026-12-10</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://jika.hideden.dev/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/en/</loc>
+    <lastmod>2026-12-10</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/"/>
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://jika.hideden.dev/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/docs/</loc>
+    <lastmod>2026-12-10</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/docs/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/docs/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/en/docs/</loc>
+    <lastmod>2026-12-10</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/docs/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/docs/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/keyboard/layouts/</loc>
+    <lastmod>2026-12-10</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/keyboard/layouts/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/keyboard/layouts/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/en/keyboard/layouts/</loc>
+    <lastmod>2026-12-10</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/keyboard/layouts/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/keyboard/layouts/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/privacy/</loc>
+    <lastmod>2026-12-08</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/privacy/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/en/privacy/</loc>
+    <lastmod>2026-12-08</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/privacy/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/privacy/"/>
+  </url>
+</urlset>
