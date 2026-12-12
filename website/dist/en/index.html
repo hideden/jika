@@ -33,6 +33,7 @@
     <a class="nav-text" href="#features">Features</a>
     <a class="nav-text" href="#connection">Connections</a>
     <a class="nav-text" href="#commute">Setup</a>
+    <a class="nav-text" href="#ask-ai">Support</a>
     <a class="language-link" lang="ja" hreflang="ja" href="/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>日本語</a><a class="nav-cta" href="#download">Get JIKA</a>
   </nav></div></header>
   <main id="main">
@@ -208,7 +209,7 @@
     <nav class="highlights" aria-label="JIKA at a glance"><div class="wrap">
       <a href="#local-route"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg><span>Home LAN connections</span></a>
       <a href="#remote-route"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#route"/></svg><span>Direct access, no port forwarding</span></a>
-      <a href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg><span>Free, with public source code</span></a>
+      <a href="#ask-ai"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg><span>Free, with public source code</span></a>
     </div></nav>
     <section id="connection" class="connections"><div class="wrap">
       <div class="chapter"><span>Connections</span><h2>Your devices connect directly, at home or away.</h2></div>
@@ -254,6 +255,35 @@
             </details>
           </div>
         </section>
+    </div></section>
+    <section id="ask-ai" class="ask-ai" aria-labelledby="ask-ai-title"><div class="wrap ask-ai-grid">
+      <div class="ask-ai-text">
+        <div class="chapter"><span>Support</span><h2 id="ask-ai-title">Questions? Ask the AI that built JIKA.</h2></div>
+        <p>JIKA is built with Claude Code and Codex, and all of its source code is public. Give Claude or Codex the GitHub URL, and the same AI reads the same source to answer you. How to use it, how it works, how secure it is, why something went wrong: ask right away, as you would ask the developer. This kind of support is only possible because the source is open.</p>
+        <ul class="feature-points">
+          <li>Answers cite the file and line behind them, so you can check the code instead of taking anyone’s word for it.</li>
+          <li>Just paste the request. The AI downloads the source itself.</li>
+          <li>For a problem, hand over the debug log, and it traces the cause.</li>
+        </ul>
+        <a class="scene-link" href="/en/support/">Example questions, and a request for tracking down problems<span aria-hidden="true"> →</span></a>
+      </div>
+      <div class="ask-ai-card">
+        <div class="ask-ai-card-head"><span>Paste into Claude Code, Codex, Claude or ChatGPT</span><button class="ask-ai-copy" type="button" data-copy="ask-ai-request" data-copied="Copied" data-select="Press ⌘C">Copy</button></div>
+        <p class="ask-ai-request" id="ask-ai-request">https://github.com/hideden/jika is the source code of JIKA, an app that connects an iPhone, iPad or another Mac directly to a Mac. Read this repository (clone it if you can) and, as JIKA’s developer, answer the question below.
+
+Question: <span class="ask-ai-question" id="ask-ai-question">Can the developer or anyone else see my terminal or screen? Check the encryption and authentication in the code.</span>
+
+- Start with README.md; it explains how the source is organized and where the code lives.
+- Show the source file names and line numbers that support your answer.
+- Clearly mark anything that’s a guess.
+- Only investigate. Don’t change the source code or my Mac’s settings.</p>
+        <div class="ask-ai-chips" role="group" aria-label="Example questions">
+          <button type="button" data-question="ask-ai-question" aria-pressed="true" data-text="Can the developer or anyone else see my terminal or screen? Check the encryption and authentication in the code.">Security</button>
+          <button type="button" data-question="ask-ai-question" aria-pressed="false" data-text="How do the iPhone and the Mac connect directly? Is there really no relay server?">How it works</button>
+          <button type="button" data-question="ask-ai-question" aria-pressed="false" data-text="I want to reach my Mac at home while I’m out. My iPhone is on cellular and the Mac is on home Wi-Fi. Which connection method is most reliable?">Using JIKA</button>
+          <button type="button" data-question="ask-ai-question" aria-pressed="false" data-text="Can JIKA do this? If not, where in the source, and how, could it be changed to do it? (describe what you want)">Changes</button>
+        </div>
+      </div>
     </div></section>
     <section id="commute" class="commute"><div class="wrap">
       <div class="chapter"><span>Getting started</span><h2>Set up your Mac for remote access.</h2></div>

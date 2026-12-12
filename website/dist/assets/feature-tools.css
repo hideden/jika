@@ -57,3 +57,26 @@
   .feature-shot img { max-height: min(60svh, 28rem); }
   .phone-shot img { max-height: min(62svh, 30rem); }
 }
+
+/* Support: because the source is public, an AI that reads it can answer like the developer would.
+   The card holds the real request; its chips swap the question, and the button copies the whole request. */
+.ask-ai { padding-block: clamp(3.9rem, 6.8vw, 6.8rem); background: #f0f3eb; }
+.ask-ai-grid { display: grid; grid-template-columns: minmax(0,.95fr) minmax(0,1.05fr); align-items: center; gap: clamp(2rem, 5vw, 5rem); }
+.ask-ai .chapter h2 { text-wrap: balance; }
+.ask-ai-text > p { font-size: 1.02rem; line-height: 1.85; color: var(--muted); }
+.ask-ai-text .scene-link { margin-top: 1rem; }
+.ask-ai-card { padding: 1.15rem 1.25rem 1.25rem; border-radius: 14px; color: #e6efe4; background: #16231d; box-shadow: 0 .8rem 1.8rem #1a2f2433; }
+.ask-ai-card-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; color: #a8cead; font-size: .82rem; font-weight: 650; line-height: 1.5; }
+.ask-ai-copy { flex: none; min-height: 34px; padding: .35rem .9rem; border: 0; border-radius: 6px; color: #102016; background: var(--green); font: 680 .85rem/1 var(--sans); cursor: pointer; }
+.ask-ai-copy:hover { background: #c6ffd0; }
+.ask-ai-copy:focus-visible, .ask-ai-chips button:focus-visible { outline: 3px solid #6fd58a; outline-offset: 2px; }
+.ask-ai-request { margin-top: .9rem; padding-top: .9rem; border-top: 1px solid #2f4238; font-size: .9rem; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ask-ai-question { color: var(--green); font-weight: 680; }
+.ask-ai-chips { display: flex; flex-wrap: wrap; gap: .45rem; margin-top: 1rem; }
+.ask-ai-chips button { min-height: 36px; padding: .35rem .85rem; border: 1px solid #47604f; border-radius: 999px; color: #d0ddd1; background: transparent; font: 650 .85rem/1 var(--sans); cursor: pointer; }
+.ask-ai-chips button:hover { border-color: var(--green); color: #f2f7ed; }
+.ask-ai-chips button[aria-pressed="true"] { border-color: var(--green); color: #102016; background: var(--green); }
+@media (max-width: 760px) {
+  .ask-ai-grid { grid-template-columns: minmax(0,1fr); gap: 1.6rem; }
+  .ask-ai-card { padding: 1rem 1rem 1.1rem; }
+}

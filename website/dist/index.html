@@ -33,6 +33,7 @@
     <a class="nav-text" href="#features">機能</a>
     <a class="nav-text" href="#connection">接続のしくみ</a>
     <a class="nav-text" href="#commute">使い方</a>
+    <a class="nav-text" href="#ask-ai">サポート</a>
     <a class="language-link" lang="en" hreflang="en" href="/en/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg>English</a><a class="nav-cta" href="#download">無料で入手</a>
   </nav></div></header>
   <main id="main">
@@ -208,7 +209,7 @@
     <nav class="highlights" aria-label="JIKAの特長"><div class="wrap">
       <a href="#local-route"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#wifi"/></svg><span>自宅LANだけで接続</span></a>
       <a href="#remote-route"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#route"/></svg><span>ポート開放もデータ中継も不要</span></a>
-      <a href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg><span>無料・ソースコード公開</span></a>
+      <a href="#ask-ai"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg><span>無料・ソースコード公開</span></a>
     </div></nav>
     <section id="connection" class="connections"><div class="wrap">
       <div class="chapter"><span>接続のしくみ</span><h2>自宅でも外出先でも、端末間で直接通信。</h2></div>
@@ -254,6 +255,35 @@
             </details>
           </div>
         </section>
+    </div></section>
+    <section id="ask-ai" class="ask-ai" aria-labelledby="ask-ai-title"><div class="wrap ask-ai-grid">
+      <div class="ask-ai-text">
+        <div class="chapter"><span>サポート</span><h2 id="ask-ai-title"><span class="nowrap">わからないことは、</span><span class="nowrap">JIKAを作ったAIに聞く。</span></h2></div>
+        <p>JIKAはClaude CodeとCodexで開発し、ソースコードをすべて公開しています。ClaudeやCodexにGitHubのURLを渡せば、同じAIが同じソースコードを読んで答えます。使い方も、仕組みも、安全性も、不具合の原因も、開発者本人に聞くように、その場で聞けます。ソースコードを公開しているから、できるサポートです。</p>
+        <ul class="feature-points">
+          <li>答えには根拠のファイルと行番号が付きます。説明を信じるのではなく、コードで確かめられます。</li>
+          <li>依頼文を貼るだけ。ソースの取得もAIがやります。</li>
+          <li>不具合のときは、デバッグログを渡すと原因までたどります。</li>
+        </ul>
+        <a class="scene-link" href="/support/">質問例と、不具合を調べる依頼文<span aria-hidden="true"> →</span></a>
+      </div>
+      <div class="ask-ai-card">
+        <div class="ask-ai-card-head"><span>Claude Code・Codex・Claude・ChatGPTに貼り付け</span><button class="ask-ai-copy" type="button" data-copy="ask-ai-request" data-copied="コピーしました" data-select="⌘Cでコピー">コピー</button></div>
+        <p class="ask-ai-request" id="ask-ai-request">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac に直接つなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、JIKA の開発者として次の質問に答えてください。
+
+質問：<span class="ask-ai-question" id="ask-ai-question">ターミナルの内容や画面が、開発者や第三者に見られることはある？ 暗号化と認証の実装をコードで確かめて。</span>
+
+- 最初に README.ja.md を読むと、ソースの構成とコードの場所が分かります。
+- 根拠になるソースのファイル名と行番号を示してください。
+- 推測の部分は、推測だとはっきり書いてください。
+- 調べるだけにして、ソースコードや Mac の設定は変更しないでください。</p>
+        <div class="ask-ai-chips" role="group" aria-label="質問の例">
+          <button type="button" data-question="ask-ai-question" aria-pressed="true" data-text="ターミナルの内容や画面が、開発者や第三者に見られることはある？ 暗号化と認証の実装をコードで確かめて。">安全性</button>
+          <button type="button" data-question="ask-ai-question" aria-pressed="false" data-text="iPhone と Mac はどうやって直接つながる？ 中継サーバーは本当に使っていない？">仕組み</button>
+          <button type="button" data-question="ask-ai-question" aria-pressed="false" data-text="外出先から自宅の Mac につなぎたい。iPhone はモバイル回線、Mac は自宅の Wi-Fi。どの接続方法がいちばん確実？">使い方</button>
+          <button type="button" data-question="ask-ai-question" aria-pressed="false" data-text="JIKA で、こういうことはできる？ できないなら、ソースのどこをどう変えれば実現できそう？（やりたいことを書く）">要望・改造</button>
+        </div>
+      </div>
     </div></section>
     <section id="commute" class="commute"><div class="wrap">
       <div class="chapter"><span>初めて使うとき</span><h2>Macにつなぐ準備</h2></div>
