@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>Privacy Policy — JIKA</title>
-  <meta name="description" content="Privacy in JIKA for iPhone, iPad and Mac. Learn how JIKA handles screen sharing, microphone audio, on-device dictation, connection data and debug logs.">
+  <meta name="description" content="Privacy in JIKA for iPhone, iPad and Mac. Learn how JIKA handles screen sharing, microphone audio, on-device dictation, connection data, Connection Test and debug logs.">
   <link rel="canonical" href="https://jika.hideden.dev/en/privacy/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/privacy/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/privacy/">
@@ -32,7 +32,7 @@
     <p class="updated">Last updated: December 15, 2026</p>
 
     <div class="summary">
-      <p><strong>JIKA does not collect personal information.</strong> There are no accounts, ads, analytics, or tracking. Terminal and screen content travels directly between your devices and never passes through the developer’s servers.</p>
+      <p><strong>Terminal and screen content travels directly between your devices.</strong> It never passes through the developer’s servers. JIKA requires no account and uses no ads, analytics or tracking. If you run <a href="#connection-test">Connection Test</a>, each STUN server contacted sees your public IP address and UDP port. Your device compares test codes locally.</p>
     </div>
 
     <p>This policy covers the JIKA apps for iPhone, iPad, and Mac (“the app”) and the website jika.hideden.dev. The app is provided by an individual developer (hideden).</p>
@@ -40,12 +40,13 @@
     <h2>1. Data exchanged directly between your devices</h2>
     <p>Terminal input and output, screen video and audio, shared microphone audio, keyboard and pointer input, clipboard contents, files, and browser traffic routed through your Mac are exchanged directly between the connected devices over WebRTC (an encrypted connection). The developer does not receive this data, and no relay (TURN) server is used.</p>
 
-    <h2>2. External services used to start a connection</h2>
+    <h2>2. External services for connections and connection tests</h2>
     <ul>
       <li><strong>iCloud (Apple)</strong>: To find devices on the same Apple Account, the app stores each device’s name and public key, along with encrypted connection details, in your own private iCloud database. The developer cannot read this data. You can turn off iCloud connections in Settings.</li>
-      <li><strong>Push relay (operated by the developer on Cloudflare)</strong>: To register a device with a QR code or an invitation code, to connect as a guest, and to call a registered device, the relay receives the destination’s push token, the devices’ public keys and signatures, the device name shown in the notification, and encrypted connection details, and forwards them to the Apple Push Notification service (APNs). The relay does not store this content or keep logs. It briefly counts requests per destination to enforce a rate limit. The connection details are encrypted between the devices, so neither the relay nor Apple can read them.</li>
-      <li><strong>STUN servers (Cloudflare and Google)</strong>: To connect devices directly over the internet, the app asks these servers for its externally visible IP address and port. Your IP address is visible to them when it does. STUN is not used for Personal Hotspot or same-Wi-Fi direct connections, or for manual connections.</li>
-      <li><strong>The device you connect to</strong>: A direct connection shares your IP address and device name with the other device.</li>
+      <li><strong>Push relay (operated by the developer on Cloudflare)</strong>: When you pair or connect as a guest with a QR code or invitation code, or call a paired device, the relay receives the destination’s push token, the devices’ public keys and signatures, the device name shown in the notification, and encrypted connection details, and forwards them to the Apple Push Notification service (APNs). The relay does not store this content or keep logs. It briefly counts requests per destination to enforce a rate limit. The connection details are encrypted between the devices, so neither the relay nor Apple can read them.</li>
+      <li><strong>STUN servers for connections (Cloudflare and Google)</strong> see your public IP address and UDP port when JIKA finds a direct path over the internet. Personal Hotspot, same-network direct connections and manual connections do not use these servers.</li>
+      <li id="connection-test"><strong>Connection Test is optional.</strong> When you select <strong>Run Test</strong>, JIKA contacts a Stuntman STUN server. Depending on the network and the replies it receives, it may also contact Cloudflare or Google STUN servers. Each server contacted sees your public IP address and UDP port. The test sends no device name, pairing information, screen content or files. JIKA does not send test results to iCloud or the push relay.</li>
+      <li><strong>The device you connect to</strong>: A direct connection shares your IP address and device name with the other device. For manual guest connections, anyone who receives the first manual code can read the connection details it contains, such as IP addresses and port numbers.</li>
     </ul>
 
     <h2>3. Data stored on your device</h2>
@@ -55,7 +56,7 @@
     <ul>
       <li><strong>Camera</strong>: To scan QR codes. Images are not stored or sent.</li>
       <li><strong>Location</strong>: Used only to read the current Wi-Fi name (SSID) and check, on the device, whether you are on a Wi-Fi network you listed (the operating system requires location permission to read the Wi-Fi name). The app does not obtain, store, or send your location. This feature is off by default.</li>
-      <li><strong>Local network</strong>: To find and connect directly to a Mac on the same network.</li>
+      <li><strong>Local network</strong> access lets JIKA find and connect directly to a Mac on the same network. If a direct internet connection stalls, JIKA may ask a compatible router for a temporary UDP port mapping. In Connection Test, <strong>Also check the router</strong> is off by default. When enabled, JIKA checks for UPnP, PCP and NAT-PMP replies. If the router reports an external IP address, JIKA compares it with the STUN result on your device. The test never requests a port mapping or changes router settings.</li>
       <li><strong>Dictation (iPhone and iPad)</strong> uses the microphone and speech recognition to turn speech into a draft on the device. JIKA sends only the text you choose to insert. It does not save or transmit the draft audio.</li>
       <li id="microphone"><strong>Microphone sharing (iPhone, iPad and Mac)</strong> sends live audio directly to the Mac you are viewing. The Mac must allow reception (off by default). You must turn on <strong>Send Microphone to Mac</strong> during screen sharing and allow JIKA to use your microphone. Listening to Mac audio alone leaves your microphone off.</li>
       <li><strong>Face ID and Touch ID</strong>: To unlock App Lock. Biometric data is handled by the operating system and never reaches the app.</li>
@@ -67,9 +68,11 @@
     <p>Turn off sharing on the sending device, stop reception on the Mac, or end screen sharing to stop transmission. See <a href="/en/docs/#screen-audio">audio and microphone settings</a>.</p>
 
     <h2>5. Sharing with third parties</h2>
-    <p>Other than what is needed to connect as described in section 2, the app does not provide, sell, or share data with third parties. It contains no advertising or tracking SDKs.</p>
+    <p>JIKA does not sell your data. The app shares data with third parties only as needed for the connections and optional tests described in section 2. It contains no advertising or tracking SDKs.</p>
 
-    <h2>6. Website</h2>
+    <h2>6. Test codes and the website</h2>
+    <p>Test codes describe port mapping, reply filtering, which IP versions responded and any router check results. They contain no IP addresses, port numbers or device names. Copying a code places it on your device’s clipboard.</p>
+    <p>Both the app and the <a href="/en/nat/">website comparison page</a> compare codes on your device. The comparison page does not store the codes you enter or send them to a server.</p>
     <p>jika.hideden.dev is delivered through Cloudflare, which processes access information such as IP addresses to serve the site. The site has no analytics tags or ads and does not use cookies.</p>
 
     <h2>7. Children</h2>

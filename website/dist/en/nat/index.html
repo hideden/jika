@@ -1,0 +1,596 @@
+<!doctype html>
+<html lang="ja" data-initial="" data-language="">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>接続診断 | JIKA</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --paper:#f3f5f1; --card:#fff; --ink:#13231b; --muted:#506259; --line:#d1dad4;
+  --pine:#0c6439; --wash:#e6f4e9; --warn:#8a4811; --amber:#fff0dd;
+  --focus:#15824a; --error:#ad2f29; --sub:#f7f9f7; --brand:#10241c;
+  font: 100%/1.6 -apple-system,BlinkMacSystemFont,"Helvetica Neue","Hiragino Sans",sans-serif;
+  color:var(--ink); background:var(--paper); -webkit-text-size-adjust:100%;
+}
+@media (prefers-color-scheme:dark) {
+  :root {
+    --paper:#0b0e0d; --card:#151b18; --ink:#f2f5f2; --muted:#afbcb4; --line:#36463c;
+    --pine:#88e7a1; --wash:#173923; --warn:#ffc381; --amber:#392b1d;
+    --focus:#7ee98c; --error:#ff9990; --sub:#1c2520; --brand:#0c1e15;
+  }
+}
+* { box-sizing:border-box }
+[hidden] { display:none!important }
+body,h1,h2,h3,p,ol,dl,dd,figure { margin:0 }
+button,input,select { font:inherit; color:inherit; min-width:0; border:1px solid var(--line); border-radius:9px; background:var(--card) }
+button,summary,select { cursor:pointer }
+button { padding:6px 12px; font-size:.9rem; font-weight:600; min-height:40px; line-height:1.35 }
+button:hover { background:var(--wash); color:var(--pine) }
+:focus-visible { outline:3px solid var(--focus); outline-offset:3px }
+input,select { width:100%; font-size:1rem; min-height:46px; padding:.6rem .7rem; line-height:1.25 }
+input { background:var(--sub); font:600 1rem/1.3 ui-monospace,Menlo,monospace }
+input::placeholder { color:var(--muted); opacity:.77; font-weight:400; font-size:.91rem }
+input[aria-invalid=true] { border-color:var(--error) }
+p,li,dd,summary { overflow-wrap:anywhere }
+h1,h2,h3 { line-height:1.35; letter-spacing:-.024em; text-wrap:balance }
+h1 { font-size:clamp(1.65rem,4vw,2.25rem) }
+h2 { font-size:1.13rem }
+h3 { font-size:1.02rem }
+svg { fill:none; stroke:currentColor; stroke-width:1.65; stroke-linejoin:round; stroke-linecap:round; width:23px; height:23px; flex-shrink:0 }
+header { border-bottom:1px solid var(--line); background:var(--card) }
+.wrap { width:min(960px,100% - clamp(28px,7vw,80px)); margin:auto }
+nav,.brand,.row,.tag,.dev,.identity,.actions,.toggle,.picks,.bar { display:flex; align-items:center; gap:.62rem }
+nav,.row,.toggle,.bar { justify-content:space-between }
+nav { min-height:68px }
+.brand { font-size:1.4rem; font-weight:800; letter-spacing:-.04em }
+.logo { color:#66f577; background:radial-gradient(ellipse at 40% 35%,#242a26,#070a08); width:34px; height:34px; border-radius:8px; stroke-width:11 }
+.brand small { border-left:1px solid var(--line); margin-left:.4rem; padding-left:1rem; color:var(--muted); font-size:.88rem; letter-spacing:0; font-weight:600 }
+main { padding:clamp(22px,4.5vw,50px) 0 32px }
+.lead { margin:.55rem 0 1.3rem; color:var(--muted); max-width:50rem }
+.actions { flex-wrap:wrap; margin-top:14px; gap:10px }
+.actions button { display:flex; align-items:center; gap:6px }
+.actions svg { height:17px; width:17px }
+#jump { display:none; min-height:44px; background:var(--pine); color:var(--card); width:100%; margin-top:12px; border:0 }
+#result { scroll-margin-block-start:12px }
+#verdict:focus { outline:none }
+.text-button { border:0; background:transparent; color:var(--pine); padding:6px }
+#clear { margin-left:auto; color:var(--muted) }
+.pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px }
+.endpoint,article,details.help,.whatif {
+  border:1px solid var(--line); border-radius:18px; background:var(--card);
+  padding:clamp(16px,2.4vw,25px); min-width:0;
+}
+.endpoint { box-shadow:0 3px 5px #12352304 }
+.dev { color:var(--pine); margin-bottom:.85rem }
+.identity { color:var(--ink); margin-right:auto; font-weight:700; font-size:1.04rem }
+.dev svg { color:var(--pine) }
+.index { align-self:center; padding:1px 8px; border:1px solid var(--line); font:600 .8rem/1.55 ui-monospace,monospace; border-radius:6px; color:var(--muted) }
+.small,.info,.desc,.error,.chips,.privacy,details.help { font-size:.89rem }
+.small,.info,.desc,.privacy,dd { color:var(--muted) }
+.error { margin-top:.55rem; color:var(--error); font-weight:600 }
+details { margin-top:12px }
+summary { color:var(--pine); font-size:.88rem; font-weight:600; padding:4px 0 }
+.fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; margin:10px 0 5px }
+.fields label { display:grid; align-content:end; gap:4px; font-size:.84rem; font-weight:600; color:var(--muted) }
+.fields select { color:var(--ink) }
+.fields label:last-child { grid-column:1/-1 }
+.chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:12px }
+.tag { display:inline-flex; font-weight:600; font-size:.83rem; gap:6px; border-radius:6px; padding:3px 8px; background:var(--wash); color:var(--pine) }
+.tag.warn { background:var(--amber); color:var(--warn) }
+.tag.neutral { background:var(--sub); color:var(--muted) }
+.desc { margin-top:.58rem }
+#sampleNote { color:var(--warn); font-size:.87rem; margin:6px 0 }
+#result { margin-top:18px }
+.result-top { display:grid; grid-template-columns:auto minmax(0,1fr); gap:15px; align-items:start }
+.badge { display:grid; place-items:center; width:44px; height:44px; background:var(--wash); color:var(--pine); border-radius:50% }
+[data-tone=warn] .badge { color:var(--warn); background:var(--amber) }
+[data-tone=neutral] .badge { color:var(--muted); background:var(--sub) }
+#verdict { font-size:clamp(1.13rem,3vw,1.48rem); margin-top:.18rem }
+#reason { margin-top:.5rem }
+#route { background:var(--sub); padding:16px 18px; border-radius:12px; margin:18px 0 }
+#route .map { display:grid; grid-template-columns:minmax(38px,1fr) minmax(80px,2fr) minmax(38px,1fr); align-items:center; gap:10px; text-align:center }
+.node { display:grid; justify-items:center; gap:4px; font-size:.83rem; font-weight:600; line-height:1.35 }
+.node svg { width:30px; height:30px }
+.road { padding:10px 0; text-align:center; color:var(--pine) }
+.road span { font:650 .8rem/1.5 ui-monospace,monospace }
+.road .line { display:flex; align-items:center; gap:4px; height:21px }
+.line::before,.line::after { content:""; flex:1; border-top:2px dashed }
+.line svg { height:19px; width:19px; stroke-width:2.2 }
+.road.good .line::before,.road.good .line::after { border-top-style:solid }
+.road.warn { color:var(--warn) }
+.road.neutral { color:var(--muted) }
+figcaption { font-size:.89rem; text-align:center; margin-top:10px; color:var(--muted) }
+ol { padding-left:1.35rem }
+li { padding-left:.35rem; margin-top:8px }
+li::marker { color:var(--pine); font-weight:700 }
+.whatif { margin-top:16px; padding:16px 20px; border-radius:13px }
+.whatif summary { font-size:1rem }
+.whatif .info { margin:.6rem 0 }
+.whatif label { display:block; margin-bottom:.75rem; font-size:.9rem; font-weight:600 }
+.whatif select { margin-top:5px }
+.picks { flex-wrap:wrap }
+.picks button[aria-pressed=true] { background:var(--pine); color:var(--card); border-color:var(--pine) }
+#effect { margin-top:14px; font-size:.96rem; padding:14px; background:var(--sub); border-radius:10px }
+details.help { margin-top:16px; padding:12px 20px }
+.help summary { color:var(--ink); font-size:.94rem }
+.help dt { font-weight:650; margin-top:12px }
+.privacy { display:flex; align-items:flex-start; gap:8px; margin:18px 0 }
+.privacy svg { width:17px; height:17px; margin-top:.18rem }
+html[data-language]:not([data-language=""]) header,
+html[data-language]:not([data-language=""]) h1 { display:none }
+html[data-language]:not([data-language=""]) main { padding-top:14px }
+html[data-language]:not([data-language=""]) .lead { font-size:.9rem; margin:0 0 12px }
+@media (max-width:700px) {
+  .pair { gap:12px }
+  .lead { font-size:.95rem; margin-bottom:14px }
+  nav { min-height:57px }
+  .brand small { display:none }
+  .dev { margin-bottom:10px }
+  .endpoint,article { padding:16px; border-radius:15px }
+  .result-top { gap:10px }
+  .badge { width:32px; height:32px }
+  .badge svg { width:20px; height:20px }
+  .actions { gap:6px; margin-top:8px }
+  .actions button { font-size:.84rem; min-height:42px }
+  .actions button:first-child { padding:5px 8px }
+  #route { padding:13px 10px }
+  .node { font-size:.78rem }
+  .whatif { padding:11px 15px }
+}
+@media (max-width:619px) {
+  .pair { grid-template-columns:minmax(0,1fr) }
+  #jump { display:block }
+}
+@media (max-width:360px) {
+  .fields { grid-template-columns:1fr }
+  .result-top { grid-template-columns:1fr }
+  .badge { display:none }
+  .actions { row-gap:0 }
+  .actions button { padding-inline:4px }
+}
+</style>
+</head>
+<body>
+<header><nav class="wrap">
+  <div class="brand"><svg class="logo" aria-hidden="true" viewBox="0 0 146 146"><g transform="translate(20 20) scale(1.06)"><path d="M13 29 L34 47 L13 65"/><path d="M67 25 H74 Q80 25 80 31 V60 Q80 74 66 74 H47"/></g></svg>JIKA<small id="kind"></small></div>
+  <button id="language" type="button"></button>
+</nav></header>
+<main class="wrap">
+  <h1 id="heading"></h1>
+  <p id="lead" class="lead"></p>
+  <div id="inputs" class="pair"></div>
+  <button id="jump" type="button" aria-controls="result" hidden></button>
+  <div class="actions">
+    <button id="sample" type="button"></button>
+    <button class="text-button" id="swap" type="button"></button>
+    <button class="text-button" id="clear" type="button"></button>
+  </div>
+  <p id="sampleNote" hidden></p>
+  <div id="result" hidden>
+    <article>
+      <div class="result-top">
+        <div id="badge" class="badge" aria-hidden="true"></div>
+        <div aria-live="polite" aria-atomic="true">
+          <h2 id="verdict" tabindex="-1"></h2><p id="reason"></p>
+        </div>
+      </div>
+      <figure id="route">
+        <div class="map">
+          <div class="node" id="left"></div>
+          <div class="road" id="road"></div>
+          <div class="node" id="right"></div>
+        </div>
+        <figcaption id="caption"></figcaption>
+      </figure>
+      <h3 id="next"></h3>
+      <ol id="steps"></ol>
+      <p id="note" class="desc"></p>
+    </article>
+    <details id="whatif" class="whatif">
+      <summary id="try"></summary>
+      <p id="trialHint" class="info"></p>
+      <label><span id="modeLabel"></span><select id="mode"></select></label>
+      <div id="pick" class="picks"></div>
+      <div id="effect" aria-live="polite" hidden></div>
+    </details>
+  </div>
+  <details class="help">
+    <summary id="help"></summary>
+    <dl id="terms"></dl>
+  </details>
+  <div class="privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg><p id="privacy"></p></div>
+</main>
+<script>
+"use strict";
+// The J1 code is a deliberately small vocabulary. No hostnames, addresses,
+// device identifiers or free-form labels are interpreted as diagnostics.
+const mappings = ["EIM","ADM","APDM","DM","IP","X"];
+const filters = ["EIF","ADF","APDF","X"];
+const families = ["4","46","6","0"];
+function parseCode(raw) {
+  const text = raw.trim().normalize("NFKC").toUpperCase();
+  if (text.length > 40) return null;
+  const simple = /^(EIM|ADM|APDM|DM|IP|X)\s*(?:\+|\/|,|-|\s)\s*(EIF|ADF|APDF|X)$/.exec(text);
+  if (simple) return {m:simple[1], f:simple[2], ip:"4", g:"X"};
+  const parts = text.split("-");
+  if (parts.length !== 5 || parts[0] !== "J1") return null;
+  const [,m,f,ip,g] = parts;
+  if (!mappings.includes(m) || !filters.includes(f) || !families.includes(ip)) return null;
+  if (!g || !/^(?:X|0|U?P?N?W?)$/.test(g) || (g.includes("W") && !/[UN]/.test(g))) return null;
+  if (!ip.includes("4") && (m !== "X" || f !== "X" || g !== "X")) return null;
+  return {m,f,ip,g};
+}
+function encode({m,f,ip,g}) { return ["J1",m,f,ip,g].join("-"); }
+
+// Ordinary direct IPv4 ICE. An explicit gateway mapping is a separate
+// possible route; its existence cannot be inferred from service discovery.
+function evaluatePair(a,b) {
+  const pair = [a,b];
+  const v6 = pair.every(x=>x.ip.includes("6"));
+  const outcome = (kind,side=null) => ({kind,side,v6});
+  if (pair.some(x=>x.ip==="0")) return outcome("silent",a.ip===b.ip ? null : a.ip==="0" ? 0 : 1);
+  if (!pair.every(x=>x.ip.includes("4"))) return outcome(v6 ? "six" : "split");
+  if (pair.every(x=>x.m==="EIM")) return outcome("stable");
+  const receivers = pair.map(x=>x.m==="EIM");
+  if (!receivers.includes(true)) return outcome(pair.some(x=>x.m==="X") ? "unknown" : "moving");
+  const side = receivers.indexOf(true);
+  const fixed = pair[side], remote = pair[1-side];
+  if (fixed.f==="EIF") return outcome("open",side);
+  if (remote.m==="X" || fixed.f==="X") return outcome("unknown",side);
+  if (remote.m==="IP") return outcome("ipChange",side);
+  return outcome(fixed.f==="APDF" ? "strict" : "address",side);
+}
+</script>
+<script>
+"use strict";
+const root = document.documentElement;
+let lang = root.dataset.language || (location.hash === "#en" ? "en" : location.hash === "#ja" ? "ja" :
+  location.pathname.startsWith("/en/nat/") ? "en" : location.pathname.startsWith("/nat/") ? "ja" :
+  navigator.language.startsWith("ja") ? "ja" : "en");
+const t = (ja,en) => lang==="ja" ? ja : en;
+const nameOf = i => i===0 ? t("この端末","This device") : t("相手の端末","The other device");
+const where = i => i===0 ? t("この端末側","this device’s network") : t("相手側","the other network");
+function advice(pair) {
+  const {kind,side,v6} = evaluatePair(...pair);
+  const here = where(side), there = where(1-side);
+  const retry = t("両端で同じ時間帯にJIKAの接続を再試行します。","Retry in JIKA with both devices online at the same time.");
+  const check = t("失敗が続く場合は、両端で接続方法が有効か、招待・応答が届いているか、端末のファイアウォールがJIKAを許可しているかを確認します。",
+    "If it still fails, check that both devices have a connection method enabled, the invitation and reply arrive, and both firewalls allow JIKA.");
+  const alternate = t("別の許可された回線で再診断し、EIM＋EIFまたはEIM＋ADFになるか確認します。",
+    "Retest on another permitted network and look for EIM with EIF or ADF.");
+  let tone = "good", title, reason, caption;
+  const steps = [];
+  switch (kind) {
+    case "stable":
+      title=t("IPv4で直結できる見込みがあります","A direct IPv4 connection looks promising");
+      reason=t("両端とも宛先を変えても同じ外部ポートを使います。双方が相手の通知した宛先へ送れば、返信元の制限が厳しい場合も、互いのIPとポートが一致する見込みです。",
+        "Both networks kept the same public port across destinations. Once each device sends to the other’s advertised address, even strict reply filters can match the expected IP and port.");
+      caption=t("双方が事前に伝えたポートで送受信できる見込み","Both advertised ports are likely to match");
+      steps.push(retry,check);
+      break;
+    case "open":
+    case "address":
+      const byIP = kind==="address";
+      title=byIP ? t("公開IPが同じなら直結が有望です","Direct IPv4 depends on a consistent public IP")
+                 : t("ポートが変わっても直結が有望です","Direct IPv4 looks promising even if a port changes");
+      reason = byIP ?
+        t(here+"は先に送ったIPからなら別ポートの返信も受け取れます。"+there+"の公開IPが事前の通知と同じなら、実際の送信元ポートを学習して返信できます。",
+          "Once it has sent to an IP, "+here+" can receive from other ports on that IP. If "+there+" keeps the advertised IP, ICE can discover its actual port and reply.") :
+        t(here+"は安定した外部ポートで、初めてのIPやポートからも受信できました。"+there+"の実際の送信元が変わっても、最初の通信からその宛先を学習して返信できます。",
+          "The stable port on "+here+" received replies even from new IPs and ports. ICE can learn the actual source used by "+there+" from the first packet and reply to it.");
+      caption=t(here+"が"+there+"の実際のポートを確認して返信","ICE on "+here+" can learn the port used by "+there);
+      steps.push(retry,check);
+      break;
+    case "strict":
+    case "ipChange":
+      const ipChange = kind==="ipChange";
+      tone="warn";
+      title=ipChange ? t("公開IPの変化が影響しそうです","Changing public IPs can prevent a match") :
+        t("送信元ポートが一致しない可能性があります","The source ports may not match");
+      reason=ipChange ?
+        t(there+"は宛先ごとに公開IPが変わりました。"+here+"は送ったことのあるIPからの返信を期待するため、別のIPから届く最初の通信を受け取れない可能性があります。",
+          "Different destinations saw different public IPs on "+there+". The first packet can be lost because "+here+" expects a reply from an IP it has already contacted.") :
+        t(there+"では、JIKAが事前に伝えたポートと実際の送信元ポートが異なることがあります。"+here+"は先に送ったIPとポートの組からの返信だけを受け取るため、最初の通信が届かない可能性があります。",
+          "The actual source port on "+there+" can differ from the one JIKA advertised. Because "+here+" expects a reply from the exact IP and port it contacted, it may drop the first packet.");
+      caption=t(here+"の受信条件で止まる可能性","Possible filtering on "+here);
+      steps.push(t("まず"+here+"を確認します。自分で管理するルーターなら、NATの動作モードやUDPの受信条件を確認します。"+(ipChange ? "この場合、IPにも依存しないEIFが有利です。" : "外部ポートが安定したまま、同じIPの別ポートから受け取れると有利です。"),
+        "Start with "+here+". If you manage the router, check its NAT mode and UDP filtering. "+(ipChange ? "EIF can help if the source IP changes." : "Look for a stable port that accepts replies from other ports on the same IP.")));
+      steps.push(t(here+"を変えられなければ、"+there+"で外部IPとポートが安定する別の回線（EIM）を試します。",
+        "If you cannot change "+here+", try a network with a stable public IP and port (EIM) on the opposite side."));
+      break;
+    case "moving":
+      tone="warn";
+      title=t("両端で送信元が変わる可能性があります","Both public endpoints can change");
+      reason=t("両端で宛先によって外部IPやポートが変わります。STUNで調べた宛先が相手との実際の通信に使えず、返信の送信元も一致しない可能性があります。",
+        "Both networks may use a different source IP or port when contacting the peer. The STUN addresses can be stale before the first reply arrives.");
+      caption=t("両端で通知した宛先と実際の送信元がずれる可能性","Both advertised addresses may differ from the real sources");
+      steps.push(t("どちらか一方の変更から試します。管理できる自宅側で、外部ポートが安定し、相手のポートが変わっても受信できる設定があるか確認します。",
+        "Start with one network you manage. Look for stable ports and a filter that accepts changes to the other device’s source port."), alternate);
+      break;
+    case "silent":
+      tone="neutral";
+      title=t("まずUDPの疎通を確認してください","Check UDP connectivity first");
+      reason=t((side===null?"両端":here)+"で、診断サーバーの返信を確認できませんでした。回線の制限、通信の一時的な不調、サーバー側の問題などが考えられます。",
+        "No test server reply was confirmed on "+(side===null?"either network":here)+". This can be a network restriction, a transient issue or a server problem.");
+      caption=t("NATの種類はまだ確定できません","The NAT behavior is still unknown");
+      steps.push(t("インターネット接続を確認し、少し待って再診断します。","Check internet access and run the test again after a short wait."),alternate);
+      break;
+    case "split":
+      tone="warn";
+      title=t("共通の通信経路が未確認です","No common IP version confirmed");
+      reason=t("一方ではIPv4、もう一方ではIPv6だけで応答がありました。この結果では両端に共通する経路を確認できません。",
+        "One device confirmed only IPv4 and the other only IPv6. The tests did not establish a shared IP version.");
+      caption=t("両端で同じIPバージョンが必要","Both devices need a common IP version");
+      steps.push(t("まず両端を再診断し、一方をIPv4とIPv6の両方が使える別の回線に切り替えて試します。",
+        "Retest both devices, then try a dual-stack network on one side."));
+      break;
+    case "six":
+      title=t("IPv6の経路を試せます","IPv6 is worth trying");
+      reason=t("両端でIPv6のUDP応答を確認しました。IPv4のNATの影響を受けずに直結できる可能性があります。",
+        "Both networks received IPv6 UDP replies. A direct IPv6 path can avoid IPv4 NAT restrictions.");
+      caption=t("IPv6同士の到達性は実際の接続で確認","Confirm peer-to-peer IPv6 in a real connection");
+      steps.push(retry,check);
+      break;
+    default:
+      tone="neutral";
+      title=t("IPv4の判定には情報が足りません","More evidence is needed for IPv4");
+      reason=t("UDPの返信はありましたが、外部ポートの変化や受信条件を十分に確認できませんでした。未判定の項目だけで制限があるとは判断できません。",
+        "UDP replies arrived, but the test could not establish how ports or filters behave. An unknown result alone is not evidence of a restriction.");
+      caption=t("未判定の端末でもう一度診断","Retest the device with an unknown result");
+      steps.push(t("同じ回線で時間をおいて再診断し、結果がそろわない場合は実際の接続を試してください。",
+        "Test again on the same network later. If results are still incomplete, try an actual connection."),check);
+  }
+  if (v6 && kind!=="six") {
+    steps.unshift(t("両端でIPv6のUDP応答も確認できています。IPv4の設定を変える前に、JIKAで再接続し、接続詳細でIPv6の経路を確認します。",
+      "Both devices also confirmed IPv6 UDP. Before changing IPv4 settings, reconnect in JIKA and check for an IPv6 path in Connection Details."));
+    if (tone!=="good") title = t("IPv6が有望です。IPv4には注意点があります","Try IPv6 first. IPv4 may have limitations");
+  }
+  if (["strict","ipChange","moving"].includes(kind)) {
+    pair.forEach((x,i)=>{
+      const services = [["U","UPnP"],["P","PCP"],["N","NAT-PMP"]].filter(e=>x.g.includes(e[0])).map(e=>e[1]).join(" / ");
+      if (x.g.includes("W")) steps.push(t(where(i)+"ではルーターとSTUNが示すIPが異なります。二重ルーターや事業者側のNATがあると、手元の転送だけでは届かない場合があります。",
+        "STUN and the router disagreed on the IP for "+where(i)+". A second router or ISP NAT can prevent local port forwarding from working."));
+      else if (services) steps.push(t(where(i)+"で"+services+"が応答しました。JIKAの期限付きUDP転送が使える可能性があります。実際の割り当てと到達性は未確認です。",
+        services+" replied on "+where(i)+". JIKA may be able to request a temporary UDP mapping. A lease and reachability are not yet confirmed."));
+    });
+    if (pair.some(x=>x.g==="X")) steps.push(t("自宅など管理できる回線では「ルーターの機能も確認」をオンにして再診断すると、ポート転送に使える機能の手がかりが得られます。",
+      "On a network you manage, run Connection Test again with “Also check the router” to look for services that may support temporary port mapping."));
+    steps.push(t("自宅ルーターに「Cone」などの選択肢がある場合は、変更の影響を説明書で確認します。動作は機種によって異なります。共有型MAP-Eなら、割り当てポートとルーターの対応も確認します。DMZやファイアウォールの無効化は避けてください。",
+      "If your router offers a Cone mode, check its effect in the manual. Behavior varies by model. For shared MAP-E, check the assigned port set and router support. Leave the firewall on and avoid DMZ mode."));
+  }
+  return {kind,side,v6,tone,title,reason,caption,steps};
+}
+</script>
+<script>
+"use strict";
+const el = id=>document.getElementById(id);
+const put = (id,value)=>{el(id).textContent=value};
+const drawings = {
+  device:'<rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/>',
+  remote:'<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M1.5 20h21"/>',
+  swap:'<path d="M3 7h18l-4-4m4 14H3l4 4"/>',
+  example:'<path d="M9 3h6m-5 0v7l-6 9a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-6-9V3M7 15h10"/>',
+  good:'<path d="M5 12l5 5 9-10"/>',
+  warn:'<path d="M12 5v9m0 4v1"/>',
+  neutral:'<path d="M8 8a4 4 0 1 1 6 3.5Q12 13 12 15m0 3v1"/>'
+};
+const icon = key=>'<svg aria-hidden="true" viewBox="0 0 24 24">'+drawings[key]+'</svg>';
+const states = [root.dataset.initial || "", ""];
+let beforeSample = null;
+function showComparison() {
+  if (el("result").hidden) return;
+  el("verdict").focus({preventScroll:true});
+  requestAnimationFrame(()=>el("result").scrollIntoView({block:"start"}));
+}
+function summaryLabel(x) {
+  if (!x.ip.includes("4")) return x.ip==="6"?t("IPv6のみ応答","Only IPv6 replied"):t("UDP応答は未確認","No UDP reply confirmed");
+  const m={EIM:t("外部ポートは安定","Stable port"),ADM:t("宛先IPで変化","Varies by IP"),
+    APDM:t("宛先IP・ポートで変化","Varies by IP and port"),DM:t("宛先で変化","Varies by destination"),
+    IP:t("外部IPが変化","Public IP varies"),X:t("割り当て未判定","Unknown mapping")}[x.m];
+  const f={EIF:t("別IPからも受信","New IP accepted"),ADF:t("同じIPなら受信","Same IP accepted"),
+    APDF:t("同じIP・ポートのみ","Same IP and port only"),X:t("受信条件は未判定","Unknown filter")}[x.f];
+  return m+" · "+f;
+}
+function endpoint(i) {
+  const card=document.createElement("section");
+  card.className="endpoint";
+  const label=t(nameOf(i)+"の診断コード",i===0?"This device’s code":"Other device’s code");
+  card.innerHTML='<div class="dev"><label class="identity" for="code'+i+'">'+icon(i===0?"device":"remote")+label+'</label><span class="index">0'+(i+1)+'</span></div>'+
+    '<input id="code'+i+'" maxlength="56" type="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" aria-describedby="message'+i+' desc'+i+'">'+
+    '<p id="message'+i+'" class="error" role="status" hidden></p><div class="chips" id="chips'+i+'" hidden></div>'+
+    '<p class="desc" id="desc'+i+'" hidden></p>'+
+    '<details><summary>'+t("測定値から入力","Enter results manually")+'</summary><div class="fields"></div></details>';
+  el("inputs").append(card);
+  const input=el("code"+i);
+  input.value=states[i];
+  input.placeholder=t("コードを貼り付け","Paste a code");
+  const fields=card.querySelector(".fields");
+  for (const [field,label,options] of [
+    ["m",t("割り当て","Mapping"),mappings],["f",t("受信制限","Filtering"),filters],["ip",t("応答のあったUDP経路","Confirmed UDP replies"),families]
+  ]) {
+    const wrap=document.createElement("label"), selector=document.createElement("select");
+    wrap.textContent=label;
+    selector.id=field+i;
+    for (const value of options) {
+      const caption={X:t("未判定","Unknown"),"4":"IPv4","46":"IPv4 + IPv6","6":"IPv6","0":t("応答未確認","No confirmed reply")}[value] || value;
+      selector.add(new Option(caption,value));
+    }
+    selector.onchange=()=>{
+      const ip=el("ip"+i).value;
+      const m=ip.includes("4")?el("m"+i).value:"X", f=ip.includes("4")?el("f"+i).value:"X";
+      input.value=encode({ip,m,f,g:"X"});
+      update();
+    };
+    wrap.append(selector);
+    fields.append(wrap);
+  }
+  function update() {
+    beforeSample=null;
+    states[i]=input.value;
+    refresh(i);
+    results();
+  }
+  input.oninput=e=>{
+    update();
+    if(e.inputType==="insertFromPaste" && !el("result").hidden) showComparison();
+  };
+  input.onchange=()=>refresh(i,true);
+  input.onblur=()=>refresh(i,true);
+  input.onkeydown=e=>{
+    if (e.key!=="Enter" || e.isComposing) return;
+    e.preventDefault();
+    if (!el("result").hidden) showComparison();
+    else if (parseCode(states[i])) el("code"+(1-i)).focus();
+    else refresh(i,true);
+  };
+  refresh(i);
+}
+function refresh(i,complete=false) {
+  const x=parseCode(states[i]), input=el("code"+i), message=el("message"+i);
+  const invalid=!!states[i].trim()&&!x&&(complete||states[i].length>15);
+  input.setAttribute("aria-invalid",String(!!invalid));
+  message.hidden=!invalid;
+  message.textContent=invalid?t("診断コードを確認してください。EIM＋ADFのように入力することもできます。","Check the test code. You can also enter a pair such as EIM + ADF."):"";
+  const picks=x||{m:"X",f:"X",ip:"4"};
+  for (const key of ["m","f","ip"]) {
+    el(key+i).value=picks[key];
+    el(key+i).disabled=key!=="ip"&&!picks.ip.includes("4");
+  }
+  const chips=el("chips"+i);
+  chips.replaceChildren();
+  chips.hidden=!x;
+  el("desc"+i).hidden=!x;
+  if (!x) {put("desc"+i,"");return;}
+  put("desc"+i,summaryLabel(x));
+  function add(value,tone="") {
+    const tag=document.createElement("span");
+    tag.className="tag "+tone;
+    tag.textContent=value;
+    chips.append(tag);
+  }
+  if (x.ip.includes("4")) add("IPv4");
+  if (x.ip.includes("6")) add("IPv6");
+  if (x.ip.includes("4")) {
+    if (x.m!=="X") add(x.m,x.m==="EIM"?"":"warn");
+    if (x.f!=="X") add(x.f,x.f==="APDF"?"warn":"");
+  }
+  if (x.g.includes("U")) add("UPnP","neutral");
+  if (x.g.includes("P")) add("PCP","neutral");
+  if (x.g.includes("N")) add("NAT-PMP","neutral");
+  if (x.g.includes("W")) add(t("WANのIPが異なる","WAN IP differs"),"warn");
+}
+function results() {
+  const pair=states.map(parseCode);
+  el("whatif").open=false;
+  el("effect").hidden=true;
+  el("sampleNote").hidden=!beforeSample;
+  el("sample").innerHTML=icon("example")+(beforeSample?t("入力に戻す","Restore entries"):t("例で試す","Try an example"));
+  el("jump").hidden=el("result").hidden=!pair.every(Boolean);
+  for (const i of [0,1]) el("code"+i).enterKeyHint=pair[1-i]?"go":"next";
+  if (el("result").hidden) return;
+  const result=advice(pair);
+  el("result").dataset.tone=result.tone;
+  el("badge").innerHTML=icon(result.tone);
+  put("verdict",result.title);
+  put("reason",result.reason);
+  put("caption",result.caption);
+  el("left").innerHTML=icon("device")+nameOf(0);
+  el("right").innerHTML=icon("remote")+nameOf(1);
+  const road=el("road");
+  road.className="road "+result.tone;
+  const path=result.kind==="six"?"IPv6":(result.kind==="split"||result.kind==="silent"?"UDP":"IPv4");
+  const line=result.tone==="good" ? icon("swap") : '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/>'+drawings[result.tone]+'</svg>';
+  road.innerHTML='<span>'+path+'</span><div class="line">'+line+'</div>';
+  el("steps").replaceChildren();
+  for(const item of result.steps) {
+    const li=document.createElement("li");
+    li.textContent=item;
+    el("steps").append(li);
+  }
+  el("whatif").hidden=pair.some(x=>!x.ip.includes("4"));
+  el("mode").value="ADF";
+  el("mode").onchange=()=>{
+    const active=el("pick").querySelector('[aria-pressed="true"]');
+    if (active) active.click();
+  };
+  el("pick").replaceChildren();
+  for (const side of [0,1]) {
+    const btn=document.createElement("button");
+    btn.type="button";
+    btn.textContent=t(where(side)+"で試算",side===0?"Preview this network":"Preview the other network");
+    btn.setAttribute("aria-pressed","false");
+    btn.onclick=()=>{
+      for(const choice of el("pick").children) choice.setAttribute("aria-pressed", String(choice===btn));
+      const simulated=pair.map((x,i)=>i===side ? {...x,m:"EIM",f:el("mode").value,g:"X"} : x);
+      const outcome=advice(simulated);
+      put("effect",outcome.title+"　"+outcome.reason);
+      el("effect").hidden=false;
+    };
+    el("pick").append(btn);
+  }
+}
+function render() {
+  root.lang=lang;
+  document.title=t("接続診断 | JIKA","Connection Test | JIKA");
+  put("kind",t("接続診断","Connection Test"));
+  put("language",t("English","日本語"));
+  put("heading",t("2台のつながりやすさを調べる","Compare two networks"));
+  put("lead",root.dataset.language ?
+    t("2台分の診断コードを入力してください。入力するとすぐに結果が表示されます。","Enter both test codes. The comparison appears automatically.") :
+    t("JIKAの「設定 → 接続設定 → 接続診断」で取得した2台分のコードを入力すると、直結を妨げる条件と見直す場所がわかります。","Enter both codes from JIKA’s Settings → Connections → Connection Test to see what might prevent a direct connection and which network to check."));
+  el("swap").innerHTML=icon("swap")+t("入れ替え","Swap");
+  put("clear",t("クリア","Clear"));
+  put("jump",t("比較結果を見る ↓","View comparison ↓"));
+  put("sampleNote",t("入力例です。実際に測定した結果ではありません。","These are example values, not live measurements."));
+  put("next",t("まず試すこと","What to try first"));
+  put("note",t("診断は測定時の目安です。直結できたかは実際の接続で確認してください。","This estimate reflects the test conditions. Only a real connection confirms that the two devices can connect."));
+  put("try",t("片側の回線を変えたら？","What if I change one network?"));
+  put("trialHint",t("片側の外部ポートが安定した場合を試算します。入力した結果と機器の設定は変わりません。","Preview a stable public port on one side. This keeps your original results and router settings intact."));
+  put("modeLabel",t("仮の受信条件","Assumed reply filter"));
+  el("mode").replaceChildren();
+  for(const [value,detail] of [["ADF",t("同じIPなら受信","Same IP")],["EIF",t("別のIPでも受信","Any IP")],["APDF",t("同じIP・ポートのみ","Same IP and port")]]) {
+    el("mode").add(new Option("EIM + "+value+" · "+detail,value));
+  }
+  put("help",t("コードの読み方と測定の限界","Understanding the codes and test limits"));
+  put("privacy",t("比較はこの端末内で行います。入力したコードは送信・保存されません。","The comparison runs locally. This page doesn’t send or save your codes."));
+  el("terms").replaceChildren();
+  for(const [label,detail] of [
+    [t("診断コード","Test codes"),t("J1の後は、外部IP・ポートの割り当て、返信元の制限、応答のあったIPバージョン、ルーターの応答です。最初の2つだけでも「APDM＋APDF」のように入力できます。","J1 is followed by mapping, filtering, confirmed IP versions and router replies. If you only know the first two, enter e.g. APDM + APDF.")],
+    [t("割り当て","Mapping"),t("EIMは宛先を変えても同じ、ADMは宛先IPで変化、APDMは同じIPでも宛先ポートで変化。DMはどちらに依存するか未判定、IPは公開IPが変化、Xは未判定です。","EIM keeps the same endpoint. ADM varies by IP, APDM by IP and port. DM means a difference was observed but not classified. IP means public IPs varied. X is unknown.")],
+    [t("返信元の制限","Filtering"),t("EIFは未送信のIPからも受信、ADFは送信済みIPなら別ポートでも受信、APDFは送信済みのIPとポートからだけ受信。Xは未判定です。","EIF accepted a new IP. ADF accepted another port on a contacted IP. APDF accepted only the contacted IP and port. X is unknown.")],
+    [t("UDPとルーター","UDP and router replies"),t("4と6は応答したIPバージョン、0は応答未確認です。末尾のU・P・NはUPnP・PCP・NAT-PMPの応答、WはルーターとSTUNでIPが異なることを示します。末尾の0は応答未確認、Xは照会していないか照会できなかった場合です。PCPの応答だけではMAPやPEERが使えるかはわかりません。","4 and 6 mark confirmed IP versions. 0 means unconfirmed. U, P and N mean UPnP, PCP and NAT-PMP replied. W means STUN and the router reported different IPs. A final 0 means no confirmed reply. X means the router check was skipped or unavailable. A PCP reply alone does not establish MAP or PEER support.")],
+    [t("このページで判断できないこと","Limits"),t("診断は別回線間の通常のUDP直結を想定しています。ルーターの方式や事業者、ポート転送の成否、どの機器で通信が止まったかはコードから特定できません。","This estimates ordinary UDP connections between different networks. A code cannot identify an ISP or router technology, verify a port mapping, or locate a dropped packet.")]
+  ]) {
+    const dt=document.createElement("dt"), dd=document.createElement("dd");
+    dt.textContent=label;
+    dd.textContent=detail;
+    el("terms").append(dt,dd);
+  }
+  el("inputs").replaceChildren();
+  endpoint(0);
+  endpoint(1);
+  results();
+}
+el("language").onclick=()=>{lang=lang==="ja"?"en":"ja";render()};
+el("jump").onclick=showComparison;
+el("swap").onclick=()=>{states.reverse();render()};
+el("clear").onclick=()=>{states.fill("");beforeSample=null;render();el("code0").focus()};
+el("sample").onclick=()=>{
+  if(beforeSample) {
+    [states[0],states[1]]=beforeSample;
+    beforeSample=null;
+  } else {
+    beforeSample=states.slice();
+    states[0]="J1-APDM-APDF-4-X";
+    states[1]="J1-EIM-APDF-46-U";
+  }
+  render();
+};
+render();
+</script>
+</body>
+</html>

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>サポート — JIKA</title>
-  <meta name="description" content="JIKA 1.1.0 のサポート。画面共有で Mac の音が聞こえないときやマイクが使えないときの確認手順、デバッグログの保存方法、Claude Code や Codex に公開ソースを調べてもらう方法を紹介します。">
+  <meta name="description" content="JIKAでMacにつながらないときの接続診断と診断コードの比較、画面共有や音声の確認手順、デバッグログの保存方法、公開ソースを使った調べ方を紹介します。">
   <link rel="canonical" href="https://jika.hideden.dev/support/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/support/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/support/">
@@ -95,7 +95,10 @@
     <h1>JIKA のサポート</h1>
     <p class="updated">最終更新日：2026年12月15日</p>
 
-    <p class="lead">初めての方は<a href="/docs/">使い方</a>を、Mac につながらないときは<a href="/docs/#troubleshooting">接続の確認項目</a>をご覧ください。JIKA 1.1.0 で音声を使うときは、どちらの端末の音を届けたいかで設定を選びます。</p>
+    <p class="lead">基本の操作は<a href="/docs/">使い方</a>をご覧ください。Mac につながらないときは、<a href="/docs/#connection-test">接続診断の手順</a>と<a href="/docs/#troubleshooting">接続の確認項目</a>が役立ちます。</p>
+    <h2 id="connection-test">外出先から Mac につながらないとき</h2>
+    <p>JIKA 1.1.1 以降では、両方の端末で「設定」→「接続設定」→「接続診断」を開き、「診断を開始」を押してください。接続できない状態でも、端末ごとに調べられます。</p>
+    <p>アプリの「2台の結果を比較」か、<a href="/nat/">ブラウザの比較ページ</a>で診断コードを照らし合わせると、直結を妨げる可能性がある条件と、先に見直す回線がわかります。コードに IP アドレス、ポート番号、端末名は含まれません。</p>
     <h2 id="audio">画面共有の音声とマイク</h2>
     <h3>接続先の Mac の音を聞くには？</h3>
     <p>iPhone・iPad では共有画面の「…」から、手元の Mac ではスピーカーボタンから「Macの音を聞く」をオンにします。画面共有を開くたびにオフから始まります。接続先の Mac では、JIKA の「設定」→「画面共有」で「閲覧中の相手にこのMacの音を聞かせる」を確認してください。1.1.0 では、画面共有中の音声が途切れにくくなりました。</p>
@@ -212,11 +215,11 @@
       <li><strong>iPhone・iPad</strong>：「設定」の下のほうの「サポート」→「デバッグログ」で「ログを保存」を選びます。Mac で AI に渡すなら「iCloud Drive」に保存するか、「ファイル」アプリから AirDrop で Mac に送ります。</li>
       <li><strong>Mac</strong>：JIKA の設定（<code>⌘,</code>）のサイドバーのいちばん下の「デバッグログ」で、「ログを保存」を選びます。</li>
     </ul>
-    <p>接続の問題は、つなぐ側（iPhone など）とつながれる側（Mac）の両方のログがあると、原因をずっと特定しやすくなります。ファイル名には保存した端末の現地時刻が入り、先頭にはアプリのビルド番号と OS が記載されます。1.1.0 のログには現地時刻と UTC からの時差が入ります。次は日本時間（+09:00）の例です。</p>
+    <p>接続の問題は、つなぐ側（iPhone など）とつながれる側（Mac）の両方のログがあると、原因をずっと特定しやすくなります。ファイル名には保存した端末の現地時刻が入り、先頭にはアプリのビルド番号と OS が記載されます。1.1.0 以降のログには現地時刻と UTC からの時差が入ります。次は日本時間（+09:00）の例です。</p>
 <pre><code>JIKA debug log
-App: JIKA 1.1.0 (build 149)
+App: JIKA 1.1.1 (build 150)
 OS: macOS バージョン27.2.1（ビルド26B131）
-Exported: 2026-12-15T09:37:36+09:00</code></pre>
+Exported: 2026-12-15T23:36:00+09:00</code></pre>
 
     <h3 id="prompt-trouble">不具合調査の依頼文</h3>
     <p>ログのファイルは、チャットなら添付します。Claude Code・Codex なら、ファイルをターミナルのウインドウにドラッグするとパスが入力されます。「■ 起きていること」の分からない項目は、空けたままで構いません。</p>
@@ -239,7 +242,7 @@ Exported: 2026-12-15T09:37:36+09:00</code></pre>
 
 ■ 調べ方
 1. 最初に README.ja.md の「リポジトリの構成」「接続まわりのコード」「デバッグログの読み方」を読んでください。
-2. ログ先頭の App の行でバージョンとビルド番号を確認してください。1.1.0（Mac 149、iOS 165）は hideden/jika のコミット 2d55bce を参照してください。それ以外は mac/Configuration/App.xcconfig または ios/Configuration/App.xcconfig の履歴で該当する版を調べ、一致する版が見つからない場合は明記してください。
+2. ログ先頭の App の行でバージョンとビルド番号を確認してください。hideden/jika で、1.1.1（Mac 150、iOS 167）はコミット 93a63fa、1.1.0（Mac 149、iOS 165）はコミット 2d55bce を参照してください。それ以外は mac/Configuration/App.xcconfig または ios/Configuration/App.xcconfig の履歴で該当する版を調べ、一致する版が見つからない場合は明記してください。
 3. ログの各時刻に付いた時差を読み、端末どうしの時刻をそろえてください。末尾が Z の場合は UTC です。問題が起きた時刻の前後の行を探し、イベント名でソースを検索して、その行を記録しているコードを読んでください。
 4. 両方の端末のログがある場合は、session= の値で突き合わせ、どちらの端末のどの段階で止まったかを特定してください。
 

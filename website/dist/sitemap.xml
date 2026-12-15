@@ -62,4 +62,16 @@
     <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/privacy/"/>
     <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/privacy/"/>
   </url>
+  <url>
+    <loc>https://jika.hideden.dev/nat/</loc>
+    <lastmod>2026-12-15</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/nat/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/nat/"/>
+  </url>
+  <url>
+    <loc>https://jika.hideden.dev/en/nat/</loc>
+    <lastmod>2026-12-15</lastmod>
+    <xhtml:link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/nat/"/>
+    <xhtml:link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/nat/"/>
+  </url>
 </urlset>

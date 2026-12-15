@@ -41,7 +41,7 @@
       <div class="wrap hero-inner"><div class="hero-copy">
         <h1 id="hero-title">Your Mac, from<br><em>iPhone or iPad.</em></h1>
         <p class="hero-lead">Use your Mac’s terminal and desktop from an iPhone, iPad or another Mac.</p>
-        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-1.1.0-build149-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
+        <div class="hero-actions"><a class="button mac-action" href="/downloads/JIKA-1.1.1-build150-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
               <a class="button ios-action" href="https://apps.apple.com/app/id6839673618?uo=4"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span class="desktop-label">Download on the App Store</span><span class="compact-label">Get for iPhone</span></a></div>
       </div>
       <figure class="hero-devices"><img src="/assets/hero-devices-en.webp" width="1700" height="1060" alt="A MacBook showing its desktop, with an iPad sharing the same screen and an iPhone in the JIKA terminal in front" fetchpriority="high"></figure></div>
@@ -95,7 +95,10 @@
               <p>See your desktop, click inside a Mac app, and use Command shortcuts to copy and paste. You can reach a coding agent running in its desktop app, too.</p>
               <ul class="feature-points"><li>The first time, macOS asks you to allow screen recording.</li>
                 <li>Listen to the Mac and use your own microphone in its apps while sharing the screen.</li></ul>
-              <a class="text-link" href="#mac-permissions">Set up your Mac<span aria-hidden="true"> →</span></a>
+              <div class="text-links">
+                <a class="text-link" href="/en/docs/#screen-audio">Set up audio and microphone sharing<span aria-hidden="true"> →</span></a>
+                <a class="text-link" href="#mac-permissions">Set up your Mac<span aria-hidden="true"> →</span></a>
+              </div>
             </div>
           </article>
           <article id="files" class="feature-row" aria-labelledby="files-title">
@@ -226,8 +229,8 @@
             <p class="route-place">Away from home</p>
             <h3>Reach your Mac from outside.</h3>
             <div class="path" aria-hidden="true"><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg></span><span>iPhone</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg></span><span>Internet</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg></span><span>Mac</span></span></div>
-            <p class="route-text">No port forwarding is needed. Screen updates, keystrokes, terminal output and files travel directly between your devices over an encrypted connection. No relay server carries that data.</p>
-            <details><summary>Services used to set up a connection</summary><p>JIKA exchanges connection details through iCloud or Apple push notifications, and may use STUN to find an external address. The session itself uses a direct WebRTC connection. Networks or firewalls that block a direct path can prevent a connection.</p></details>
+            <p class="route-text">You don’t need to set up port forwarding manually. Screen updates, keystrokes, terminal output and files travel directly between your devices over an encrypted connection. No relay server carries that data.</p>
+            <details><summary>Services used to set up a connection</summary><p>JIKA exchanges connection details through iCloud or Apple push notifications, and may use STUN to find an external address. The session itself uses a direct WebRTC connection. If a connection stalls, JIKA may request a temporary UDP port mapping from a compatible router. Networks or firewalls that block a direct path can prevent a connection.</p></details>
           </article>
       </div>
               <section class="security" id="security" aria-labelledby="security-title">
@@ -275,15 +278,16 @@
     <section id="download" class="download"><div class="wrap download-layout">
       <div><h2 class="section-title">Get JIKA for free.</h2>
         <p class="download-copy">Install JIKA on the Mac you want to reach and on your iPhone, iPad or another Mac. Pair the devices once. Every feature is free.</p>
-        <p class="download-copy" id="whats-new"><strong>New in 1.1.0</strong> · Screen-sharing audio cuts out less often. You can now send microphone audio from your iPhone, iPad or Mac to the Mac you’re viewing (macOS 14.2 or later).</p>
+        <p class="download-copy" id="whats-new"><strong>New in JIKA 1.1.1 for Mac</strong> · Can’t reach your Mac? Run Connection Test on each device and compare the two codes to see which network to check and what to try first.</p>
         <div class="text-links">
-          <a class="text-link" href="/en/docs/#screen-audio">Set up audio and microphone sharing<span aria-hidden="true"> →</span></a>
+          <a class="text-link" href="/en/docs/#connection-test">How to run the test<span aria-hidden="true"> →</span></a>
+          <a class="text-link" href="/en/nat/">Compare test codes<span aria-hidden="true"> →</span></a>
           <a class="source-link" href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg>Read the source on GitHub</a>
         </div>
       </div>
               <div class="downloads">
-          <a class="download-item" href="/downloads/JIKA-1.1.0-build149-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>Download for macOS</strong><small>macOS 14 or later · 1.1.0 (149) · 8.9 MB ZIP</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
-          <a class="download-item" href="https://apps.apple.com/app/id6839673618?uo=4"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>Get JIKA for iPhone and iPad on the App Store</strong><small>iOS 17+ or iPadOS 17+ · 1.1.0 (165)</small></span></a>
+          <a class="download-item" href="/downloads/JIKA-1.1.1-build150-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>Download for macOS</strong><small>macOS 14 or later · 1.1.1 (150) · 9.1 MB ZIP</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
+          <a class="download-item" href="https://apps.apple.com/app/id6839673618?uo=4"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>Get JIKA for iPhone and iPad on the App Store</strong><small>iOS 17+ or iPadOS 17+</small></span></a>
         </div>
     </div></section>
   </main>

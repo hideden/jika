@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>Support — JIKA</title>
-  <meta name="description" content="Get help with JIKA 1.1.0. Troubleshoot screen sharing, Mac audio and microphone input, save debug logs, or ask about the public source code with Claude Code or Codex.">
+  <meta name="description" content="Troubleshoot a JIKA connection, compare test codes, check screen sharing and audio settings, save debug logs, and get help with the source code.">
   <link rel="canonical" href="https://jika.hideden.dev/en/support/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/support/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/support/">
@@ -95,7 +95,10 @@
     <h1>JIKA support</h1>
     <p class="updated">Last updated: December 15, 2026</p>
 
-    <p class="lead">Start with the <a href="/en/docs/">user guide</a> or <a href="/en/docs/#troubleshooting">connection troubleshooting</a>. For help with sound in JIKA 1.1.0, check the direction of the audio first.</p>
+    <p class="lead">Start with the <a href="/en/docs/">user guide</a>. If you can’t connect, try <a href="/en/docs/#connection-test">Connection Test</a> or check the <a href="/en/docs/#troubleshooting">troubleshooting guide</a>.</p>
+    <h2 id="connection-test">Can’t reach your Mac from another network?</h2>
+    <p>In JIKA 1.1.1 or later, open Settings → Connections → Connection Test on each device and select Run Test. Each device can run the test on its own, even when you can’t connect.</p>
+    <p>Choose Compare Two Devices in the app or <a href="/en/nat/">compare the test codes in your browser</a> to see what could be getting in the way and which network to check first. Test codes contain no IP addresses, port numbers or device names.</p>
     <h2 id="audio">Screen sharing, audio and microphones</h2>
     <h3>How can I hear the remote Mac?</h3>
     <p>On the shared screen, turn on <strong>Listen to Mac Audio</strong> in the <strong>…</strong> menu on iPhone or iPad, or use the speaker button on Mac. It starts off each time. On the remote Mac, check JIKA → Settings → Screen Sharing → <strong>Let viewers listen to this Mac’s audio</strong>. Version 1.1.0 reduces audio dropouts during screen sharing.</p>
@@ -212,11 +215,11 @@ Question: <span class="slot" id="question">(write your question here)</span>
       <li><strong>iPhone and iPad</strong>: near the bottom of <strong>Settings</strong>, go to <strong>Support</strong> → <strong>Debug Log</strong> and choose <strong>Save Log</strong>. To hand it to an AI on your Mac, save it to <strong>iCloud Drive</strong>, or AirDrop it to your Mac from the Files app.</li>
       <li><strong>Mac</strong>: in JIKA’s settings (<code>⌘,</code>), choose <strong>Debug Log</strong> at the bottom of the sidebar, then <strong>Save Log</strong>.</li>
     </ul>
-    <p>For connection problems, logs from both sides — the device that connects (such as your iPhone) and the Mac — make the cause much easier to pin down. The file name uses local time. The header shows the app build and OS. In 1.1.0, timestamps include the device’s UTC offset. The example below uses Japan time (+09:00).</p>
+    <p>For connection problems, logs from both sides — the device that connects (such as your iPhone) and the Mac — make the cause much easier to pin down. The file name uses local time. The header shows the app build and OS. Since 1.1.0, timestamps have included the device’s UTC offset. The example below uses Japan time (+09:00).</p>
 <pre><code>JIKA debug log
-App: JIKA 1.1.0 (build 149)
+App: JIKA 1.1.1 (build 150)
 OS: macOS Version 27.2.1 (Build 26B131)
-Exported: 2026-12-15T09:37:36+09:00</code></pre>
+Exported: 2026-12-15T23:36:00+09:00</code></pre>
 
     <h3 id="prompt-trouble">Request for tracking down a problem</h3>
     <p>In a chat, attach the log files. In Claude Code or Codex, drag a file onto the Terminal window to type its path. Leave anything under “What happened” you don’t know blank.</p>
@@ -239,7 +242,7 @@ Exported: 2026-12-15T09:37:36+09:00</code></pre>
 
 ## How to investigate
 1. First, read “Repository map,” “Where connection code lives” and “Reading a debug log” in README.md.
-2. Check the App line in each log. For JIKA 1.1.0 (Mac 149, iOS 165), use commit 2d55bce in hideden/jika. For other builds, check the history of mac/Configuration/App.xcconfig or ios/Configuration/App.xcconfig for the matching version and build. Say if you cannot verify an exact match.
+2. Check the App line in each log. In hideden/jika, use commit 93a63fa for JIKA 1.1.1 (Mac 150, iOS 167) or commit 2d55bce for 1.1.0 (Mac 149, iOS 165). For other builds, check the history of mac/Configuration/App.xcconfig or ios/Configuration/App.xcconfig for the matching version and build. Say if you cannot verify an exact match.
 3. Read each timestamp with its UTC offset. A trailing Z means UTC. Align the times across both devices. Find the lines around when the problem happened, search the source for each event name, and read the code that writes the line.
 4. If there are logs from both devices, match them by the session= value and identify which device stopped at which step.
 
