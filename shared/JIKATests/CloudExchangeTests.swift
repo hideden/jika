@@ -4169,6 +4169,8 @@ extension CloudExchangeTests {
                 if let item = view as? QLPreviewView { return item }
                 return view.subviews.lazy.compactMap { preview(in: $0) }.first
             }
+            // The preview reports `.opened` from SwiftUI's onAppear, a pass before AppKit puts it in the window.
+            try await waitUntil { window.contentView.flatMap(preview(in:))?.previewItem != nil }
             let url = try XCTUnwrap(preview(in: XCTUnwrap(window.contentView))?.previewItem?.previewItemURL ?? nil)
             XCTAssertEqual(url.lastPathComponent, "page.html")
             window.close()

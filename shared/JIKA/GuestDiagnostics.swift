@@ -24,7 +24,19 @@ final class DebugLogStore: ObservableObject, @unchecked Sendable {
     private var bufferBytes = 0
     private var sequence: UInt64 = 0
     private var notificationPending = false
+    /// The device's time zone setting. Each time carries its UTC offset, so a Mac's
+    /// and an iPhone's logs line up even when their settings differ.
+    private let timeZone: TimeZone
     let objectWillChange = ObservableObjectPublisher()
+
+    init(timeZone: TimeZone = .autoupdatingCurrent) {
+        self.timeZone = timeZone
+    }
+
+    static func timestamp(_ date: Date, in timeZone: TimeZone, fractionalSeconds: Bool = true) -> String {
+        date.formatted(Date.ISO8601FormatStyle(timeZoneSeparator: .colon, includingFractionalSeconds: fractionalSeconds,
+                                               timeZone: timeZone))
+    }
 
     var entries: [Entry] {
         lock.withLock { buffer }
@@ -39,7 +51,7 @@ final class DebugLogStore: ObservableObject, @unchecked Sendable {
     func recordConnection(_ message: String, detail: String?, at date: Date = .now) {
         guard !message.isEmpty, message.utf8.count <= 1_024,
               message.rangeOfCharacter(from: CharacterSet.controlCharacters.union(.newlines)) == nil else { return }
-        var line = "\(date.ISO8601Format(Date.ISO8601FormatStyle(includingFractionalSeconds: true))) \(message)"
+        var line = "\(Self.timestamp(date, in: timeZone)) \(message)"
         if let detail, !detail.isEmpty {
             let bytes = detail.utf8
             let text = String(decoding: bytes.prefix(detailCapacity), as: UTF8.self)
@@ -77,7 +89,7 @@ final class DebugLogStore: ObservableObject, @unchecked Sendable {
         }
     }
 
-    func exportText() -> String {
+    func exportText(at date: Date = .now) -> String {
         #if os(macOS)
         let platform = "macOS"
         #else
@@ -85,7 +97,7 @@ final class DebugLogStore: ObservableObject, @unchecked Sendable {
         #endif
         let header = ["JIKA debug log", "App: \(JIKABrand.name) \(JIKABrand.version) (build \(JIKABrand.build))",
                       "OS: \(platform) \(ProcessInfo.processInfo.operatingSystemVersionString)",
-                      "Exported: \(Date.now.ISO8601Format())", ""]
+                      "Exported: \(Self.timestamp(date, in: timeZone, fractionalSeconds: false))", ""]
         return (header + entries.map(\.line)).joined(separator: "\n") + "\n"
     }
 }

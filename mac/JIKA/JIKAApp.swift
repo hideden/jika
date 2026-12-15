@@ -8,6 +8,9 @@ import UserNotifications
 enum JIKAApp {
     @MainActor
     static func main() {
+        if CommandLine.arguments.dropFirst().first == ScreenMicrophoneRenderer.argument {
+            exit(ScreenMicrophoneRenderer.run())
+        }
         #if DEBUG
         let hostsUnitTests = ProcessInfo.processInfo.environment["JIKA_UNIT_TEST_HOST"] == "1"
         #else
@@ -70,6 +73,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard ProcessInfo.processInfo.environment["JIKA_UNIT_TEST_HOST"] != "1" else { return }
         #endif
         GuestDiagnostics.record("app.launch")
+        ScreenMicrophoneDevice.cleanUpAbandonedDevice()
         MacDisplayAwakeController.shared.start()
         installMainMenu()
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -526,6 +530,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        ScreenMicrophoneHost.terminate()
         hotspotObservation?.cancel()
         hotspotAdvertiser.stop()
         MacDisplayAwakeController.shared.stop()

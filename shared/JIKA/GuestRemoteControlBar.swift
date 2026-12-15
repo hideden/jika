@@ -507,6 +507,47 @@ struct ScreenKeyStyle: ButtonStyle {
 }
 #else
 @MainActor
+private struct MacViewerMicrophoneToggle: View {
+    @ObservedObject var screen: GuestConnectionModel
+    @ObservedObject var microphone: ScreenMicrophoneSession
+
+    var body: some View {
+        let enabled = microphone.state != .off
+        Toggle(isOn: Binding(get: { enabled }, set: { microphone.setEnabled($0) })) {
+            Label("screen.microphone.send", systemImage: enabled ? "mic.fill" : "mic.slash")
+        }
+        .toggleStyle(.button)
+        .labelStyle(.iconOnly)
+        .tint(JIKAStyle.warning)
+        .disabled(!enabled && !screen.canRequestScreenAudio)
+        .help(enabled ? L("screen.microphone.stop") : L("screen.microphone.send"))
+        .accessibilityIdentifier("screen.microphone.toggle")
+    }
+}
+
+@MainActor
+private struct MacViewerMicrophoneStatus: View {
+    @ObservedObject var microphone: ScreenMicrophoneSession
+
+    var body: some View {
+        if microphone.state != .off {
+            HStack(spacing: 10) {
+                Label(microphone.state == .active ? L("screen.microphone.sending") : L("screen.microphone.preparing"),
+                      systemImage: "mic.fill")
+                    .foregroundStyle(JIKAStyle.warning)
+                Button("screen.microphone.stop", action: microphone.stop)
+                    .buttonStyle(.link)
+                    .accessibilityIdentifier("screen.microphone.live.stop")
+            }
+            .font(.callout)
+        } else if let message = microphone.message {
+            Text(verbatim: message).font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+@MainActor
 struct GuestRemoteControlBar: View {
     @ObservedObject var screen: GuestConnectionModel
     var onReturn: (() -> Void)? = nil
@@ -530,9 +571,14 @@ struct GuestRemoteControlBar: View {
                     connectionInfo
                     Spacer(minLength: 0)
                     toolbarControls
+                    audioControls
                 }
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack { connectionInfo }
+                    HStack {
+                        connectionInfo
+                        Spacer(minLength: 0)
+                        audioControls
+                    }
                     ViewThatFits(in: .horizontal) {
                         toolbarControls
                         toolbarControls.controlSize(.small)
@@ -557,6 +603,7 @@ struct GuestRemoteControlBar: View {
                 .buttonStyle(.link)
                 .font(.caption)
             }
+            MacViewerMicrophoneStatus(microphone: screen.microphone)
             if let message = screen.screenAudioMessage {
                 Text(verbatim: message)
                     .font(.callout)
@@ -614,6 +661,13 @@ struct GuestRemoteControlBar: View {
                 .labelStyle(.iconOnly)
                 .help("screen.quality.receive")
             clipboardToggle
+        }
+        .fixedSize()
+    }
+
+    private var audioControls: some View {
+        HStack(spacing: 6) {
+            MacViewerMicrophoneToggle(screen: screen, microphone: screen.microphone)
             ScreenAudioToggle(screen: screen)
         }
         .fixedSize()

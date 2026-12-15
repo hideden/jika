@@ -50,6 +50,7 @@ final class GuestConnectionModel: ObservableObject {
     @Published private(set) var isRemoteDisplayAsleep = false
     @Published private(set) var screenAudioEnabled = false
     @Published private(set) var screenAudioMessage: String?
+    let microphone: ScreenMicrophoneSession
     var canRequestScreenAudio: Bool {
         !isHost && phase == .connected && !isRemoteDisplayAsleep && (registeredScreenID != nil || remoteScreenAvailable)
     }
@@ -151,7 +152,9 @@ final class GuestConnectionModel: ObservableObject {
     private var inputRecovery: Task<Void, Never>?
     #endif
 
-    init(qualityPreferences: UserDefaults = .standard, method: GuestExchangeMethod? = nil) {
+    init(qualityPreferences: UserDefaults = .standard, method: GuestExchangeMethod? = nil,
+         microphone: ScreenMicrophoneSession? = nil) {
+        self.microphone = microphone ?? ScreenMicrophoneSession()
         self.qualityPreferences = qualityPreferences
         #if os(iOS)
         screenThumbnail = ScreenThumbnailStore()
@@ -174,6 +177,7 @@ final class GuestConnectionModel: ObservableObject {
         #if os(iOS)
         screenThumbnail = registeredSession.screenThumbnail
         #endif
+        microphone = ScreenMicrophoneSession()
         transport = registeredSession.transport
         registeredScreenID = id
         #if os(macOS)
@@ -504,6 +508,7 @@ final class GuestConnectionModel: ObservableObject {
                 #endif
             }
             if !available {
+                self.microphone.stop()
                 #if os(macOS)
                 self.stopClipboard()
                 #endif
@@ -628,6 +633,15 @@ final class GuestConnectionModel: ObservableObject {
         bindClipboard()
         #endif
         bindScreenAudio()
+        microphone.bind(transport, screenID: registeredScreenID, isHost: isHost, defaults: qualityPreferences) { [weak self] in
+            guard let self, self.phase == .connected else { return false }
+            #if os(macOS)
+            if self.isHost { return self.isSharing && self.displayVisible && !self.isRemoteDisplayAsleep }
+            return self.canRequestScreenAudio && !self.visibleGuestScreens.isEmpty
+            #else
+            return self.canRequestScreenAudio
+            #endif
+        }
         transport.onGuestDisplayAsleep = { [weak self] asleep in
             guard let self, !self.isHost, self.generation == attempt, self.phase == .connected,
                   self.isRemoteDisplayAsleep != asleep else { return }
@@ -646,6 +660,7 @@ final class GuestConnectionModel: ObservableObject {
             if asleep { self.accessoryInput.releaseAll() }
             #endif
             if asleep {
+                self.microphone.stop()
                 #if os(macOS)
                 self.stopClipboard()
                 #endif
@@ -832,8 +847,11 @@ final class GuestConnectionModel: ObservableObject {
             hiddenGuestScreen?.cancel()
             hiddenGuestScreen = nil
             video?.resumeViewer()
-        } else if visibleGuestScreens.remove(presentation) != nil, registeredScreenID == nil {
-            scheduleGuestVideoPauseIfHidden()
+        } else if visibleGuestScreens.remove(presentation) != nil, visibleGuestScreens.isEmpty {
+            // Clipboard and video may stay connected in a hidden tab. The
+            // microphone always requires an explicit opt-in on a visible screen.
+            microphone.stop()
+            if registeredScreenID == nil { scheduleGuestVideoPauseIfHidden() }
         }
     }
 
@@ -1131,6 +1149,7 @@ final class GuestConnectionModel: ObservableObject {
 
     private func captureVisibilityChanged(_ visible: Bool) {
         displayVisible = visible
+        if !visible { microphone.stop() }
         updateHostScreenAudio()
         let asleep = !visible && capture?.isSuspendedForDisplaySleep == true
         if !visible {
@@ -1195,6 +1214,7 @@ final class GuestConnectionModel: ObservableObject {
         capture = nil
         let wasSharing = isSharing
         isSharing = false
+        microphone.stop()
         updateHostScreenAudio()
         if wasSharing { publishGuestScreenAvailability() }
         isSelectingScreen = false
@@ -1683,6 +1703,7 @@ final class GuestConnectionModel: ObservableObject {
     }
 
     private func finish(_ reason: String?) {
+        microphone.unbind()
         if let reason {
             transport.recordConnectionDiagnostic("connection.guest.failed phase=\(phase)", detail: reason)
         }

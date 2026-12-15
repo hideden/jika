@@ -354,6 +354,67 @@ enum HotspotSignaling {
     }
 
     #if os(macOS)
+    /// LANConnectionMonitor empties its allowed interfaces whenever the state of a
+    /// Wi-Fi or wired Ethernet interface changes. Each time, the advertiser withdraws
+    /// the Bonjour service and registers it again on the same interface. Record only
+    /// changes in what is advertised, so repeated registrations cannot push connection
+    /// events out of the debug log.
+    struct AdvertisementLog {
+        /// A registration on the same interface and route this soon after a
+        /// withdrawal continues the earlier advertisement.
+        static let continuity: TimeInterval = 30
+
+        private struct Advertised {
+            let route: LocalDirectRoute
+            var withdrawn: Date?
+            var repeats = 0
+        }
+
+        private var advertised = [Int: Advertised]()
+
+        /// The event for a completed registration, or nil while the interface stays advertised.
+        mutating func ready(ifindex: Int, route: LocalDirectRoute, at date: Date = .now) -> String? {
+            if var current = advertised[ifindex], current.route == route,
+               current.withdrawn.map({ date.timeIntervalSince($0) <= Self.continuity }) ?? true {
+                current.withdrawn = nil
+                current.repeats += 1
+                advertised[ifindex] = current
+                return nil
+            }
+            let event = "direct.advertisement.ready ifindex=\(ifindex) route=\(route.rawValue)" + repeats(on: ifindex)
+            advertised[ifindex] = Advertised(route: route)
+            return event
+        }
+
+        /// The registration went away. Another one may replace it shortly.
+        mutating func withdrawn(ifindex: Int, at date: Date = .now) {
+            if advertised[ifindex]?.withdrawn == nil { advertised[ifindex]?.withdrawn = date }
+        }
+
+        /// A failure ends the advertisement, so the next registration is recorded.
+        /// Returns the fields to append to the failure event.
+        mutating func failed(ifindex: Int) -> String {
+            defer { advertised[ifindex] = nil }
+            return repeats(on: ifindex)
+        }
+
+        /// Events for interfaces that were still advertised when the advertiser stopped.
+        mutating func stopped(at date: Date = .now) -> [String] {
+            defer { advertised.removeAll() }
+            return advertised.keys.sorted().compactMap { ifindex in
+                guard advertised[ifindex]?.withdrawn.map({ date.timeIntervalSince($0) <= Self.continuity }) ?? true
+                else { return nil }
+                return "direct.advertisement.stopped ifindex=\(ifindex)" + repeats(on: ifindex)
+            }
+        }
+
+        /// Registrations left unrecorded since the last event for this interface.
+        private func repeats(on ifindex: Int) -> String {
+            guard let count = advertised[ifindex]?.repeats, count > 0 else { return "" }
+            return " readvertised=\(count)"
+        }
+    }
+
     @MainActor
     final class Advertiser {
         private final class StoreObserver {
@@ -372,7 +433,7 @@ enum HotspotSignaling {
             var service: DNSServiceRef?
             var retry: Task<Void, Never>?
             var retrySeconds = 2
-            var onRegistrationFailure: (() -> Void)?
+            var onRegistration: ((DNSServiceErrorType) -> Void)?
 
             init(_ interface: NWInterface, route: LocalDirectRoute) {
                 self.interface = interface
@@ -394,6 +455,7 @@ enum HotspotSignaling {
         private var answer: (@MainActor (String, HotspotICEAddresses, LocalDirectRoute) async throws -> String)?
         private var undelivered: (@MainActor (String) -> Void)?
         private var clients = [UUID: (Connection, Task<Void, Never>)]()
+        private var advertisementLog = AdvertisementLog()
 
         func start(fingerprint: String, hotspotEnabled: @escaping () -> Bool,
                    onUndeliveredAnswer: @escaping @MainActor (String) -> Void = { _ in },
@@ -535,7 +597,9 @@ enum HotspotSignaling {
                                 }
                             }
                         case .failed(let error):
-                            GuestDiagnostics.record("direct.listener.failed ifindex=\(binding.interface.index) error=\(diagnosticError(error))")
+                            let index = binding.interface.index
+                            GuestDiagnostics.record("direct.listener.failed ifindex=\(index) error=\(diagnosticError(error))"
+                                + self.advertisementLog.failed(ifindex: index))
                             self.retry(binding)
                         default: break
                         }
@@ -543,15 +607,17 @@ enum HotspotSignaling {
                 }
                 listener.start(queue: .main)
             } catch {
-                GuestDiagnostics.record("direct.listener.failed ifindex=\(binding.interface.index) error=\(diagnosticError(error))")
+                let index = binding.interface.index
+                GuestDiagnostics.record("direct.listener.failed ifindex=\(index) error=\(diagnosticError(error))"
+                    + advertisementLog.failed(ifindex: index))
                 retry(binding)
             }
         }
 
         private func advertise(_ binding: Binding, port: NWEndpoint.Port) -> Bool {
             guard let fingerprint, let index = UInt32(exactly: binding.interface.index), index != 0 else { return false }
-            binding.onRegistrationFailure = { [weak self, weak binding] in
-                if let self, let binding { self.retry(binding) }
+            binding.onRegistration = { [weak self, weak binding] error in
+                if let self, let binding { self.registered(binding, error: error) }
             }
             // Supply the DNS-SD interface index explicitly. In particular, never
             // use index zero, which publishes the service on all interfaces.
@@ -560,26 +626,35 @@ enum HotspotSignaling {
                 { _, _, error, _, _, _, context in
                     guard let context else { return }
                     let binding = Unmanaged<Binding>.fromOpaque(context).takeUnretainedValue()
-                    MainActor.assumeIsolated {
-                        if error == kDNSServiceErr_NoError {
-                            binding.retrySeconds = 2
-                            GuestDiagnostics.record("direct.advertisement.ready ifindex=\(binding.interface.index)")
-                        } else {
-                            GuestDiagnostics.record("direct.advertisement.failed ifindex=\(binding.interface.index) error=dns:\(error)")
-                            binding.onRegistrationFailure?()
-                        }
-                    }
+                    MainActor.assumeIsolated { binding.onRegistration?(error) }
                 }, Unmanaged.passUnretained(binding).toOpaque())
             guard status == kDNSServiceErr_NoError, let service = binding.service else {
-                GuestDiagnostics.record("direct.advertisement.failed ifindex=\(index) error=dns:\(status)")
+                GuestDiagnostics.record("direct.advertisement.failed ifindex=\(index) error=dns:\(status)"
+                    + advertisementLog.failed(ifindex: binding.interface.index))
                 return false
             }
             return DNSServiceSetDispatchQueue(service, .main) == kDNSServiceErr_NoError
         }
 
+        private func registered(_ binding: Binding, error: DNSServiceErrorType) {
+            let index = binding.interface.index
+            if error == kDNSServiceErr_NoError {
+                binding.retrySeconds = 2
+                if let event = advertisementLog.ready(ifindex: index, route: binding.route) {
+                    GuestDiagnostics.record(event)
+                }
+            } else {
+                GuestDiagnostics.record("direct.advertisement.failed ifindex=\(index) error=dns:\(error)"
+                    + advertisementLog.failed(ifindex: index))
+                retry(binding)
+            }
+        }
+
         private func retry(_ binding: Binding) {
             binding.withdraw()
-            guard bindings[binding.interface.index] === binding, binding.retry == nil else { return }
+            guard bindings[binding.interface.index] === binding else { return }
+            advertisementLog.withdrawn(ifindex: binding.interface.index)
+            guard binding.retry == nil else { return }
             let delay = binding.retrySeconds
             binding.retrySeconds = min(60, delay * 2)
             binding.retry = Task { [weak self, weak binding] in
@@ -675,6 +750,7 @@ enum HotspotSignaling {
         private func retire(_ binding: Binding) {
             binding.retry?.cancel()
             binding.withdraw()
+            advertisementLog.withdrawn(ifindex: binding.interface.index)
             for (id, client) in clients where client.0.interface.index == binding.interface.index {
                 client.1.cancel()
                 client.0.cancel()
@@ -694,6 +770,7 @@ enum HotspotSignaling {
             lanObservation = nil
             for binding in bindings.values { retire(binding) }
             bindings.removeAll()
+            for event in advertisementLog.stopped() { GuestDiagnostics.record(event) }
             allowedLAN.removeAll()
             fingerprint = nil
             answer = nil

@@ -140,7 +140,10 @@ struct ScreenStreamView: View {
             if !visible { zoom = nil }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { model.setScreenAudioEnabled(false) }
+            if phase == .background {
+                model.setScreenAudioEnabled(false)
+                model.microphone.stop()
+            }
         }
         #endif
         .onDisappear {
@@ -149,6 +152,7 @@ struct ScreenStreamView: View {
             // Clipboard sync continues out of view. Closing the screen or the connection ends it.
             model.setGuestScreenVisible(false, presentation: presentationID)
             #elseif os(iOS)
+            model.microphone.stop()
             zoom = nil
             model.endScreenPresentation()
             #endif
@@ -382,6 +386,11 @@ struct PhoneScreenViewerLayout<Content: View>: View {
             }
         }
         .ignoresSafeArea(.container, edges: .bottom)
+        .overlay(alignment: .topLeading) {
+            if let screen {
+                ScreenMicrophoneIndicator(microphone: screen.microphone)
+            }
+        }
         .modifier(DockedKeyboardAvoidance())
         .background(Color.black.ignoresSafeArea())
         .immersiveScreenPresentation(prefersHorizontalBars: true)
@@ -413,6 +422,33 @@ struct PhoneScreenViewerLayout<Content: View>: View {
         }
     }
 
+}
+
+@MainActor
+private struct ScreenMicrophoneIndicator: View {
+    @ObservedObject var microphone: ScreenMicrophoneSession
+
+    var body: some View {
+        if microphone.state == .active {
+            Button(action: microphone.stop) {
+                HStack(spacing: 6) {
+                    Label("screen.microphone.sending", systemImage: "mic.fill")
+                    Image(systemName: "stop.circle.fill")
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 7)
+                .background(.black.opacity(0.82), in: Capsule())
+                .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("screen.microphone.sending")
+            .accessibilityHint("screen.microphone.stop")
+            .accessibilityIdentifier("screen.microphone.live.stop")
+            .padding(.horizontal, 6)
+        }
+    }
 }
 
 /// A separate responder keeps composition, held keys and queued paste from

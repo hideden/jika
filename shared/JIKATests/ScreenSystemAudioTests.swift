@@ -29,8 +29,8 @@ final class ScreenSystemAudioTests: XCTestCase {
             try? session.setCategory(category, mode: mode, options: options)
         }
         try session.setCategory(.ambient)
-        try player.play(silence)
-        try player.play(silence)
+        try player.play(ScreenAudioPacket(sequence: 1, data: silence))
+        try player.play(ScreenAudioPacket(sequence: 2, data: silence))
         XCTAssertEqual(session.category, .playback)
         player.stop()
         XCTAssertEqual(session.category, .ambient)
@@ -51,12 +51,25 @@ final class ScreenSystemAudioTests: XCTestCase {
         ScreenAudioPlaybackSession.release(listener)
         XCTAssertEqual(session.category, .playAndRecord)
         try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-        ScreenAudioPlaybackSession.dictationDidRestoreSession()
+        ScreenAudioPlaybackSession.recordingDidRestoreSession()
         XCTAssertEqual(session.category, .ambient)
     }
     #endif
 
     #if os(macOS)
+    func testEvictedCapturePacketsStillAdvanceTheClock() async throws {
+        let output = ScreenAudioOutput()
+        var iterator = output.packets.stream.makeAsyncIterator()
+        output.yield(silence)
+        let first = try await iterator.next()
+        XCTAssertEqual(first?.sequence, 1)
+        for _ in 0..<7 { output.yield(silence) }
+        output.packets.continuation.finish()
+        var remaining = [UInt32]()
+        while let packet = try await iterator.next() { remaining.append(packet.sequence) }
+        XCTAssertEqual(remaining, [5, 6, 7, 8])
+    }
+
     func testSplitCaptureBuffersRoundTripAsStereoOpus() throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2))
         let encoder = try ScreenSystemAudioEncoder(inputFormat: format)

@@ -15995,6 +15995,499 @@
         }
       }
     },
+    "screen.microphone.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA is using the microphone for dictation or another shared screen. Stop that session, then turn microphone sharing on."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声下書きまたは別の画面共有でマイクを使用中です。そちらを停止してからオンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.capture.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t start microphone sharing. Try turning it on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイク共有を開始できませんでした。もう一度オンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.configuration.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone sharing couldn’t resume after an audio input change. Check the microphone connection, then turn sharing on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "音声入力の変更後、マイク共有を再開できませんでした。マイクの接続を確認し、もう一度オンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow microphone access for JIKA in Settings, then turn sharing on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「設定」でJIKAのマイクへのアクセスを許可してから、もう一度オンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.connection.lost": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone connection closed after the Mac accepted it. Turn microphone sharing on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macが受け入れた後にマイクの接続が切れました。もう一度マイク共有をオンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.host.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac is receiving a microphone from another screen. Stop that session first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macは別の画面共有でマイクを受信中です。先にそちらのマイク共有を停止してください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.host.disabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone reception is off. In JIKA settings on the Mac, open Screen Sharing and allow viewers to send their microphone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイク受信がオフです。MacのJIKA設定 →「画面共有」で「画面共有中に相手のマイクを受け取る」をオンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.host.permission": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the Mac, allow JIKA to record system audio in Privacy & Security, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macの「プライバシーとセキュリティ」でJIKAにシステムオーディオの録音を許可してから、もう一度試してください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.host.screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac can only receive a microphone while sharing an active screen. Resume screen sharing and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macでの画面共有中にマイクを受信できます。画面共有を再開して、もう一度試してください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.host.stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac stopped microphone sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac側でマイク共有を停止しました。"
+          }
+        }
+      }
+    },
+    "screen.microphone.host.timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone connection timed out. Check the connection and turn microphone sharing on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイクの接続がタイムアウトしました。通信状態を確認し、もう一度マイク共有をオンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.request.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t send the microphone request. Reopen the shared screen and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイク共有のリクエストを送れませんでした。共有画面を開き直して、もう一度試してください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.host.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac couldn’t use JIKA Microphone. Check the Mac’s sound output and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macで「JIKA Microphone」を使用できませんでした。Macのサウンド出力を確認して、もう一度試してください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.interrupted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS interrupted microphone sharing. Turn it on again when you’re ready to share."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOSがマイク共有を中断しました。再開するには、もう一度オンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.mac.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another shared screen is using this microphone. Stop sharing it there first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の画面共有でマイクを送信中です。先にそちらで送信を停止してください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.mac.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone sharing stopped because the audio input changed or disconnected. Check the input on this Mac, then turn sharing on again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入力機器の変更や切断によりマイク送信を停止しました。このMacの入力を確認し、もう一度オンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.mac.denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow JIKA to use the microphone in System Settings → Privacy & Security → Microphone on this Mac, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacの「システム設定」→「プライバシーとセキュリティ」→「マイク」でJIKAを許可し、もう一度オンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.mac.input": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a microphone other than JIKA Microphone or an aggregate device in System Settings → Sound → Input on this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacの「システム設定」→「サウンド」→「入力」で、JIKA Microphoneや機器セット以外のマイクを選んでください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.os.required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Receiving a shared microphone requires macOS 14.2 or later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイクを受信するにはmacOS 14.2以降が必要です。"
+          }
+        }
+      }
+    },
+    "screen.microphone.preparing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing microphone…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイクを準備中…"
+          }
+        }
+      }
+    },
+    "screen.microphone.priority": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOS is giving another audio session priority. Return to JIKA after the call or other audio activity ends, then turn microphone sharing on."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ほかの音声機能が優先されています。通話などが終わったらJIKAに戻り、もう一度オンにしてください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.receive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow viewers to send their microphone to this Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面共有中に相手のマイクを受け取る"
+          }
+        }
+      }
+    },
+    "screen.microphone.receive.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When a viewer shares their microphone, select JIKA Microphone as the input in your Mac app."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手がマイクを共有すると、Macのアプリで入力に「JIKA Microphone」を選べます。"
+          }
+        }
+      }
+    },
+    "screen.microphone.receiving": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Receiving microphone audio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイク音声を受信中"
+          }
+        }
+      }
+    },
+    "screen.microphone.receiving.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select JIKA Microphone in the microphone settings of Codex or the app you’re using."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codexなど、使うアプリのマイク設定で「JIKA Microphone」を選んでください。"
+          }
+        }
+      }
+    },
+    "screen.microphone.send": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Microphone to Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイクをMacに送る"
+          }
+        }
+      }
+    },
+    "screen.microphone.sending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending microphone audio"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイク音声を送信中"
+          }
+        }
+      }
+    },
+    "screen.microphone.stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop microphone sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "マイク共有を停止"
+          }
+        }
+      }
+    },
+    "screen.microphone.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac didn’t confirm microphone sharing. Check its microphone sharing settings and JIKA version, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macからマイク共有の承認が届きませんでした。Macのマイク受信設定とJIKAのバージョンを確認し、もう一度試してください。"
+          }
+        }
+      }
+    },
     "screen.menu.back": {
       "extractionState": "manual",
       "localizations": {

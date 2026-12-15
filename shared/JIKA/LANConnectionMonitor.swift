@@ -43,6 +43,8 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
     private let wifi = CWWiFiClient()
     private var store: SCDynamicStore?
     private static let serviceIP = ["State:/Network/Service/.*/IPv4", "State:/Network/Service/.*/IPv6"]
+    private static let watchedState = serviceIP + ["State:/Network/Interface/.*/Link", "State:/Network/Interface/.*/AirPort"]
+    private var lanState = LANStoreSnapshot()
     private var observesSSID = false
     #else
     private let wifiPath = NWPathMonitor(requiredInterfaceType: .wifi)
@@ -58,11 +60,11 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
         // The singleton owns the store for its lifetime. DHCP and link changes can
         // arrive even when a path continues to use the same numbered interface.
         store = SCDynamicStoreCreate(nil, "JIKA allowed LANs" as CFString, { _, _, _ in
-            MainActor.assumeIsolated { LANConnectionMonitor.shared.invalidate() }
+            MainActor.assumeIsolated { LANConnectionMonitor.shared.networkStateDidChange() }
         }, nil)
         if let store {
-            let patterns = Self.serviceIP + ["State:/Network/Interface/.*/Link", "State:/Network/Interface/.*/AirPort"]
-            if SCDynamicStoreSetNotificationKeys(store, nil, patterns as CFArray) {
+            lanState = currentLANState()
+            if SCDynamicStoreSetNotificationKeys(store, nil, Self.watchedState as CFArray) {
                 SCDynamicStoreSetDispatchQueue(store, .main)
             }
         }
@@ -141,6 +143,25 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
         Task { await refresh() }
     }
 
+    #if os(macOS)
+    /// Xcode's tunnel to a paired iPhone can reconnect every half minute with a new
+    /// address and service. Invalidating on each change withdrew the Bonjour service,
+    /// changed its port and cancelled offers in progress on the Wi-Fi interface.
+    private func networkStateDidChange() {
+        let state = currentLANState()
+        guard state != lanState else { return }
+        lanState = state
+        invalidate()
+    }
+
+    private func currentLANState() -> LANStoreSnapshot {
+        guard let store, let values = SCDynamicStoreCopyMultiple(store, nil, Self.watchedState as CFArray) as? [String: Any]
+        else { return LANStoreSnapshot() }
+        let broadcast = LANStoreSnapshot.broadcastInterfaces()
+        return LANStoreSnapshot(values) { LANStoreSnapshot.lanInterface(named: $0, broadcast: broadcast) != nil }
+    }
+    #endif
+
     func refresh() async {
         guard rules.isEnabled else { return }
         #if os(iOS)
@@ -206,9 +227,10 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
             }
         }
         let wifiNames = canReadSSID ? wifi.interfaceNames() ?? [] : []
+        let broadcast = LANStoreSnapshot.broadcastInterfaces()
         return Set(routers.keys).union(wifiNames).sorted().compactMap { name in
-            guard let interface = IPv6Address("ff02::1%\(name)")?.interface,
-                  interface.name == name, interface.type == .wifi || interface.type == .wiredEthernet else { return nil }
+            // The same interfaces decide which store changes invalidate the result.
+            guard let interface = LANStoreSnapshot.lanInterface(named: name, broadcast: broadcast) else { return nil }
             let ssidBytes = canReadSSID && interface.type == .wifi ? wifi.interface(withName: name)?.ssidData() : nil
             let ssid = ssidBytes.flatMap { String(data: $0, encoding: .utf8) }
             let gateways = LANGatewayNeighbors.resolve(ips: routers[name, default: []], on: interface.index)
@@ -230,6 +252,60 @@ final class LANConnectionMonitor: NSObject, ObservableObject, CLLocationManagerD
 extension LANConnectionMonitor: CWEventDelegate {
     nonisolated func ssidDidChangeForWiFiInterface(withName interfaceName: String) {
         Task { @MainActor in invalidate() }
+    }
+}
+#endif
+
+#if os(macOS)
+/// The dynamic-store values that can change which LAN a Wi-Fi or wired Ethernet
+/// interface reaches. LANConnectionMonitor discards its allowed interfaces only
+/// when these change, so a tunnel or an unrelated interface leaves the Bonjour
+/// service and the offers in progress alone.
+struct LANStoreSnapshot: Equatable {
+    /// The AirPort fields that identify the network or show whether the radio is on.
+    /// The others (Busy, CHANNEL, Bluetooth audio, AWDL) follow scans and nearby devices.
+    static let airPortNetworkFields: Set<String> = ["SSID", "SSID_STR", "BSSID", "Power Status"]
+
+    private var values: [String: NSDictionary] = [:]
+
+    init() {}
+
+    /// `isLANInterface` tells which interfaces the allowed-LAN rules can match.
+    init(_ store: [String: Any], isLANInterface: (String) -> Bool) {
+        for (key, value) in store {
+            guard let state = value as? [String: Any] else { continue }
+            // State:/Network/Interface/<name>/Link or AirPort; State:/Network/Service/<id>/IPv4 or IPv6.
+            let path = key.split(separator: "/", omittingEmptySubsequences: false)
+            let name = path.count == 5 && path[2] == "Interface"
+                ? String(path[3]) : state[kSCPropInterfaceName as String] as? String
+            // A service that names no interface may still be on the LAN.
+            guard name.map(isLANInterface) ?? true else { continue }
+            values[key] = (path.last == "AirPort" ? state.filter { Self.airPortNetworkFields.contains($0.key) } : state) as NSDictionary
+        }
+    }
+
+    /// A Wi-Fi or wired Ethernet interface that can share a LAN with the iPhone. A tunnel,
+    /// such as Xcode's to a paired iPhone, reports the type of the interface it runs over,
+    /// so the interface must also be listed in `broadcast`.
+    static func lanInterface(named name: String, broadcast: Set<String>) -> NWInterface? {
+        guard broadcast.contains(name), let interface = IPv6Address("ff02::1%\(name)")?.interface,
+              interface.name == name, interface.type == .wifi || interface.type == .wiredEthernet else { return nil }
+        return interface
+    }
+
+    /// Interfaces with a broadcast link layer. A point-to-point tunnel has none, and
+    /// one that is detaching may no longer be listed at all.
+    static func broadcastInterfaces() -> Set<String> {
+        var head: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&head) == 0, let head else { return [] }
+        defer { freeifaddrs(head) }
+        var names = Set<String>()
+        var cursor: UnsafeMutablePointer<ifaddrs>? = head
+        while let node = cursor {
+            if node.pointee.ifa_flags & UInt32(IFF_BROADCAST) != 0 { names.insert(String(cString: node.pointee.ifa_name)) }
+            cursor = node.pointee.ifa_next
+        }
+        return names
     }
 }
 #endif

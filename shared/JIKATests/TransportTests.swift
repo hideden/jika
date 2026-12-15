@@ -460,10 +460,11 @@ final class TransportTests: XCTestCase {
         host.onScreenAudioRequested = { enabled in
             if enabled { start.fulfill() } else { stop.fulfill() }
         }
-        viewer.onScreenAudioPacket = { data in
-            XCTAssertEqual(data, packet)
+        viewer.onScreenAudioPacket = { frame in
+            XCTAssertEqual(frame.data, packet)
+            XCTAssertEqual(frame.sequence, 3)
             do {
-                let decoded = try decoder.decode(data)
+                let decoded = try decoder.decode(frame.data)
                 XCTAssertGreaterThan(decoded?.frameLength ?? 0, 0)
             } catch {
                 XCTFail("Screen audio decode failed: \(error)")
@@ -478,11 +479,83 @@ final class TransportTests: XCTestCase {
         XCTAssertFalse(host.screenAudioRequested)
         try await viewer.requestScreenAudio(true, screenID: id)
         await fulfillment(of: [start], timeout: 5)
-        try await host.sendScreenAudioPacket(packet, screenID: id)
+        try await host.sendScreenAudioPacket(packet, advance: 3, screenID: id)
         await fulfillment(of: [received], timeout: 5)
+        try await exerciseScreenMicrophone(viewer: viewer, host: host, screenID: id, downlink: packet)
+        #if os(macOS)
+        try await exerciseRegisteredMacMicrophone(viewer: viewer, host: host, screenID: id)
+        #endif
+        let continued = expectation(description: "Viewer still receives Mac audio after microphone stops")
+        viewer.onScreenAudioPacket = { frame in
+            XCTAssertEqual(frame.sequence, 5)
+            XCTAssertEqual(frame.data, packet)
+            continued.fulfill()
+        }
+        try await host.sendScreenAudioPacket(packet, screenID: id)
+        await fulfillment(of: [continued], timeout: 5)
         try await viewer.requestScreenAudio(false, screenID: id)
         await fulfillment(of: [stop], timeout: 5)
         await viewer.closeRegisteredScreen(id)
+    }
+
+    @MainActor
+    private func exerciseScreenMicrophone(viewer: Transport, host: Transport, screenID: UUID, downlink: Data) async throws {
+        let request = expectation(description: "Host receives the microphone request")
+        let accepted = expectation(description: "Viewer receives the host's acceptance")
+        let received = expectation(description: "Host receives the synthetic microphone data")
+        let listening = expectation(description: "Viewer receives Mac audio while sending its microphone")
+        let ended = expectation(description: "Viewer stops sending when host revokes acceptance")
+        let packet = Data(repeating: 0x55, count: 640)
+        viewer.onScreenAudioPacket = { frame in
+            XCTAssertEqual(frame.sequence, 4)
+            XCTAssertEqual(frame.data, downlink)
+            listening.fulfill()
+        }
+        var viewerAccepted = false
+        host.onScreenMicrophoneRequest = { if $0 { request.fulfill() } }
+        viewer.onScreenMicrophoneAccepted = {
+            viewerAccepted = true
+            accepted.fulfill()
+        }
+        host.onScreenMicrophonePacket = { frame in
+            XCTAssertEqual(frame.sequence, UInt32.max)
+            XCTAssertEqual(frame.data, packet)
+            received.fulfill()
+        }
+        viewer.onScreenMicrophoneUnavailable = { ended.fulfill() }
+        defer {
+            host.onScreenMicrophoneRequest = nil
+            host.onScreenMicrophonePacket = nil
+            viewer.onScreenMicrophoneAccepted = nil
+            viewer.onScreenMicrophoneUnavailable = nil
+            viewer.onScreenAudioPacket = nil
+        }
+
+        try await viewer.requestScreenMicrophone(true, screenID: screenID)
+        await fulfillment(of: [request], timeout: 5)
+        XCTAssertFalse(viewerAccepted)
+        let revision = host.screenMicrophoneRequestRevision
+        try await host.acceptScreenMicrophone(true, screenID: screenID, revision: revision)
+        await fulfillment(of: [accepted], timeout: 5)
+        XCTAssertNil(viewer.screenMicrophoneFailureReason)
+        try await viewer.sendScreenMicrophonePacket(packet, sequence: .max, screenID: screenID)
+        try await host.sendScreenAudioPacket(downlink, screenID: screenID)
+        await fulfillment(of: [received, listening], timeout: 5)
+        try await host.acceptScreenMicrophone(false, screenID: screenID, revision: revision, reason: "device")
+        await fulfillment(of: [ended], timeout: 5)
+        XCTAssertEqual(viewer.screenMicrophoneFailureReason, "device")
+
+        let retry = expectation(description: "Host receives a new microphone request")
+        let denied = expectation(description: "Viewer sees the reason before media opens")
+        host.onScreenMicrophoneRequest = { if $0 { retry.fulfill() } }
+        viewer.onScreenMicrophoneUnavailable = { denied.fulfill() }
+        try await viewer.requestScreenMicrophone(true, screenID: screenID)
+        await fulfillment(of: [retry], timeout: 5)
+        XCTAssertNil(viewer.screenMicrophoneFailureReason)
+        try await host.acceptScreenMicrophone(false, screenID: screenID, revision: revision, reason: "stopped")
+        try await host.acceptScreenMicrophone(false, screenID: screenID, reason: "disabled")
+        await fulfillment(of: [denied], timeout: 5)
+        XCTAssertEqual(viewer.screenMicrophoneFailureReason, "disabled")
     }
 }
 

@@ -75,13 +75,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "JIKA uses the microphone when you tap it to dictate a draft."
+            "value": "JIKA uses the microphone when you dictate a draft or turn on microphone sharing with your Mac."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "音声入力下書きのマイクを押したときに、話した内容を取り込むために使用します。"
+            "value": "音声で下書きを入力するとき、または画面共有でマイクをオンにしてMacに音声を送るときに使用します。"
           }
         }
       }

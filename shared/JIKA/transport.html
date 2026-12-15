@@ -47,6 +47,15 @@
     const clipboardFrameLimit = 16 * 1024; // One base64-encoded 12 KiB chunk.
     const screenAudioPrefix = "jika-screen-audio-v1/";
     const maxScreenAudioBytes = 1276; // ScreenAudioFormat.maxPayload, one Opus frame.
+    // One native jitter window (2 s plus 10 packets of headroom) in either direction.
+    const audioPacketWindow = 110;
+    const audioPacketsPerSecond = 120;
+    const microphoneRequestPrefix = "jika-mic-request-v1/";
+    const microphoneMediaPrefix = "jika-mic-pcm-v1/";
+    const microphoneFailureReasons = new Set(["disabled", "screen", "unsupported", "busy", "device",
+        "permission", "timeout", "stopped"]);
+    const microphoneBytes = 640; // 20 ms, mono 16 kHz signed little-endian PCM.
+    const microphoneSendLimit = 10 * (microphoneBytes + 4); // One 200 ms capture burst.
     const cursorModePrefix = "cursor-mode/";
     const cursorPositionPrefix = "cursor-position/";
     // Match GuestInputFrame.maximumBytes. The envelope can escape the input a second time.
@@ -69,7 +78,7 @@
     let active = null;
     let latestToken = 0;
 
-    function emit(session, event, value = "", networkInterrupted = false) {
+    function emit(session, event, value = "", networkInterrupted = false, videoKeyFrame = false) {
         if (active === session) {
             const message = {
                 token: session.token, event, value, screenID: session.registeredScreenID || "", networkInterrupted
@@ -83,6 +92,10 @@
             if (event === "guestScreenAudioPacket" || event === "guestScreenAudioRequested") {
                 message.audioRevision = session.screenAudioRevision;
             }
+            if (event === "guestScreenAudioPacket") message.audioSequence = session.screenAudioSequence;
+            if (event.startsWith("guestScreenMicrophone")) message.microphoneRevision = session.microphoneRevision;
+            if (event === "guestScreenMicrophonePacket") message.microphoneSequence = session.microphone.sequence;
+            if (event === "guestVideoPacket") message.videoKeyFrame = videoKeyFrame;
             if (event.startsWith("guestClipboard") && session.clipboard) {
                 message.clipboardRevision = Number(session.clipboard.protocol);
                 message.clipboardGrant = session.clipboardGrant;
@@ -228,6 +241,7 @@
         stopGatewayMapping(session);
         closeClipboard(session);
         closeScreenAudio(session);
+        closeScreenMicrophone(session);
         active = null;
         finishRouteRecovery(session);
         clearTimeout(session.expiry);
@@ -300,6 +314,7 @@
         session.route = "";
         closeClipboard(session);
         closeScreenAudio(session, true);
+        closeScreenMicrophone(session);
         clearHeldTerminalRetry(session);
         session.guestVideoNeedsKeyframe = true;
         if (session.role === "offer" && session.terminalOutbound) {
@@ -395,6 +410,10 @@
             }
         };
         pc.ondatachannel = ({ channel }) => {
+            if (channel.label.startsWith(microphoneRequestPrefix) || channel.label.startsWith(microphoneMediaPrefix)) {
+                receiveMicrophoneChannel(session, channel);
+                return;
+            }
             if (channel.label.startsWith(screenAudioPrefix)) {
                 // Opening the optional channel is the viewer's opt-in. Newer toggles
                 // supersede delayed DCEP opens across unordered SCTP streams.
@@ -1885,7 +1904,11 @@
                 const grant = frame.slice(screenGrantPrefix.length);
                 if (frame.startsWith(screenGrantPrefix) && (!grant || validGuestGrant(grant))) {
                     session.remoteScreenGrant = grant;
-                    if (grant !== session.subscriptionGrant) { closeClipboard(session); closeScreenAudio(session); }
+                    if (grant !== session.subscriptionGrant) {
+                        closeClipboard(session);
+                        closeScreenAudio(session);
+                        closeScreenMicrophone(session);
+                    }
                     if (session.route || !grant) emit(session, "registeredScreenGrant", grant);
                     return;
                 }
@@ -2019,6 +2042,133 @@
             : session.subscriptionGrant === session.remoteScreenGrant;
     }
 
+    function microphoneAuthorized(session) {
+        return screenAudioAuthorized(session) && sharedScreenAwake(session);
+    }
+
+    function closeScreenMicrophone(session, notifyViewer = true, reason = "") {
+        const mic = session.microphone;
+        if (!mic) return;
+        session.microphone = null;
+        clearTimeout(mic.timer);
+        if (session.role === "offer" && notifyViewer) emit(session, "guestScreenMicrophoneUnavailable", reason);
+        if (session.role === "answer" && mic.requested) emit(session, "guestScreenMicrophoneRequest", "0");
+        if (session.role === "answer" && mic.request.readyState === "open" && microphoneFailureReasons.has(reason)) {
+            // The two channels close independently. Drop incoming PCM immediately,
+            // but let the viewer close both after reading the reliable reason.
+            // Older viewers also close on any request-channel message.
+            try {
+                sendData(session, mic.request, reason);
+                const expiry = setTimeout(() => {
+                    mic.media?.close();
+                    mic.request.close();
+                }, 2000);
+                mic.request.onclose = () => {
+                    clearTimeout(expiry);
+                    mic.media?.close();
+                };
+                return;
+            } catch {
+                // A broken control channel still needs local teardown.
+            }
+        }
+        mic.media?.close();
+        mic.request.close();
+    }
+
+    function receiveMicrophoneChannel(session, channel) {
+        const scope = session.registeredScreenID || "guest";
+        const revision = Number(channel.protocol);
+        if (microphoneAuthorized(session) && Number.isSafeInteger(revision) && revision > 0 &&
+            String(revision) === channel.protocol && channel.maxPacketLifeTime === null) {
+            if (session.role === "answer" && channel.label === microphoneRequestPrefix + scope &&
+                channel.ordered && channel.maxRetransmits === null && revision > (session.microphoneRevision || 0)) {
+                attachMicrophoneRequest(session, channel, revision);
+                return;
+            }
+            const mic = session.microphone;
+            if (session.role === "offer" && channel.label === microphoneMediaPrefix + scope &&
+                !channel.ordered && channel.maxRetransmits === 0 && mic && !mic.media &&
+                session.microphoneRevision === revision) {
+                attachMicrophoneMedia(session, mic, channel);
+                return;
+            }
+        }
+        channel.close();
+    }
+
+    function attachMicrophoneRequest(session, request, revision) {
+        closeScreenMicrophone(session, false);
+        session.microphoneRevision = revision;
+        const mic = {request, media: null, requested: false, accepted: false, sequence: 0};
+        session.microphone = mic;
+        const close = reason => { if (session.microphone === mic) closeScreenMicrophone(session, true, reason); };
+        mic.timer = setTimeout(() => close("timeout"), 15000);
+        request.onclose = request.onerror = () => close();
+        request.onmessage = ({data}) => {
+            if (session.microphone !== mic) return;
+            if (session.role === "offer" && typeof data === "string" && data.length <= 12 && microphoneFailureReasons.has(data)) {
+                countReceived(session, data);
+                close(data);
+            } else close();
+        };
+        request.onopen = () => {
+            if (session.microphone !== mic) return;
+            if (!microphoneAuthorized(session)) { close("screen"); return; }
+            if (session.role === "answer" && !mic.requested) {
+                mic.requested = true;
+                emit(session, "guestScreenMicrophoneRequest", "1");
+            }
+            openMicrophoneMedia(session, mic);
+        };
+        if (request.readyState === "open") request.onopen();
+    }
+
+    // Only an accepting host opens the media channel. Its reliable DCEP handshake
+    // confirms consent before the viewer requests microphone access or emits any PCM.
+    function openMicrophoneMedia(session, mic) {
+        if (mic.accepted || mic.request.readyState !== "open" || mic.media?.readyState !== "open") return;
+        if (!microphoneAuthorized(session)) { closeScreenMicrophone(session, true, "screen"); return; }
+        mic.accepted = true;
+        clearTimeout(mic.timer);
+        if (session.role === "offer") emit(session, "guestScreenMicrophoneAccepted");
+    }
+
+    function attachMicrophoneMedia(session, mic, channel) {
+        mic.media = channel;
+        channel.binaryType = "arraybuffer";
+        const close = () => { if (session.microphone === mic) closeScreenMicrophone(session); };
+        channel.onclose = channel.onerror = close;
+        channel.onopen = () => { if (session.microphone === mic) openMicrophoneMedia(session, mic); };
+        const takeCredit = packetBudget(audioPacketWindow, audioPacketsPerSecond);
+        const received = new Set();
+        let newest;
+        channel.onmessage = ({data}) => {
+            if (session.microphone !== mic) return;
+            if (session.role !== "answer" || !mic.accepted || !microphoneAuthorized(session) ||
+                !(data instanceof ArrayBuffer) || data.byteLength !== microphoneBytes + 4) {
+                close();
+                return;
+            }
+            countReceived(session, data);
+            const sequence = new DataView(data).getUint32(0);
+            // The native queue owns the playout deadline. Forward reordered and
+            // late packets once within its window, including across UInt32 wrap.
+            const distance = newest === undefined ? 1 : (sequence - newest) | 0;
+            if (distance <= -audioPacketWindow || received.has(sequence) || !takeCredit()) return;
+            if (distance > 0) {
+                newest = sequence;
+                for (const previous of received) {
+                    if (((newest - previous) >>> 0) >= audioPacketWindow) received.delete(previous);
+                }
+            }
+            received.add(sequence);
+            mic.sequence = sequence;
+            emit(session, "guestScreenMicrophonePacket", btoa(String.fromCharCode(...new Uint8Array(data, 4))));
+        };
+        if (channel.readyState === "open") channel.onopen();
+    }
+
     function closeScreenAudio(session, unavailable = false) {
         const channel = session.screenAudio;
         if (!channel) return;
@@ -2052,7 +2202,7 @@
         channel.onclose = channel.onerror = () => {
             if (session.screenAudio === channel) closeScreenAudio(session, true);
         };
-        const takeCredit = packetBudget(12, 120);
+        const takeCredit = packetBudget(audioPacketWindow, audioPacketsPerSecond);
         channel.onmessage = ({data}) => {
             if (session.screenAudio !== channel || !screenAudioAuthorized(session)) return;
             if (session.role !== "offer" || !(data instanceof ArrayBuffer) ||
@@ -2061,10 +2211,9 @@
                 return;
             }
             countReceived(session, data);
-            const sequence = new DataView(data).getUint32(0);
-            const distance = (sequence - session.screenAudioSequence) >>> 0;
-            if (!distance || distance >= 0x80000000 || !takeCredit()) return;
-            session.screenAudioSequence = sequence;
+            // Only the native playout queue knows which packets missed their deadline.
+            if (!takeCredit()) return;
+            session.screenAudioSequence = new DataView(data).getUint32(0);
             emit(session, "guestScreenAudioPacket", btoa(String.fromCharCode(...new Uint8Array(data, 4))));
         };
         if (channel.readyState === "open") channel.onopen();
@@ -2240,6 +2389,7 @@
                 if (!session.screenAvailable) {
                     closeClipboard(session);
                     closeScreenAudio(session);
+                    closeScreenMicrophone(session);
                     session.displayAsleep = session.announcedDisplayAsleep = undefined;
                     discardCursorPosition(session);
                 }
@@ -2257,6 +2407,7 @@
                 session.displayAsleep = data === guestDisplayAsleep;
                 if (session.displayAsleep) closeClipboard(session);
                 if (session.displayAsleep) {
+                    closeScreenMicrophone(session);
                     discardCursorPosition(session);
                     session.guestVideoNeedsKeyframe = true;
                 }
@@ -2350,6 +2501,7 @@
 
     function closeRegisteredScreen(session, id) {
         if (active !== session || session.registeredScreenID !== id) return;
+        closeScreenMicrophone(session);
         closeClipboard(session);
         closeScreenAudio(session);
         clearTimeout(session.screenOpenTimeout);
@@ -2626,11 +2778,18 @@
         session.guestVideoNeedsKeyframe = false;
         if (keyFrame) session.localKeyframePending = false;
 
+        emit(session, "guestVideoPacket", encodeVideoBytes(packet.bytes), false, keyFrame === 1);
+    }
+
+    // Keep the same Base64 bridge on older WebKit. Avoid building an extra
+    // binary string and expanding each byte into an argument on newer engines.
+    function encodeVideoBytes(bytes) {
+        if (typeof bytes.toBase64 === "function") return bytes.toBase64();
         const characters = [];
-        for (let index = 0; index < packet.bytes.length; index += 8192) {
-            characters.push(String.fromCharCode(...packet.bytes.subarray(index, index + 8192)));
+        for (let index = 0; index < bytes.length; index += 8192) {
+            characters.push(String.fromCharCode(...bytes.subarray(index, index + 8192)));
         }
-        emit(session, "guestVideoPacket", btoa(characters.join("")));
+        return btoa(characters.join(""));
     }
 
     function guestVideoChannel(session, role) {
@@ -2926,6 +3085,62 @@
             }
             return "sent";
         },
+        requestScreenMicrophone(token, {enabled, revision}) {
+            const session = current(token);
+            const next = Number(revision);
+            if (session.role !== "offer" || !Number.isSafeInteger(next) || next < 1 ||
+                (enabled !== "0" && enabled !== "1")) throw Error("transport.screen.connection.missing");
+            if (next <= (session.microphoneRevision || 0)) return;
+            closeScreenMicrophone(session, false);
+            session.microphoneRevision = next;
+            if (enabled === "0") return;
+            if (!microphoneAuthorized(session)) {
+                emit(session, "guestScreenMicrophoneUnavailable", "screen");
+                return;
+            }
+            const request = session.pc.createDataChannel(microphoneRequestPrefix + (session.registeredScreenID || "guest"),
+                {ordered: true, protocol: String(next)});
+            attachMicrophoneRequest(session, request, next);
+        },
+        acceptScreenMicrophone(token, {allowed, revision, reason}) {
+            const session = current(token), mic = session.microphone;
+            if (session.role !== "answer" || !mic?.requested || revision !== mic.request.protocol) return;
+            if (!microphoneAuthorized(session)) { closeScreenMicrophone(session, true, "screen"); return; }
+            if (allowed !== "1") { closeScreenMicrophone(session, true, reason); return; }
+            if (!mic.media) {
+                try {
+                    const channel = session.pc.createDataChannel(microphoneMediaPrefix + (session.registeredScreenID || "guest"),
+                        {ordered: false, maxRetransmits: 0, protocol: revision});
+                    attachMicrophoneMedia(session, mic, channel);
+                } catch (error) {
+                    closeScreenMicrophone(session);
+                    throw error;
+                }
+            }
+        },
+        sendScreenMicrophonePacket(token, {packet, revision, sequence}) {
+            const session = current(token), mic = session.microphone;
+            if (session.role !== "offer" || !mic?.accepted || mic.request.protocol !== revision ||
+                mic.media.readyState !== "open" || !microphoneAuthorized(session)) return;
+            if (sequence !== undefined && (!Number.isInteger(sequence) || sequence < 0 || sequence > 0xffffffff)) {
+                throw Error("transport.screen.data.size");
+            }
+            // Keep the capture clock even if the sender dropped or coalesced buffers.
+            mic.sequence = sequence ?? ((mic.sequence + 1) >>> 0);
+            if (mic.media.bufferedAmount + microphoneBytes + 4 > microphoneSendLimit) return;
+            if (typeof packet !== "string" || packet.length !== 4 * Math.ceil(microphoneBytes / 3)) {
+                throw Error("transport.screen.data.size");
+            }
+            const decoded = atob(packet);
+            if (decoded.length !== microphoneBytes) throw Error("transport.screen.data.size");
+            const frame = new Uint8Array(microphoneBytes + 4);
+            new DataView(frame.buffer).setUint32(0, mic.sequence);
+            for (let i = 0; i < microphoneBytes; i++) frame[i + 4] = decoded.charCodeAt(i);
+            try { sendData(session, mic.media, frame.buffer); }
+            catch (error) {
+                if (error?.name !== "OperationError") closeScreenMicrophone(session);
+            }
+        },
         requestScreenAudio(token, {enabled, revision}) {
             const session = current(token);
             const next = Number(revision);
@@ -2940,7 +3155,7 @@
                 {ordered: false, maxRetransmits: 0, protocol: String(next)});
             attachScreenAudio(session, channel);
         },
-        sendScreenAudioPacket(token, {packet, revision}) {
+        sendScreenAudioPacket(token, {packet, revision, advance = 1}) {
             const session = current(token), channel = session.screenAudio;
             if (session.role !== "answer" || !session.screenAudioCapturing || !screenAudioAuthorized(session) ||
                 channel?.readyState !== "open" || channel.protocol !== revision) return;
@@ -2949,10 +3164,11 @@
             }
             const data = atob(packet);
             if (!data.length || data.length > maxScreenAudioBytes) throw Error("transport.screen.data.size");
-            // Drop instead of queuing stale sound behind a slow link.
+            // Preserve the v1 wire header. Both capture eviction and congestion consume time.
+            if (!Number.isInteger(advance) || advance < 1 || advance > 0xffffffff) throw Error("transport.screen.data.size");
+            session.screenAudioSequence = (session.screenAudioSequence + advance) >>> 0;
             if (channel.bufferedAmount > 2 * (data.length + 4)) return;
             const frame = new Uint8Array(data.length + 4);
-            session.screenAudioSequence = (session.screenAudioSequence + 1) >>> 0;
             new DataView(frame.buffer).setUint32(0, session.screenAudioSequence);
             for (let index = 0; index < data.length; index++) frame[index + 4] = data.charCodeAt(index);
             try { sendData(session, channel, frame.buffer); }
@@ -3159,7 +3375,7 @@
                 (keyFrame !== "0" && keyFrame !== "1")) {
                 throw Error("transport.screen.data.format");
             }
-            const data = atob(packet);
+            const data = typeof Uint8Array.fromBase64 === "function" ? Uint8Array.fromBase64(packet) : atob(packet);
             if (data.length < 4 || data.length > maxGuestVideoPacketBytes) {
                 throw Error("transport.screen.data.size");
             }
@@ -3191,7 +3407,11 @@
                     header.setUint32(4, data.length);
                     header.setUint16(8, index);
                     header.setUint8(10, Number(keyFrame));
-                    for (let byte = 0; byte < size; byte++) chunk[guestHeaderBytes + byte] = data.charCodeAt(start + byte);
+                    if (typeof data === "string") {
+                        for (let byte = 0; byte < size; byte++) chunk[guestHeaderBytes + byte] = data.charCodeAt(start + byte);
+                    } else {
+                        chunk.set(data.subarray(start, start + size), guestHeaderBytes);
+                    }
                     sendData(session, channel, chunk.buffer);
                 }
             } catch (error) {
@@ -3224,6 +3444,7 @@
             if (!session.screenAvailable) {
                 closeClipboard(session);
                 closeScreenAudio(session);
+                closeScreenMicrophone(session);
                 session.displayAsleep = undefined;
                 discardCursorPosition(session);
             }
@@ -3238,6 +3459,7 @@
                 throw Error("transport.screen.connection.missing");
             }
             session.displayAsleep = asleep === "1";
+            if (session.displayAsleep) closeScreenMicrophone(session);
             if (session.displayAsleep) closeClipboard(session);
             if (session.displayAsleep) discardCursorPosition(session);
             session.guestVideoNeedsKeyframe = true;

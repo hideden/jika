@@ -267,6 +267,7 @@ struct MacPreferencesView: View {
                         if blocked { GuestScreenInput.releaseHeldInput() }
                     }
                     MacScreenAudioPreferenceToggle()
+                    MacScreenMicrophonePreferences()
                 } header: { Text("device.this.mac") }
                 Section("screen.keyboard.section") {
                     Toggle(isOn: $sendShortcuts) {

@@ -366,6 +366,9 @@ struct ReceiverScreenControls: View {
                 if let hostedScreen { HostedScreenAudioNote(screen: hostedScreen, showsHint: showsLevelNote) }
                 else if showsLevelNote { ScreenAudioNote() }
             }
+            if let hostedScreen {
+                HostedScreenMicrophoneControls(microphone: hostedScreen.microphone)
+            }
             if let permissionIssue {
                 Text(permissionIssue.message).font(.caption).foregroundStyle(JIKAStyle.danger)
                     .fixedSize(horizontal: false, vertical: true)
@@ -465,6 +468,38 @@ private struct HostedScreenAudioNote: View {
 
     var body: some View {
         ScreenAudioNote(sending: screen.isSendingScreenAudio, showsHint: showsHint)
+    }
+}
+
+@MainActor
+private struct HostedScreenMicrophoneControls: View {
+    @ObservedObject var microphone: ScreenMicrophoneSession
+
+    var body: some View {
+        if microphone.state != .off {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(microphone.state == .active ? L("screen.microphone.receiving") : L("screen.microphone.preparing"),
+                      systemImage: "mic.fill")
+                    .foregroundStyle(JIKAStyle.warning)
+                if microphone.state == .active {
+                    Text("screen.microphone.receiving.hint")
+                        .foregroundStyle(JIKAStyle.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Button("screen.microphone.stop", action: microphone.stop)
+                    .buttonStyle(.link)
+                    .accessibilityIdentifier("host.screen.microphone.stop")
+            }
+            .font(.caption)
+            .frame(width: MacServicePicker.width, alignment: .leading)
+        }
+        if let message = microphone.message {
+            Text(verbatim: message)
+                .font(.caption)
+                .foregroundStyle(JIKAStyle.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: MacServicePicker.width, alignment: .leading)
+        }
     }
 }
 

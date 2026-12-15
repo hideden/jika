@@ -80,10 +80,13 @@ struct DebugLogDocument: FileDocument {
     let data: Data
     let filename: String
 
-    init(text: String) {
+    init(text: String, savedAt date: Date = .now, timeZone: TimeZone = .autoupdatingCurrent) {
         data = Data(text.utf8)
-        let date = ISO8601DateFormatter().string(from: .now).replacingOccurrences(of: ":", with: "-")
-        filename = "JIKA-debug-\(date).txt"
+        // Local time like the lines inside, whose header also carries the UTC offset.
+        // Finder would show a colon in a file name as a slash.
+        let local = date.formatted(Date.ISO8601FormatStyle(timeZone: timeZone).year().month().day()
+            .time(includingFractionalSeconds: false))
+        filename = "JIKA-debug-\(local.replacingOccurrences(of: ":", with: "-")).txt"
     }
 
     init(configuration: ReadConfiguration) throws {

@@ -11,7 +11,7 @@ JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです
 - 使い方：[ドキュメント](https://jika.hideden.dev/docs/)（[困ったときは](https://jika.hideden.dev/docs/#troubleshooting)）
 - 質問・不具合の報告：[GitHub Issues](https://github.com/hideden/jika/issues) または [Discord](https://discord.gg/way3w8HHer)
 
-このリポジトリには、macOS 版 1.0.0（ビルド 141）と iOS 版 1.0.0（ビルド 157）のソース、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+このリポジトリには、macOS 版 1.1.0（ビルド 149）と iOS 版 1.1.0（ビルド 165）のソース、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
 
 ## 自分でビルドする
 
@@ -89,9 +89,9 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 
 ### デバッグログの読み方
 
-ログは、iPhone・iPad では「設定」→「サポート」→「デバッグログ」、Mac では「設定」→「デバッグログ」の「ログを保存」で書き出します。ファイル名は `JIKA-debug-<日時>.txt` です。ログはメモリ上にだけあり、起動中の最新1,000件を保持して、JIKA を終了すると消えます。記録するのは [GuestDiagnostics.swift](shared/JIKA/GuestDiagnostics.swift) の `DebugLogStore` です。
+ログは、iPhone・iPad では「設定」→「サポート」→「デバッグログ」、Mac では「設定」→「デバッグログ」の「ログを保存」で書き出します。ファイル名は `JIKA-debug-<日時>.txt` です。ログはメモリ上にだけあり、最大1,000件・合計8 MBを上限に新しいものから保持し、JIKA を終了すると消えます。記録するのは [GuestDiagnostics.swift](shared/JIKA/GuestDiagnostics.swift) の `DebugLogStore` です。
 
-- 先頭の数行は、アプリのバージョンとビルド、OS、書き出した日時です。そのあとの各行は、UTC の時刻、イベント名、`key=value` の項目です。2文字下げた行は詳細で、SDP、ICE 候補、WebRTC の統計（JSON）が入ります。
+- 先頭の数行は、アプリのバージョンとビルド、OS、書き出した日時です。そのあとの各行は、端末の現地時刻（UTC からの時差付き）、イベント名、`key=value` の項目です。2文字下げた行は詳細で、SDP、ICE 候補、WebRTC の統計（JSON）が入ります。
 - 接続には2台の端末が関わります。両側のログがあると、片側だけよりずっと多くのことが分かります。`session=<UUID>` は1回の試行で両側に共通です。`connection=<id>` は、片側の端末で1本の WebRTC 接続に属する `ice.*` の行をまとめます。
 - イベントを書いているコードは、イベント名でソースを検索すると見つかります（例：`push.offer.send`、`"ice.failure"`）。
 

@@ -11,7 +11,7 @@ JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the termi
 - How to use JIKA: [User guide](https://jika.hideden.dev/en/docs/), including [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting)
 - Questions and bug reports: [GitHub Issues](https://github.com/hideden/jika/issues) or [Discord](https://discord.gg/way3w8HHer)
 
-This repository holds the source of JIKA for macOS 1.0.0 (build 141) and iOS 1.0.0 (build 157), the Cloudflare Worker that relays push notifications, and the website.
+This repository holds the source of JIKA for macOS 1.1.0 (build 149) and iOS 1.1.0 (build 165), the Cloudflare Worker that relays push notifications, and the website.
 
 ## Build it yourself
 
@@ -89,9 +89,9 @@ After a connection opens: terminal ([RemoteTerminalAttachment.swift](shared/JIKA
 
 ### Reading a debug log
 
-Users save the log from **Settings → Support → Debug Log** on iPhone and iPad, or **Settings → Debug Log** on the Mac. The file is named `JIKA-debug-<date>.txt`. The log is kept in memory only: up to 1,000 entries from the current launch, cleared when JIKA quits. It's written by `DebugLogStore` in [GuestDiagnostics.swift](shared/JIKA/GuestDiagnostics.swift).
+Users save the log from **Settings → Support → Debug Log** on iPhone and iPad, or **Settings → Debug Log** on the Mac. The file is named `JIKA-debug-<date>.txt`. JIKA keeps the newest entries in memory, up to 1,000 entries or 8 MB, and clears them when it quits. It's written by `DebugLogStore` in [GuestDiagnostics.swift](shared/JIKA/GuestDiagnostics.swift).
 
-- The first lines give the app version and build, the OS, and when the log was saved. After that, each line is a UTC timestamp, an event name and `key=value` fields. Lines indented by two spaces are details: SDP, ICE candidates, WebRTC statistics as JSON.
+- The first lines give the app version and build, the OS, and when the log was saved. After that, each line is a timestamp in the device’s local time with its UTC offset, an event name and `key=value` fields. Lines indented by two spaces are details: SDP, ICE candidates, WebRTC statistics as JSON.
 - A connection involves two devices. A log from each side shows much more than one. `session=<UUID>` is the same on both sides for one attempt. `connection=<id>` groups the `ice.*` lines of one WebRTC connection on one device.
 - To find the code that writes an event, search the source for the event name, for example `push.offer.send` or `"ice.failure"`.
 

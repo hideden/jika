@@ -3,6 +3,8 @@ import SwiftUI
 extension MacScreenSharingPreferences {
     static let shareAudioKey = "mac.screen.shareAudio"
     static let audioSharingDidChange = Notification.Name("jika.macScreenAudioSharingDidChange")
+    static let receiveMicrophoneKey = "mac.screen.receiveMicrophone"
+    static let microphoneDidChange = Notification.Name("jika.macScreenMicrophoneDidChange")
 
     /// Sound has always followed the screen permission, so a Mac that never chose stays on.
     static func sharesAudio(in defaults: UserDefaults = .standard) -> Bool {
@@ -13,6 +15,27 @@ extension MacScreenSharingPreferences {
         guard enabled != sharesAudio(in: defaults) else { return }
         defaults.set(enabled, forKey: shareAudioKey)
         NotificationCenter.default.post(name: audioSharingDidChange, object: defaults)
+    }
+}
+
+struct MacScreenMicrophonePreferences: View {
+    @AppStorage(MacScreenSharingPreferences.receiveMicrophoneKey) private var receivesMicrophone = false
+
+    var body: some View {
+        if #available(macOS 14.2, *) {
+            Toggle(isOn: $receivesMicrophone) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("screen.microphone.receive")
+                    Text("screen.microphone.receive.hint").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("mac.settings.screen.receiveMicrophone")
+            .onChange(of: receivesMicrophone) { _, _ in
+                NotificationCenter.default.post(name: MacScreenSharingPreferences.microphoneDidChange, object: nil)
+            }
+        } else {
+            Text("screen.microphone.os.required").font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

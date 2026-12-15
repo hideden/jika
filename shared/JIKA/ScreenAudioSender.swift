@@ -30,8 +30,12 @@ final class ScreenAudioSender {
         startup = Task { [weak self, source, transport, screenID] in
             do {
                 try Task.checkCancellation()
+                var previous: UInt32 = 0
                 try await source.start(displayID: nextDisplay, onPacket: { packet in
-                    try await transport.sendScreenAudioPacket(packet, screenID: screenID)
+                    // The channel can outlive this capture (e.g. when changing displays).
+                    let advance = packet.sequence &- previous
+                    previous = packet.sequence
+                    try await transport.sendScreenAudioPacket(packet.data, advance: advance, screenID: screenID)
                 }, onFailure: { [weak self, weak source] error in
                     guard let source else { return }
                     self?.failed(source, error: error)

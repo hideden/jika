@@ -105,7 +105,7 @@ struct ScreenFloatingMenu: View {
         case .pasteHistory: .pasteHistory
         case .settings: .menu(title: "screen.settings.title", height: 460)
         // The stream statistics take two rows of labelled values.
-        case .main, nil: .menu(title: "screen.sharing.title", height: 286 + (target == nil ? 0 : ViewerMenuPasteActions.idealHeight))
+        case .main, nil: .menu(title: "screen.sharing.title", height: 330 + (target == nil ? 0 : ViewerMenuPasteActions.idealHeight))
         }
         let back = ViewerMenuBackButton(label: "screen.menu.back", id: "screen.controls.settings.back") { page = .main }
         return ViewerMenuPanel(layout: layout, back: page == .main ? nil : back,
@@ -134,6 +134,7 @@ struct ScreenFloatingMenu: View {
             case .main, nil:
                 if let screen {
                     ScreenAudioToggle(screen: screen)
+                    ScreenMicrophoneToggle(screen: screen, microphone: screen.microphone)
                 }
                 ViewerMenuAction("screen.settings.title", icon: "slider.horizontal.3", id: "screen.controls.settings") {
                     page = .settings
@@ -159,6 +160,35 @@ struct ScreenFloatingMenu: View {
             }
         }
         .preferredColorScheme(.dark)
+    }
+}
+
+@MainActor
+private struct ScreenMicrophoneToggle: View {
+    @ObservedObject var screen: GuestConnectionModel
+    @ObservedObject var microphone: ScreenMicrophoneSession
+
+    var body: some View {
+        Toggle(isOn: Binding(get: { microphone.state != .off }, set: { microphone.setEnabled($0) })) {
+            VStack(alignment: .leading, spacing: 3) {
+                Label("screen.microphone.send", systemImage: "mic")
+                if microphone.state == .requesting {
+                    Text("screen.microphone.preparing").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .toggleStyle(.switch)
+        .frame(minHeight: 44)
+        .padding(.horizontal, 12)
+        .disabled(!screen.canRequestScreenAudio && microphone.state == .off)
+        .accessibilityIdentifier("screen.microphone.toggle")
+        if let message = microphone.message {
+            Text(verbatim: message)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 6)
+        }
     }
 }
 #endif

@@ -4,7 +4,9 @@
 
 iPhone・iPad 版は、自分の Mac や、ゲストとして招待された Mac に接続するアプリです。Mac のターミナル、画面、共有フォルダ、`localhost` を使います。iPhone 自身を共有する機能はありません。このフォルダには、iPhone・iPad の画面、キーボード、音声入力のコードがあります。端末の登録、接続情報の交換、WebRTC の通信、ターミナルの表示、画面共有のビューアは Mac 版と共通で、[../shared/JIKA/](../shared/JIKA/) にあります。
 
-このソースは iOS 版 1.0.0（ビルド 157）です。[App Store](https://apps.apple.com/app/id6839673618) で配布しています。
+このソースは iOS 版 1.1.0（ビルド 165）です。[App Store の製品ページ](https://apps.apple.com/app/id6839673618)
+
+画面共有中の音声が途切れにくくなりました。iPhone や iPad のマイク音声を送るには、接続先の Mac（macOS 14.2 以降）の JIKA で「画面共有中に相手のマイクを受け取る」を許可します。手元の共有画面でマイクをオンにして、Mac のアプリで入力に「JIKA Microphone」を選びます。
 
 登録済みの Mac に接続している間に iOS が JIKA を終了した場合、次に開くと同じ Mac への再接続を試みます。ターミナルでは開いていたタブに戻ります。画面共有では、Mac 側の現在のアクセス許可を確かめてから画面を再び表示します。[OutgoingConnections.swift](../shared/JIKA/OutgoingConnections.swift) の `ViewerResumeTarget` と [JIKA/PhoneConnectionLifecycle.swift](JIKA/PhoneConnectionLifecycle.swift) を参照してください。
 
@@ -27,6 +29,7 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | ローカルネットワーク | テザリング・同じ Wi-Fi での直結 | [HotspotSignaling.swift](../shared/JIKA/HotspotSignaling.swift) |
 | 位置情報（正確な位置情報） | 同じネットワークでの直結に使う Wi-Fi 名の読み取り。位置情報を保存・送信することはありません | [LANConnectionMonitor.swift](../shared/JIKA/LANConnectionMonitor.swift) |
 | カメラ | 登録用 QR コードの読み取り | [QRScanner.swift](../shared/JIKA/QRScanner.swift) |
+| マイク | 共有画面でマイクをオンにしたとき、iPhone や iPad の音声を接続先の Mac に送信 | [ScreenMicrophoneCapture.swift](JIKA/ScreenMicrophoneCapture.swift) |
 | マイク、音声認識 | 端末上で音声を下書きにしてから入力する機能 | [JIKA/VoiceDraftEditor.swift](JIKA/VoiceDraftEditor.swift) |
 | Face ID | アプリのロック | [JIKA/PhoneAppLock.swift](JIKA/PhoneAppLock.swift) |
 

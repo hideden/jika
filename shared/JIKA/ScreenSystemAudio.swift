@@ -1,5 +1,6 @@
 import AVFoundation
 #if os(macOS)
+import AppKit
 import ScreenCaptureKit
 #endif
 
@@ -19,6 +20,11 @@ enum ScreenAudioFormat {
     }()
 }
 
+struct ScreenAudioPacket {
+    let sequence: UInt32
+    let data: Data
+}
+
 private enum ScreenAudioError: Error {
     case unavailable, encoding, decoding
 }
@@ -26,12 +32,91 @@ private enum ScreenAudioError: Error {
 #if os(macOS)
 @MainActor
 final class ScreenSystemAudioCapture {
+    private static let streams = NSHashTable<ScreenSystemAudioCapture>.weakObjects()
+    private static var microphoneRendererPIDs = Set<pid_t>()
+    private var displayID: CGDirectDisplayID?
+    private var launchObserver: NSObjectProtocol?
+    private var onFilterFailure: (@MainActor (Error) -> Void)?
+    private var filterUpdate: Task<Void, Error>?
+    private var startingStream: Task<Void, Error>?
     private var generation = UUID()
     private var activeStream: SCStream?
     private var output: ScreenAudioOutput?
     private var delivery: Task<Void, Never>?
 
-    func start(displayID: CGDirectDisplayID, onPacket: @escaping @MainActor (Data) async throws -> Void,
+    /// A helper may not appear in SCShareableContent at all. Include only known
+    /// other apps so a newly launched renderer can never slip into the return audio.
+    static func excludeMicrophoneRenderer(_ pid: pid_t) async throws {
+        microphoneRendererPIDs.insert(pid)
+        for capture in streams.allObjects {
+            try await capture.updateAudioFilter()
+        }
+    }
+
+    static func microphoneRendererStopped(_ pid: pid_t) {
+        microphoneRendererPIDs.remove(pid)
+        if microphoneRendererPIDs.isEmpty {
+            for capture in streams.allObjects where capture.launchObserver != nil { capture.refreshAudioFilter() }
+        }
+    }
+
+    private static func otherAppsFilter(_ display: SCDisplay, _ apps: [SCRunningApplication]) throws -> SCContentFilter {
+        let others = apps.filter {
+            !microphoneRendererPIDs.contains($0.processID) && $0.processID != getpid() && $0.bundleIdentifier != Bundle.main.bundleIdentifier
+        }
+        guard !others.isEmpty else { throw ScreenAudioError.unavailable }
+        return SCContentFilter(display: display, including: others, exceptingWindows: [])
+    }
+
+    private func updateAudioFilter() async throws {
+        guard let stream = activeStream, let displayID else { return }
+        let previous = filterUpdate
+        // Serialize restores with new sessions. A pending full-display update must
+        // finish before any new renderer is allowed to submit microphone samples.
+        let update = Task { @MainActor [weak self] in
+            _ = await previous?.result
+            guard let self, self.activeStream === stream else { return }
+            _ = await self.startingStream?.result
+            guard self.activeStream === stream else { return }
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            guard self.activeStream === stream else { return }
+            guard let display = content.displays.first(where: { $0.displayID == displayID }) else { throw ScreenAudioError.unavailable }
+            if Self.microphoneRendererPIDs.isEmpty {
+                try await stream.updateContentFilter(SCContentFilter(display: display, excludingApplications: [], exceptingWindows: []))
+                self.removeLaunchObserver()
+            } else {
+                self.observeAppLaunches()
+                try await stream.updateContentFilter(Self.otherAppsFilter(display, content.applications))
+            }
+        }
+        filterUpdate = update
+        try await update.value
+    }
+
+    private func refreshAudioFilter() {
+        let id = generation
+        Task { @MainActor [weak self] in
+            guard let self, self.generation == id else { return }
+            do { try await self.updateAudioFilter() }
+            catch { if self.generation == id { self.onFilterFailure?(error) } }
+        }
+    }
+
+    private func removeLaunchObserver() {
+        if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
+        launchObserver = nil
+    }
+
+    private func observeAppLaunches() {
+        guard launchObserver == nil else { return }
+        launchObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didLaunchApplicationNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refreshAudioFilter() }
+        }
+    }
+
+    func start(displayID: CGDirectDisplayID, onPacket: @escaping @MainActor (ScreenAudioPacket) async throws -> Void,
                onFailure: @escaping @MainActor (Error) -> Void) async throws {
         stop()
         let id = generation
@@ -40,7 +125,13 @@ final class ScreenSystemAudioCapture {
         guard let display = content.displays.first(where: { $0.displayID == displayID }) else {
             throw ScreenAudioError.unavailable
         }
-        let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        let filter: SCContentFilter
+        if !Self.microphoneRendererPIDs.isEmpty {
+            filter = try Self.otherAppsFilter(display, content.applications)
+            observeAppLaunches()
+        } else {
+            filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        }
         let configuration = SCStreamConfiguration()
         configuration.capturesAudio = true
         configuration.excludesCurrentProcessAudio = true
@@ -51,13 +142,19 @@ final class ScreenSystemAudioCapture {
         configuration.height = 2
         configuration.minimumFrameInterval = CMTime(value: 1, timescale: 1)
 
-        let packets = AsyncThrowingStream<Data, Error>.makeStream(bufferingPolicy: .bufferingNewest(4))
-        let output = ScreenAudioOutput(continuation: packets.continuation)
+        let output = ScreenAudioOutput()
+        let packets = output.packets.stream
         let stream = SCStream(filter: filter, configuration: configuration, delegate: output)
         try stream.addStreamOutput(output, type: .audio, sampleHandlerQueue: output.queue)
         self.output = output
+        self.displayID = displayID
+        self.onFilterFailure = onFailure
+        activeStream = stream
+        Self.streams.add(self)
+        let starting = Task { try await stream.startCapture() }
+        startingStream = starting
         do {
-            try await stream.startCapture()
+            try await starting.value
         } catch {
             if generation == id { stop() }
             throw error
@@ -67,10 +164,10 @@ final class ScreenSystemAudioCapture {
             try? await stream.stopCapture()
             throw CancellationError()
         }
-        activeStream = stream
+        startingStream = nil
         delivery = Task { [weak self] in
             do {
-                for try await packet in packets.stream {
+                for try await packet in packets {
                     guard self?.generation == id, !Task.isCancelled else { return }
                     try await onPacket(packet)
                 }
@@ -84,9 +181,15 @@ final class ScreenSystemAudioCapture {
 
     func stop() {
         generation = UUID()
+        Self.streams.remove(self)
+        filterUpdate = nil
+        startingStream = nil
+        removeLaunchObserver()
+        onFilterFailure = nil
+        displayID = nil
         delivery?.cancel()
         delivery = nil
-        output?.continuation.finish()
+        output?.packets.continuation.finish()
         output = nil
         if let stream = activeStream {
             activeStream = nil
@@ -95,22 +198,26 @@ final class ScreenSystemAudioCapture {
     }
 
     deinit {
+        if let launchObserver { NSWorkspace.shared.notificationCenter.removeObserver(launchObserver) }
         delivery?.cancel()
-        output?.continuation.finish()
+        output?.packets.continuation.finish()
         if let stream = activeStream {
             Task { try? await stream.stopCapture() }
         }
     }
 }
 
-private final class ScreenAudioOutput: NSObject, SCStreamOutput, SCStreamDelegate {
+/// A single producer on the capture queue. Number before bufferingNewest can
+/// evict a frame, and keep the same clock if a format change replaces the encoder.
+final class ScreenAudioOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "dev.hideden.jika.screen-audio.encode")
-    let continuation: AsyncThrowingStream<Data, Error>.Continuation
-    // ScreenCaptureKit delivers audio serially on queue.
+    let packets = AsyncThrowingStream<ScreenAudioPacket, Error>.makeStream(bufferingPolicy: .bufferingNewest(4))
     private var encoder: ScreenSystemAudioEncoder?
+    private var sequence: UInt32 = 0
 
-    init(continuation: AsyncThrowingStream<Data, Error>.Continuation) {
-        self.continuation = continuation
+    func yield(_ data: Data) {
+        sequence &+= 1
+        packets.continuation.yield(ScreenAudioPacket(sequence: sequence, data: data))
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -122,15 +229,15 @@ private final class ScreenAudioOutput: NSObject, SCStreamOutput, SCStreamDelegat
                 encoder = try ScreenSystemAudioEncoder(inputFormat: format)
             }
             try sample.withAudioBufferList { buffers, _ in
-                try encoder?.append(buffers, frames: sample.numSamples) { continuation.yield($0) }
+                try encoder?.append(buffers, frames: sample.numSamples, emit: yield)
             }
         } catch {
-            continuation.finish(throwing: error)
+            packets.continuation.finish(throwing: error)
         }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        continuation.finish(throwing: error)
+        packets.continuation.finish(throwing: error)
     }
 }
 
@@ -207,6 +314,8 @@ final class ScreenSystemAudioDecoder {
         converter.primeMethod = .none
     }
 
+    func reset() { converter.reset() }
+
     func decode(_ packet: Data) throws -> AVAudioPCMBuffer? {
         let bytes = packet.count
         guard bytes > 0, bytes <= ScreenAudioFormat.maxPayload else { return nil }
@@ -234,25 +343,59 @@ final class ScreenSystemAudioDecoder {
 #if os(iOS)
 @MainActor
 enum ScreenAudioPlaybackSession {
-    private static var listeners = Set<UUID>()
+    private static var listeners: [UUID: () -> Void] = [:]
+    private(set) static weak var duplexEngine: AVAudioEngine?
+    private static var freePlayers = [AVAudioPlayerNode]()
     private static var previous: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
     private static let options: AVAudioSession.CategoryOptions = [.mixWithOthers]
 
-    static func acquire(_ listener: UUID) throws {
-        guard listeners.insert(listener).inserted else { return }
+    static func acquire(_ listener: UUID, resetEngine: @escaping () -> Void = {}) throws {
+        guard listeners[listener] == nil else { return }
+        listeners[listener] = resetEngine
         do { try updateCategory() } catch {
-            listeners.remove(listener)
+            listeners.removeValue(forKey: listener)
             throw error
         }
     }
 
     static func release(_ listener: UUID) {
-        if listeners.remove(listener) != nil { try? updateCategory() }
+        if listeners.removeValue(forKey: listener) != nil { try? updateCategory() }
     }
 
-    // Dictation temporarily owns the same session and restores its previous
-    // category when it finishes, even if listening started or stopped meanwhile.
-    static func dictationDidRestoreSession() {
+    static func resetPlaybackEngines() { listeners.values.forEach { $0() } }
+
+    // Build the playback branch before voice processing starts. Enabling listening
+    // later, or restarting the listener during a route change, reuses the same nodes.
+    static func prepareDuplexPlayback(on engine: AVAudioEngine) {
+        duplexEngine = engine
+        freePlayers = (0...listeners.count).map { _ in attachPlayer(to: engine) }
+    }
+
+    static func takeDuplexPlayer() -> AVAudioPlayerNode? {
+        guard let duplexEngine else { return nil }
+        return freePlayers.popLast() ?? attachPlayer(to: duplexEngine)
+    }
+
+    static func returnDuplexPlayer(_ player: AVAudioPlayerNode) {
+        if let duplexEngine, player.engine === duplexEngine { freePlayers.append(player) }
+    }
+
+    static func endDuplexPlayback(on engine: AVAudioEngine) {
+        guard duplexEngine === engine else { return }
+        resetPlaybackEngines()
+        freePlayers.removeAll()
+        duplexEngine = nil
+    }
+
+    private static func attachPlayer(to engine: AVAudioEngine) -> AVAudioPlayerNode {
+        let player = AVAudioPlayerNode()
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: ScreenAudioFormat.pcm)
+        return player
+    }
+
+    // Dictation and microphone forwarding temporarily own the same audio session.
+    static func recordingDidRestoreSession() {
         try? updateCategory()
         if !listeners.isEmpty, AVAudioSession.sharedInstance().category == .playback {
             try? AVAudioSession.sharedInstance().setActive(true)
@@ -279,14 +422,12 @@ enum ScreenAudioPlaybackSession {
 
 @MainActor
 final class ScreenSystemAudioPlayer {
-    private var decoder: ScreenSystemAudioDecoder?
     private var engine: AVAudioEngine?
-    private var player: AVAudioPlayerNode?
-    private var queued = 0
-    private var generation = UUID()
+    private var scheduler: ScreenAudioScheduler?
 
     #if os(iOS)
     private let listenerID = UUID()
+    private var borrowedPlayer: AVAudioPlayerNode?
     private var interrupted = false
     private var interruptionObserver: NSObjectProtocol?
 
@@ -310,58 +451,55 @@ final class ScreenSystemAudioPlayer {
     }
     #endif
 
-    func play(_ packet: Data) throws {
+    func play(_ packet: ScreenAudioPacket) throws {
         #if os(iOS)
         guard !interrupted else { return }
+        // During hardware format renegotiation, only the capture owner restarts I/O.
+        if let shared = ScreenAudioPlaybackSession.duplexEngine, !shared.isRunning { return }
         #endif
-        if decoder == nil { decoder = try ScreenSystemAudioDecoder() }
-        guard let pcm = try decoder?.decode(packet) else { return }
         if engine?.isRunning != true { try startEngine() }
-        guard let player else { return }
-
-        // Drop buffered history after a burst and resume close to live audio.
-        if queued >= 6 {
-            generation = UUID()
-            player.stop()
-            queued = 0
-        }
-        queued += 1
-        let id = generation
-        player.scheduleBuffer(pcm, completionCallbackType: .dataConsumed) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.generation == id else { return }
-                self.queued -= 1
-            }
-        }
-        if !player.isPlaying, queued >= 2 { player.play() }
+        scheduler?.enqueue(packet)
     }
 
     private func startEngine() throws {
         stopEngine()
+        #if os(iOS)
+        try ScreenAudioPlaybackSession.acquire(listenerID) { [weak self] in self?.stopEngine() }
+        if let player = ScreenAudioPlaybackSession.takeDuplexPlayer() {
+            borrowedPlayer = player
+            self.engine = player.engine
+            self.scheduler = try ScreenAudioScheduler(player: player)
+            return
+        }
+        #endif
         let engine = AVAudioEngine()
         let player = AVAudioPlayerNode()
+        let scheduler = try ScreenAudioScheduler(player: player)
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: ScreenAudioFormat.pcm)
-        #if os(iOS)
-        try ScreenAudioPlaybackSession.acquire(listenerID)
-        #endif
         try engine.start()
         self.engine = engine
-        self.player = player
+        self.scheduler = scheduler
     }
 
     private func stopEngine() {
-        generation = UUID()
-        player?.stop()
+        scheduler?.stop()
+        scheduler = nil
+        #if os(iOS)
+        if let borrowedPlayer {
+            ScreenAudioPlaybackSession.returnDuplexPlayer(borrowedPlayer)
+            self.borrowedPlayer = nil
+        } else {
+            engine?.stop()
+        }
+        #else
         engine?.stop()
+        #endif
         engine = nil
-        player = nil
-        queued = 0
     }
 
     func stop() {
         stopEngine()
-        decoder = nil
         #if os(iOS)
         ScreenAudioPlaybackSession.release(listenerID)
         #endif

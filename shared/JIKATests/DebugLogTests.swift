@@ -23,7 +23,7 @@ final class DebugLogTests: XCTestCase {
     }
 
     func testExportIncludesHostVersionBuildOSAndOnlySingleLineEvents() throws {
-        let log = DebugLogStore()
+        let log = DebugLogStore(timeZone: try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo")))
         log.record("pairing.complete", at: Date(timeIntervalSince1970: 1_800_000_000))
         log.record("transport.failed\nspoofed event")
         log.record("transport.failed\rspoofed event")
@@ -40,8 +40,43 @@ final class DebugLogTests: XCTestCase {
         XCTAssertTrue(report.contains("\(version) (build \(build))"))
         XCTAssertTrue(report.contains("OS: \(platform) \(ProcessInfo.processInfo.operatingSystemVersionString)"))
         XCTAssertEqual(log.entries.count, 1)
-        XCTAssertTrue(report.contains("2027-01-15T08:00:00.000Z pairing.complete"))
+        XCTAssertTrue(report.contains("2027-01-15T17:00:00.000+09:00 pairing.complete"))
         XCTAssertFalse(report.contains("spoofed event"))
+    }
+
+    func testTimesFollowTheDeviceTimeZoneWithItsOffset() throws {
+        let winter = Date(timeIntervalSince1970: 1_800_000_000)
+        let summer = Date(timeIntervalSince1970: 1_815_000_000)
+        let newYork = DebugLogStore(timeZone: try XCTUnwrap(TimeZone(identifier: "America/New_York")))
+        newYork.record("session.event season=winter", at: winter)
+        newYork.record("session.event season=summer", at: summer)
+        XCTAssertEqual(newYork.entries.map(\.line), ["2027-01-15T03:00:00.000-05:00 session.event season=winter",
+                                                     "2027-07-07T18:40:00.000-04:00 session.event season=summer"])
+        XCTAssertTrue(newYork.exportText(at: winter).contains("\nExported: 2027-01-15T03:00:00-05:00\n"))
+
+        let utc = DebugLogStore(timeZone: try XCTUnwrap(TimeZone(identifier: "UTC")))
+        utc.record("session.event", at: winter)
+        XCTAssertEqual(utc.entries.map(\.line), ["2027-01-15T08:00:00.000Z session.event"])
+
+        // The default follows the setting on this Mac or iPhone.
+        let device = DebugLogStore()
+        device.record("session.event", at: winter)
+        XCTAssertEqual(device.entries.map(\.line), ["\(DebugLogStore.timestamp(winter, in: .current)) session.event"])
+        XCTAssertTrue(DebugLogStore.shared.exportText(at: winter)
+            .contains("\nExported: \(DebugLogStore.timestamp(winter, in: .current, fractionalSeconds: false))\n"))
+    }
+
+    func testSavedFileIsNamedForTheLocalTime() throws {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let tokyo = try XCTUnwrap(TimeZone(identifier: "Asia/Tokyo"))
+        XCTAssertEqual(DebugLogDocument(text: "", savedAt: date, timeZone: tokyo).filename,
+                       "JIKA-debug-2027-01-15T17-00-00.txt")
+        let kolkata = try XCTUnwrap(TimeZone(identifier: "Asia/Kolkata"))
+        XCTAssertEqual(DebugLogDocument(text: "", savedAt: date, timeZone: kolkata).filename,
+                       "JIKA-debug-2027-01-15T13-30-00.txt")
+        let local = DebugLogStore.timestamp(date, in: .current, fractionalSeconds: false).prefix(19)
+        XCTAssertEqual(DebugLogDocument(text: "", savedAt: date).filename,
+                       "JIKA-debug-\(local.replacingOccurrences(of: ":", with: "-")).txt")
     }
 
     func testExportDocumentCapturesTheCurrentUTF8ReportForSaving() throws {

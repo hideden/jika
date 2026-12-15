@@ -353,6 +353,7 @@ private final class VoiceDraftSpeech: ObservableObject {
     @Published private(set) var inputLevel: Double = 0
 
     private var sessionID: UUID?
+    private let dictationOwnerID = UUID()
     private var engine: AVAudioEngine?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognizer: SFSpeechRecognizer?
@@ -375,6 +376,7 @@ private final class VoiceDraftSpeech: ObservableObject {
 
     func start(locale: Locale) {
         guard phase == .idle else { return }
+        ScreenMicrophoneCapture.beginDictation(dictationOwnerID)
         message = nil
         permissionDenied = false
         detectedInput = false
@@ -646,6 +648,7 @@ private final class VoiceDraftSpeech: ObservableObject {
     }
 
     private func stopCapture() {
+        defer { ScreenMicrophoneCapture.endDictation(dictationOwnerID) }
         if let engine {
             engine.stop()
             engine.inputNode.removeTap(onBus: 0)
@@ -660,7 +663,7 @@ private final class VoiceDraftSpeech: ObservableObject {
         }
         try? audio.setCategory(category, mode: mode, options: options)
         previousAudioSettings = nil
-        ScreenAudioPlaybackSession.dictationDidRestoreSession()
+        ScreenAudioPlaybackSession.recordingDidRestoreSession()
     }
 
     private enum AudioError: Error { case unavailable }

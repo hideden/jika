@@ -790,6 +790,213 @@ final class TransportRecoveryTests: XCTestCase {
             """)
     }
 
+    func testViewerMicrophoneWaitsForHostBeforeSendingAndStopsOnChannelLoss() async throws {
+        try await exercise("""
+            await start("guestScreen", "offer");
+            const screen = channels.get("jika-guest-screen-v2");
+            const requestLabel = "jika-mic-request-v1/guest", mediaLabel = "jika-mic-pcm-v1/guest";
+            const request = (enabled, revision) => api.requestScreenMicrophone(token, {enabled, revision:String(revision)});
+            const media = revision => {
+                const ch = channel(mediaLabel);
+                Object.assign(ch, {protocol:String(revision), ordered:false, maxRetransmits:0, readyState:"open"});
+                pc.ondatachannel({channel:ch});
+                return ch;
+            };
+            screen.onmessage({data:"screen-started-v1"});
+            check(!channels.has(requestLabel) && media(1).readyState === "closed", "host activated idle iPhone microphone");
+            request("1", 1);
+            const declined = channels.get(requestLabel);
+            declined.readyState = "open"; declined.onopen();
+            check(!seen("guestScreenMicrophoneAccepted").length, "started recording before host approval");
+            declined.close();
+            check(seen("guestScreenMicrophoneUnavailable").at(-1)?.microphoneRevision === 1 && screen.readyState === "open",
+                  "old host declining microphone interrupted video");
+            request("1", 2);
+            const second = channels.get(requestLabel);
+            second.readyState = "open"; second.onopen();
+            check(media(1).readyState === "closed", "stale acceptance started another request");
+            const accepted = media(2);
+            check(seen("guestScreenMicrophoneAccepted").at(-1)?.microphoneRevision === 2, "missed current host approval");
+            check(!channels.has("jika-mic-status-v1/guest"), "viewer opened a legacy channel");
+            const packet = btoa("Q".repeat(640));
+            api.sendScreenMicrophonePacket(token, {packet, revision:"1"});
+            api.sendScreenMicrophonePacket(token, {packet, revision:"2"});
+            check(accepted.sent.length === 1 && new Uint8Array(accepted.sent[0]).length === 644, "invalid media frame");
+            accepted.bufferedAmount = 9 * 644;
+            api.sendScreenMicrophonePacket(token, {packet, revision:"2", sequence:7});
+            accepted.bufferedAmount = 10 * 644;
+            api.sendScreenMicrophonePacket(token, {packet, revision:"2", sequence:8});
+            accepted.bufferedAmount = 0;
+            api.sendScreenMicrophonePacket(token, {packet, revision:"2"});
+            api.sendScreenMicrophonePacket(token, {packet, revision:"2", sequence:0xffffffff});
+            api.sendScreenMicrophonePacket(token, {packet, revision:"2"});
+            check(accepted.sent.map(frame => new DataView(frame).getUint32(0)).join() === "1,7,9,4294967295,0",
+                  "lost capture clock, congestion gap or rollover");
+            for (const sequence of [-1, 0x100000000, 2.5, "4"]) {
+                let rejected = false;
+                try { api.sendScreenMicrophonePacket(token, {packet, revision:"2", sequence}); }
+                catch { rejected = true; }
+                check(rejected, "accepted an invalid capture sequence");
+            }
+            accepted.close();
+            check(second.readyState === "closed" && seen("guestScreenMicrophoneUnavailable").at(-1)?.microphoneRevision === 2,
+                  "host revocation left microphone enabled");
+            request("1", 3);
+            request("0", 4);
+            check(media(3).readyState === "closed", "late acceptance activated disabled microphone");
+            request("1", 5);
+            advance(15001);
+            check(channels.get(requestLabel).readyState === "closed" && seen("guestScreenMicrophoneUnavailable").at(-1)?.microphoneRevision === 5,
+                  "unanswered request left capture armed");
+            check(seen("guestScreenMicrophoneUnavailable").at(-1).value === "timeout", "timeout looked like a host rejection");
+            request("1", 6);
+            const current = channels.get(requestLabel);
+            current.readyState = "open"; current.onopen();
+            second.onmessage({data:"stopped"});
+            check(current.readyState === "open", "a delayed reason stopped a new request");
+            current.onmessage({data:"permission"});
+            const failure = seen("guestScreenMicrophoneUnavailable").at(-1);
+            check(failure.microphoneRevision === 6 && failure.value === "permission" && current.readyState === "closed",
+                  "lost the current reason");
+            request("1", 7);
+            channels.get(requestLabel).onmessage({data:"unknown reason"});
+            check(seen("guestScreenMicrophoneUnavailable").at(-1).value === "", "untrusted reason reached the viewer");
+            screen.onmessage({data:"screen-stopped-v1"});
+            request("1", 8);
+            check(seen("guestScreenMicrophoneUnavailable").at(-1).value === "screen", "lost local screen eligibility reason");
+            """)
+    }
+
+    func testMicrophoneReceiverRequiresCurrentScreenAndHostAcceptance() async throws {
+        try await exercise("""
+            await start("registered", "answer");
+            const grant = "11111111-1111-4111-8111-111111111111", id = "22222222-2222-4222-8222-222222222222";
+            const request = (scope, rev) => {
+                const ch = channel("jika-mic-request-v1/" + scope);
+                Object.assign(ch, {protocol:String(rev), readyState:"open"});
+                pc.ondatachannel({channel:ch});
+                return ch;
+            };
+            const mediaName = "jika-mic-pcm-v1/" + id;
+            const accept = (allowed, rev) => api.acceptScreenMicrophone(token, {allowed, revision:String(rev)});
+            api.setRegisteredScreenGrant(token, {grant});
+            const screen = channel("jika-screen/" + grant + "/" + id);
+            pc.ondatachannel({channel:screen}); screen.readyState = "open"; screen.onopen();
+            check(request(id, 1).readyState === "closed", "microphone request before screen approval");
+            api.acceptRegisteredScreen(token, {id, grant});
+            check(request("guest", 1).readyState === "closed", "accepted wrong scope");
+            const denied = request(id, 2);
+            check(seen("guestScreenMicrophoneRequest").at(-1)?.value === "1" && !channels.has(mediaName), "auto-accepted microphone");
+            accept("0", 2);
+            check(denied.readyState === "closed" && seen("guestScreenMicrophoneRequest").at(-1)?.value === "0", "denial left request alive");
+            const control = request(id, 3);
+            accept("1", 2);
+            check(!channels.has(mediaName), "late host decision approved a new request");
+            accept("1", 3);
+            const mic = channels.get(mediaName);
+            mic.readyState = "open"; mic.onopen();
+            // Build 163 opens an optional channel after acceptance.
+            const legacy = channel("jika-mic-status-v1/" + id);
+            Object.assign(legacy, {protocol:"3", readyState:"open"});
+            pc.ondatachannel({channel:legacy});
+            check(legacy.readyState === "closed" && control.readyState === "open" && mic.readyState === "open",
+                  "rejecting the legacy channel interrupted the microphone");
+            const bytes = seq => { const f = new Uint8Array(644); new DataView(f.buffer).setUint32(0,seq); return f.buffer; };
+            for (const seq of [3, 3, 2, 4]) mic.onmessage({data:bytes(seq)});
+            const delivered = seen("guestScreenMicrophonePacket");
+            check(delivered.map(frame => frame.microphoneSequence).join() === "3,2,4" &&
+                  delivered.every(frame => frame.screenID === id && frame.microphoneRevision === 3 && atob(frame.value).length === 640),
+                  "lost reordered frame or accepted duplicate/wrong scope");
+            api.setRegisteredScreenGrant(token, {grant:""});
+            mic.onmessage({data:bytes(5)});
+            check(seen("guestScreenMicrophonePacket").length === 3 && mic.readyState === "closed" &&
+                  control.readyState === "closed",
+                  "revoked screen leaked microphone audio");
+            await start("guestScreen", "answer");
+            check(request("guest",1).readyState === "closed", "unshared guest microphone approved");
+            api.setGuestScreenAvailable(token, {available:"1"});
+            const pending = request("guest",2);
+            state("disconnected");
+            check(pending.readyState === "closed" && seen("guestScreenMicrophoneRequest").at(-1)?.value === "0",
+                  "route loss retained microphone request");
+            """)
+    }
+
+    func testMicrophoneLatePacketsShareOneBoundedWindowAcrossWrap() async throws {
+        try await exercise("""
+            await start("guestScreen", "answer");
+            api.setGuestScreenAvailable(token, {available:"1"});
+            const open = revision => {
+                const request = channel("jika-mic-request-v1/guest");
+                Object.assign(request, {protocol:revision, readyState:"open"});
+                pc.ondatachannel({channel:request});
+                api.acceptScreenMicrophone(token, {allowed:"1", revision});
+                const mic = channels.get("jika-mic-pcm-v1/guest");
+                mic.readyState = "open"; mic.onopen();
+                return mic;
+            };
+            const send = (mic, sequence) => {
+                const frame = new Uint8Array(644);
+                new DataView(frame.buffer).setUint32(0, sequence);
+                frame[4] = sequence & 255;
+                mic.onmessage({data:frame.buffer});
+            };
+            const first = open("1");
+            const packets = () => seen("guestScreenMicrophonePacket");
+            for (const n of [0xffffffff, 1, 0, 1, 0xffffffff, 0xffffff93, 0xffffff94]) send(first, n);
+            check(packets().map(p => p.microphoneSequence).join() === "4294967295,1,0,4294967188",
+                  "lost wrapped frame or accepted a stale replay");
+            const next = open("2");
+            send(first, 2);
+            for (let n = 110; n > 0; n--) {
+                send(next, n);
+                send(next, n);
+            }
+            for (let n = 111; n <= 200; n++) send(next, n);
+            const burst = packets().slice(4);
+            check(burst.length === 110 && burst.every((p, i) => p.microphoneRevision === 2 &&
+                  p.microphoneSequence === 110 - i && atob(p.value).charCodeAt(0) === 110 - i),
+                  "duplicate or stale frames spent the current window's credit");
+            advance(100);
+            for (let n = 201; n < 231; n++) send(next, n);
+            check(packets().length === 126 && packets().at(-1).microphoneSequence === 212, "unexpected sustained microphone credit");
+            state("disconnected");
+            send(next, 213);
+            check(next.readyState === "closed" && packets().length === 126, "received a packet after disconnection");
+            """)
+    }
+
+    func testMicrophoneRejectionStopsMediaImmediatelyAndLetsViewerReadReason() async throws {
+        try await exercise("""
+            await start("guestScreen", "answer");
+            api.setGuestScreenAvailable(token, {available:"1"});
+            const request = revision => {
+                const ch = channel("jika-mic-request-v1/guest");
+                Object.assign(ch, {protocol:String(revision), readyState:"open"});
+                pc.ondatachannel({channel:ch});
+                return ch;
+            };
+            const initial = request(1);
+            api.acceptScreenMicrophone(token, {allowed:"1", revision:"1"});
+            const media = channels.get("jika-mic-pcm-v1/guest");
+            media.readyState = "open"; media.onopen();
+            api.acceptScreenMicrophone(token, {allowed:"0", revision:"1", reason:"device"});
+            const late = new Uint8Array(644);
+            new DataView(late.buffer).setUint32(0, 1);
+            media.onmessage({data:late.buffer});
+            check(initial.sent.join() === "device" && initial.readyState === "open" && media.readyState === "open",
+                  "channel reset can race microphone failure delivery");
+            check(!seen("guestScreenMicrophonePacket").length && seen("guestScreenMicrophoneRequest").at(-1).value === "0",
+                  "media reached a revoked host");
+            const next = request(2);
+            advance(2001);
+            check(initial.readyState === "closed" && media.readyState === "closed" && next.readyState === "open",
+                  "missing acknowledgement leaked channels or closed the new request");
+            api.acceptScreenMicrophone(token, {allowed:"0", revision:"2", reason:"unrecognized"});
+            check(!next.sent.length && next.readyState === "closed", "unrecognized reason reached the peer");
+            """)
+    }
+
     func testScreenAudioIsOptInAndOldHostCanDeclineIndependently() async throws {
         try await exercise("""
             await start("guestScreen", "offer");
@@ -809,11 +1016,13 @@ final class TransportRecoveryTests: XCTestCase {
             const sample = sequence => new Uint8Array([0, 0, 0, sequence, 65]).buffer;
             audio.onmessage({data: sample(2)});
             audio.onmessage({data: sample(1)});
-            check(seen("guestScreenAudioPacket").length === 1 && seen("guestScreenAudioPacket")[0].value === "QQ==",
-                  "missed audio or replayed a late packet");
+            const packets = seen("guestScreenAudioPacket");
+            check(packets.map(p => p.audioSequence).join() === "2,1" &&
+                  packets.every(p => p.value === "QQ==" && p.audioRevision === 2),
+                  "lost reorderable audio or its sequence before playout");
             request("0", 3);
             audio.onmessage({data: sample(3)});
-            check(audio.readyState === "closed" && seen("guestScreenAudioPacket").length === 1, "played audio after OFF");
+            check(audio.readyState === "closed" && seen("guestScreenAudioPacket").length === 2, "played audio after OFF");
             request("1", 4);
             request("0", 3);
             const current = channels.get(name);
@@ -821,6 +1030,25 @@ final class TransportRecoveryTests: XCTestCase {
             advance(8001);
             check(current.readyState === "closed" && seen("guestScreenAudioUnavailable").at(-1)?.value === "4",
                   "unanswered request left the switch enabled");
+            """)
+    }
+
+    func testScreenAudioBurstAllowsOneJitterWindowButStillLimitsSustainedTraffic() async throws {
+        try await exercise("""
+            await start("guestScreen", "offer");
+            channels.get("jika-guest-screen-v2").onmessage({data:"screen-started-v1"});
+            api.requestScreenAudio(token, {enabled:"1", revision:"1"});
+            const audio = channels.get("jika-screen-audio-v1/guest");
+            audio.readyState = "open"; audio.onopen();
+            const send = n => audio.onmessage({data:new Uint8Array([0, 0, 0, n, 65]).buffer});
+            for (let n = 110; n > 0; n--) send(n);
+            for (let n = 111; n < 200; n++) send(n);
+            const packets = seen("guestScreenAudioPacket");
+            check(packets.length === 110 && packets.every((p,i) => p.audioSequence === 110-i),
+                  "lost a recoverable burst or exceeded the native window");
+            advance(100);
+            for (let n = 200; n < 230; n++) send(n);
+            check(seen("guestScreenAudioPacket").length === 122, "unexpected sustained audio credit");
             """)
     }
 
@@ -842,6 +1070,10 @@ final class TransportRecoveryTests: XCTestCase {
             first.bufferedAmount = 50000;
             api.sendScreenAudioPacket(token, {packet:"QQ==", revision:"2"});
             check(first.sent.length === 1, "slow path queued stale audio");
+            first.bufferedAmount = 0;
+            api.sendScreenAudioPacket(token, {packet:"QQ==", revision:"1", advance:5});
+            api.sendScreenAudioPacket(token, {packet:"QQ==", revision:"2", advance:3});
+            check(new Uint8Array(first.sent[1]).join() === "0,0,0,5,65", "lost capture or congestion gap");
             api.setGuestScreenAvailable(token, {available:"0"});
             check(first.readyState === "closed" && seen("guestScreenAudioRequested").at(-1)?.value === "0",
                   "capture outlived guest sharing");
@@ -1100,6 +1332,31 @@ final class TransportRecoveryTests: XCTestCase {
             report = direct; await monitor();
             check(seen("guestVideoKeyframeRequested").length === 3, "lost request as host route recovered");
             return true;
+            """)
+    }
+
+    func testVideoBridgeRoundTripsMultipleChunksWithCurrentAndLegacyWebKit() async throws {
+        try await exercise("""
+            const screen = "jika-guest-screen-v2";
+            const bytes = Array.from({length: 26002}, (_, i) => String.fromCharCode((i * 37) & 255)).join("");
+            const packet = btoa(bytes);
+            for (const legacy of [false, true]) {
+                if (legacy) {
+                    Uint8Array.fromBase64 = undefined;
+                    Uint8Array.prototype.toBase64 = undefined;
+                }
+                await start("guestScreen", "answer");
+                for (const keyFrame of ["1", "0"]) {
+                    check(api.sendGuestVideoPacket(token, {packet, keyFrame}) === "delivered", "video not sent");
+                }
+                const chunks = channels.get(screen).sent.filter(data => data instanceof ArrayBuffer);
+                check(chunks.length === 6, "changed v2 chunk boundaries");
+                await start("guestScreen", "offer");
+                for (const data of chunks) channels.get(screen).onmessage({data});
+                const frames = seen("guestVideoPacket");
+                check(frames.length === 2 && frames.every(frame => frame.value === packet), "video contents changed");
+                check(frames[0].videoKeyFrame === true && frames[1].videoKeyFrame === false, "lost keyframe flag");
+            }
             """)
     }
 

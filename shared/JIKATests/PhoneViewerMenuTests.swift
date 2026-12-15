@@ -154,8 +154,13 @@ final class PhoneViewerMenuTests: XCTestCase {
         XCTAssertFalse(viewer.canSendRemoteControl)
         let screen = ScreenFloatingMenu(page: .constant(.main), screen: viewer,
                                         receivedSize: nil, onReturn: {})
-        let rows = try await renderedRows(screen.menu, height: 350, named: "Screen sharing menu") { view in
-            let control = try XCTUnwrap(self.findView(UISwitch.self, in: view))
+        let rows = try await renderedRows(screen.menu, height: 394, named: "Screen sharing menu") { view in
+            let switches = self.switches(in: view).sorted {
+                $0.convert($0.bounds, to: view).midY < $1.convert($1.bounds, to: view).midY
+            }
+            XCTAssertEqual(switches.count, 2)
+            let control = try XCTUnwrap(switches.first)
+            let mic = try XCTUnwrap(switches.last)
             XCTAssertTrue(control.isEnabled)
             XCTAssertFalse(control.isOn)
             XCTAssertFalse(viewer.screenAudioEnabled)
@@ -163,10 +168,24 @@ final class PhoneViewerMenuTests: XCTestCase {
                 control.setOn(enabled, animated: false)
                 control.sendActions(for: .valueChanged)
                 XCTAssertEqual(viewer.screenAudioEnabled, enabled)
+                XCTAssertEqual(viewer.microphone.state, .off)
             }
+            XCTAssertTrue(mic.isEnabled)
+            XCTAssertFalse(mic.isOn)
+            // A request can be cancelled before any host accepts or iOS starts recording.
+            mic.setOn(true, animated: false)
+            mic.sendActions(for: .valueChanged)
+            XCTAssertEqual(viewer.microphone.state, .requesting)
+            XCTAssertFalse(viewer.screenAudioEnabled)
+            mic.setOn(false, animated: false)
+            mic.sendActions(for: .valueChanged)
+            XCTAssertEqual(viewer.microphone.state, .off)
         }
         // The four stream metrics share one unlabelled monospaced line.
-        try assertOrder(["Screen Sharing", "Listen to Mac Audio", "Screen sharing settings", "Back to connection"], in: rows)
+        // The microphone label can wrap onto two OCR lines at phone widths.
+        XCTAssertTrue(rows.joined(separator: " ").contains("Send Microphone to Mac"), rows.description)
+        try assertOrder(["Screen Sharing", "Listen to Mac Audio", "Send Microphone",
+                         "Screen sharing settings", "Back to connection"], in: rows)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Dictation") }, rows.description)
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Open Terminal") })
         XCTAssertFalse(rows.contains { $0.localizedCaseInsensitiveContains("Paste") }, rows.description)
@@ -175,12 +194,12 @@ final class PhoneViewerMenuTests: XCTestCase {
     func testControllableScreenMenuShowsClipboardAndHistoryActions() async throws {
         let screen = ScreenFloatingMenu(page: .constant(.main), screen: GuestConnectionModel(),
                                         receivedSize: CGSize(width: 1280, height: 800), inputTarget: UUID(), onReturn: {})
-        try await assertPasteButtonsSideBySide(in: screen.menu, height: 354, named: "Screen sharing paste menu")
+        try await assertPasteButtonsSideBySide(in: screen.menu, height: 398, named: "Screen sharing paste menu")
     }
 
-    private func findView<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
-        if let control = view as? T { return control }
-        return view.subviews.lazy.compactMap { self.findView(type, in: $0) }.first
+    private func switches(in view: UIView) -> [UISwitch] {
+        if let control = view as? UISwitch { return [control] }
+        return view.subviews.flatMap { switches(in: $0) }
     }
 }
 

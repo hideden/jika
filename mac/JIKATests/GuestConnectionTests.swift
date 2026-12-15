@@ -424,7 +424,8 @@ final class GuestConnectionTests: XCTestCase {
     }
 
     func testCompactMacScreenToolbarSendsAudioAndShortcutsToPeer() async throws {
-        try await withPeers { host, viewer, stun in
+        let input = SyntheticMacMicrophone()
+        try await withPeers(viewerMicrophone: ScreenMicrophoneSession(input: input)) { host, viewer, stun in
             @MainActor func connectAndShare(_ host: GuestConnectionModel, _ viewer: GuestConnectionModel, _ stun: String) async throws {
                 host.startHost()
                 await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
@@ -481,12 +482,23 @@ final class GuestConnectionTests: XCTestCase {
             // At the minimum Mac window width the controls share a row below the peer name.
             @MainActor func clickCompactIcon(at x: CGFloat) throws { try click(x: x, fromTop: 50) }
             let shortcutMenuX: CGFloat = 200
-            let forwardingX: CGFloat = 260
-            let threeFingerX: CGFloat = 307
-            let textEntryX: CGFloat = 357
+            let forwardingX: CGFloat = 272
+            let threeFingerX: CGFloat = 333
+            let textEntryX: CGFloat = 387
             try await snapshot("view-only")
             try click(x: view.bounds.maxX - 24, fromTop: 20)
             try await waitFor("Pressing the speaker subscribes to host audio") { host.transport.screenAudioRequested }
+            // In view-only mode the microphone button is just left of the
+            // speaker. A host with no visible display must reject the request.
+            try click(x: view.bounds.maxX - 72, fromTop: 20)
+            try await waitFor("Microphone denial is visible without interrupting listening") {
+                viewer.microphone.message == L("screen.microphone.host.screen")
+            }
+            XCTAssertTrue(viewer.screenAudioEnabled)
+            XCTAssertTrue(host.transport.screenAudioRequested)
+            XCTAssertEqual(input.requested, 0)
+            try await snapshot("mic-denied")
+            viewer.microphone.setEnabled(false)
             let packets = try await GuestVideoTestSource.packets(width: 320, height: 192, count: 1)
             _ = try await host.transport.sendGuestVideoPacket(try XCTUnwrap(packets.first))
             var received: [GuestInputFrame] = []
@@ -819,6 +831,86 @@ final class GuestConnectionTests: XCTestCase {
             _ = try XCTUnwrap(openScreen())
             host.stop()
             try await waitFor("A disconnection also closes the viewer") { !workspace.hasTabs }
+        }
+    }
+
+    func testGuestMacMicrophoneRequiresVisibleScreenAndHostPermission() async throws {
+        guard #available(macOS 14.2, *) else { throw XCTSkip("Requires macOS 14.2") }
+        let suite = UUID().uuidString
+        let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { preferences.removePersistentDomain(forName: suite) }
+        let input = SyntheticMacMicrophone()
+        let output = SyntheticMacMicrophoneOutput()
+        try await withPeers(hostPreferences: preferences, hostMicrophone: ScreenMicrophoneSession(output: output),
+                            viewerMicrophone: ScreenMicrophoneSession(input: input)) { host, viewer, stun in
+            host.startHost()
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            await host.receive(viewer.outboundCode, source: .directCamera, stunURL: stun)
+            await viewer.receive(host.outboundCode, source: .directCamera, stunURL: stun)
+            try await waitForConnection(host: host, viewer: viewer)
+            let recording = try await startSyntheticDisplay(on: host)
+            try recording.emitFrame(1, width: 320, height: 192)
+            try await waitFor("Guest screen available") { viewer.remoteScreenAvailable && host.isSharing }
+            XCTAssertFalse(viewer.canSendRemoteControl)
+            XCTAssertFalse(viewer.screenAudioEnabled)
+            host.microphone.setEnabled(true)
+            XCTAssertEqual(host.microphone.state, .off)
+            viewer.microphone.setEnabled(true)
+            XCTAssertEqual(viewer.microphone.state, .off)
+            let first = UUID(), second = UUID()
+            viewer.setGuestScreenVisible(true, presentation: first)
+            viewer.microphone.setEnabled(true)
+            try await waitFor("Permission refused before capture") {
+                viewer.microphone.message == L("screen.microphone.host.disabled")
+            }
+            XCTAssertEqual(input.requested, 0)
+            preferences.set(true, forKey: MacScreenSharingPreferences.receiveMicrophoneKey)
+            viewer.microphone.setEnabled(true)
+            try await waitFor("Viewer active") { viewer.microphone.state == .active }
+            let sink = try XCTUnwrap(input.sink)
+            sink.append(try SyntheticMacMicrophone.sample())
+            try await waitFor("Guest voice reaches the virtual input adapter") { !output.packets.isEmpty }
+            let toolbar = NSHostingView(rootView: GuestRemoteControlBar(
+                screen: viewer, sendShortcuts: .constant(false), threeFingerSwipesEnabled: .constant(false),
+                captureStatus: .idle))
+            toolbar.frame = NSRect(x: 0, y: 0, width: 540, height: 110)
+            let panel = NSPanel(contentRect: toolbar.frame, styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: false)
+            panel.isReleasedWhenClosed = false
+            panel.contentView = toolbar
+            defer { panel.close() }
+            toolbar.layoutSubtreeIfNeeded()
+            let bitmap = try XCTUnwrap(toolbar.bitmapImageRepForCachingDisplay(in: toolbar.bounds))
+            toolbar.cacheDisplay(in: toolbar.bounds, to: bitmap)
+            let attachment = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                           uniformTypeIdentifier: "public.png")
+            attachment.name = "mac-mic-active"
+            attachment.lifetime = .keepAlways
+            self.add(attachment)
+            XCTAssertFalse(viewer.screenAudioEnabled)
+            viewer.setGuestScreenVisible(true, presentation: second)
+            viewer.setGuestScreenVisible(false, presentation: first)
+            XCTAssertEqual(viewer.microphone.state, .active)
+            viewer.setGuestScreenVisible(false, presentation: second)
+            XCTAssertEqual(viewer.microphone.state, .off)
+            XCTAssertNil(input.sink)
+            try await waitFor("Receiver discards media") { output.stopped == 1 }
+            viewer.setGuestScreenVisible(true, presentation: first)
+            XCTAssertEqual(viewer.microphone.state, .off)
+            viewer.microphone.setEnabled(true)
+            try await waitFor("Fresh microphone after new opt-in") { viewer.microphone.state == .active }
+            preferences.set(false, forKey: MacScreenSharingPreferences.receiveMicrophoneKey)
+            NotificationCenter.default.post(name: MacScreenSharingPreferences.microphoneDidChange, object: nil)
+            try await waitFor("Revocation closes microphone only") { viewer.microphone.state == .off }
+            XCTAssertEqual(viewer.phase, .connected)
+            XCTAssertTrue(viewer.remoteScreenAvailable)
+            XCTAssertNil(input.sink)
+            preferences.set(true, forKey: MacScreenSharingPreferences.receiveMicrophoneKey)
+            viewer.microphone.setEnabled(true)
+            try await waitFor("Last microphone accepted") { viewer.microphone.state == .active }
+            viewer.stop()
+            XCTAssertNil(input.sink)
+            XCTAssertEqual(viewer.microphone.state, .off)
         }
     }
 
@@ -1538,10 +1630,11 @@ final class GuestConnectionTests: XCTestCase {
     }
 
     private func withPeers(hostPreferences: UserDefaults = .standard, viewerPreferences: UserDefaults = .standard,
+                           hostMicrophone: ScreenMicrophoneSession? = nil, viewerMicrophone: ScreenMicrophoneSession? = nil,
                            _ test: (GuestConnectionModel, GuestConnectionModel, String) async throws -> Void) async throws {
         let stun = try LoopbackSTUN()
-        let host = GuestConnectionModel(qualityPreferences: hostPreferences)
-        let viewer = GuestConnectionModel(qualityPreferences: viewerPreferences)
+        let host = GuestConnectionModel(qualityPreferences: hostPreferences, microphone: hostMicrophone)
+        let viewer = GuestConnectionModel(qualityPreferences: viewerPreferences, microphone: viewerMicrophone)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 192, height: 80),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

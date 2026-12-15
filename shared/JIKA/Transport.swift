@@ -61,6 +61,10 @@ private final class ScriptReceiver: NSObject, WKScriptMessageHandler, WKScriptMe
 final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     // Match maxGuestControlPacketBytes in transport.html.
     private static let maximumGuestControlPacketBytes = 3 * 1024
+    private static let microphonePacketBytes = 640
+    private static let microphoneFailureReasons: Set<String> = [
+        "disabled", "screen", "unsupported", "busy", "device", "permission", "timeout", "stopped"
+    ]
     let webView: WKWebView
     var onEvent: ((TransportEvent) -> Void)?
     var onFileTransferReady: (() -> Void)?
@@ -76,7 +80,9 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var registeredScreenID: UUID? {
         didSet {
             if oldValue != registeredScreenID {
+                invalidateVideo()
                 resetScreenAudio()
+                resetScreenMicrophone()
                 directTrackpadGrant = nil
                 definitionInputGrant = nil
                 guestVideoViewerPaused = false
@@ -89,11 +95,30 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     var onGuestVideoCodecRequested: ((GuestVideoCodec) -> Void)?
     private(set) var guestVideoViewerPaused = false
     var onGuestVideoViewerPaused: ((Bool) -> Void)?
-    var onGuestVideoPacket: ((Data) -> Void)?
+    var onGuestVideoPacket: ((Data) -> Void)? {
+        didSet { invalidateVideo() }
+    }
+    private let videoQueue: DispatchQueue
+    private var videoRevision: UInt64 = 0
+    private var preparingVideo = false
+    private var decodingVideo = false
+    private var pendingVideo: [String] = []
+    private var waitingForVideoKeyframe = false
     private(set) var screenAudioRequested = false
     var onScreenAudioRequested: ((Bool) -> Void)?
-    var onScreenAudioPacket: ((Data) -> Void)?
+    var onScreenAudioPacket: ((ScreenAudioPacket) -> Void)?
     var onScreenAudioUnavailable: (() -> Void)?
+    var onScreenMicrophoneRequest: ((Bool) -> Void)?
+    var onScreenMicrophoneAccepted: (() -> Void)?
+    var onScreenMicrophoneUnavailable: (() -> Void)?
+    var onScreenMicrophonePacket: ((ScreenAudioPacket) -> Void)?
+    private(set) var screenMicrophoneRequested = false
+    private(set) var screenMicrophoneRequestRevision = 0
+    private(set) var screenMicrophoneFailureReason: String?
+    private var microphoneHostAllowed = false
+    private var microphoneViewerRevision = 0
+    private var microphoneViewerRequested = false
+    private var microphoneViewerAccepted = false
     #if os(macOS)
     struct ClipboardChannel: Equatable {
         let grant: UUID
@@ -170,7 +195,9 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             gatewayMapping = GatewayMappingSession()
             allowsGatewayMapping = false
             hotspotAddresses = nil
+            invalidateVideo()
             resetScreenAudio()
+            resetScreenMicrophone()
             directTrackpadGrant = nil
             definitionInputGrant = nil
             connectionWasEstablished = false
@@ -187,7 +214,13 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    override init() {
+    override convenience init() {
+        self.init(videoQueue: DispatchQueue(label: "dev.hideden.jika.video.bridge", qos: .userInitiated,
+                                           autoreleaseFrequency: .workItem))
+    }
+
+    init(videoQueue: DispatchQueue) {
+        self.videoQueue = videoQueue
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         // This WebView services the peer connection even when its UI is offscreen.
@@ -238,9 +271,25 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     fileprivate func receive(_ payload: [String: Any]) {
         guard payload["token"] as? Int == generation, let event = payload["event"] as? String else { return }
-        let value = payload["value"] as? String ?? ""
         if event.hasPrefix("guest"), let scope = payload["screenID"] as? String, !scope.isEmpty,
            UUID(uuidString: scope) != registeredScreenID { return }
+        if event.hasPrefix("guestScreenMicrophone") {
+            guard let scope = payload["screenID"] as? String, scope.isEmpty == (registeredScreenID == nil),
+                  let revision = payload["microphoneRevision"] as? Int, revision > 0 else { return }
+            receiveScreenMicrophone(event, value: payload["value"] as? String ?? "", revision: revision,
+                                    sequence: payload["microphoneSequence"] as? UInt32)
+            return
+        }
+        // Bound WebKit's string by its UTF-16 length before handing it off.
+        if event == "guestVideoPacket" {
+            guard onGuestVideoPacket != nil, let scope = payload["screenID"] as? String,
+                  scope.isEmpty == (registeredScreenID == nil),
+                  let encoded = payload["value"] as? NSString,
+                  encoded.length > 0, encoded.length <= ((GuestVideoPacket.maximumPacketBytes + 2) / 3) * 4 else { return }
+            enqueueVideo(encoded as String, keyframe: payload["videoKeyFrame"] as? Bool == true)
+            return
+        }
+        let value = payload["value"] as? String ?? ""
         switch event {
         case "localICE":
             if hotspotAddresses != nil, value.hasPrefix("direct.ice.") { GuestDiagnostics.record(value) }
@@ -296,9 +345,15 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                let quality = ScreenVideoPreference(wireValue: String(parts[2])) {
                 onRegisteredScreenRequested?(id, grant, quality)
             }
-        case "registeredScreenGrant": onRegisteredScreenGrant?(UUID(uuidString: value))
+        case "registeredScreenGrant":
+            let grant = UUID(uuidString: value)
+            if grant == nil { invalidateVideo() }
+            onRegisteredScreenGrant?(grant)
         case "registeredScreenClosed":
-            if let id = UUID(uuidString: value) { onRegisteredScreenClosed?(id) }
+            if let id = UUID(uuidString: value) {
+                if id == registeredScreenID { invalidateVideo() }
+                onRegisteredScreenClosed?(id)
+            }
         case "guestDiagnostic": GuestDiagnostics.record(value)
         case "connecting": onEvent?(.connecting)
         case "connected":
@@ -307,6 +362,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             connectionWasInterrupted = false
             onEvent?(.connected(route: value))
         case "disconnected":
+            invalidateVideo()
             gatewayMapping.stop()
             connectionWasEstablished = false
             connectionWasInterrupted = false
@@ -323,30 +379,29 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             if Int(value) == screenAudioViewerRevision { onScreenAudioUnavailable?() }
         case "guestScreenAudioPacket":
             if let onScreenAudioPacket, payload["audioRevision"] as? Int == screenAudioViewerRevision,
+               let sequence = payload["audioSequence"] as? UInt32,
                !value.isEmpty, value.utf8.count <= ((ScreenAudioFormat.maxPayload + 2) / 3) * 4,
                let data = Data(base64Encoded: value), !data.isEmpty, data.count <= ScreenAudioFormat.maxPayload {
-                onScreenAudioPacket(data)
+                onScreenAudioPacket(ScreenAudioPacket(sequence: sequence, data: data))
             }
-        case "guestVideoPacket":
-            if let onGuestVideoPacket,
-               value.utf8.count <= ((GuestVideoPacket.maximumPacketBytes + 2) / 3) * 4,
-               let data = Data(base64Encoded: value), !data.isEmpty,
-               data.count <= GuestVideoPacket.maximumPacketBytes {
-                onGuestVideoPacket(data)
-            }
-        case "guestVideoReset": onGuestVideoReset?()
+        case "guestVideoReset":
+            invalidateVideo()
+            onGuestVideoReset?()
         case "guestVideoCodecRequested":
             guard let codec = GuestVideoCodec(rawValue: value) else { return }
             requestedVideoCodec = codec
             onGuestVideoCodecRequested?(codec)
         case "guestVideoViewerPaused":
             guard value == "0" || value == "1" else { return }
+            if value == "1" { invalidateVideo() }
             guestVideoViewerPaused = value == "1"
             onGuestVideoViewerPaused?(guestVideoViewerPaused)
         case "guestManualPeerConfirmed": onGuestManualPeerConfirmed?()
         case "guestScreenAvailable":
+            if value == "0" { invalidateVideo() }
             if value == "1" || value == "0" { onGuestScreenAvailable?(value == "1") }
         case "guestDisplayAsleep":
+            if value == "1" { invalidateVideo() }
             if value == "1" || value == "0" { onGuestDisplayAsleep?(value == "1") }
         case "guestVideoKeyframeRequested": onGuestVideoKeyframeRequested?()
         case "guestVideoQualityRequested":
@@ -414,6 +469,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                 }
             }
         case "failed":
+            invalidateVideo()
             gatewayMapping.stop()
             connectionWasInterrupted = connectionWasEstablished && payload["networkInterrupted"] as? Bool == true
             connectionWasEstablished = false
@@ -550,6 +606,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func setRegisteredScreenGrant(_ grant: UUID?) async throws {
+        if grant == nil { invalidateVideo() }
         _ = try await call("setRegisteredScreenGrant", ["grant": grant?.uuidString ?? ""])
     }
 
@@ -567,6 +624,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func closeRegisteredScreen(_ id: UUID) async {
+        if id == registeredScreenID { invalidateVideo() }
         if ready { _ = try? await call("closeRegisteredScreen", ["id": id.uuidString]) }
     }
 
@@ -586,12 +644,13 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                            screenScope: screenID?.uuidString ?? "")
     }
 
-    func sendScreenAudioPacket(_ data: Data, screenID: UUID? = nil) async throws {
+    func sendScreenAudioPacket(_ data: Data, advance: UInt32 = 1, screenID: UUID? = nil) async throws {
         guard screenAudioRequested else { return }
         guard !data.isEmpty, data.count <= ScreenAudioFormat.maxPayload else {
             throw TransportError(message: L("transport.screen.data.size"))
         }
-        _ = try await call("sendScreenAudioPacket", ["packet": data.base64EncodedString(), "revision": String(screenAudioHostRevision)],
+        _ = try await call("sendScreenAudioPacket", ["packet": data.base64EncodedString(), "advance": advance,
+                                                     "revision": String(screenAudioHostRevision)],
                            screenScope: screenID?.uuidString ?? "")
     }
 
@@ -600,14 +659,158 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                             screenScope: screenID?.uuidString ?? "")
     }
 
+    private func receiveScreenMicrophone(_ event: String, value: String, revision: Int, sequence: UInt32?) {
+        switch event {
+        case "guestScreenMicrophoneRequest":
+            if value == "1" && revision > screenMicrophoneRequestRevision {
+                screenMicrophoneRequestRevision = revision
+                microphoneHostAllowed = false
+                screenMicrophoneRequested = true
+                onScreenMicrophoneRequest?(true)
+            } else if value == "0" && revision == screenMicrophoneRequestRevision && screenMicrophoneRequested {
+                microphoneHostAllowed = false
+                screenMicrophoneRequested = false
+                onScreenMicrophoneRequest?(false)
+            }
+        case "guestScreenMicrophoneAccepted":
+            guard revision == microphoneViewerRevision, microphoneViewerRequested, !microphoneViewerAccepted else { return }
+            microphoneViewerAccepted = true
+            onScreenMicrophoneAccepted?()
+        case "guestScreenMicrophoneUnavailable":
+            guard revision == microphoneViewerRevision, microphoneViewerRequested else { return }
+            microphoneViewerRequested = false
+            microphoneViewerAccepted = false
+            screenMicrophoneFailureReason = Self.microphoneFailureReasons.contains(value) ? value : nil
+            onScreenMicrophoneUnavailable?()
+        case "guestScreenMicrophonePacket":
+            guard microphoneHostAllowed, screenMicrophoneRequested, revision == screenMicrophoneRequestRevision,
+                  let onScreenMicrophonePacket, let sequence, value.utf8.count == ((Self.microphonePacketBytes + 2) / 3) * 4,
+                  let packet = Data(base64Encoded: value), packet.count == Self.microphonePacketBytes else { return }
+            onScreenMicrophonePacket(ScreenAudioPacket(sequence: sequence, data: packet))
+        default: break
+        }
+    }
+
+    private func resetScreenMicrophone() {
+        screenMicrophoneFailureReason = nil
+        microphoneHostAllowed = false
+        screenMicrophoneRequestRevision = 0
+        microphoneViewerRevision += 1
+        microphoneViewerAccepted = false
+        if microphoneViewerRequested {
+            microphoneViewerRequested = false
+            onScreenMicrophoneUnavailable?()
+        }
+        if screenMicrophoneRequested {
+            screenMicrophoneRequested = false
+            onScreenMicrophoneRequest?(false)
+        }
+    }
+
+    func requestScreenMicrophone(_ enabled: Bool, screenID: UUID? = nil) async throws {
+        guard screenID == registeredScreenID else { throw CancellationError() }
+        screenMicrophoneFailureReason = nil
+        microphoneViewerRevision += 1
+        let revision = microphoneViewerRevision
+        microphoneViewerRequested = enabled
+        microphoneViewerAccepted = false
+        do {
+            _ = try await call("requestScreenMicrophone", ["enabled": enabled ? "1" : "0", "revision": String(revision)],
+                               screenScope: screenID?.uuidString ?? "")
+        } catch {
+            if microphoneViewerRevision == revision { microphoneViewerRequested = false }
+            throw error
+        }
+    }
+
+    func acceptScreenMicrophone(_ allowed: Bool, screenID: UUID? = nil, revision: Int? = nil, reason: String? = nil) async throws {
+        let request = revision ?? screenMicrophoneRequestRevision
+        guard screenID == registeredScreenID, screenMicrophoneRequested, request == screenMicrophoneRequestRevision else { return }
+        microphoneHostAllowed = allowed
+        do {
+            var options = ["allowed": allowed ? "1" : "0", "revision": String(request)]
+            if !allowed, let reason, Self.microphoneFailureReasons.contains(reason) { options["reason"] = reason }
+            _ = try await call("acceptScreenMicrophone", options, screenScope: screenID?.uuidString ?? "")
+        } catch {
+            if screenMicrophoneRequestRevision == request { microphoneHostAllowed = false }
+            throw error
+        }
+    }
+
+    func sendScreenMicrophonePacket(_ data: Data, sequence: UInt32? = nil, screenID: UUID? = nil) async throws {
+        guard screenID == registeredScreenID, microphoneViewerAccepted else { return }
+        guard data.count == Self.microphonePacketBytes else { throw TransportError(message: L("transport.screen.data.size")) }
+        var options: [String: Any] = ["packet": data.base64EncodedString(), "revision": String(microphoneViewerRevision)]
+        if let sequence { options["sequence"] = sequence }
+        _ = try await call("sendScreenMicrophonePacket", options, screenScope: screenID?.uuidString ?? "")
+    }
+
+    private func invalidateVideo() {
+        videoRevision &+= 1
+        pendingVideo.removeAll()
+        waitingForVideoKeyframe = false
+    }
+
+    private func enqueueVideo(_ encoded: String, keyframe: Bool) {
+        // One conversion in flight and at most three waiting (like the encoder).
+        // After a gap, resume only from an independent frame. The decoder still
+        // validates the packet and its sequence, not just the transport flag.
+        if pendingVideo.count >= 3 {
+            pendingVideo.removeAll()
+            waitingForVideoKeyframe = true
+            if !keyframe {
+                let revision = videoRevision
+                Task { [weak self] in
+                    guard let self, self.videoRevision == revision, self.waitingForVideoKeyframe else { return }
+                    try? await self.requestGuestVideoKeyframe(screenID: self.registeredScreenID)
+                }
+            }
+        }
+        if waitingForVideoKeyframe && !keyframe { return }
+        waitingForVideoKeyframe = false
+        pendingVideo.append(encoded)
+        decodeNextVideo()
+    }
+
+    private func decodeNextVideo() {
+        guard !decodingVideo, !pendingVideo.isEmpty else { return }
+        decodingVideo = true
+        let revision = videoRevision
+        let encoded = pendingVideo.removeFirst()
+        videoQueue.async { [weak self] in
+            let data = Data(base64Encoded: encoded)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.decodingVideo = false
+                if self.videoRevision == revision, let data, !data.isEmpty,
+                   data.count <= GuestVideoPacket.maximumPacketBytes {
+                    self.onGuestVideoPacket?(data)
+                }
+                self.decodeNextVideo()
+            }
+        }
+    }
+
     func sendGuestVideoPacket(_ data: Data, screenID: UUID? = nil) async throws -> GuestVideoDelivery {
         guard !data.isEmpty, data.count <= GuestVideoPacket.maximumPacketBytes else {
             throw TransportError(message: L("screen.capture.data.size.invalid"))
         }
-        let response = try await call("sendGuestVideoPacket", [
-            "packet": data.base64EncodedString(),
-            "keyFrame": GuestVideoPacket.isKeyFrame(data) ? "1" : "0"
-        ], screenScope: screenID?.uuidString ?? "")
+        guard screenID == registeredScreenID else { throw CancellationError() }
+        // GuestVideoSession awaits each send from its bounded stream. Do not
+        // create a second backlog or allow a concurrent packet to overtake it.
+        guard !preparingVideo else { return .congested }
+        preparingVideo = true
+        defer { preparingVideo = false }
+        let revision = videoRevision
+        let options: [String: String] = await withCheckedContinuation { continuation in
+            videoQueue.async {
+                continuation.resume(returning: ["packet": data.base64EncodedString(),
+                                                "keyFrame": GuestVideoPacket.isKeyFrame(data) ? "1" : "0"])
+            }
+        }
+        try Task.checkCancellation()
+        guard revision == videoRevision else { return .waitingForKeyframe }
+        let response = try await call("sendGuestVideoPacket", options, screenScope: screenID?.uuidString ?? "")
         guard let delivery = GuestVideoDelivery(rawValue: response) else {
             throw TransportError(message: L("screen.data.send.unconfirmed"))
         }
@@ -615,6 +818,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func resetGuestVideo(screenID: UUID? = nil) async throws {
+        if screenID == registeredScreenID { invalidateVideo() }
         _ = try await call("resetGuestVideo", [:], screenScope: screenID?.uuidString ?? "")
     }
 
@@ -623,10 +827,12 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func setGuestScreenAvailable(_ available: Bool) async throws {
+        if !available, registeredScreenID == nil { invalidateVideo() }
         _ = try await call("setGuestScreenAvailable", ["available": available ? "1" : "0"], screenScope: "")
     }
 
     func setGuestDisplayAsleep(_ asleep: Bool, screenID: UUID? = nil) async throws {
+        if asleep, screenID == registeredScreenID { invalidateVideo() }
         _ = try await call("setGuestDisplayAsleep", ["asleep": asleep ? "1" : "0"], screenScope: screenID?.uuidString ?? "")
     }
 
@@ -635,6 +841,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     func setGuestVideoViewerPaused(_ paused: Bool, screenID: UUID? = nil) async throws {
+        if paused, screenID == registeredScreenID { invalidateVideo() }
         _ = try await call("setGuestVideoViewerPaused", ["paused": paused ? "1" : "0"], screenScope: screenID?.uuidString ?? "")
     }
 

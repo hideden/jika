@@ -19,6 +19,6 @@
     <key>NSScreenCaptureUsageDescription</key>
     <string>JIKA shares the selected display and can send Mac audio when the viewer turns it on.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>JIKA sends sound from this Mac to the viewer when they turn on audio during screen sharing.</string>
+    <string>During screen sharing, JIKA can send this Mac’s sound to the viewer and provide the viewer’s shared microphone as an input on this Mac.</string>
 </dict>
 </plist>
