@@ -25,6 +25,7 @@ struct ScreenStreamView: View {
     var swipes = ThreeFingerSwipePreferences()
     @State private var viewportSize: CGSize = .zero
     @State private var zoom: (screen: ObjectIdentifier, factor: CGFloat)?
+    @State private var panningScreen: ObjectIdentifier?
 
     private struct ViewportReport: Equatable {
         let screen: ObjectIdentifier
@@ -90,12 +91,20 @@ struct ScreenStreamView: View {
                                             cursorMode: model.activeCursorMode, remoteCursor: model.remoteCursorPosition,
                                             didPresentImage: model.didPresentScreenImage,
                                             didChangeZoom: { zoom = (screen, $0) },
+                                            didChangePanning: { active in
+                                                // A grant change can end the gesture during updateUIView.
+                                                Task { @MainActor in
+                                                    if active { panningScreen = screen }
+                                                    else if panningScreen == screen { panningScreen = nil }
+                                                }
+                                            },
                                             send: { frame in
                                                 guard let inputGrant, model.draftInputGrant == inputGrant else { return }
                                                 model.accessoryInput.send(frame)
                                             })
                         .accessibilityLabel("screen.sharing.mac.display")
                         .accessibilityIdentifier("screen.image")
+                        .preference(key: ScreenPanningKey.self, value: panningScreen == screen && scenePhase == .active)
                         .id(screen)
                     #else
                     MacRemoteControlSurface(image: image, inputGrant: inputGrant, sendShortcuts: sendShortcuts,
@@ -256,6 +265,11 @@ private struct ScreenVideoWaiting: View {
 }
 
 #if os(iOS)
+private struct ScreenPanningKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
 @MainActor
 struct PhoneScreenViewerLayout<Content: View>: View {
     let screen: GuestConnectionModel?
@@ -386,9 +400,9 @@ struct PhoneScreenViewerLayout<Content: View>: View {
             }
         }
         .ignoresSafeArea(.container, edges: .bottom)
-        .overlay(alignment: .topLeading) {
+        .overlayPreferenceValue(ScreenPanningKey.self, alignment: .topLeading) { panning in
             if let screen {
-                ScreenMicrophoneIndicator(microphone: screen.microphone)
+                ScreenViewerIndicators(microphone: screen.microphone, panning: panning)
             }
         }
         .modifier(DockedKeyboardAvoidance())
@@ -425,29 +439,44 @@ struct PhoneScreenViewerLayout<Content: View>: View {
 }
 
 @MainActor
-private struct ScreenMicrophoneIndicator: View {
+private struct ScreenViewerIndicators: View {
     @ObservedObject var microphone: ScreenMicrophoneSession
+    let panning: Bool
 
     var body: some View {
-        if microphone.state == .active {
-            Button(action: microphone.stop) {
-                HStack(spacing: 6) {
-                    Label("screen.microphone.sending", systemImage: "mic.fill")
-                    Image(systemName: "stop.circle.fill")
+        VStack(alignment: .leading, spacing: 0) {
+            if microphone.state == .active {
+                Button(action: microphone.stop) {
+                    HStack(spacing: 6) {
+                        Label("screen.microphone.sending", systemImage: "mic.fill")
+                        Image(systemName: "stop.circle.fill")
+                    }
+                    .screenStatusCapsule()
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(.black.opacity(0.82), in: Capsule())
-                .frame(minHeight: 44)
+                .buttonStyle(.plain)
+                .accessibilityLabel("screen.microphone.sending")
+                .accessibilityHint("screen.microphone.stop")
+                .accessibilityIdentifier("screen.microphone.live.stop")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("screen.microphone.sending")
-            .accessibilityHint("screen.microphone.stop")
-            .accessibilityIdentifier("screen.microphone.live.stop")
-            .padding(.horizontal, 6)
+            if panning {
+                Label("screen.viewport.panning", systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                    .screenStatusCapsule()
+                    .allowsHitTesting(false)
+                    .accessibilityIdentifier("screen.viewport.panning")
+            }
         }
+        .padding(.horizontal, 6)
+    }
+}
+
+private extension View {
+    func screenStatusCapsule() -> some View {
+        font(.caption.weight(.semibold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.black.opacity(0.82), in: Capsule())
+            .frame(minHeight: 44)
     }
 }
 

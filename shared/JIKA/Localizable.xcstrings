@@ -1,6 +1,992 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "nat.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection Test"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続診断"
+          }
+        }
+      }
+    },
+    "nat.entry.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test this network for direct connections and compare results with another device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この回線での直結のしやすさを調べ、相手の診断結果と比較します。"
+          }
+        }
+      }
+    },
+    "nat.intro": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can this network connect directly?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この回線で直結できる？"
+          }
+        }
+      }
+    },
+    "nat.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check how this network assigns public ports and which replies get through. You can test without the other device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手によって自分の外部ポートが変わるか、どの相手からの返信が届くかを調べます。この端末だけで診断できます。"
+          }
+        }
+      }
+    },
+    "nat.router.option": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Also check the router"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルーターの機能も確認"
+          }
+        }
+      }
+    },
+    "nat.router.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use this option on a network you manage. It checks for UPnP, PCP and NAT-PMP replies without opening ports or changing settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自宅など、管理しているネットワークで使ってください。UPnP、PCP、NAT-PMPの応答を確認します。ポート開放や設定変更は行いません。"
+          }
+        }
+      }
+    },
+    "nat.start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run Test"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断を開始"
+          }
+        }
+      }
+    },
+    "nat.repeat": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test Again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "もう一度診断"
+          }
+        }
+      }
+    },
+    "nat.privacy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The test contacts STUN servers from Stuntman, Cloudflare and, if needed, Google. These servers see your public IP address and port."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "診断時にStuntman、Cloudflare、必要に応じてGoogleのSTUNサーバーへ通信します。各サーバーにはこの回線の公開IPとポートが伝わります。"
+          }
+        }
+      }
+    },
+    "nat.progress.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stay on the same network until the test finishes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測定中は回線を切り替えずにお待ちください。"
+          }
+        }
+      }
+    },
+    "nat.stage.vfour": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking IPv4…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4の応答を確認中…"
+          }
+        }
+      }
+    },
+    "nat.stage.mapping": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comparing public ports…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部ポートの変化を確認中…"
+          }
+        }
+      }
+    },
+    "nat.stage.filter": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking replies from other IPs and ports…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別のIPやポートからの返信を確認中…"
+          }
+        }
+      }
+    },
+    "nat.stage.vsix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking IPv6…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv6の応答を確認中…"
+          }
+        }
+      }
+    },
+    "nat.stage.router": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking the router…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルーターに問い合わせ中…"
+          }
+        }
+      }
+    },
+    "nat.code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device’s test code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の診断コード"
+          }
+        }
+      }
+    },
+    "nat.share.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share this code or enter the other device’s code to compare. It contains no IP addresses, port numbers or device names."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手にこのコードを渡すか、相手のコードを入力して比較できます。コードにIP、ポート番号、端末名は含まれません。"
+          }
+        }
+      }
+    },
+    "nat.compare": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Compare Two Devices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2台の結果を比較"
+          }
+        }
+      }
+    },
+    "nat.page.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Open Comparison"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "比較ページを開けませんでした"
+          }
+        }
+      }
+    },
+    "nat.details": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Test Results"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測定結果"
+          }
+        }
+      }
+    },
+    "nat.ipvfour": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UDP over IPv4"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4のUDP通信"
+          }
+        }
+      }
+    },
+    "nat.ipvsix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UDP over IPv6"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv6のUDP通信"
+          }
+        }
+      }
+    },
+    "nat.mapping": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4 mapping"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "外部ポートの割り当て"
+          }
+        }
+      }
+    },
+    "nat.filtering": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4 filtering (estimate)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信元の制限（推定）"
+          }
+        }
+      }
+    },
+    "nat.gateway": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Router Replies"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルーターの応答"
+          }
+        }
+      }
+    },
+    "nat.gateway.mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The router reported a different address from STUN. Another router or translation layer may be upstream."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルーターが示すIPと外部から見たIPが異なります。上流に別のルーターやアドレス変換がある可能性があります。"
+          }
+        }
+      }
+    },
+    "nat.gateway.detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A reply shows that the service answered. JIKA can only verify a temporary port mapping during a connection attempt."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "応答があっても、一時的なポート転送が使えるかは接続時に決まります。"
+          }
+        }
+      }
+    },
+    "nat.gateway.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No eligible router was found. Check local network access and your active connection."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対象のルーターを確認できませんでした。ローカルネットワークへのアクセスや接続中の回線を確認してください。"
+          }
+        }
+      }
+    },
+    "nat.snapshot": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This is an estimate. Lost packets can affect the result. A real connection may use a different route or port."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通信の一時的な不調でも結果は変わります。実際の接続では、別の経路やポートが使われることがあります。"
+          }
+        }
+      }
+    },
+    "nat.responded": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replied"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "応答あり"
+          }
+        }
+      }
+    },
+    "nat.unconfirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unconfirmed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未確認"
+          }
+        }
+      }
+    },
+    "nat.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未判定"
+          }
+        }
+      }
+    },
+    "nat.summary.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Good conditions for direct IPv4"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4で直結しやすい回線です"
+          }
+        }
+      }
+    },
+    "nat.summary.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replies from the same IP can get through"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じIPからの返信が届きます"
+          }
+        }
+      }
+    },
+    "nat.summary.strict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replies depend on the source port"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信元のポートに制限があります"
+          }
+        }
+      }
+    },
+    "nat.summary.varies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The public address or port varies by destination"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宛先によって外部IPやポートが変わります"
+          }
+        }
+      }
+    },
+    "nat.summary.partial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4 traffic confirmed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4の通信を確認しました"
+          }
+        }
+      }
+    },
+    "nat.summary.vsix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv6 replied"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv6で応答がありました"
+          }
+        }
+      }
+    },
+    "nat.summary.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No STUN reply confirmed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "STUNの応答を確認できませんでした"
+          }
+        }
+      }
+    },
+    "nat.summary.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Network changed during the test"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "測定中に回線が変わりました"
+          }
+        }
+      }
+    },
+    "nat.hint.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The public port stayed the same and replies arrived from a different IP and port. This helps when the other device’s public port changes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宛先を変えても外部ポートが同じで、別のIPとポートからの返信も届きました。相手のポートが変わる場合にも有利です。"
+          }
+        }
+      }
+    },
+    "nat.hint.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Once this device sends to the other IP, replies can arrive from another port on that IP."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手に先に送信しておけば、相手のポートが変わっても公開IPが同じなら返信が届く見込みです。"
+          }
+        }
+      }
+    },
+    "nat.hint.strict": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the other device sends from a different port than the one it advertised, this network may drop its first packet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手が事前に知らせたポートと実際の送信元ポートが違うと、最初の返信が届かないことがあります。"
+          }
+        }
+      }
+    },
+    "nat.hint.varies": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The other device may see a different source than the one you shared. Compare its code to see how that affects you."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手に知らせたIPやポートと、相手から見える実際の送信元が違うことがあります。相手の診断コードと比較してみましょう。"
+          }
+        }
+      }
+    },
+    "nat.hint.partial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UDP worked, but some NAT behavior could not be measured. Run the test again later."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "UDPの応答はありましたが、NATの挙動は一部未判定です。時間をおいて再診断してください。"
+          }
+        }
+      }
+    },
+    "nat.hint.vsix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4 is unconfirmed. Check whether the other device can also use IPv6."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "IPv4の応答は未確認です。相手もIPv6で通信できるか確認してください。"
+          }
+        }
+      }
+    },
+    "nat.hint.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your internet connection and try again later. The test servers may be temporarily unavailable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "インターネット接続を確認し、時間をおいて再診断してください。サーバーの一時的な不調も考えられます。"
+          }
+        }
+      }
+    },
+    "nat.hint.changed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Run the test again once your connection is stable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回線が安定してからもう一度診断してください。"
+          }
+        }
+      }
+    },
+    "nat.mapping.independent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All destinations saw the same public IP and port."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宛先を変えても同じ外部IPとポートが使われました。"
+          }
+        }
+      }
+    },
+    "nat.mapping.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The public port changed with the destination IP, but stayed the same across ports on each IP."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宛先IPを変えると外部ポートが変わり、宛先ポートだけを変えると同じでした。"
+          }
+        }
+      }
+    },
+    "nat.mapping.port": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The public port changed even between ports on the same destination IP."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同じIPに送る場合も、宛先ポートを変えると外部ポートが変わりました。"
+          }
+        }
+      }
+    },
+    "nat.mapping.dependent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The public port varied by destination. The test could not distinguish ADM from APDM."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宛先によってポートが変わりました。IPとポートのどちらが影響したかは未判定です。"
+          }
+        }
+      }
+    },
+    "nat.mapping.ips": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Different destinations saw different public IPs."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宛先によって外部から見えるIPが変わりました。"
+          }
+        }
+      }
+    },
+    "nat.mapping.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "There were not enough consistent replies to compare destinations."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "宛先ごとの割り当てを十分に比較できませんでした。"
+          }
+        }
+      }
+    },
+    "nat.filtering.independent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replies arrived from an IP and port this socket had not contacted."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "まだ送信していないIPとポートからも返信が届きました。"
+          }
+        }
+      }
+    },
+    "nat.filtering.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A different port on the same IP replied. A reply from a different IP was not observed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信したIPからは別ポートでも返信が届きました。別IPからの返信は未確認です。"
+          }
+        }
+      }
+    },
+    "nat.filtering.port": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only the exact IP and port contacted by this socket replied."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "送信済みのIP・ポートの組からだけ返信を確認しました。"
+          }
+        }
+      }
+    },
+    "nat.filtering.unknown": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The alternate-source test was inconclusive."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信元を変えるテストで十分な情報を得られませんでした。"
+          }
+        }
+      }
+    },
     "screen.clipboard.sync": {
       "extractionState": "manual",
       "localizations": {
@@ -13887,6 +14873,23 @@
         }
       }
     },
+    "paste.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t Paste"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペースト不可"
+          }
+        }
+      }
+    },
     "paste.history.clear": {
       "extractionState": "manual",
       "localizations": {
@@ -15474,13 +16477,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Move one finger to move the pointer, tap to click, or touch and hold to drag. Move two fingers to scroll, or pinch to zoom."
+            "value": "Move one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll. Pinch to zoom. When zoomed in, hold two fingers still for 0.2 seconds, then drag to pan."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1本指でカーソルを移動し、タップでクリック、長押しでドラッグします。2本指でスクロール、ピンチで拡大・縮小できます。"
+            "value": "1本指でカーソルを移動し、タップでクリック、長押しでドラッグします。2本指でスクロール、ピンチで拡大・縮小します。拡大中は2本指を0.2秒止めてから動かすと、表示領域を移動できます。"
           }
         }
       }
@@ -15491,13 +16494,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll, or pinch to zoom. Swipe with %lld fingers to send their movements to the Mac."
+            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll. Pinch to zoom. When zoomed in, hold two fingers still for 0.2 seconds, then drag to pan. Swipe with %lld fingers to send their movements to the Mac."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとスクロールし、ピンチで拡大・縮小します。%lld本指でスワイプすると、指の動きをそのままMacに送ります。"
+            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でスクロール、ピンチで拡大・縮小します。拡大中は2本指を0.2秒止めてから動かすと、表示領域を移動できます。%lld本指でスワイプすると、指の動きをそのままMacに送ります。"
           }
         }
       }
@@ -15508,13 +16511,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll, or pinch to zoom. With %lld fingers, swipe up for Mission Control, left for the next desktop, or right for the previous desktop."
+            "value": "Slide one finger to move the pointer, tap to click, or touch and hold to drag. Slide two fingers to scroll. Pinch to zoom. When zoomed in, hold two fingers still for 0.2 seconds, then drag to pan. With %lld fingers, swipe up for Mission Control, left for the next desktop, or right for the previous desktop."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとスクロールし、ピンチで拡大・縮小します。%lld本指で上にスワイプするとMission Controlを開きます。左で次のデスクトップ、右で前のデスクトップに切り替えます。"
+            "value": "1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でスクロール、ピンチで拡大・縮小します。拡大中は2本指を0.2秒止めてから動かすと、表示領域を移動できます。%lld本指で上にスワイプするとMission Controlを開きます。左で次のデスクトップ、右で前のデスクトップに切り替えます。"
           }
         }
       }
@@ -15689,6 +16692,23 @@
         }
       }
     },
+    "screen.viewport.panning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Panning"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "表示領域を移動中"
+          }
+        }
+      }
+    },
     "screen.gesture.zoom.hint": {
       "extractionState": "manual",
       "localizations": {
@@ -15701,7 +16721,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "2本指の間隔を変えて表示を拡大・縮小します。拡大中は2本指でなぞって表示範囲を移動できます。"
+            "value": "2本指の間隔を変えて表示を拡大・縮小します。拡大中は2本指でなぞって表示領域を移動できます。"
           }
         }
       }

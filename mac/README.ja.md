@@ -4,9 +4,11 @@
 
 Mac 版には2つの役割があります。1つは、許可した端末にこの Mac を使わせることです。JIKA で開いているターミナルのタブ、画面、共有フォルダ、`localhost` のサイトを提供します。もう1つは、iPhone 版と同じように別の Mac に接続することです。このフォルダには Mac 専用のコードがあります。端末の登録、接続情報の交換、WebRTC の通信は iOS 版と共通で、[../shared/JIKA/](../shared/JIKA/) にあります。
 
-このソースは macOS 版 1.1.0（ビルド 149）です。[Mac 版のダウンロードページ](https://jika.hideden.dev/#download)
+このソースは macOS 版 1.1.1（ビルド 150）です。[Mac 版のダウンロードページ](https://jika.hideden.dev/#download)
 
-画面共有中の音声が途切れにくくなりました。手元の Mac のマイク音声を送るには、接続先の Mac（macOS 14.2 以降）の JIKA で「画面共有中に相手のマイクを受け取る」を許可します。手元の共有画面でマイクをオンにして、接続先のアプリで入力に「JIKA Microphone」を選びます。
+**設定 → 接続設定 → 接続診断** で「診断を開始」を選ぶと、端末を登録する前でも回線を調べられます。「ルーターの機能も確認」は初期設定でオフです。オンにするとルーターの応答を確認します。ポートの開放や設定変更は行いません。
+
+手元の Mac のマイク音声を送るには、接続先の Mac（macOS 14.2 以降）の JIKA で「画面共有中に相手のマイクを受け取る」を許可します。手元の共有画面でマイクをオンにして、接続先のアプリで入力に「JIKA Microphone」を選びます。
 
 ## ビルド
 
@@ -37,7 +39,7 @@ xcodebuild -project mac/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | アクセシビリティ | 画面共有の「操作」（ほかの端末からのクリックやキー入力）、操作先の Mac に ⌘Tab などのシステムショートカットを送ること | [JIKA/GuestScreenInput.swift](JIKA/GuestScreenInput.swift) |
 | ログイン項目（バックグラウンド実行） | ふたを閉じても使うためのヘルパー。初回に管理者が許可します | [JIKA/MacLidPowerClient.swift](JIKA/MacLidPowerClient.swift) |
 | 通知 | 端末からの接続要求 | [JIKA/JIKAApp.swift](JIKA/JIKAApp.swift)、[JIKA/MacConnectionNotification.swift](JIKA/MacConnectionNotification.swift) |
-| ローカルネットワーク、位置情報 | テザリング・同じ Wi-Fi での直結。位置情報は Wi-Fi 名を読むためだけに使います | [LANConnectionMonitor.swift](../shared/JIKA/LANConnectionMonitor.swift)、[HotspotSignaling.swift](../shared/JIKA/HotspotSignaling.swift) |
+| ローカルネットワーク、位置情報 | テザリング・同じ Wi-Fi での直結と、接続診断での任意のルーター確認。位置情報は Wi-Fi 名を読むためだけに使います | [LANConnectionMonitor.swift](../shared/JIKA/LANConnectionMonitor.swift)、[HotspotSignaling.swift](../shared/JIKA/HotspotSignaling.swift)、[NATGatewayCheck.swift](../shared/JIKA/NATGatewayCheck.swift) |
 | カメラ | 登録用 QR コードの読み取り | [QRScanner.swift](../shared/JIKA/QRScanner.swift) |
 
 新しく登録した端末もゲストも、最初はすべての機能がオフです。Mac の持ち主が「このMacを共有」→「アクセス許可」で、端末ごとに使わせる機能を選びます。許可の判定は [SessionModel.swift](../shared/JIKA/SessionModel.swift) と [JIKA/MacGuestReception.swift](JIKA/MacGuestReception.swift) にあります。

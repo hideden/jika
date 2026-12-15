@@ -164,6 +164,11 @@ struct ConnectionRouteSettings: View {
                 Text("connection.method.fallback.hint")
             }
         }
+        Section {
+            NATDiagnosticButton(settings: true)
+        } footer: {
+            Text("nat.entry.hint")
+        }
     }
 }
 

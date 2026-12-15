@@ -2,64 +2,86 @@ import SwiftUI
 
 #if os(iOS)
 struct ViewerMenuPasteActions: View {
-    static let idealHeight: CGFloat = 52
+    static let idealHeight: CGFloat = 56
 
     let menuID: String
     var onPasteImage: RemotePasteImageHandler? = nil
+    var readClipboard: @MainActor () -> [NSItemProvider] = readRemoteClipboard
     let onPaste: (String) -> Void
     let openHistory: () -> Void
-    @Environment(\.scenePhase) private var scenePhase
-    @State private var canPaste = false
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize: CGFloat = 19
     @State private var requestID: UUID?
+    @State private var unavailableRequest: UUID?
 
     var body: some View {
-        HStack(spacing: 8) {
-            button("action.paste", icon: "doc.on.clipboard", id: "paste", action: paste)
-                .disabled(!canPaste)
-            button("paste.history.title", icon: "clock.arrow.circlepath", id: "pasteHistory", action: openHistory)
+        let layout = dynamicType >= .xxLarge ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        let unavailable = unavailableRequest != nil
+        layout {
+            button(unavailable ? "paste.unavailable" : "action.paste",
+                   icon: unavailable ? Image(systemName: "exclamationmark.circle") : Image(.pasteKeyIcon),
+                   id: "paste", primary: true, action: paste)
+                .accessibilityLabel("action.paste")
+            button("paste.history.title", icon: Image(systemName: "clock.arrow.circlepath"), id: "pasteHistory") {
+                requestID = nil
+                openHistory()
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
-        .onDisappear { requestID = nil }
-        .onChange(of: onPasteImage != nil, initial: true) { refreshAvailability() }
-        .onChange(of: scenePhase) { if scenePhase == .active { refreshAvailability() } }
-        .onReceive(NotificationCenter.default.publisher(for: UIPasteboard.changedNotification)) { _ in
-            refreshAvailability()
+        .padding(.top, 4)
+        .padding(.bottom, 8)
+        .task(id: unavailableRequest) {
+            guard unavailableRequest != nil else { return }
+            do {
+                try await Task.sleep(for: .seconds(2))
+                unavailableRequest = nil
+            } catch {}
+        }
+        .onDisappear {
+            requestID = nil
+            unavailableRequest = nil
         }
     }
 
-    private func button(_ title: LocalizedStringKey, icon: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 4)
-                .padding(.vertical, 6)
-                .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
-                .foregroundStyle(JIKAStyle.accentText)
-                .background(JIKAStyle.accentSoft, in: RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius))
-                .overlay {
-                    RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius)
-                        .strokeBorder(JIKAStyle.accentLine).allowsHitTesting(false)
-                }
-                .contentShape(Rectangle())
+    private func button(_ title: LocalizedStringKey, icon: Image, id: String,
+                        primary: Bool = false, action: @escaping () -> Void) -> some View {
+        let shape = RoundedRectangle(cornerRadius: JIKAStyle.buttonRadius, style: .continuous)
+        return Button(action: action) {
+            HStack(spacing: 6) {
+                icon.renderingMode(.template).resizable().scaledToFit()
+                    .frame(width: iconSize, height: iconSize)
+                    .foregroundStyle(primary ? JIKAStyle.primaryButtonInk : JIKAStyle.accentText)
+                    .accessibilityHidden(true)
+                Text(title).multilineTextAlignment(.center)
+            }
+            .contentTransition(.identity)
+            .font(.subheadline.weight(.semibold))
+            .padding(6)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
+            .foregroundStyle(primary ? JIKAStyle.primaryButtonInk : JIKAStyle.ink)
+            .background(primary ? JIKAStyle.primaryButtonFill : JIKAStyle.raised, in: shape)
+            .overlay {
+                if !primary { shape.strokeBorder(JIKAStyle.separatorStrong, lineWidth: 0.75) }
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(menuID + "." + id)
     }
 
-    private func refreshAvailability() {
-        canPaste = UIPasteboard.general.hasRemotePasteContent(acceptsImages: onPasteImage != nil)
-    }
-
     private func paste() {
         let request = UUID()
         requestID = request
+        unavailableRequest = nil
         let imageHandler: RemotePasteImageHandler? = onPasteImage.map { handle in
             { result in if requestID == request { handle(result) } }
         }
-        loadRemotePaste(from: UIPasteboard.general.itemProviders, onPasteImage: imageHandler) { text in
+        loadRemotePaste(from: readClipboard(), onPasteImage: imageHandler, onUnavailable: {
+            guard requestID == request else { return }
+            unavailableRequest = request
+            AccessibilityNotification.Announcement(L("paste.unavailable")).post()
+        }) { text in
             if requestID == request { onPaste(text) }
         }
     }

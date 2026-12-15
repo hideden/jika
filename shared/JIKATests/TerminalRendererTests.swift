@@ -4183,13 +4183,15 @@ final class TerminalRendererTests: XCTestCase {
             if let key = view as? RemotePasteKeyView, key.control.accessibilityIdentifier == "terminal.accessory.paste" { return key }
             return view.subviews.lazy.compactMap { pasteKey(in: $0) }.first
         }
-        try await waitForWebKit { pasteKey(in: controller.view)?.control.target != nil }
+        try await waitForWebKit { pasteKey(in: controller.view)?.control.isEnabled == true }
         XCTAssertEqual(pasteKey(in: controller.view)?.canPaste(providers), false)
         grant(.permission(grant: fileGrant, access: .off, name: "", terminalImageGrant: imageGrant))
         XCTAssertEqual(model.files.access, .off)
         _ = try XCTUnwrap(model.terminalImagePasteTarget, "The signed-in viewer has received an image-only grant")
         try await waitForWebKit { pasteKey(in: controller.view)?.canPaste(providers) == true }
-        pasteKey(in: controller.view)?.paste(itemProviders: providers)
+        let key = try XCTUnwrap(pasteKey(in: controller.view))
+        key.readClipboard = { providers }
+        key.control.sendActions(for: .touchUpInside)
         do {
             try await waitForWebKit {
                 if model.terminalDisplay.imagePasteError != nil { return true }

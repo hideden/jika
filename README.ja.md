@@ -11,7 +11,9 @@ JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです
 - 使い方：[ドキュメント](https://jika.hideden.dev/docs/)（[困ったときは](https://jika.hideden.dev/docs/#troubleshooting)）
 - 質問・不具合の報告：[GitHub Issues](https://github.com/hideden/jika/issues) または [Discord](https://discord.gg/way3w8HHer)
 
-このリポジトリには、macOS 版 1.1.0（ビルド 149）と iOS 版 1.1.0（ビルド 165）のソース、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+このリポジトリには、macOS 版 1.1.1（ビルド 150）と iOS 版 1.1.1（ビルド 167）のソース、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+
+接続できないときは、各端末で **設定 → 接続設定 → 接続診断 → 診断を開始** を選びます。診断に使う STUN サーバーには公開 IP アドレスとポートが伝わります。[2台の診断コードを比較](https://jika.hideden.dev/docs/#connection-test)すると、どちらの回線で何を確認すればよいかがわかります。比較は端末内で行います。
 
 ## 自分でビルドする
 
@@ -56,7 +58,7 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | [shared/JIKA/](shared/JIKA/) | 両アプリに組み込む共通コード：端末の登録、接続情報の交換、WebRTC の通信、ターミナル、画面共有、ファイル転送、ブラウザ、設定、デバッグログ、文言（`Localizable.xcstrings`、英語・日本語） |
 | [shared/JIKA/transport.html](shared/JIKA/transport.html) | WebRTC の処理：`RTCPeerConnection`、ICE、データチャネル。非表示の WebKit ビューで動き、[Transport.swift](shared/JIKA/Transport.swift) とやり取りします |
 | [shared/JIKA/TerminalAssets.bundle/](shared/JIKA/TerminalAssets.bundle/) | xterm.js とアドオン（ライセンス付き）、ターミナルのページ、画面上のキーボード |
-| [shared/JIKATests/](shared/JIKATests/) | 両アプリの XCTest。登録・接続情報の交換・デバッグログの期待する動作はここで確かめられます |
+| [shared/JIKATests/](shared/JIKATests/) | 両アプリの XCTest。登録・接続情報の交換・接続診断・デバッグログの期待する動作はここで確かめられます |
 | [mac/JIKA/](mac/JIKA/) | Mac アプリ：ほかの端末へのターミナルと画面の提供、操作の許可、メニューバー、設定、AI 連携（MCP）と `jika` コマンドの承認 |
 | [mac/ShellHelper/](mac/ShellHelper/) | シェルを起動し、PTY の入出力を受け渡す C のヘルパー `jika-shell` |
 | [mac/JikaCLI/](mac/JikaCLI/)、[mac/CommandSocket.swift](mac/CommandSocket.swift)、[mac/CommandChannel/](mac/CommandChannel/) | `jika` コマンド（`jika send`・`open`・`browser`）と、Mac アプリとの間のソケット |
@@ -83,6 +85,7 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | ゲスト招待（ほかの人と共有する Mac） | [GuestIdentity.swift](shared/JIKA/GuestIdentity.swift)、[GuestConnectionModel.swift](shared/JIKA/GuestConnectionModel.swift)、[OutgoingGuests.swift](shared/JIKA/OutgoingGuests.swift)、[mac/JIKA/MacGuestReception.swift](mac/JIKA/MacGuestReception.swift) |
 | Offer・Answer の中身 | [RegisteredSignalDescription.swift](shared/JIKA/RegisteredSignalDescription.swift)、[JIKAProtocolSDP.swift](shared/JIKA/JIKAProtocolSDP.swift)、[JIKAProtocolVersion.swift](shared/JIKA/JIKAProtocolVersion.swift)、[SignalCompression.swift](shared/JIKA/SignalCompression.swift) |
 | WebRTC、ICE、STUN | [transport.html](shared/JIKA/transport.html)、[Transport.swift](shared/JIKA/Transport.swift)、[STUNPortObservation.swift](shared/JIKA/STUNPortObservation.swift)、[ConnectionStatistics.swift](shared/JIKA/ConnectionStatistics.swift) |
+| 接続診断と診断コードの比較 | [NATProbe.swift](shared/JIKA/NATProbe.swift)、[STUNBehaviorTest.swift](shared/JIKA/STUNBehaviorTest.swift)、[NATGatewayCheck.swift](shared/JIKA/NATGatewayCheck.swift)、[NATDiagnosis.swift](shared/JIKA/NATDiagnosis.swift)、[nat-check.html](shared/JIKA/nat-check.html) |
 | 家庭用ルーターのポート開放（PCP、NAT-PMP、UPnP） | [GatewayPortMapping.swift](shared/JIKA/GatewayPortMapping.swift)、[GatewayDatagramMapper.swift](shared/JIKA/GatewayDatagramMapper.swift)、[UPnPPortMapper.swift](shared/JIKA/UPnPPortMapper.swift) |
 
 接続したあとの処理：ターミナル（[RemoteTerminalAttachment.swift](shared/JIKA/RemoteTerminalAttachment.swift)、[mac/JIKA/ShellHost.swift](mac/JIKA/ShellHost.swift)）、画面（[GuestScreenMedia.swift](shared/JIKA/GuestScreenMedia.swift)、[mac/JIKA/GuestScreenInput.swift](mac/JIKA/GuestScreenInput.swift)）、ファイル（[FileTransferSession.swift](shared/JIKA/FileTransferSession.swift)、[mac/JIKA/MacFileTransferHost.swift](mac/JIKA/MacFileTransferHost.swift)）、ブラウザ（`Browser*.swift`）。

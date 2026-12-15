@@ -21,6 +21,40 @@ enum GatewayDatagramMapper {
 
     typealias Exchange = @Sendable (_ request: [UInt8], _ waitMilliseconds: [Int32]) -> [UInt8]?
 
+    /// The diagnostic never constructs a lease request. Keep its only two
+    /// allowed operations separate even from the negotiation fallback code.
+    static func queryStatus(_ route: GatewayLANRoute, external: String,
+                            mayContinue: @Sendable () -> Bool) -> NATDiagnosis.Gateway {
+        guard let source = socketAddress(route.localAddress, port: 0),
+              let peer = socketAddress(route.gateway, port: 5351) else { return .init() }
+        return queryStatus(localAddress: route.localAddress, external: external) { request, waits in
+            guard mayContinue(), route.localAddress != route.gateway,
+                  LANInterfaceAddresses.current().sharesLAN(local: route.localAddress, peer: route.gateway),
+                  LANInterfaceAddresses.routeSource(to: route.gateway, port: 5351) == route.localAddress else { return nil }
+            return exchange(request, from: source, to: peer, waits: waits)
+        }
+    }
+
+    static func queryStatus(localAddress: String, external: String, exchange: Exchange) -> NATDiagnosis.Gateway {
+        var result = NATDiagnosis.Gateway()
+        guard let source = socketAddress(localAddress, port: 0) else { return result }
+        var announce = [UInt8](repeating: 0, count: 24)
+        announce[0] = 2
+        announce[18] = 255
+        announce[19] = 255
+        announce.replaceSubrange(20..<24, with: withUnsafeBytes(of: source.sin_addr) { Array($0) })
+        if let reply = exchange(announce, [450]), reply.count >= 24, reply.count.isMultiple(of: 4),
+           reply.prefix(8).elementsEqual([2, 128, 0, 0, 0, 0, 0, 0]) { result.pcp = true }
+        if let reply = exchange([0, 0], [400]), reply.count == 12, reply.prefix(4).elementsEqual([0, 128, 0, 0]) {
+            let ip = reply.suffix(4).map { String($0) }.joined(separator: ".")
+            if let ip = LANInterfaceAddresses.canonicalIP(ip) {
+                result.natPMP = true
+                result.differentWAN = ip != external
+            }
+        }
+        return result
+    }
+
     // The datagram exchange is injectable for testing negotiation and lease cleanup.
     static func attempt(localAddress: String, internalPort: UInt16, suggestedExternalPort: UInt16,
                      suggestedExternalAddress: String? = nil, lifetime: UInt32,

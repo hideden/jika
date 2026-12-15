@@ -128,6 +128,9 @@ struct MacRegisteredDetail: View {
                 }
                 if let reason = model.error, !starting {
                     Text(reason).foregroundStyle(JIKAStyle.danger)
+                    if model.connectionRejectionReason == nil && canRetry {
+                        NATDiagnosticButton()
+                    }
                 } else if let progress = model.connectionProgress ?? startingLocalRoute.map({ ConnectionProgress(method: .local($0), usesSTUN: false, stage: .discovering) }) {
                     ConnectionProgressDiagram(progress: progress, peerName: model.peerDisplayName ?? link.name)
                         .frame(maxWidth: 620).frame(maxWidth: .infinity)

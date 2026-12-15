@@ -291,6 +291,160 @@ final class ScreenTwoFingerMotionTests: XCTestCase {
     }
 
     @MainActor
+    func testZoomedHoldSignalsBeforeMovementAndPansUntilFirstLift() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let view = GuestRemoteTouchSurface.TouchView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        controller.view.addSubview(view)
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: view.bounds.size).image { _ in }.cgImage)
+        view.update(image: image, controlEnabled: true)
+        view.layoutIfNeeded()
+        let layer = try XCTUnwrap(view.layer.sublayers?.first)
+        let gesture = try XCTUnwrap(view.gestureRecognizers?.compactMap { $0 as? ScreenMultiFingerGesture }.first)
+        var sent: [GuestInputFrame] = []
+        var panning: [Bool] = []
+        var beganPanning: ContinuousClock.Instant?
+        view.didChangePanning = { active in
+            if active { beganPanning = .now }
+            panning.append(active)
+        }
+        view.send = { sent.append($0) }
+        XCTAssertFalse(gesture.canHoldToPan())
+        let center = CGPoint(x: 100, y: 100)
+        for state in [UIGestureRecognizer.State.began, .ended] {
+            view.updateTwoFingerGesture(state, motion: .pinch, start: center, centroid: center, scale: 2)
+        }
+        let zoomed = layer.frame
+        let first = PositionedTouch(), second = PositionedTouch()
+        first.point = CGPoint(x: 80, y: 100)
+        second.point = CGPoint(x: 120, y: 100)
+        let event = UIEvent()
+        gesture.touchesBegan([first], with: event)
+        let bothDown = ContinuousClock.now
+        gesture.touchesBegan([second], with: event)
+        for finger in [first, second] { finger.point.x += 2 }
+        gesture.touchesMoved([first, second], with: event)
+        XCTAssertNil(gesture.motion)
+        XCTAssertTrue(panning.isEmpty)
+        let deadline = ContinuousClock.now + .seconds(1)
+        while panning.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(gesture.motion, .heldPan)
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(beganPanning) - bothDown, .milliseconds(200))
+        XCTAssertEqual(panning, [true])
+        XCTAssertEqual(layer.frame, zoomed)
+
+        for finger in [first, second] { finger.point.y += 48 }
+        gesture.touchesMoved([first, second], with: event)
+        for finger in [first, second] { finger.point.x -= 20 }
+        gesture.touchesEnded([first], with: event)
+        while panning.last == true, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        let atLift = layer.frame
+        XCTAssertEqual(atLift.minX - zoomed.minX, -20, accuracy: 0.000001)
+        XCTAssertEqual(atLift.minY - zoomed.minY, 48, accuracy: 0.000001)
+        XCTAssertEqual(atLift.size, zoomed.size)
+        XCTAssertEqual(panning, [true, false])
+        second.point.x += 40
+        gesture.touchesMoved([second], with: event)
+        gesture.touchesEnded([second], with: event)
+        XCTAssertEqual(layer.frame, atLift)
+        XCTAssertTrue(sent.isEmpty)
+    }
+
+    @MainActor
+    func testGrantChangeEndsLocalPanAndSuppressesPendingHoldUntilLift() async throws {
+        let view = GuestRemoteTouchSurface.TouchView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let image = try XCTUnwrap(UIGraphicsImageRenderer(size: view.bounds.size).image { _ in }.cgImage)
+        view.update(image: image, controlEnabled: true, inputGrant: UUID())
+        view.layoutIfNeeded()
+        let gesture = try XCTUnwrap(view.gestureRecognizers?.compactMap { $0 as? ScreenMultiFingerGesture }.first)
+        let center = CGPoint(x: 100, y: 100)
+        var panning: [Bool] = []
+        view.didChangePanning = { panning.append($0) }
+        view.send = { _ in XCTFail("A local pan must not send input to either grant") }
+        for state in [UIGestureRecognizer.State.began, .ended] {
+            view.updateTwoFingerGesture(state, motion: .pinch, start: center, centroid: center, scale: 2)
+        }
+        let first = PositionedTouch(), second = PositionedTouch()
+        first.point = CGPoint(x: 80, y: 100)
+        second.point = CGPoint(x: 120, y: 100)
+        let event = UIEvent()
+        gesture.touchesBegan([first, second], with: event)
+        view.update(image: image, controlEnabled: true, inputGrant: UUID())
+        try await Task.sleep(for: .milliseconds(270))
+        for finger in [first, second] { finger.point.y += 30 }
+        gesture.touchesMoved([first, second], with: event)
+        XCTAssertNil(gesture.motion)
+        XCTAssertTrue(panning.isEmpty)
+        gesture.touchesEnded([first, second], with: event)
+        gesture.reset()
+
+        view.updateTwoFingerGesture(.began, motion: .heldPan, start: center, centroid: center, scale: 1)
+        view.update(image: image, controlEnabled: false)
+        XCTAssertEqual(panning, [true, false])
+        XCTAssertFalse(gesture.canHoldToPan())
+    }
+
+    @MainActor
+    func testEarlyMovementPreservesScrollAndPinchEvenAfterAPause() async throws {
+        let event = UIEvent()
+        let swipe = ScreenMultiFingerGesture(target: nil, action: nil)
+        let pinch = ScreenMultiFingerGesture(target: nil, action: nil)
+        swipe.canHoldToPan = { true }
+        pinch.canHoldToPan = { true }
+        let first = PositionedTouch(), second = PositionedTouch()
+        first.point = CGPoint(x: 60, y: 60)
+        second.point = CGPoint(x: 100, y: 60)
+        swipe.touchesBegan([first, second], with: event)
+        // More than finger jitter, but less than the 10-point swipe threshold.
+        for finger in [first, second] { finger.point.x += 7 }
+        swipe.touchesMoved([first, second], with: event)
+        let a = PositionedTouch(), b = PositionedTouch()
+        a.point = CGPoint(x: 60, y: 80)
+        b.point = CGPoint(x: 100, y: 80)
+        pinch.touchesBegan([a, b], with: event)
+        a.point.x += 4
+        b.point.x -= 4
+        pinch.touchesMoved([a, b], with: event)
+        XCTAssertEqual(pinch.motion, .pinch)
+        try await Task.sleep(for: .milliseconds(270))
+        XCTAssertNil(swipe.motion)
+        XCTAssertEqual(pinch.motion, .pinch)
+        XCTAssertEqual(pinch.scale, 0.8, accuracy: 0.000001)
+        for finger in [first, second] { finger.point.x += 7 }
+        swipe.touchesMoved([first, second], with: event)
+        XCTAssertEqual(swipe.motion, .pan)
+    }
+
+    @MainActor
+    func testHoldDoesNotSurviveFirstLiftThirdFingerOrCancellation() async throws {
+        let event = UIEvent()
+        let gestures = (0..<4).map { _ in ScreenMultiFingerGesture(target: nil, action: nil) }
+        let first = PositionedTouch(), second = PositionedTouch()
+        first.point = CGPoint(x: 60, y: 60)
+        second.point = CGPoint(x: 100, y: 60)
+        for gesture in gestures {
+            gesture.canHoldToPan = { true }
+            gesture.touchesBegan([first, second], with: event)
+        }
+        gestures[0].touchesEnded([first], with: event)
+        gestures[1].swipeMode = .shortcut
+        gestures[1].touchesBegan([PositionedTouch()], with: event)
+        gestures[2].touchesCancelled([first, second], with: event)
+        gestures[3].cancelInteraction()
+        try await Task.sleep(for: .milliseconds(270))
+        for gesture in gestures { XCTAssertNil(gesture.motion) }
+        XCTAssertTrue(gestures[1].isSystemGesture)
+        XCTAssertTrue(gestures[0].waitingForLift)
+        gestures[0].touchesEnded([second], with: event)
+        // UIKit may immediately reset a failed recognizer to .possible.
+        XCTAssertTrue([.failed, .possible].contains(gestures[0].state))
+    }
+
+    @MainActor
     func testParallelSwipeScrollsTheMacAtFitAndZoomAndPansInViewOnly() async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -307,34 +461,39 @@ final class ScreenTwoFingerMotionTests: XCTestCase {
         let layer = try XCTUnwrap(view.layer.sublayers?.first)
         let cursorLayer = try XCTUnwrap(layer.sublayers?.compactMap { $0 as? CAShapeLayer }.first)
         let center = CGPoint(x: 100, y: 100)
-        let end = CGPoint(x: 124, y: 68)
-        func gesture(pinching: Bool, end: CGPoint, scale: CGFloat = 1) {
-            view.updateTwoFingerGesture(.began, pinching: pinching, start: center, centroid: end, scale: scale)
-            view.updateTwoFingerGesture(.ended, pinching: pinching, start: center, centroid: end, scale: scale)
+        func gesture(_ motion: ScreenTwoFingerMotion.Kind, end: CGPoint, scale: CGFloat = 1) {
+            view.updateTwoFingerGesture(.began, motion: motion, start: center, centroid: end, scale: scale)
+            view.updateTwoFingerGesture(.ended, motion: motion, start: center, centroid: end, scale: scale)
         }
         var sent: [GuestInputFrame] = []
         var zoomChanges: [CGFloat] = []
+        var panning: [Bool] = []
+        view.didChangePanning = { panning.append($0) }
         view.send = { sent.append($0) }
         view.didChangeZoom = { zoomChanges.append($0) }
         for zoom: CGFloat in [1, 2] {
-            if zoom > 1 { gesture(pinching: true, end: center, scale: zoom) }
+            if zoom > 1 { gesture(.pinch, end: center, scale: zoom) }
             let frame = layer.frame
             let originalCursor = cursorLayer.position
             XCTAssertEqual(frame.width, 200 * zoom)
-            gesture(pinching: false, end: end)
-            let deadline = ContinuousClock.now.advanced(by: .seconds(2))
-            while sent.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertEqual(sent, [.scroll(x: 0.75, y: 0.25, deltaX: 24, deltaY: -32)])
-            XCTAssertEqual(layer.frame, frame)
-            XCTAssertEqual(cursorLayer.position, originalCursor)
-            sent.removeAll()
+            for end in [CGPoint(x: 76, y: 100), CGPoint(x: 100, y: 132), CGPoint(x: 124, y: 68)] {
+                gesture(.pan, end: end)
+                let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+                while sent.isEmpty, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+                XCTAssertEqual(sent, [.scroll(x: 0.75, y: 0.25, deltaX: end.x - center.x, deltaY: end.y - center.y)])
+                XCTAssertEqual(layer.frame, frame)
+                XCTAssertEqual(cursorLayer.position, originalCursor)
+                sent.removeAll()
+            }
         }
+        XCTAssertTrue(panning.isEmpty)
 
         let smallerImage = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 100, height: 100)).image { _ in }.cgImage)
         view.update(image: smallerImage, controlEnabled: false)
         XCTAssertEqual(layer.frame.width, 400)
         let zoomed = layer.frame
-        gesture(pinching: false, end: end)
+        gesture(.pan, end: CGPoint(x: 124, y: 68))
+        XCTAssertEqual(panning, [true, false])
         XCTAssertEqual(layer.frame.minX - zoomed.minX, 24, accuracy: 0.000001)
         XCTAssertEqual(layer.frame.minY - zoomed.minY, -32, accuracy: 0.000001)
         XCTAssertTrue(sent.isEmpty)

@@ -211,6 +211,7 @@ private struct PhonePeerDetail: View {
                         Button("action.try.again") { connections.connect(to: link.id) }.buttonStyle(JIKAPrimaryButtonStyle())
                     }
                     if model.connectionRejectionReason == nil {
+                        NATDiagnosticButton()
                         DisclosureGroup("connection.technical.details") {
                             Text(error).font(.footnote.monospaced()).textSelection(.enabled)
                         }

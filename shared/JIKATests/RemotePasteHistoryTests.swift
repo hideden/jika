@@ -49,7 +49,8 @@ final class RemotePasteHistoryTests: XCTestCase {
         host.view.layoutIfNeeded()
         let target = try XCTUnwrap(pasteKey(in: host.view))
         XCTAssertEqual(target.canPaste([provider]), true)
-        target.paste(itemProviders: [NSItemProvider(object: "alternate text" as NSString), provider])
+        target.readClipboard = { [NSItemProvider(object: "alternate text" as NSString), provider] }
+        target.control.sendActions(for: .touchUpInside)
         await fulfillment(of: [received], timeout: 4)
         let png = try XCTUnwrap(imageResult).get()
         XCTAssertEqual(Array(png.prefix(8)), [137, 80, 78, 71, 13, 10, 26, 10])
@@ -67,12 +68,20 @@ final class RemotePasteHistoryTests: XCTestCase {
         await fulfillment(of: [completed], timeout: 3)
     }
 
+    func testUnavailablePasteReportsEmptyAndUnsupportedContentWithoutSending() async {
+        let unavailable = expectation(description: "No supported content on the clipboard")
+        unavailable.expectedFulfillmentCount = 3
+        for providers in [[], [NSItemProvider(object: UIImage())], [NSItemProvider(object: "" as NSString)]] {
+            loadRemotePaste(from: providers, onPasteImage: nil, onUnavailable: {
+                unavailable.fulfill()
+            }) { _ in XCTFail("An unavailable paste must not send text") }
+        }
+        await fulfillment(of: [unavailable], timeout: 3)
+    }
+
     func testSystemClipboardImageRetainsMarkupPixels() async throws {
         let clipboard = UIPasteboard.withUniqueName()
         defer { UIPasteboard.remove(withName: clipboard.name) }
-        XCTAssertFalse(clipboard.hasRemotePasteContent(acceptsImages: true))
-        clipboard.string = "test"
-        XCTAssertTrue(clipboard.hasRemotePasteContent(acceptsImages: false))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         clipboard.image = UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24), format: format).image { context in
@@ -84,8 +93,6 @@ final class RemotePasteHistoryTests: XCTestCase {
             annotation.stroke()
         }
         XCTAssertTrue(clipboard.hasImages)
-        XCTAssertTrue(clipboard.hasRemotePasteContent(acceptsImages: true))
-        XCTAssertFalse(clipboard.hasRemotePasteContent(acceptsImages: false))
         var pasted: Result<Data, Error>?
         let ready = expectation(description: "System-provided clipboard image converted")
         loadRemotePaste(from: clipboard.itemProviders, onPasteImage: {
@@ -107,6 +114,40 @@ final class RemotePasteHistoryTests: XCTestCase {
         XCTAssertLessThan(rgba[mark + 2], 16)
         let center = (12 * 24 + 12) * 4
         XCTAssertEqual(Array(rgba[center..<(center + 4)]), [255, 255, 255, 255])
+    }
+
+    func testPasteKeyReadsCurrentClipboardOnlyForEnabledTapsInWindow() async throws {
+        let board = UIPasteboard.withUniqueName()
+        defer { UIPasteboard.remove(withName: board.name) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let key = RemotePasteKeyView(frame: CGRect(x: 0, y: 0, width: 28, height: 42))
+        let first = expectation(description: "Initial clipboard value")
+        let second = expectation(description: "Updated clipboard value")
+        var reads = 0
+        var delivered = [String]()
+        key.readClipboard = { reads += 1; return board.itemProviders }
+        key.pasteText = { text in
+            delivered.append(text)
+            if delivered.count == 1 { first.fulfill() } else { second.fulfill() }
+        }
+        window.addSubview(key)
+        key.setEnabled(false)
+        board.string = "disabled"
+        key.control.sendActions(for: .touchUpInside)
+        XCTAssertEqual(reads, 0)
+
+        key.setEnabled(true)
+        board.string = "first"
+        key.control.sendActions(for: .touchUpInside)
+        await fulfillment(of: [first], timeout: 3)
+        board.string = "次のコピー"
+        key.control.sendActions(for: .touchUpInside)
+        await fulfillment(of: [second], timeout: 3)
+        key.removeFromSuperview()
+        key.control.sendActions(for: .touchUpInside)
+        XCTAssertEqual(reads, 2)
+        XCTAssertEqual(delivered, ["first", "次のコピー"])
     }
 
     func testCompactPasteKeyShowsIconAndRecordsOnlySuccessfulDelivery() async throws {
@@ -150,21 +191,36 @@ final class RemotePasteHistoryTests: XCTestCase {
         XCTAssertLessThan(icon.maxX, key.bounds.midX)
         XCTAssertGreaterThan(icon.minY, key.bounds.midY)
         let hit = key.hitTest(CGPoint(x: icon.midX, y: icon.midY), with: nil)
-        XCTAssertNotNil(hit)
-        XCTAssertFalse(hit === historyIcon)
         let control = key.control
-        XCTAssertTrue(control.target === key)
+        XCTAssertTrue(hit === control)
+        XCTAssertEqual(control.accessibilityLabel, L("action.paste"))
+        XCTAssertEqual(control.accessibilityHint, L("paste.history.hold"))
+        XCTAssertTrue(control.transform.isIdentity)
+        XCTAssertFalse(control.isHidden)
+        let hold = try XCTUnwrap(control.gestureRecognizers?.compactMap { $0 as? UILongPressGestureRecognizer }.first)
+        XCTAssertTrue(hold.cancelsTouchesInView)
         let tapArea = control.convert(control.bounds, to: key)
         XCTAssertEqual(tapArea.width, key.bounds.width, accuracy: 0.1)
         XCTAssertEqual(tapArea.height, key.bounds.height, accuracy: 0.1)
+        var reads = 0
+        var providers = [NSItemProvider]()
+        key.readClipboard = { reads += 1; return providers }
+        control.sendActions(for: .touchDown)
+        control.sendActions(for: .touchCancel)
+        XCTAssertEqual(reads, 0)
+        control.sendActions(for: .touchUpInside)
+        XCTAssertEqual(reads, 1)
         let image = NSItemProvider(object: UIImage())
         XCTAssertFalse(key.canPaste([image]))
-        key.paste(itemProviders: [image])
+        providers = [image]
+        control.sendActions(for: .touchUpInside)
         let text = "東京\r\n次へ"
         let provider = NSItemProvider(object: text as NSString)
         XCTAssertTrue(key.canPaste([provider]))
-        key.paste(itemProviders: [image, provider])
+        providers = [image, provider]
+        control.sendActions(for: .touchUpInside)
         await fulfillment(of: [accepted], timeout: 3)
+        XCTAssertEqual(reads, 3)
         XCTAssertEqual(delivered, [text])
         XCTAssertEqual(store.entries.map(\.text), [text])
         XCTAssertEqual(RemotePasteHistory(fileURL: file).entries.map(\.text), [text])
@@ -193,6 +249,9 @@ final class RemotePasteHistoryTests: XCTestCase {
             store.record("日本語の長いテキストを貼り付けるときの表示を確認 \(line)")
         }
         try await waitForHeight(240...340)
+        XCTAssertFalse(control.isEnabled)
+        control.sendActions(for: .touchUpInside)
+        XCTAssertEqual(reads, 3, "Opening history must not read the clipboard")
         XCTAssertEqual(delivered, [text], "Opening history must not paste again")
     }
 

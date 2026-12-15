@@ -4,9 +4,11 @@
 
 The iPhone and iPad app connects to your Macs and to Macs that invited you as a guest. It uses the Mac's terminal, screen, shared folder and `localhost`; it doesn't share the iPhone itself. This folder holds the iPhone and iPad screens, keyboards and dictation. Pairing, signaling, the WebRTC transport, the terminal view and the screen viewer are shared with the Mac app in [../shared/JIKA/](../shared/JIKA/).
 
-This source is JIKA for iOS 1.1.0 (build 165). [App Store listing](https://apps.apple.com/app/id6839673618).
+This source is JIKA for iOS 1.1.1 (build 167). [App Store listing](https://apps.apple.com/app/id6839673618).
 
-Screen-sharing audio is less likely to cut out. To send your iPhone or iPad microphone to the Mac you are viewing, first allow incoming microphones in JIKA on that Mac (macOS 14.2 or later). Turn on microphone sharing in the viewer, then select **JIKA Microphone** in the receiving Mac app.
+Choose **Settings → Connections → Connection Test → Run Test** to check your network, even before pairing. **Also check the router** is off by default. When enabled, it checks for replies from the router without opening ports or changing settings.
+
+To send your iPhone or iPad microphone to the Mac you are viewing, first allow incoming microphones in JIKA on that Mac (macOS 14.2 or later). Turn on microphone sharing in the viewer, then select **JIKA Microphone** in the receiving Mac app.
 
 If iOS ends JIKA while it's connected to a paired Mac, JIKA tries to reconnect to the same Mac the next time you open it. It returns to the terminal tab you had open. For screen sharing, it checks the Mac's current permissions before showing the screen again. See `ViewerResumeTarget` in [OutgoingConnections.swift](../shared/JIKA/OutgoingConnections.swift) and [JIKA/PhoneConnectionLifecycle.swift](JIKA/PhoneConnectionLifecycle.swift).
 
@@ -26,7 +28,7 @@ To run your own signed build on your iPhone or iPad, see [Install on your own de
 
 | Permission | Used for | Code |
 | --- | --- | --- |
-| Local Network | Direct connections over Personal Hotspot or the same Wi-Fi | [HotspotSignaling.swift](../shared/JIKA/HotspotSignaling.swift) |
+| Local Network | Direct connections over Personal Hotspot or the same Wi-Fi and the optional router check in Connection Test | [HotspotSignaling.swift](../shared/JIKA/HotspotSignaling.swift), [NATGatewayCheck.swift](../shared/JIKA/NATGatewayCheck.swift) |
 | Location (Precise) | Reading the Wi-Fi name for same-network connections. JIKA doesn't keep or send your location | [LANConnectionMonitor.swift](../shared/JIKA/LANConnectionMonitor.swift) |
 | Camera | Scanning a pairing QR code | [QRScanner.swift](../shared/JIKA/QRScanner.swift) |
 | Microphone | Sending your voice to the Mac you are viewing when you turn on microphone sharing | [ScreenMicrophoneCapture.swift](JIKA/ScreenMicrophoneCapture.swift) |

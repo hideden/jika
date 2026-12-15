@@ -197,6 +197,19 @@ final class PhoneViewerMenuTests: XCTestCase {
         try await assertPasteButtonsSideBySide(in: screen.menu, height: 398, named: "Screen sharing paste menu")
     }
 
+    func testPasteActionsLayOutWithoutReadingTheClipboard() {
+        let actions = ViewerMenuPasteActions(menuID: "test.menu", readClipboard: {
+            XCTFail("Displaying paste actions must not access the clipboard")
+            return []
+        }, onPaste: { _ in XCTFail("Unexpected paste") }, openHistory: {})
+        func height(_ size: DynamicTypeSize) -> CGFloat {
+            let host = UIHostingController(rootView: actions.dynamicTypeSize(size))
+            return host.sizeThatFits(in: CGSize(width: 308, height: 400)).height
+        }
+        XCTAssertEqual(height(.large), ViewerMenuPasteActions.idealHeight, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(height(.accessibility2), 2 * 44 + 8, "Both actions need full tap targets")
+    }
+
     private func switches(in view: UIView) -> [UISwitch] {
         if let control = view as? UISwitch { return [control] }
         return view.subviews.flatMap { switches(in: $0) }

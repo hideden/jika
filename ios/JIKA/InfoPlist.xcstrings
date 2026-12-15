@@ -41,13 +41,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This app uses your local network to connect directly to devices you choose."
+            "value": "JIKA uses your local network for direct connections to devices you choose and for optional router checks during a connection test."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "選んだ端末に直接接続するために、ローカルネットワークを使用します。"
+            "value": "選んだ端末への直接接続にローカルネットワークを使います。接続診断でルーターの確認を選んだ場合は、ルーターの応答も調べます。"
           }
         }
       }

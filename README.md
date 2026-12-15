@@ -11,7 +11,9 @@ JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the termi
 - How to use JIKA: [User guide](https://jika.hideden.dev/en/docs/), including [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting)
 - Questions and bug reports: [GitHub Issues](https://github.com/hideden/jika/issues) or [Discord](https://discord.gg/way3w8HHer)
 
-This repository holds the source of JIKA for macOS 1.1.0 (build 149) and iOS 1.1.0 (build 165), the Cloudflare Worker that relays push notifications, and the website.
+This repository holds the source of JIKA for macOS 1.1.1 (build 150) and iOS 1.1.1 (build 167), the Cloudflare Worker that relays push notifications, and the website.
+
+If you can’t connect, choose **Settings → Connections → Connection Test → Run Test** on each device. The STUN servers used for the test see your public IP address and port. [Compare the two test codes](https://jika.hideden.dev/en/docs/#connection-test) to see which network to check and what to try next. The comparison runs on your device.
 
 ## Build it yourself
 
@@ -56,7 +58,7 @@ This section is written so that people and AI agents can find their way around. 
 | [shared/JIKA/](shared/JIKA/) | Code built into both apps: pairing, signaling, the WebRTC transport, terminal, screen sharing, file transfer, browser, settings, debug log, strings (`Localizable.xcstrings`, English and Japanese) |
 | [shared/JIKA/transport.html](shared/JIKA/transport.html) | The WebRTC side: `RTCPeerConnection`, ICE, data channels. It runs in a hidden WebKit view and talks to [Transport.swift](shared/JIKA/Transport.swift) |
 | [shared/JIKA/TerminalAssets.bundle/](shared/JIKA/TerminalAssets.bundle/) | xterm.js and its add-ons (with licenses), the terminal page, and the on-screen keyboard |
-| [shared/JIKATests/](shared/JIKATests/) | XCTests for both apps. Read them for the expected behavior of pairing, signaling and the debug log |
+| [shared/JIKATests/](shared/JIKATests/) | XCTests for both apps. Read them for the expected behavior of pairing, signaling, Connection Test and the debug log |
 | [mac/JIKA/](mac/JIKA/) | Mac app: hosting terminals and the screen for other devices, permissions, menu bar, settings, AI integration (MCP) and approvals for the `jika` command |
 | [mac/ShellHelper/](mac/ShellHelper/) | `jika-shell`, the C helper that starts shells and relays PTY input and output |
 | [mac/JikaCLI/](mac/JikaCLI/), [mac/CommandSocket.swift](mac/CommandSocket.swift), [mac/CommandChannel/](mac/CommandChannel/) | The `jika` command (`jika send`, `open`, `browser`) and its socket to the Mac app |
@@ -83,6 +85,7 @@ JIKA has five connection methods ([ConnectionRoute.swift](shared/JIKA/Connection
 | Guest invitations (a Mac shared with someone else) | [GuestIdentity.swift](shared/JIKA/GuestIdentity.swift), [GuestConnectionModel.swift](shared/JIKA/GuestConnectionModel.swift), [OutgoingGuests.swift](shared/JIKA/OutgoingGuests.swift), [mac/JIKA/MacGuestReception.swift](mac/JIKA/MacGuestReception.swift) |
 | Offer and Answer contents | [RegisteredSignalDescription.swift](shared/JIKA/RegisteredSignalDescription.swift), [JIKAProtocolSDP.swift](shared/JIKA/JIKAProtocolSDP.swift), [JIKAProtocolVersion.swift](shared/JIKA/JIKAProtocolVersion.swift), [SignalCompression.swift](shared/JIKA/SignalCompression.swift) |
 | WebRTC, ICE and STUN | [transport.html](shared/JIKA/transport.html), [Transport.swift](shared/JIKA/Transport.swift), [STUNPortObservation.swift](shared/JIKA/STUNPortObservation.swift), [ConnectionStatistics.swift](shared/JIKA/ConnectionStatistics.swift) |
+| Connection Test and test code comparison | [NATProbe.swift](shared/JIKA/NATProbe.swift), [STUNBehaviorTest.swift](shared/JIKA/STUNBehaviorTest.swift), [NATGatewayCheck.swift](shared/JIKA/NATGatewayCheck.swift), [NATDiagnosis.swift](shared/JIKA/NATDiagnosis.swift), [nat-check.html](shared/JIKA/nat-check.html) |
 | Opening a port on the home router (PCP, NAT-PMP, UPnP) | [GatewayPortMapping.swift](shared/JIKA/GatewayPortMapping.swift), [GatewayDatagramMapper.swift](shared/JIKA/GatewayDatagramMapper.swift), [UPnPPortMapper.swift](shared/JIKA/UPnPPortMapper.swift) |
 
 After a connection opens: terminal ([RemoteTerminalAttachment.swift](shared/JIKA/RemoteTerminalAttachment.swift), [mac/JIKA/ShellHost.swift](mac/JIKA/ShellHost.swift)), screen ([GuestScreenMedia.swift](shared/JIKA/GuestScreenMedia.swift), [mac/JIKA/GuestScreenInput.swift](mac/JIKA/GuestScreenInput.swift)), files ([FileTransferSession.swift](shared/JIKA/FileTransferSession.swift), [mac/JIKA/MacFileTransferHost.swift](mac/JIKA/MacFileTransferHost.swift)), browser (`Browser*.swift`).

@@ -224,17 +224,17 @@ final class ScreenKeyboardInputTests: XCTestCase {
                         if keyboardUp == open, let mic = control(micID, in: host.view), mic.bounds.width > 10,
                            let painted = mic.layer.presentation(), let root = host.view.layer.presentation(),
                            abs(painted.convert(painted.bounds, to: root).midY - mic.convert(mic.bounds, to: host.view).midY) < 0.5,
-                           (control(pasteID, in: host.view) as? UIPasteControl)?.target != nil {
+                           (control(pasteID, in: host.view) as? UIButton)?.isEnabled == true {
                             if let settledSince, ContinuousClock.now - settledSince >= .milliseconds(75) { break }
                             if settledSince == nil { settledSince = .now }
                         } else { settledSince = nil }
                         try await Task.sleep(for: .milliseconds(25))
                     }
                     let mic = try XCTUnwrap(control(micID, in: host.view), name)
-                    let control = try XCTUnwrap(control(pasteID, in: host.view) as? UIPasteControl, name)
-                    let paste = try XCTUnwrap(control.superview, name)
+                    let paste = try XCTUnwrap(control(pasteID, in: host.view) as? UIButton, name)
                     XCTAssertFalse(paste.isHidden, name)
-                    XCTAssertNotNil(control.target, name)
+                    XCTAssertTrue(paste.isEnabled, name)
+                    XCTAssertTrue(paste.allControlEvents.contains(.touchUpInside), name)
                     XCTAssertEqual(host.view.keyboardLayoutGuide.layoutFrame.height > window.safeAreaInsets.bottom + 80,
                                    open, name)
                     let micFrame = mic.convert(mic.bounds, to: host.view)

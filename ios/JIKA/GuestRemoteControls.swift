@@ -12,12 +12,14 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
     var remoteCursor: CGPoint?
     let didPresentImage: (CGImage) -> Void
     let didChangeZoom: (CGFloat) -> Void
+    let didChangePanning: (Bool) -> Void
     let send: (GuestInputFrame) -> Void
 
     func makeUIView(context: Context) -> TouchView { TouchView(frame: .zero) }
 
     func updateUIView(_ view: TouchView, context: Context) {
         view.didChangeZoom = didChangeZoom
+        view.didChangePanning = didChangePanning
         view.update(image: image, controlEnabled: controlEnabled && context.environment.isEnabled,
                     inputGrant: inputGrant, swipeMode: swipeMode,
                     cursorMode: cursorMode, remoteCursor: remoteCursor)
@@ -30,11 +32,13 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         view.invalidateDisplayLink()
         view.send = { _ in }
         view.didChangeZoom = { _ in }
+        view.didChangePanning = { _ in }
     }
 
     final class TouchView: UIView, UIGestureRecognizerDelegate {
         var send: (GuestInputFrame) -> Void = { _ in }
         var didChangeZoom: (CGFloat) -> Void = { _ in }
+        var didChangePanning: (Bool) -> Void = { _ in }
         private let imageLayer = CALayer()
         private let cursorLayer = CAShapeLayer()
         private var cursorMode: GuestCursorMode = .embedded
@@ -55,6 +59,9 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         private var gestureAnchor: CGPoint?
         private var lastCentroid: CGPoint?
         private var scrollsRemote = false
+        private var isPanning = false {
+            didSet { if oldValue != isPanning { didChangePanning(isPanning) } }
+        }
 
         override var editingInteractionConfiguration: UIEditingInteractionConfiguration {
             multiFinger.swipeMode != nil ? .none : super.editingInteractionConfiguration
@@ -117,6 +124,10 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             drag.allowableMovement = 6
             pointer.require(toFail: drag)
             multiFinger.onMultiTouch = { [weak self] in self?.stopPointerAndScroll() }
+            multiFinger.canHoldToPan = { [weak self] in
+                guard let self else { return false }
+                return self.controlEnabled && self.viewport.zoom > 1
+            }
             multiFinger.onTrackpad = { [weak self] sample in
                 guard let self, self.controlEnabled else { return }
                 for frame in self.directUpdates.accept(sample, at: CACurrentMediaTime()) {
@@ -344,7 +355,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
         }
 
         func endInteraction() {
-            multiFinger.cancelSystemAction()
+            multiFinger.cancelInteraction()
             stopPointerAndScroll()
         }
 
@@ -355,6 +366,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
             gestureAnchor = nil
             lastCentroid = nil
             scrollsRemote = false
+            isPanning = false
             updates.discardScroll()
             refreshDisplayLink()
         }
@@ -366,18 +378,21 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
                 }
                 return
             }
-            updateTwoFingerGesture(gesture.state, pinching: gesture.motion == .pinch, start: gesture.startCentroid,
+            guard let motion = gesture.motion else { return }
+            updateTwoFingerGesture(gesture.state, motion: motion, start: gesture.startCentroid,
                                    centroid: gesture.centroid, scale: gesture.scale)
+            if gesture.waitingForLift { isPanning = false }
         }
 
-        func updateTwoFingerGesture(_ state: UIGestureRecognizer.State, pinching: Bool, start: CGPoint,
+        func updateTwoFingerGesture(_ state: UIGestureRecognizer.State, motion: ScreenTwoFingerMotion.Kind, start: CGPoint,
                                     centroid: CGPoint, scale: CGFloat) {
             switch state {
             case .began:
                 gestureZoom = viewport.zoom
                 gestureAnchor = viewport.normalized(start)
                 lastCentroid = start
-                scrollsRemote = !pinching && controlEnabled
+                scrollsRemote = motion == .pan && controlEnabled
+                isPanning = motion != .pinch && !scrollsRemote && gestureZoom > 1 && gestureAnchor != nil
                 // Older hosts route wheel events using the viewer's coordinate.
                 // Prefer the known pointer and keep that coordinate fixed for the swipe.
                 if scrollsRemote, gestureAnchor != nil, let cursor = predictedCursor ?? remoteCursor {
@@ -388,7 +403,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
                 guard let anchor = gestureAnchor, let previous = lastCentroid else { return }
                 let delta = CGPoint(x: centroid.x - previous.x, y: centroid.y - previous.y)
                 lastCentroid = centroid
-                if pinching {
+                if motion == .pinch {
                     let previousZoom = viewport.zoom
                     viewport.magnify(to: gestureZoom * scale, keeping: anchor, at: centroid)
                     displayViewport()
@@ -405,6 +420,7 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
                     gestureAnchor = nil
                     lastCentroid = nil
                     scrollsRemote = false
+                    isPanning = false
                 }
             case .cancelled, .failed:
                 endInteraction()
@@ -454,13 +470,14 @@ struct GuestRemoteTouchSurface: UIViewRepresentable {
 // in parallel. Competing UIKit pan and pinch recognizers can otherwise scroll the Mac
 // before the pinch wins, particularly when one finger stays in place.
 struct ScreenTwoFingerMotion {
-    enum Kind { case pinch, pan }
+    enum Kind { case pinch, pan, heldPan }
 
+    static let minimumPinchSpread: CGFloat = 6
     private var possiblePinchSince: TimeInterval?
 
     mutating func classify(travel: CGFloat, spread: CGFloat, at time: TimeInterval) -> Kind? {
         if travel >= 10, travel > spread { return .pan }
-        guard spread >= 6, spread >= travel else {
+        guard spread >= Self.minimumPinchSpread, spread >= travel else {
             possiblePinchSince = nil
             return nil
         }
@@ -480,6 +497,7 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
     private(set) var centroid = CGPoint.zero
     private(set) var scale: CGFloat = 1
     var onMultiTouch: (() -> Void)?
+    var canHoldToPan: () -> Bool = { false }
     var onTrackpad: ((TrackpadContactFrame) -> Void)?
     var swipeMode: ScreenSwipeMode?
     var hasMultipleTouches: Bool { fingers.count >= 2 || waitingForLift }
@@ -490,13 +508,45 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
     private var systemSwipeCancelled = false
 
     private var fingers = Set<UITouch>()
-    private var waitingForLift = false
+    private(set) var waitingForLift = false
     private var startSpan: CGFloat = 0
+    private static let holdDuration = Duration.milliseconds(200)
+    private static let holdTolerance: CGFloat = 5
+    private var holdTask: Task<Void, Never>?
+    private var holdOrigins: [UITouch: CGPoint] = [:]
+
+    private func startPanHold() {
+        guard startSpan > 0, canHoldToPan() else { return }
+        holdOrigins = Dictionary(uniqueKeysWithValues: fingers.map { ($0, $0.location(in: view)) })
+        // Stationary fingers may produce no further events. Recognize the hold
+        // at the deadline so the user can see when it's safe to start moving.
+        let deadline = ContinuousClock.now + Self.holdDuration
+        holdTask = Task { [weak self] in
+            do { try await Task.sleep(until: deadline, clock: .continuous) } catch { return }
+            guard let self, !Task.isCancelled else { return }
+            self.holdTask = nil
+            self.holdOrigins.removeAll()
+            guard self.state == .possible, self.canHoldToPan(), !self.waitingForLift,
+                  !self.isSystemGesture, self.fingers.count == 2 else { return }
+            // Don't apply any small drift that happened while waiting.
+            self.startCentroid = self.centroid
+            self.motion = .heldPan
+            self.state = .began
+        }
+    }
+
+    private func cancelPanHold() {
+        guard let holdTask else { return }
+        holdTask.cancel()
+        self.holdTask = nil
+        holdOrigins.removeAll()
+    }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
         fingers.formUnion(touches)
         // Once a third finger joins, suppress pointer/scroll for the rest of this touch sequence.
         if fingers.count >= 3 {
+            cancelPanHold()
             isSystemGesture = true
             guard let swipeMode, fingers.count == 3, !waitingForLift, !systemSwipeCancelled, motion == nil else {
                 cancelSystemAction()
@@ -530,6 +580,7 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
             centroid = pair.center
             startSpan = pair.span
             onMultiTouch?()
+            startPanHold()
         }
     }
 
@@ -541,7 +592,15 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
         if state == .possible {
             let travel = hypot(centroid.x - startCentroid.x, centroid.y - startCentroid.y)
             let spread = abs(pair.span - startSpan)
+            // A slow scroll or an incipient pinch must not turn into a hold.
+            if holdTask != nil, spread >= ScreenTwoFingerMotion.minimumPinchSpread || holdOrigins.contains(where: { touch, origin in
+                let point = touch.location(in: view)
+                return hypot(point.x - origin.x, point.y - origin.y) > Self.holdTolerance
+            }) {
+                cancelPanHold()
+            }
             guard let decision = classifier.classify(travel: travel, spread: spread, at: event.timestamp) else { return }
+            cancelPanHold()
             motion = decision
             state = .began
         } else if state == .began || state == .changed {
@@ -557,6 +616,7 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+        cancelPanHold()
         if isSystemGesture {
             // Freeze the paired positions on the first lift. Remaining fingers
             // cannot move the result or produce a late pointer, click or scroll.
@@ -591,8 +651,14 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) {
-        cancelSystemAction()
+        cancelInteraction()
         state = state == .possible ? .failed : .cancelled
+    }
+
+    func cancelInteraction() {
+        cancelPanHold()
+        if fingers.count >= 2 { waitingForLift = true }
+        cancelSystemAction()
     }
 
     func cancelSystemAction() {
@@ -624,6 +690,7 @@ final class ScreenMultiFingerGesture: UIGestureRecognizer {
 
     override func reset() {
         super.reset()
+        cancelPanHold()
         finishContacts(.cancelled)
         fingers.removeAll()
         waitingForLift = false

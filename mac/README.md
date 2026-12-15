@@ -4,9 +4,11 @@
 
 The Mac app has two jobs. It shares this Mac with devices you allow: the terminal tabs open in JIKA, the screen, a shared folder and sites on `localhost`. It also connects to other Macs, the same way the iPhone app does. This folder holds the Mac-only code. Pairing, signaling and the WebRTC transport are shared with the iOS app in [../shared/JIKA/](../shared/JIKA/).
 
-This source is JIKA for macOS 1.1.0 (build 149). [Mac download page](https://jika.hideden.dev/en/#download).
+This source is JIKA for macOS 1.1.1 (build 150). [Mac download page](https://jika.hideden.dev/en/#download).
 
-Screen-sharing audio is less likely to cut out. To send your Mac’s microphone while viewing another Mac, first allow incoming microphones in JIKA on the receiving Mac (macOS 14.2 or later). Turn on microphone sharing in the viewer, then select **JIKA Microphone** in the receiving app.
+Choose **Settings → Connections → Connection Test → Run Test** to check your network, even before pairing. **Also check the router** is off by default. When enabled, it checks for replies from the router without opening ports or changing settings.
+
+To send your Mac’s microphone while viewing another Mac, first allow incoming microphones in JIKA on the receiving Mac (macOS 14.2 or later). Turn on microphone sharing in the viewer, then select **JIKA Microphone** in the receiving app.
 
 ## Build
 
@@ -37,7 +39,7 @@ To run your own signed build on your Mac, see [Install on your own devices](../R
 | Accessibility | Screen Sharing Control (clicks and keys from another device), and sending system shortcuts such as ⌘Tab to a Mac you are using | [JIKA/GuestScreenInput.swift](JIKA/GuestScreenInput.swift) |
 | Login Items (background) | The lid-closed helper; an administrator allows it once | [JIKA/MacLidPowerClient.swift](JIKA/MacLidPowerClient.swift) |
 | Notifications | Connection requests from devices | [JIKA/JIKAApp.swift](JIKA/JIKAApp.swift), [JIKA/MacConnectionNotification.swift](JIKA/MacConnectionNotification.swift) |
-| Local Network, Location | Direct connections over Personal Hotspot or the same Wi-Fi; location is only for reading the Wi-Fi name | [LANConnectionMonitor.swift](../shared/JIKA/LANConnectionMonitor.swift), [HotspotSignaling.swift](../shared/JIKA/HotspotSignaling.swift) |
+| Local Network, Location | Direct connections over Personal Hotspot or the same Wi-Fi and the optional router check in Connection Test. Location is only for reading the Wi-Fi name | [LANConnectionMonitor.swift](../shared/JIKA/LANConnectionMonitor.swift), [HotspotSignaling.swift](../shared/JIKA/HotspotSignaling.swift), [NATGatewayCheck.swift](../shared/JIKA/NATGatewayCheck.swift) |
 | Camera | Scanning a pairing QR code | [QRScanner.swift](../shared/JIKA/QRScanner.swift) |
 
 Every newly paired device and every guest starts with all features off. The Mac owner chooses what each device may use under **Share This Mac → Permissions**. These grants are enforced in [SessionModel.swift](../shared/JIKA/SessionModel.swift) and [JIKA/MacGuestReception.swift](JIKA/MacGuestReception.swift).
