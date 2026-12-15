@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>Guide — JIKA</title>
-  <meta name="description" content="How to use JIKA on iPhone, iPad and Mac: pairing your Mac, connection methods, permissions, terminal, screen sharing, file transfer, browsing through your Mac, the JIKA Keyboard, and troubleshooting.">
+  <meta name="description" content="How to use JIKA on iPhone, iPad and Mac. Pair your devices, use Terminal, share a screen, listen to Mac audio, send microphone audio, transfer files and troubleshoot connections.">
   <link rel="canonical" href="https://jika.hideden.dev/en/docs/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/docs/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/docs/">
@@ -55,7 +55,7 @@
   </nav></div></header>
   <main id="main"><div class="wrap"><article class="doc">
     <h1>How to use JIKA</h1>
-    <p class="updated">Last updated: December 8, 2026</p>
+    <p class="updated">Last updated: December 15, 2026</p>
 
     <p class="lead">JIKA connects your iPhone, iPad or another Mac directly to your Mac, so you can use the Mac’s terminal, screen and files, and browse through the Mac. This guide covers pairing for the first time, everyday use, and what to do when something goes wrong.</p>
 
@@ -67,7 +67,7 @@
         <li><a href="#connect">Connecting</a></li>
         <li><a href="#permissions">Permissions on the Mac</a></li>
         <li><a href="#terminal">Terminal</a></li>
-        <li><a href="#screen">Screen sharing</a></li>
+        <li><a href="#screen">Screen sharing</a> · <a href="#screen-audio">Audio and microphone</a></li>
         <li><a href="#files">File transfer</a></li>
         <li><a href="#browser">Browsing through your Mac</a></li>
         <li><a href="#keyboard">JIKA Keyboard and layouts</a></li>
@@ -82,7 +82,7 @@
       <li><strong>The Mac you want to use</strong>: macOS 14 or later, with JIKA for Mac installed.</li>
       <li><strong>The device in your hand</strong>: an iPhone with iOS 17 or later, an iPad with iPadOS 17 or later, or another Mac with macOS 14 or later, also with JIKA installed.</li>
     </ul>
-    <p>Get both from the <a href="/en/#download">download section</a>. JIKA is free, every feature included, and there is no account to create. The Mac app comes as a ZIP file. Unzip it, move JIKA to your Applications folder, and open it.</p>
+    <p>Get <a href="/en/#download">JIKA 1.1.0 for Mac</a> (build 149) and <a href="https://apps.apple.com/app/id6839673618">JIKA for iPhone and iPad</a> (1.1.0, build 165). JIKA is free, every feature included, and there is no account to create. The Mac app comes as a ZIP file. Unzip it, move JIKA to your Applications folder, and open it.</p>
     <div class="note">
       <p>The terminal you use from your iPhone is <strong>the terminal tabs open inside JIKA on your Mac</strong>, not windows of the macOS Terminal app. By default, JIKA for Mac shows Home when it starts. When you connect from your device and the Mac has no terminal tab open, JIKA opens one. To have a tab open at launch, turn off “Skip opening a shell at launch” in Settings → Terminal → Startup on your Mac.</p>
     </div>
@@ -298,6 +298,7 @@ jika list</code></pre>
     <p>The floating <strong>…</strong> button (drag it to move it) offers the following, and shows the receive bandwidth, frame rate and resolution of the video.</p>
     <ul>
       <li><strong>Listen to Mac Audio</strong>: hear what the Mac is playing. It starts off each time you open screen sharing.</li>
+      <li><a href="#screen-audio"><strong>Send Microphone to Mac</strong></a> lets the Mac you’re viewing use your microphone.</li>
       <li><strong>Screen sharing settings</strong>: the options below, the JIKA Keyboard settings (see <a href="#keyboard">section 9</a>), and <strong>Customize the collapsed keyboard row</strong>.</li>
       <li><strong>Paste</strong>, <strong>Paste History</strong> and <strong>Back to connection</strong>.</li>
     </ul>
@@ -313,7 +314,19 @@ jika list</code></pre>
       </table>
     </div>
     <p>The same options are in <strong>Settings</strong> → <strong>Screen Sharing</strong> on the iPhone.</p>
-    <p>To keep viewers from hearing your Mac, turn off <strong>Let viewers listen to this Mac’s audio</strong> in the Mac’s <strong>Settings</strong> → <strong>Screen Sharing</strong> (on by default).</p>
+
+    <h3 id="screen-audio">Listen to the Mac or send your microphone</h3>
+    <p>JIKA 1.1.0 reduces audio dropouts during screen sharing. You can use either audio control on its own or turn on both. On iPhone and iPad, open <strong>…</strong> on the shared screen. On Mac, use the speaker and microphone buttons in the screen-sharing toolbar.</p>
+    <p><strong>Hear the remote Mac.</strong> Turn on <strong>Listen to Mac Audio</strong> to hear what’s playing on that Mac. This switch starts off each time you open screen sharing.</p>
+    <p>To keep viewers from hearing your Mac, turn off <strong>Let viewers listen to this Mac’s audio</strong> in JIKA on the receiving Mac under <strong>Settings</strong> → <strong>Screen Sharing</strong> (on by default).</p>
+
+    <p><strong>Send your voice to the remote Mac.</strong> Use JIKA 1.1.0 or later on both devices. The receiving Mac needs macOS 14.2 or later.</p>
+    <ol>
+      <li>On the receiving Mac, open JIKA → Settings → Screen Sharing and turn on <strong>Allow viewers to send their microphone to this Mac</strong>. It’s off by default.</li>
+      <li>While viewing the screen on your iPhone, iPad or Mac, turn on <strong>Send Microphone to Mac</strong>. Allow JIKA to use your microphone when prompted.</li>
+      <li>Once the Mac shows <strong>Receiving microphone audio</strong>, choose <strong>JIKA Microphone</strong> as the input in your calling or voice app on that Mac. JIKA leaves the system’s default input in place. No additional driver is needed.</li>
+    </ol>
+    <p>Turn off <strong>Send Microphone to Mac</strong> or select <strong>Stop microphone sharing</strong> on the receiving Mac. Ending screen sharing also stops transmission. <a href="/en/support/#audio">Troubleshoot audio and microphone sharing</a>.</p>
 
     <h3 id="screen-from-mac">Controlling from a Mac</h3>
     <ul>
@@ -385,7 +398,7 @@ jika list</code></pre>
 
     <h2 id="security">10. Security and privacy</h2>
     <ul>
-      <li><strong>Direct, encrypted connections.</strong> Terminal input and output, screen video and audio, keystrokes, files and browser traffic travel directly between the connected devices over an encrypted connection. The developer’s servers never receive or relay this data.</li>
+      <li><strong>Direct, encrypted connections.</strong> Terminal input and output, screen video and audio, shared microphone audio, keystrokes, files and browser traffic travel directly between the connected devices over an encrypted connection. The developer’s servers never receive or relay this data.</li>
       <li><strong>Verified pairing.</strong> When you pair, you confirm the other device with a verification code (or by scanning its QR code). After that, each connection is checked against the key saved when you paired.</li>
       <li><strong>Per-device, per-feature permissions.</strong> Everything starts off. <strong>Force Disconnect</strong> and <strong>Unpair</strong> are always available, and the Mac’s menu bar icon offers <strong>Disconnect This Device</strong> and <strong>Disconnect All</strong>. The menu bar icon turns green while a device is connected.</li>
       <li><strong>Protect JIKA on a shared screen.</strong> Turn on <strong>Block control of JIKA through screen sharing</strong> in the Mac’s <strong>Settings</strong> → <strong>Screen Sharing</strong> to make JIKA view-only for remote users. They can still control other apps.</li>
@@ -428,6 +441,9 @@ jika list</code></pre>
       <li>If the screen still doesn’t appear after you allow it, quit and reopen JIKA on the Mac, then select <strong>View</strong> or <strong>Control</strong> again under <strong>Permissions</strong>.</li>
       <li>If you can’t control the screen, check that Screen Sharing is set to <strong>Control</strong> and that JIKA has Accessibility permission on the Mac.</li>
     </ul>
+
+    <h3 id="trouble-audio">No sound or microphone input</h3>
+    <p>Check which way you want sound to travel. <a href="#screen-audio">Listen to Mac Audio</a> plays the Mac’s sound on your device. <strong>Send Microphone to Mac</strong> sends your voice to an app on that Mac. If the app can’t find JIKA Microphone, see the <a href="/en/support/#audio">audio checklist</a>.</p>
 
     <h3 id="debug-log">Debug log and version</h3>
     <ul>

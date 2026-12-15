@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>使い方 — JIKA</title>
-  <meta name="description" content="JIKA（iPhone・iPad・Mac）の使い方。Macの登録、接続方法、アクセス許可、ターミナル、画面共有、ファイル転送、Mac経由のブラウザ、JIKAキーボード、困ったときの対処をまとめています。">
+  <meta name="description" content="JIKA の使い方。iPhone・iPad・Mac の登録と接続、ターミナル、画面共有、Mac の音声再生とマイク送信、ファイル転送、ブラウザ、キーボード、困ったときの対処を説明します。">
   <link rel="canonical" href="https://jika.hideden.dev/docs/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/docs/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/docs/">
@@ -54,7 +54,7 @@
   </nav></div></header>
   <main id="main"><div class="wrap"><article class="doc">
     <h1>JIKA の使い方</h1>
-    <p class="updated">最終更新日：2026年12月8日</p>
+    <p class="updated">最終更新日：2026年12月15日</p>
 
     <p class="lead">JIKA は、iPhone・iPad（または別の Mac）から Mac に直接つないで、Mac のターミナル、画面、ファイル、Mac 経由のブラウザを使うためのアプリです。このページでは、最初の登録から毎日の使い方、困ったときの対処までを説明します。</p>
 
@@ -66,7 +66,7 @@
         <li><a href="#connect">接続する</a></li>
         <li><a href="#permissions">Mac での許可</a></li>
         <li><a href="#terminal">ターミナル</a></li>
-        <li><a href="#screen">画面共有</a></li>
+        <li><a href="#screen">画面共有</a>・<a href="#screen-audio">音声とマイク</a></li>
         <li><a href="#files">ファイル転送</a></li>
         <li><a href="#browser">Mac 経由のブラウザ</a></li>
         <li><a href="#keyboard">JIKAキーボードと配列</a></li>
@@ -81,7 +81,7 @@
       <li><strong>操作したい Mac</strong>：macOS 14 以降。Mac 版 JIKA を入れます。</li>
       <li><strong>手元の端末</strong>：iOS 17 以降の iPhone、iPadOS 17 以降の iPad、または macOS 14 以降の別の Mac。こちらにも JIKA を入れます。</li>
     </ul>
-    <p>どちらも<a href="/#download">ダウンロード</a>から無料で入手できます。アカウント登録は不要で、すべての機能を無料で使えます。Mac 版は ZIP ファイルで配布しています。展開した JIKA を「アプリケーション」フォルダに入れて開いてください。</p>
+    <p><a href="/#download">Mac 版 1.1.0（149）</a>と<a href="https://apps.apple.com/jp/app/jika/id6839673618">iPhone・iPad 版 1.1.0（165）</a>は無料です。アカウント登録は不要で、すべての機能を無料で使えます。Mac 版は ZIP ファイルで配布しています。展開した JIKA を「アプリケーション」フォルダに入れて開いてください。</p>
     <div class="note">
       <p>iPhone で使えるターミナルは、<strong>Mac 版 JIKA の中で開いているターミナルのタブ</strong>です（macOS の「ターミナル」アプリのウインドウではありません）。Mac 版 JIKA は、初期設定では起動するとホームを表示します。手元の端末からつないだとき、Mac 側にターミナルのタブがなければ1枚開きます。起動時からタブを開いておきたいときは、Mac 版の設定 → ターミナル → 起動で「起動時にシェルを開かない」をオフにします。</p>
     </div>
@@ -297,6 +297,7 @@ jika list</code></pre>
     <p>画面に浮かぶ「…」ボタン（ドラッグで移動できます）から、次の操作ができます。映像の受信帯域、表示フレームレート、解像度も確認できます。</p>
     <ul>
       <li>「Macの音を聞く」：Mac で再生中の音を聞きます。画面共有を開くたびにオフから始まります。</li>
+      <li>「<a href="#screen-audio">マイクをMacに送る</a>」で、手元のマイクの音声を接続先の Mac に送ります。</li>
       <li>「画面共有設定」：次の項目と、JIKAキーボードの設定（<a href="#keyboard">9章</a>）、「最小表示のキーをカスタマイズ」があります。</li>
       <li>「ペースト」「貼り付け履歴」、「接続画面へ戻る」。</li>
     </ul>
@@ -312,7 +313,19 @@ jika list</code></pre>
       </table>
     </div>
     <p>同じ項目は、iPhone の「設定」→「画面共有」でも変えられます。</p>
-    <p>Mac の音を相手に聞かせたくないときは、Mac の「設定」→「画面共有」で「閲覧中の相手にこのMacの音を聞かせる」をオフにします（初期値はオン）。</p>
+
+    <h3 id="screen-audio">Mac の音を聞く・手元のマイク音声を送る</h3>
+    <p>1.1.0 では、画面共有中の音声が途切れにくくなりました。音を聞く機能とマイクを送る機能は、片方だけでも同時でも使えます。iPhone・iPad では共有画面の「…」を開きます。Mac では画面共有のツールバーにあるスピーカーとマイクのボタンを使います。</p>
+    <p><strong>接続先の音を聞く</strong>ときは「Macの音を聞く」をオンにします。画面共有を開くたびにオフから始まります。</p>
+    <p>Mac の音を相手に聞かせたくないときは、接続先の Mac の JIKA で「設定」→「画面共有」で「閲覧中の相手にこのMacの音を聞かせる」をオフにします（初期値はオン）。</p>
+
+    <p><strong>手元のマイク音声を送る</strong>には、両方の端末で JIKA 1.1.0 以降を使います。接続先の Mac には macOS 14.2 以降が必要です。</p>
+    <ol>
+      <li>接続先の Mac の JIKA で「設定」→「画面共有」を開き、「画面共有中に相手のマイクを受け取る」をオンにします。初期設定はオフです。</li>
+      <li>手元の iPhone・iPad または Mac で共有画面を開き、「マイクをMacに送る」をオンにします。初回は JIKA にマイクの使用を許可します。</li>
+      <li>接続先の Mac に「マイク音声を受信中」と表示されたら、その Mac の通話アプリや音声入力を使うアプリで、入力に「JIKA Microphone」を選びます。macOS の標準入力は変わりません。追加ドライバーは不要です。</li>
+    </ol>
+    <p>止めるには、手元で「マイクをMacに送る」をオフにするか、接続先で「マイク共有を停止」を押します。画面共有を終了しても送信は止まります。<a href="/support/#audio">音声やマイクが使えないときの確認項目</a>もご覧ください。</p>
 
     <h3 id="screen-from-mac">Mac から操作するとき</h3>
     <ul>
@@ -388,7 +401,7 @@ jika list</code></pre>
 
     <h2 id="security">10. セキュリティとプライバシー</h2>
     <ul>
-      <li><strong>端末どうしで直接、暗号化して通信します。</strong>ターミナルの入出力、画面の映像と音声、キー入力、ファイル、Mac 経由のブラウザの通信は、接続中の端末どうしが暗号化された接続で直接やり取りします。開発者のサーバーはこれらのデータを受け取らず、中継もしません。</li>
+      <li><strong>端末どうしで直接、暗号化して通信します。</strong>ターミナルの入出力、画面の映像と音声、共有したマイクの音声、キー入力、ファイル、Mac 経由のブラウザの通信は、接続中の端末どうしが暗号化された接続で直接やり取りします。開発者のサーバーはこれらのデータを受け取らず、中継もしません。</li>
       <li><strong>相手を確かめてから登録します。</strong>最初の登録では、照合コード（または QR コードの読み取り）で相手を確かめます。その後の接続では、登録時に保存した相手の鍵で、接続のたびに相手を確認します。</li>
       <li><strong>許可は端末ごと・機能ごとです。</strong>登録直後はすべてオフです。「強制切断」「登録を解除」はいつでも使えます。Mac のメニューバーのアイコンからも、「この端末を切断」「すべての接続を切断」を選べます。接続中は、メニューバーのアイコンが緑色になります。</li>
       <li><strong>共有画面から JIKA を守ります。</strong>Mac の「設定」→「画面共有」で「画面共有からJIKAの操作を禁止」をオンにすると、共有画面上の JIKA は閲覧専用になります（ほかのアプリは操作できます）。</li>
@@ -431,6 +444,9 @@ jika list</code></pre>
       <li>許可したのに映らないときは、Mac の JIKA を一度終了して開き直し、「アクセス許可」で「閲覧」か「操作」を選び直します。</li>
       <li>操作できないときは、画面共有が「操作」になっているか、Mac で JIKA にアクセシビリティが許可されているかを確かめます。</li>
     </ul>
+
+    <h3 id="trouble-audio">Mac の音が聞こえない・マイクが使えない</h3>
+    <p>接続先の音を聞くには「<a href="#screen-audio">Macの音を聞く</a>」、手元の声を届けるには「マイクをMacに送る」をオンにします。通話アプリに「JIKA Microphone」が出ないときは、<a href="/support/#audio">音声とマイクのサポート</a>で順に確認してください。</p>
 
     <h3 id="debug-log">デバッグログとバージョン</h3>
     <ul>

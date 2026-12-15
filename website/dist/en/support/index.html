@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>Support — JIKA</title>
-  <meta name="description" content="JIKA is built with Claude Code and Codex, and its source code is public on GitHub. Give Claude or Codex the GitHub URL, and it reads the source to answer anything: how to use JIKA, how it works, how secure it is, and why something went wrong. Request templates and how to include the debug log.">
+  <meta name="description" content="Get help with JIKA 1.1.0. Troubleshoot screen sharing, Mac audio and microphone input, save debug logs, or ask about the public source code with Claude Code or Codex.">
   <link rel="canonical" href="https://jika.hideden.dev/en/support/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/support/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/support/">
@@ -93,9 +93,30 @@
   </nav></div></header>
   <main id="main"><div class="wrap"><article class="doc">
     <h1>JIKA support</h1>
-    <p class="updated">Last updated: December 12, 2026</p>
+    <p class="updated">Last updated: December 15, 2026</p>
 
-    <p class="lead">JIKA is built with Claude Code and Codex, and all of its source code is public on GitHub. Give Claude or Codex the GitHub URL, and the same AI that built JIKA reads the same source code to answer you. From how to use it, to how it works and how secure it is, to why something went wrong: ask anything, right away, as if you’d brought the developer to your Mac.</p>
+    <p class="lead">Start with the <a href="/en/docs/">user guide</a> or <a href="/en/docs/#troubleshooting">connection troubleshooting</a>. For help with sound in JIKA 1.1.0, check the direction of the audio first.</p>
+    <h2 id="audio">Screen sharing, audio and microphones</h2>
+    <h3>How can I hear the remote Mac?</h3>
+    <p>On the shared screen, turn on <strong>Listen to Mac Audio</strong> in the <strong>…</strong> menu on iPhone or iPad, or use the speaker button on Mac. It starts off each time. On the remote Mac, check JIKA → Settings → Screen Sharing → <strong>Let viewers listen to this Mac’s audio</strong>. Version 1.1.0 reduces audio dropouts during screen sharing.</p>
+    <h3>How do I speak into an app on the remote Mac?</h3>
+    <p>Use <a href="/en/#download">JIKA 1.1.0 or later</a> on both devices. The receiving Mac needs macOS 14.2 or later. You can send your voice even when <strong>Listen to Mac Audio</strong> is off.</p>
+    <ol>
+      <li>On the receiving Mac, open JIKA → Settings → Screen Sharing and enable <strong>Allow viewers to send their microphone to this Mac</strong>. It’s off by default.</li>
+      <li>While viewing that screen, turn on <strong>Send Microphone to Mac</strong> from <strong>…</strong> on your iPhone or iPad, or the microphone button on your Mac. Allow microphone access the first time.</li>
+      <li>Wait for <strong>Receiving microphone audio</strong> on the remote Mac. In the calling app on that Mac, choose <strong>JIKA Microphone</strong> as the input. No driver installation is needed. JIKA leaves the default macOS input unchanged.</li>
+    </ol>
+    <h3>Why is JIKA Microphone missing or silent?</h3>
+    <ul>
+      <li>Keep the shared screen visible and awake. After reception starts, reopen the app’s input list. Check that the app has microphone access and is unmuted.</li>
+      <li>On the sending device, check JIKA’s microphone access in Settings → Privacy &amp; Security → Microphone. On a sending Mac, choose a built-in or external microphone under System Settings → Sound → Input. JIKA skips aggregate devices and JIKA Microphone.</li>
+      <li>End dictation or another microphone share first. The Mac can receive one shared microphone at a time. After a call or a change of input, turn sharing on again. If the receiving Mac requests system audio recording permission, allow JIKA in Privacy &amp; Security and retry.</li>
+    </ul>
+    <h3>How do I stop sending audio?</h3>
+    <p>Turn off <strong>Send Microphone to Mac</strong>, click <strong>Stop microphone sharing</strong> on the receiving Mac, or end screen sharing. To block future requests, turn off reception in JIKA settings on that Mac. <a href="/en/privacy/#microphone">How JIKA handles microphone audio</a></p>
+
+    <h2 id="ask">Ask about JIKA’s source code</h2>
+    <p>JIKA is built with Claude Code and Codex, and all of its source code is public on GitHub. Give Claude or Codex the GitHub URL, and the same AI that built JIKA reads the same source code to answer you. From how to use it, to how it works and how secure it is, to why something went wrong: ask anything, right away, as if you’d brought the developer to your Mac.</p>
 
     <ol class="steps" aria-label="How support works">
       <li><strong>Open an AI</strong><span>Open Claude Code or Codex, or Claude or ChatGPT in a chat.</span></li>
@@ -153,6 +174,7 @@ Question: <span class="slot" id="question">(write your question here)</span>
     <div class="examples">
       <h3>Using JIKA</h3>
       <ul>
+        <li><button class="ask" type="button" data-done="Copied">How do I use my iPhone microphone in a call on my Mac while sharing its screen?</button></li>
         <li><button class="ask" type="button" data-done="Copied">I want to reach my Mac at home while I’m out. My iPhone is on cellular and the Mac is on home Wi-Fi. Which connection method is most reliable?</button></li>
         <li><button class="ask" type="button" data-done="Copied">How do I send the next instruction from my iPhone to Claude Code running in my Mac’s terminal?</button></li>
         <li><button class="ask" type="button" data-done="Copied">How do I make my MacBook reachable from outside with the lid closed?</button></li>
@@ -184,17 +206,17 @@ Question: <span class="slot" id="question">(write your question here)</span>
 
     <h3 id="save-log">Save the debug log</h3>
     <div class="note caution">
-      <p><strong>The log is gone when you quit JIKA.</strong> It lives only in memory and keeps the latest 1,000 entries since launch. When something goes wrong, save it before you quit JIKA or restart the device.</p>
+      <p><strong>The log is gone when you quit JIKA.</strong> JIKA keeps the newest entries in memory, up to 1,000 entries or 8 MB. When something goes wrong, save it before you quit JIKA or restart the device.</p>
     </div>
     <ul>
       <li><strong>iPhone and iPad</strong>: near the bottom of <strong>Settings</strong>, go to <strong>Support</strong> → <strong>Debug Log</strong> and choose <strong>Save Log</strong>. To hand it to an AI on your Mac, save it to <strong>iCloud Drive</strong>, or AirDrop it to your Mac from the Files app.</li>
       <li><strong>Mac</strong>: in JIKA’s settings (<code>⌘,</code>), choose <strong>Debug Log</strong> at the bottom of the sidebar, then <strong>Save Log</strong>.</li>
     </ul>
-    <p>For connection problems, logs from both sides — the device that connects (such as your iPhone) and the Mac — make the cause much easier to pin down. The file is named for the time you saved it, and the top of the file says which device it came from.</p>
+    <p>For connection problems, logs from both sides — the device that connects (such as your iPhone) and the Mac — make the cause much easier to pin down. The file name uses local time. The header shows the app build and OS. In 1.1.0, timestamps include the device’s UTC offset. The example below uses Japan time (+09:00).</p>
 <pre><code>JIKA debug log
-App: JIKA 1.0.0 (build 140)
+App: JIKA 1.1.0 (build 149)
 OS: macOS Version 27.2.1 (Build 26B131)
-Exported: 2026-12-12T09:37:36Z</code></pre>
+Exported: 2026-12-15T09:37:36+09:00</code></pre>
 
     <h3 id="prompt-trouble">Request for tracking down a problem</h3>
     <p>In a chat, attach the log files. In Claude Code or Codex, drag a file onto the Terminal window to type its path. Leave anything under “What happened” you don’t know blank.</p>
@@ -217,8 +239,8 @@ Exported: 2026-12-12T09:37:36Z</code></pre>
 
 ## How to investigate
 1. First, read “Repository map,” “Where connection code lives” and “Reading a debug log” in README.md.
-2. Check the version and build number on the App line at the top of each log, use git log --grep "Release JIKA" to find the commit that contains that build, and investigate with that source. If none matches exactly, use the closest one.
-3. Times in the log are UTC. Find the lines around when the problem happened, search the source for each event name, and read the code that writes the line.
+2. Check the App line in each log. For JIKA 1.1.0 (Mac 149, iOS 165), use commit 2d55bce in hideden/jika. For other builds, check the history of mac/Configuration/App.xcconfig or ios/Configuration/App.xcconfig for the matching version and build. Say if you cannot verify an exact match.
+3. Read each timestamp with its UTC offset. A trailing Z means UTC. Align the times across both devices. Find the lines around when the problem happened, search the source for each event name, and read the code that writes the line.
 4. If there are logs from both devices, match them by the session= value and identify which device stopped at which step.
 
 ## What I’d like back
@@ -232,12 +254,12 @@ Only investigate. Don’t change the source code or my Mac’s settings.</code><
 
     <h3 id="log-example">What the log shows</h3>
     <p class="caption">Example: a Mac’s log as it accepts a connection over iCloud and starts screen sharing (shortened)</p>
-<pre><code>2026-12-10T23:51:39.164Z icloud.offer.received session=4B61DD93-…
-2026-12-10T23:51:39.337Z ice.state … ice=checking …
-2026-12-10T23:51:40.097Z icloud.answer.sent session=4B61DD93-…
-2026-12-10T23:51:41.894Z ice.selected … local=host remote=srflx …
-2026-12-10T23:51:41.896Z connection.transport.connected
-2026-12-10T23:51:43.135Z host.capture.started</code></pre>
+<pre><code>2026-12-15T09:36:39.164+09:00 icloud.offer.received session=4B61DD93-…
+2026-12-15T09:36:39.337+09:00 ice.state … ice=checking …
+2026-12-15T09:36:40.097+09:00 icloud.answer.sent session=4B61DD93-…
+2026-12-15T09:36:41.894+09:00 ice.selected … local=host remote=srflx …
+2026-12-15T09:36:41.896+09:00 connection.transport.connected
+2026-12-15T09:36:43.135+09:00 host.capture.started</code></pre>
     <p>The Mac receives the connection request over iCloud (<code>icloud.offer.received</code>), sends its reply (<code>icloud.answer.sent</code>), settles on a direct path between the devices (<code>ice.selected</code>), finishes connecting, and starts sending its screen. When a connection fails, where this sequence stops is the clue. For example, if the iPhone logged sending a request but the Mac never logged receiving it, the request didn’t reach the Mac. If the request and reply both arrived but <code>ice.state</code> never gets past <code>checking</code> and ends in <code>ice.failure</code>, the network may be blocking direct connections between the devices.</p>
 
     <h2 id="tips">5. Tips for better answers</h2>
@@ -251,7 +273,7 @@ Only investigate. Don’t change the source code or my Mac’s settings.</code><
 
     <h2 id="privacy">6. What you send to the AI</h2>
     <p>If you only ask a question, what goes to the AI service is the text of your question and the public source code.</p>
-    <p>The debug log contains the course of each connection (times and event names), IP addresses, connection details (SDP, ICE candidates and WebRTC statistics), and the JIKA and OS versions. It doesn’t record terminal input or output, the screen image, keyboard or mouse input, the contents of the clipboard or files, or encryption keys.</p>
+    <p>The debug log contains the course of each connection (times and event names), IP addresses, connection details (SDP, ICE candidates and WebRTC statistics), and the JIKA and OS versions. It doesn’t record terminal input or output, the screen image, shared audio or microphone samples, keyboard or mouse input, the contents of the clipboard or files, or encryption keys.</p>
     <ul>
       <li>When you give the log to an AI, it’s sent to that service. Check how the service handles your data (such as whether it’s used for training) before you use it.</li>
       <li>Anyone can read GitHub Issues. When you post log lines there, include only the lines needed and mask IP addresses. Whether an address is a home network address starting with <code>192.168.</code> is a useful clue, so it helps to mask only the second half (for example, <code>203.0.x.x</code>) instead of removing it entirely.</li>

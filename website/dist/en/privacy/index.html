@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>Privacy Policy — JIKA</title>
-  <meta name="description" content="Privacy policy for JIKA on iOS, iPadOS and macOS. JIKA does not collect personal information.">
+  <meta name="description" content="Privacy in JIKA for iPhone, iPad and Mac. Learn how JIKA handles screen sharing, microphone audio, on-device dictation, connection data and debug logs.">
   <link rel="canonical" href="https://jika.hideden.dev/en/privacy/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/privacy/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/privacy/">
@@ -18,6 +18,7 @@
     .policy p,.policy li{font-size:16px}
     .policy ul{padding-left:1.3em}
     .policy li{margin:8px 0}
+    .policy p a{color:var(--pine);text-decoration:underline;text-underline-offset:.2em}
     .policy .updated{opacity:.7;font-size:14px;margin:0 0 28px}
     .policy .summary{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:16px 20px;margin:0 0 8px}
   </style>
@@ -28,7 +29,7 @@
   </nav></div></header>
   <main id="main"><div class="wrap"><article class="policy">
     <h1>Privacy Policy</h1>
-    <p class="updated">Last updated: December 8, 2026</p>
+    <p class="updated">Last updated: December 15, 2026</p>
 
     <div class="summary">
       <p><strong>JIKA does not collect personal information.</strong> There are no accounts, ads, analytics, or tracking. Terminal and screen content travels directly between your devices and never passes through the developer’s servers.</p>
@@ -37,7 +38,7 @@
     <p>This policy covers the JIKA apps for iPhone, iPad, and Mac (“the app”) and the website jika.hideden.dev. The app is provided by an individual developer (hideden).</p>
 
     <h2>1. Data exchanged directly between your devices</h2>
-    <p>Terminal input and output, screen video and audio, keyboard and pointer input, clipboard contents, files, and browser traffic routed through your Mac are exchanged directly between the connected devices over WebRTC (an encrypted connection). The developer does not receive this data, and no relay (TURN) server is used.</p>
+    <p>Terminal input and output, screen video and audio, shared microphone audio, keyboard and pointer input, clipboard contents, files, and browser traffic routed through your Mac are exchanged directly between the connected devices over WebRTC (an encrypted connection). The developer does not receive this data, and no relay (TURN) server is used.</p>
 
     <h2>2. External services used to start a connection</h2>
     <ul>
@@ -48,18 +49,22 @@
     </ul>
 
     <h2>3. Data stored on your device</h2>
-    <p>Encryption keys, registered devices, and permissions are stored in the device Keychain. App settings, paste history, bookmarks, website data for pages opened in the browser (cookies, site storage, and cache, kept separately for each Mac), imported keyboard layouts, and debug logs are stored on the device. You can turn off saving paste history in Settings; turning it off also deletes the saved history. Debug logs leave the device only when you save or share them yourself. On iPhone and iPad, settings, history, website data, and logs are removed when you delete the app; encryption keys, registered devices, permissions, and the fact that App Lock is on stay in the device Keychain and remain after the app is reinstalled. On a Mac, deleting the app does not remove its data. Registered devices and their permissions can be removed with Remove All Pairings in Connection Settings. On a Mac, files that a connected device uploads into a shared folder are marked with the macOS quarantine attribute, the same mark given to downloaded files.</p>
+    <p>Encryption keys, registered devices, and permissions are stored in the device Keychain. App settings, paste history, bookmarks, website data for pages opened in the browser (cookies, site storage, and cache, kept separately for each Mac), and imported keyboard layouts are stored on the device. You can turn off saving paste history in Settings; turning it off also deletes the saved history. JIKA keeps debug logs in memory until you quit. Logs may include IP addresses and connection details. They leave the device only when you choose to save or share them. Copies you export are kept wherever you save them. On iPhone and iPad, settings, history and website data are removed when you delete the app. Encryption keys, registered devices, permissions, and the fact that App Lock is on stay in the device Keychain and remain after the app is reinstalled. On a Mac, deleting the app does not remove its data. Registered devices and their permissions can be removed with Remove All Pairings in Connection Settings. On a Mac, files that a connected device uploads into a shared folder are marked with the macOS quarantine attribute, the same mark given to downloaded files.</p>
 
     <h2>4. Permissions the app requests</h2>
     <ul>
       <li><strong>Camera</strong>: To scan QR codes. Images are not stored or sent.</li>
       <li><strong>Location</strong>: Used only to read the current Wi-Fi name (SSID) and check, on the device, whether you are on a Wi-Fi network you listed (the operating system requires location permission to read the Wi-Fi name). The app does not obtain, store, or send your location. This feature is off by default.</li>
       <li><strong>Local network</strong>: To find and connect directly to a Mac on the same network.</li>
-      <li><strong>Microphone and speech recognition (iPhone and iPad)</strong>: To dictate a draft when you tap the microphone. Speech is turned into text on the device; the audio is not stored or sent, and the text is sent only when you insert it.</li>
+      <li><strong>Dictation (iPhone and iPad)</strong> uses the microphone and speech recognition to turn speech into a draft on the device. JIKA sends only the text you choose to insert. It does not save or transmit the draft audio.</li>
+      <li id="microphone"><strong>Microphone sharing (iPhone, iPad and Mac)</strong> sends live audio directly to the Mac you are viewing. The Mac must allow reception (off by default). You must turn on <strong>Send Microphone to Mac</strong> during screen sharing and allow JIKA to use your microphone. Listening to Mac audio alone leaves your microphone off.</li>
       <li><strong>Face ID and Touch ID</strong>: To unlock App Lock. Biometric data is handled by the operating system and never reaches the app.</li>
       <li><strong>Notifications</strong>: To alert you to connection and approval requests.</li>
       <li><strong>Screen recording, system audio, and accessibility on Mac</strong>: To send your Mac’s screen and audio to devices you allow and to apply their input on the Mac.</li>
     </ul>
+
+    <p>On the receiving Mac (macOS 14.2 or later), JIKA uses system audio recording permission to make the incoming audio available as <strong>JIKA Microphone</strong>. Apps on the Mac can use it as an input. JIKA buffers audio briefly for playback and does not save a recording. The app using that input handles the audio under its own settings and privacy policy.</p>
+    <p>Turn off sharing on the sending device, stop reception on the Mac, or end screen sharing to stop transmission. See <a href="/en/docs/#screen-audio">audio and microphone settings</a>.</p>
 
     <h2>5. Sharing with third parties</h2>
     <p>Other than what is needed to connect as described in section 2, the app does not provide, sell, or share data with third parties. It contains no advertising or tracking SDKs.</p>
