@@ -5,163 +5,142 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>サポート — JIKA</title>
-  <meta name="description" content="JIKAでMacにつながらないときの接続診断と診断コードの比較、画面共有や音声の確認手順、デバッグログの保存方法、公開ソースを使った調べ方を紹介します。">
+  <meta name="description" content="Macにつながらない、画面が映らない、マイクが使えないときの対処方法。接続診断の手順、Discordでの質問、GitHubでの不具合報告、デバッグログの保存方法を案内します。">
   <link rel="canonical" href="https://jika.hideden.dev/support/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/support/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/support/">
   <link rel="icon" href="/assets/jika.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/site.css">
-  <style>
-    .doc{max-width:760px;margin:0 auto;padding:56px 0 88px;line-height:1.8}
-    .doc h1{font-size:clamp(28px,4vw,38px);line-height:1.3;margin:0 0 8px}
-    .doc h2{font-size:22px;line-height:1.45;margin:56px 0 12px;padding-top:24px;border-top:1px solid var(--line)}
-    .doc h3{font-size:17px;line-height:1.5;margin:32px 0 6px}
-    .doc p,.doc li{font-size:16px}
-    .doc p{margin:10px 0}
-    .doc ul,.doc ol{margin:10px 0;padding-left:1.4em}
-    .doc li{margin:6px 0}
-    .doc a{color:var(--pine);text-decoration:underline;text-underline-offset:.2em}
-    .doc a:hover{text-decoration-thickness:2px}
-    .doc .updated{opacity:.7;font-size:14px;margin:0 0 24px}
-    .doc .lead{font-size:17px}
-    .doc .toc{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:14px 20px;margin:24px 0 8px;background:#f0f3eb}
-    .doc .toc-title{font-weight:700;margin:0}
-    .doc .toc ol{columns:2;column-gap:2.2rem;margin:6px 0 0}
-    .doc .toc li{margin:4px 0;break-inside:avoid}
-    .doc .note{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:10px 18px;margin:16px 0}
-    .doc .note.caution{border-color:#d8b56e;background:#fbf6ea}
-    .doc .note p{margin:6px 0}
-    .doc .small{font-size:14px;color:var(--muted)}
-    .doc code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:#eaf0e6;border-radius:5px;padding:.1em .35em;overflow-wrap:anywhere}
-    .doc pre{background:#eaf0e6;border-radius:10px;padding:12px 16px;margin:12px 0;overflow-x:auto;line-height:1.6}
-    .doc pre code{background:none;padding:0;font-size:14px;white-space:pre;overflow-wrap:normal}
-    .doc .caption{font-size:14px;font-weight:650;color:var(--muted);margin:18px 0 -6px}
-
-    /* The three steps at the top */
-    .doc .steps{list-style:none;padding:0;margin:28px 0 8px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;counter-reset:step}
-    .doc .steps li{counter-increment:step;margin:0;padding:16px 16px 14px;border:1px solid #b1c4ad;border-radius:12px;background:#f9fbf5}
-    .doc .steps li::before{content:counter(step);display:grid;place-items:center;width:1.9rem;height:1.9rem;margin-bottom:8px;border-radius:50%;background:var(--pine);color:#fff;font:600 .9rem/1 ui-monospace,Menlo,monospace}
-    .doc .steps strong{display:block;font-size:16px;line-height:1.5}
-    .doc .steps span{display:block;margin-top:4px;font-size:14px;line-height:1.7;color:var(--muted)}
-
-    /* Request templates, each with a copy button */
-    .doc .prompt{position:relative;margin:14px 0}
-    .doc .prompt pre{margin:0;background:#16231d;color:#e6efe4;padding:52px 20px 18px;border-radius:12px}
-    .doc .prompt pre code{white-space:pre-wrap;font-size:14px;line-height:1.75}
-    .doc .prompt .label{position:absolute;left:20px;top:16px;font-size:13px;font-weight:650;color:#a8cead}
-    .doc .prompt .slot{color:#a0f4aa;font-weight:650}
-    .doc .copy{position:absolute;right:12px;top:12px;min-height:30px;padding:4px 12px;border:1px solid #a0f4aa;border-radius:6px;background:#a0f4aa;color:#102016;font:650 13px/1 var(--sans);cursor:pointer}
-    .doc .copy:hover{background:#c6ffd0}
-    .doc .copy:focus-visible,.doc .ask:focus-visible{outline:3px solid #279c63;outline-offset:2px}
-
-    /* Two ways to ask */
-    .doc .ways{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}
-    .doc .way{border:1px solid rgba(127,127,127,.3);border-radius:12px;padding:14px 18px}
-    .doc .way.best{border:2px solid var(--pine);background:#f3f8ef}
-    .doc .way p{margin:4px 0;font-size:15px;line-height:1.7}
-    .doc .way .tag{display:inline-block;font-size:12px;font-weight:700;color:#fff;background:var(--pine);border-radius:4px;padding:1px 7px;margin-left:6px;vertical-align:2px}
-    .doc .way strong{font-size:16px}
-
-    /* Example questions: a click copies the request with that question */
-    .doc .examples h3{font-size:15px;color:var(--pine);margin:26px 0 8px}
-    .doc .examples ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
-    .doc .examples li{margin:0}
-    .doc .ask{display:flex;align-items:baseline;gap:.6em;width:100%;padding:10px 14px;border:1px solid #c3d3bf;border-radius:8px;background:#f9fbf5;color:var(--ink);font:15px/1.65 var(--sans);text-align:left;cursor:pointer}
-    .doc .ask::before{content:"›";color:var(--pine);font-weight:700}
-    .doc .ask:hover{background:#fff;border-color:#65896b}
-    .doc .ask.copied::after{content:attr(data-done);margin-left:auto;padding-left:.8em;color:var(--pine);font-size:13px;font-weight:650;white-space:nowrap}
-
-    .doc .contact{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:18px 0}
-    .doc .contact a{display:block;padding:14px 18px;border:1px solid #b1c4ad;border-radius:10px;background:#f9fbf5;color:var(--ink);text-decoration:none}
-    .doc .contact a:hover{background:#fff;border-color:#65896b}
-    .doc .contact strong{display:block;color:var(--pine);font-size:16px}
-    .doc .contact span{display:block;margin-top:2px;font-size:14px;line-height:1.65;color:var(--muted)}
-    @media (max-width:700px){
-      .doc .steps,.doc .ways,.doc .contact{grid-template-columns:minmax(0,1fr)}
-    }
-    @media (max-width:600px){
-      .doc{padding:36px 0 64px}
-      .doc .toc ol{columns:1}
-      .doc h2{margin-top:44px;font-size:20px}
-      .doc .prompt pre{padding-inline:14px}
-    }
-  </style>
+  <link rel="stylesheet" href="/assets/help.css">
+  <script src="/assets/site.js" defer></script>
+  <script src="/assets/help.js" defer></script>
 </head>
 <body>
-  <header><div class="wrap nav"><a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a><nav aria-label="メインナビゲーション">
-    <a class="language-link" lang="en" hreflang="en" href="/en/support/">English</a><a class="nav-cta" href="/#download">無料で入手</a>
-  </nav></div></header>
-  <main id="main"><div class="wrap"><article class="doc">
-    <h1>JIKA のサポート</h1>
-    <p class="updated">最終更新日：2026年12月15日</p>
-
-    <p class="lead">基本の操作は<a href="/docs/">使い方</a>をご覧ください。Mac につながらないときは、<a href="/docs/#connection-test">接続診断の手順</a>と<a href="/docs/#troubleshooting">接続の確認項目</a>が役立ちます。</p>
-    <h2 id="connection-test">外出先から Mac につながらないとき</h2>
-    <p>JIKA 1.1.1 以降では、両方の端末で「設定」→「接続設定」→「接続診断」を開き、「診断を開始」を押してください。接続できない状態でも、端末ごとに調べられます。</p>
-    <p>アプリの「2台の結果を比較」か、<a href="/nat/">ブラウザの比較ページ</a>で診断コードを照らし合わせると、直結を妨げる可能性がある条件と、先に見直す回線がわかります。コードに IP アドレス、ポート番号、端末名は含まれません。</p>
-    <h2 id="audio">画面共有の音声とマイク</h2>
-    <h3>接続先の Mac の音を聞くには？</h3>
-    <p>iPhone・iPad では共有画面の「…」から、手元の Mac ではスピーカーボタンから「Macの音を聞く」をオンにします。画面共有を開くたびにオフから始まります。接続先の Mac では、JIKA の「設定」→「画面共有」で「閲覧中の相手にこのMacの音を聞かせる」を確認してください。1.1.0 では、画面共有中の音声が途切れにくくなりました。</p>
-    <h3>接続先の Mac の通話アプリに自分の声を届けるには？</h3>
-    <p>両方の端末に <a href="/#download">JIKA 1.1.0 以降</a>が必要です。受信には macOS 14.2 以降が必要です。「Macの音を聞く」がオフでもマイク音声を送れます。</p>
-    <ol>
-      <li>接続先の Mac の JIKA で「設定」→「画面共有」を開き、「画面共有中に相手のマイクを受け取る」をオンにします。初期設定はオフです。</li>
-      <li>画面共有中に、手元の iPhone・iPad では「…」から、Mac ではマイクボタンから「マイクをMacに送る」をオンにします。初回はマイクの使用を許可します。</li>
-      <li>接続先の Mac で「マイク音声を受信中」と表示されたら、その Mac の通話アプリで入力に「JIKA Microphone」を選びます。追加ドライバーは不要です。macOS の標準入力は変わりません。</li>
-    </ol>
-    <h3>「JIKA Microphone」が出ない、または声が届かないときは？</h3>
-    <ul>
-      <li>共有画面が表示され、Mac の画面が点灯していることを確かめます。受信開始後に通話アプリの入力一覧を開き直し、アプリのマイク許可とミュートも確認します。</li>
-      <li>手元の端末の「設定」または「システム設定」→「プライバシーとセキュリティ」→「マイク」で JIKA を許可します。Mac から送る場合は「サウンド」→「入力」で、内蔵マイクやヘッドセットを選びます。機器セットや JIKA Microphone は送信元に使えません。</li>
-      <li>音声下書きや別のマイク共有を停止します。Mac が同時に受け取れるマイクは1つです。通話の終了後や入力機器の変更後は、もう一度送信をオンにしてください。接続先でシステムオーディオの録音許可を求められたら、「プライバシーとセキュリティ」で JIKA を許可して再度試します。</li>
-    </ul>
-    <h3>マイク送信を止めるには？</h3>
-    <p>手元で「マイクをMacに送る」をオフにするか、接続先で「マイク共有を停止」を押します。画面共有を終了しても止まります。今後の受信も止めるには、接続先の JIKA で受信許可をオフにしてください。<a href="/privacy/#microphone">マイク音声の取り扱い</a></p>
-
-    <h2 id="ask">公開ソースを使って AI に質問する</h2>
-    <p>JIKA は、Claude Code と Codex を使って開発しています。ソースコードはすべて GitHub で公開しているので、Claude や Codex に GitHub の URL を渡せば、JIKA を作ったのと同じ AI が、同じソースコードを読みながら答えます。使い方の質問から、仕組みや安全性の確認、不具合の原因まで、開発者本人を自分の Mac に呼んで聞くように、その場で何でも聞けます。</p>
-
-    <ol class="steps" aria-label="サポートの流れ">
-      <li><strong>AI を開く</strong><span>Claude Code か Codex、またはチャットの Claude か ChatGPT を開きます。</span></li>
-      <li><strong>依頼文を貼る</strong><span>このページの依頼文に、聞きたいことを書き足して送ります。ソースの取得も AI がやります。</span></li>
-      <li><strong>何でも聞く</strong><span>使い方、仕組み、安全性、不具合の原因まで。不具合のときはデバッグログも渡します。</span></li>
-    </ol>
-
-    <nav class="toc" aria-labelledby="toc-title">
-      <p class="toc-title" id="toc-title">目次</p>
-      <ol>
-        <li><a href="#why">開発者を、あなたの Mac に</a></li>
-        <li><a href="#how">聞き方</a></li>
-        <li><a href="#examples">聞けることの例</a></li>
-        <li><a href="#troubleshoot">不具合を調べてもらう</a></li>
-        <li><a href="#tips">うまく聞くコツ</a></li>
-        <li><a href="#privacy">AI に渡すデータ</a></li>
-        <li><a href="#report">解決しないとき</a></li>
-      </ol>
+  <a class="skip" href="#main">本文へ移動</a>
+  <header><div class="wrap nav">
+    <a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
+    <nav aria-label="メインナビゲーション">
+      <a class="nav-text" href="/#features">機能</a>
+      <a class="nav-text" href="/#connection">接続のしくみ</a>
+      <a class="nav-help" href="/docs/">使い方</a>
+      <a class="nav-help" href="/support/" aria-current="page">サポート</a>
+      <a class="language-link" lang="en" hreflang="en" href="/en/support/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span>English</span></a>
+      <a class="nav-cta" href="/#download">無料で入手</a>
     </nav>
-
-    <h2 id="why">1. 開発者を、あなたの Mac に</h2>
-    <p>開発者に問い合わせると返事を待つことになり、答えも一般的なものになりがちです。AI エージェントに JIKA のソースコードを読ませれば、あなたの質問に、あなたの状況に合わせて、すぐに答えが返ってきます。答えはソースコードに基づくので、「どのファイルのどの行でそうなっているか」まで示してもらえます。分からないところは、同じ会話でいくらでも聞き返せます。</p>
-    <p>とくにおすすめなのが、安全性の確認です。「通信は暗号化されています」という開発者の説明を信じるのではなく、暗号化や認証が実際にどう実装されているかを、コードで確かめてもらえます。</p>
-    <p>リポジトリの README には、ソースの構成、接続まわりのコードの場所、デバッグログの読み方を、AI エージェントが読むことを想定して書いています。</p>
-
-    <h2 id="how">2. 聞き方</h2>
-    <div class="ways">
-      <div class="way best">
-        <p><strong>Claude Code・Codex</strong><span class="tag">おすすめ</span></p>
-        <p>Mac の上で動く AI エージェントです。ソースコードの取得から検索まで AI が自分で行い、ソース全体を読んで答えます。いちばん正確です。</p>
-      </div>
-      <div class="way">
-        <p><strong>チャットの Claude・ChatGPT</strong></p>
-        <p>Web やアプリのチャットに依頼文を貼ります。手軽ですが、AI がソースの一部しか読めないことがあります。</p>
+  </div></header>
+  <main id="main">
+    <div class="help-heading support-heading">
+      <div class="wrap">
+        <h1>JIKAサポート</h1>
+        <nav class="help-jumps" aria-label="サポートのメニュー">
+          <a href="/docs/">使い方</a>
+          <a href="/nat/">診断コードの比較</a>
+          <a href="#report">お問い合わせ<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+        </nav>
       </div>
     </div>
-    <p>どちらでも、下の依頼文をコピーし、「質問：」に聞きたいことを書いて送るだけです。<a href="https://claude.com/claude-code">Claude Code</a> や <a href="https://developers.openai.com/codex">Codex</a> は、作業用の空のフォルダで起動すると、そこにソースを取得して調べます。</p>
-
-    <div class="prompt" id="ask-prompt">
-      <span class="label">依頼文（質問）</span>
-      <button class="copy" type="button" data-copy="ask-text">コピー</button>
-<pre><code id="ask-text">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac に直接つなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、JIKA の開発者として次の質問に答えてください。
+    <div class="wrap support-layout">
+      <article class="doc">
+        <section aria-labelledby="toc-title">
+          <h2 id="toc-title">症状から探す</h2>
+          <details id="connection-test">
+            <summary><h3>Macが見つからない・接続できない</h3></summary>
+            <ol>
+              <li>MacでJIKAが起動中か、Macがスリープしていないかを確認します。手元の端末で接続先の一覧を更新してください。</li>
+              <li>両方のJIKAで「設定」→「接続設定」を開き、使いたい接続方法がオンか確認します。<a href="/docs/#trouble-direct">同じWi-Fiやテザリングで直結できないとき</a>もご覧ください。</li>
+              <li>外出先からつながらない場合は、実際に使う回線で両方のJIKAの「設定」→「接続設定」→「接続診断」から「診断を開始」を押します。登録や接続は不要です（1.1.1 以降）。</li>
+            </ol>
+            <p>アプリの「2台の結果を比較」か、<a href="/nat/">ブラウザの比較ページ</a>で <code>J1-</code> から始まる診断コードを照らし合わせ、「まず試すこと」を確認します。<a href="/docs/#connection-test">接続診断の詳しい手順</a></p>
+            <p class="small">診断先のSTUNサーバーには公開IPアドレスとUDPポート番号が伝わります。どちらも診断コードには含まれず、比較は端末内で行われます。</p>
+          </details>
+          <details id="pairing">
+            <summary><h3>登録ボタンが押せない・照合コードが違う</h3></summary>
+            <p>QRコードや招待コードで登録するときは、両方のJIKAで「設定」→「接続設定」→「使用する接続方法」の「プッシュ通知」をオンにします。ほかの登録や接続の処理中なら、終わるまで待ちます。</p>
+            <p>照合コードが違う場合は「一致しない」を選んで登録を中止してください。招待コードの有効期限は5分です。<a href="/docs/#setup">登録手順を確認する</a></p>
+          </details>
+          <details id="permissions">
+            <summary><h3>「未許可」と表示される・入力できない</h3></summary>
+            <p>登録直後はすべての機能がオフです。MacのJIKAで「このMacを共有」→「アクセス許可」を開き、手元の端末を選びます。</p>
+            <p>ターミナルで文字を打つには「入力」、デスクトップを動かすには画面共有の「操作」が必要です。信頼できる端末にだけ許可してください。<a href="/docs/#feature-permissions">機能ごとの許可を確認する</a></p>
+          </details>
+          <details id="screen">
+            <summary><h3>画面が映らない・クリックできない</h3></summary>
+            <p>Macをスリープから復帰させ、macOSの「システム設定」→「プライバシーとセキュリティ」でJIKAに画面収録を許可します。クリックするには「アクセシビリティ」も必要です。</p>
+            <p>必要に応じてMacのJIKAを終了して開き直し、「アクセス許可」で画面共有を「閲覧」か「操作」に設定し直します。手元で「再読み込み」を押してください。<a href="/docs/#macos-permissions">設定の場所を確認する</a></p>
+          </details>
+          <details id="audio">
+            <summary><h3>Macの音が聞こえない・マイクが使えない</h3></summary>
+            <h4>接続先の Mac の音を聞くには？</h4>
+            <p>iPhone・iPad では共有画面の「…」から、手元の Mac ではスピーカーボタンから「Macの音を聞く」をオンにします。画面共有を開くたびにオフから始まります。接続先の Mac では、JIKA の「設定」→「画面共有」で「閲覧中の相手にこのMacの音を聞かせる」を確認してください。1.1.0 では、画面共有中の音声が途切れにくくなりました。</p>
+            <h4>接続先の Mac の通話アプリに自分の声を届けるには？</h4>
+            <p>両方の端末に <a href="/#download">JIKA 1.1.0 以降</a>が必要です。受信には macOS 14.2 以降が必要です。「Macの音を聞く」がオフでもマイク音声を送れます。</p>
+            <ol>
+              <li>接続先の Mac の JIKA で「設定」→「画面共有」を開き、「画面共有中に相手のマイクを受け取る」をオンにします。初期設定はオフです。</li>
+              <li>画面共有中に、手元の iPhone・iPad では「…」から、Mac ではマイクボタンから「マイクをMacに送る」をオンにします。初回はマイクの使用を許可します。</li>
+              <li>接続先の Mac で「マイク音声を受信中」と表示されたら、その Mac の通話アプリで入力に「JIKA Microphone」を選びます。追加ドライバーは不要です。macOS の標準入力は変わりません。</li>
+            </ol>
+            <h4>「JIKA Microphone」が出ない、または声が届かないときは？</h4>
+            <ul>
+              <li>共有画面が表示され、Mac の画面が点灯していることを確かめます。受信開始後に通話アプリの入力一覧を開き直し、アプリのマイク許可とミュートも確認します。</li>
+              <li>手元の端末の「設定」または「システム設定」→「プライバシーとセキュリティ」→「マイク」で JIKA を許可します。Mac から送る場合は「サウンド」→「入力」で、内蔵マイクやヘッドセットを選びます。機器セットや JIKA Microphone は送信元に使えません。</li>
+              <li>音声下書きや別のマイク共有を停止します。Mac が同時に受け取れるマイクは1つです。通話の終了後や入力機器の変更後は、もう一度送信をオンにしてください。接続先でシステムオーディオの録音許可を求められたら、「プライバシーとセキュリティ」で JIKA を許可して再度試します。</li>
+            </ul>
+            <h4>マイク送信を止めるには？</h4>
+            <p>手元で「マイクをMacに送る」をオフにするか、接続先で「マイク共有を停止」を押します。画面共有を終了しても止まります。今後の受信も止めるには、接続先の JIKA で受信許可をオフにしてください。<a href="/privacy/#microphone">マイク音声の取り扱い</a></p>
+          </details>
+          <details id="gestures">
+            <summary><h3>拡大した画面を移動できない</h3></summary>
+            <p>iPhone・iPad 版 1.1.1 以降で、拡大中に2本指を置いて約0.2秒待ちます。左上に「表示領域を移動中」と出てから、指を離さずに動かしてください。すぐに動かすとMac側がスクロールします。「閲覧」の場合は待たずに移動できます。<a href="/docs/#screen-control">画面共有の操作方法</a></p>
+          </details>
+          <details id="paste">
+            <summary><h3>テキストや画像を貼り付けられない</h3></summary>
+            <p>手元のテキストは補助キーボードの貼り付けボタンか「…」→「ペースト」で送ります。共有画面での ⌘V はMac側のクリップボードを使います。iPhone・iPad 版 1.1.1 では貼り付けの動作が改善されています。</p>
+            <p>ターミナルに画像を貼るときは、Macの「アクセス許可」で「入力」と「画像貼り付けを許可」の両方を設定してください。<a href="/docs/#image-paste">画像を貼り付ける手順</a></p>
+          </details>
+          <details id="files">
+            <summary><h3>ファイルを開けない・送れない</h3></summary>
+            <p>Macの「アクセス許可」で端末を選び、「ファイル共有」で共有するフォルダを指定します。Macに送る場合は「読み書き」を許可してください。同名のファイルは上書きできないため、名前を変えてもう一度試します。<a href="/docs/#files-share">共有フォルダの設定</a></p>
+          </details>
+          <details id="browser">
+            <summary><h3>Macのlocalhostを開けない</h3></summary>
+            <p>まずMacで開発サーバーが動いているか、ポート番号が正しいかを確認します。Macの「アクセス許可」で「ブラウザ」を「有効」にして、手元のJIKAブラウザで同じURLを開きます。<a href="/docs/#browser">Mac経由のブラウザの使い方</a></p>
+          </details>
+        </section>
+        <section aria-labelledby="investigate">
+          <h2 id="investigate">原因を詳しく調べる</h2>
+          <details id="save-log">
+            <summary><h3>デバッグログを保存する</h3></summary>
+            <p>ログにはIPアドレスなどが含まれます。共有する前に<a href="#privacy">ログの取り扱い</a>を確認してください。</p>
+            <div class="note caution">
+              <p><strong>ログは JIKA を終了すると消えます。</strong>ログは端末のメモリ上にだけあり、最大1,000件・合計8 MBの範囲で新しい記録を保持します。問題が起きたら、JIKA を終了したり端末を再起動したりする前に保存してください。</p>
+            </div>
+            <ul>
+              <li><strong>iPhone・iPad</strong>：「設定」の下のほうの「サポート」→「デバッグログ」で「ログを保存」を選びます。Mac で AI に渡すなら「iCloud Drive」に保存するか、「ファイル」アプリから AirDrop で Mac に送ります。</li>
+              <li><strong>Mac</strong>：JIKA の設定（<code>⌘,</code>）のサイドバーのいちばん下の「デバッグログ」で、「ログを保存」を選びます。</li>
+            </ul>
+            <p>接続の問題は、つなぐ側（iPhone など）とつながれる側（Mac）の両方のログがあると、原因をずっと特定しやすくなります。ファイル名には保存した端末の現地時刻が入り、先頭にはアプリのビルド番号と OS が記載されます。1.1.0 以降のログには現地時刻と UTC からの時差が入ります。次は日本時間（+09:00）の例です。</p>
+            <pre><code>JIKA debug log
+App: JIKA 1.1.1 (build 150)
+OS: macOS バージョン27.2.1（ビルド26B131）
+Exported: 2026-12-15T23:36:00+09:00</code></pre>
+            <h4 id="log-example">ログから分かること</h4>
+            <p class="caption">例：Mac のログ（iCloud で接続を受けて、画面共有を始めたところ。一部省略）</p>
+            <pre><code>2026-12-15T09:36:39.164+09:00 icloud.offer.received session=4B61DD93-…
+2026-12-15T09:36:39.337+09:00 ice.state … ice=checking …
+2026-12-15T09:36:40.097+09:00 icloud.answer.sent session=4B61DD93-…
+2026-12-15T09:36:41.894+09:00 ice.selected … local=host remote=srflx …
+2026-12-15T09:36:41.896+09:00 connection.transport.connected
+2026-12-15T09:36:43.135+09:00 host.capture.started</code></pre>
+            <p>iCloud で接続の依頼を受け取り（<code>icloud.offer.received</code>）、返事を送り（<code>icloud.answer.sent</code>）、端末どうしを直接つなぐ経路が決まって（<code>ice.selected</code>）、接続が完了し、画面の送信を始めています。接続できないときは、この流れのどこで止まったかが手がかりになります。たとえば、iPhone には依頼を送った記録があるのに Mac に受け取った記録がなければ、依頼が Mac に届いていません。依頼と返事は届いたのに <code>ice.state</code> が <code>checking</code> から進まず <code>ice.failure</code> になるなら、ネットワークが端末どうしの直接の通信を許していない可能性があります。</p>
+          </details>
+          <details id="ask">
+            <summary><h3>公開ソースを使ってAIに質問する</h3></summary>
+            <p id="why">Claude CodeやCodexで<a href="https://github.com/hideden/jika">JIKAの公開ソース</a>を調べるための依頼文です。使うサービスや設定によっては、ソースを参照できない場合があります。</p>
+            <p id="how">依頼文をコピーして、質問を書き込みます。下の例を選ぶと、質問を入れた依頼文をコピーできます。</p>
+            <div class="prompt" id="ask-prompt">
+              <span class="label">依頼文（質問）</span>
+              <button class="copy" type="button" data-copy="ask-text">コピー</button>
+              <pre><code id="ask-text">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac に直接つなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、公開ソースに基づいて次の質問に答えてください。
 
 質問：<span class="slot" id="question">（ここに聞きたいことを書く）</span>
 
@@ -169,64 +148,48 @@
 - 根拠になるソースのファイル名と行番号を示してください。
 - 推測の部分は、推測だとはっきり書いてください。
 - 調べるだけにして、ソースコードや Mac の設定は変更しないでください。</code></pre>
-    </div>
-    <p class="small">AI がソースの取得などのコマンドを実行する前に許可を求めたら、許可してください。Mac の設定を変えるコマンドや、何をするのか分からないコマンドは、まず「何をするコマンドか」を聞いてから判断してください。Claude Code・Codex の利用には、各サービスのアカウントが必要です。</p>
-
-    <h2 id="examples">3. 聞けることの例</h2>
-    <p>質問をクリックすると、その質問を入れた依頼文をコピーします。そのまま AI に貼り付けて送れます。</p>
-    <div class="examples">
-      <h3>使い方</h3>
-      <ul>
-        <li><button class="ask" type="button" data-done="コピーしました">画面共有中に、iPhone のマイクを接続先の Mac の通話アプリで使うには？</button></li>
-        <li><button class="ask" type="button" data-done="コピーしました">外出先から自宅の Mac につなぎたい。iPhone はモバイル回線、Mac は自宅の Wi-Fi。どの接続方法がいちばん確実？</button></li>
-        <li><button class="ask" type="button" data-done="コピーしました">Mac のターミナルで動いている Claude Code に、iPhone から次の指示を送るにはどうすればいい？</button></li>
-        <li><button class="ask" type="button" data-done="コピーしました">MacBook のふたを閉じたまま、外から接続できるようにするには？</button></li>
-      </ul>
-      <h3>仕組み</h3>
-      <ul>
-        <li><button class="ask" type="button" data-done="コピーしました">iPhone と Mac はどうやって直接つながる？ 中継サーバーは本当に使っていない？</button></li>
-        <li><button class="ask" type="button" data-done="コピーしました">iCloud とプッシュ通知の接続は、それぞれ何をどこに送っている？</button></li>
-      </ul>
-      <h3>安全性</h3>
-      <ul>
-        <li><button class="ask" type="button" data-done="コピーしました">ターミナルの内容や画面が、開発者や第三者に見られることはある？ 暗号化と認証の実装をコードで確かめて。</button></li>
-        <li><button class="ask" type="button" data-done="コピーしました">知らない端末が私の Mac に接続できないことは、どう保証されている？ iPhone を盗まれたらどうなる？</button></li>
-        <li><button class="ask" type="button" data-done="コピーしました">JIKA が Mac に求める許可（画面収録、アクセシビリティなど）を、それぞれ実際に何に使っている？</button></li>
-      </ul>
-      <h3>技術的な詳細</h3>
-      <ul>
-        <li><button class="ask" type="button" data-done="コピーしました">画面共有の映像と音声は、どうやって取り込み、エンコードして送っている？</button></li>
-        <li><button class="ask" type="button" data-done="コピーしました">ターミナルはどう実装されている？ 接続が切れても Mac のシェルが動き続けるのはなぜ？</button></li>
-      </ul>
-      <h3>要望・改造</h3>
-      <ul>
-        <li><button class="ask" type="button" data-done="コピーしました">JIKA で、こういうことはできる？ できないなら、ソースのどこをどう変えれば実現できそう？（やりたいことを書く）</button></li>
-      </ul>
-    </div>
-
-    <h2 id="troubleshoot">4. 不具合を調べてもらう</h2>
-    <p>「接続できない」「画面が映らない」などのときは、デバッグログも渡します。ログの各行には時刻とイベント名が記録されていて、AI はイベント名からその行を記録したコードまでたどり、どこで、なぜ止まったかを調べます。先に使い方ページの<a href="/docs/#troubleshooting">困ったとき</a>も確かめてください。</p>
-
-    <h3 id="save-log">デバッグログを保存する</h3>
-    <div class="note caution">
-      <p><strong>ログは JIKA を終了すると消えます。</strong>ログは端末のメモリ上にだけあり、最大1,000件・合計8 MBの範囲で新しい記録を保持します。問題が起きたら、JIKA を終了したり端末を再起動したりする前に保存してください。</p>
-    </div>
-    <ul>
-      <li><strong>iPhone・iPad</strong>：「設定」の下のほうの「サポート」→「デバッグログ」で「ログを保存」を選びます。Mac で AI に渡すなら「iCloud Drive」に保存するか、「ファイル」アプリから AirDrop で Mac に送ります。</li>
-      <li><strong>Mac</strong>：JIKA の設定（<code>⌘,</code>）のサイドバーのいちばん下の「デバッグログ」で、「ログを保存」を選びます。</li>
-    </ul>
-    <p>接続の問題は、つなぐ側（iPhone など）とつながれる側（Mac）の両方のログがあると、原因をずっと特定しやすくなります。ファイル名には保存した端末の現地時刻が入り、先頭にはアプリのビルド番号と OS が記載されます。1.1.0 以降のログには現地時刻と UTC からの時差が入ります。次は日本時間（+09:00）の例です。</p>
-<pre><code>JIKA debug log
-App: JIKA 1.1.1 (build 150)
-OS: macOS バージョン27.2.1（ビルド26B131）
-Exported: 2026-12-15T23:36:00+09:00</code></pre>
-
-    <h3 id="prompt-trouble">不具合調査の依頼文</h3>
-    <p>ログのファイルは、チャットなら添付します。Claude Code・Codex なら、ファイルをターミナルのウインドウにドラッグするとパスが入力されます。「■ 起きていること」の分からない項目は、空けたままで構いません。</p>
-    <div class="prompt">
-      <span class="label">依頼文（不具合調査）</span>
-      <button class="copy" type="button" data-copy="trouble-text">コピー</button>
-<pre><code id="trouble-text">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac に直接つなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、JIKA の開発者として、私の環境で起きている問題の原因を調べ、私ができる対処を教えてください。
+            </div>
+            <p id="tips">JIKAのバージョンと表示されたメッセージを添え、回答の根拠となるソースの場所も確認してください。</p>
+            <h4 id="examples">質問の例</h4>
+            <div class="examples">
+              <h4>使い方</h4>
+              <ul>
+                <li><button class="ask" type="button">画面共有中に、iPhone のマイクを接続先の Mac の通話アプリで使うには？</button></li>
+                <li><button class="ask" type="button">外出先から自宅の Mac につなぎたい。iPhone はモバイル回線、Mac は自宅の Wi-Fi。どの接続方法がいちばん確実？</button></li>
+                <li><button class="ask" type="button">Mac のターミナルで動いている Claude Code に、iPhone から次の指示を送るにはどうすればいい？</button></li>
+                <li><button class="ask" type="button">MacBook のふたを閉じたまま、外から接続できるようにするには？</button></li>
+              </ul>
+              <h4>仕組み</h4>
+              <ul>
+                <li><button class="ask" type="button">iPhone と Mac はどうやって直接つながる？ 中継サーバーは本当に使っていない？</button></li>
+                <li><button class="ask" type="button">iCloud とプッシュ通知の接続は、それぞれ何をどこに送っている？</button></li>
+              </ul>
+              <h4>安全性</h4>
+              <ul>
+                <li><button class="ask" type="button">ターミナルの内容や画面が、開発者や第三者に見られることはある？ 暗号化と認証の実装をコードで確かめて。</button></li>
+                <li><button class="ask" type="button">知らない端末が私の Mac に接続できないことは、どう保証されている？ iPhone を盗まれたらどうなる？</button></li>
+                <li><button class="ask" type="button">JIKA が Mac に求める許可（画面収録、アクセシビリティなど）を、それぞれ実際に何に使っている？</button></li>
+              </ul>
+              <h4>技術的な詳細</h4>
+              <ul>
+                <li><button class="ask" type="button">画面共有の映像と音声は、どうやって取り込み、エンコードして送っている？</button></li>
+                <li><button class="ask" type="button">ターミナルはどう実装されている？ 接続が切れても Mac のシェルが動き続けるのはなぜ？</button></li>
+              </ul>
+              <h4>要望・改造</h4>
+              <ul>
+                <li><button class="ask" type="button">JIKA で、こういうことはできる？ できないなら、ソースのどこをどう変えれば実現できそう？（やりたいことを書く）</button></li>
+              </ul>
+            </div>
+          </details>
+          <details id="troubleshoot">
+            <summary><h3>AIに不具合の調査を頼む</h3></summary>
+            <p>JIKAを終了する前に<a href="#save-log">デバッグログを保存</a>し、<a href="#privacy">送信する情報を確認</a>してから、必要な部分だけを共有してください。</p>
+            <h4 id="prompt-trouble">不具合調査の依頼文</h4>
+            <p>必要な部分だけを残したログを用意し、チャットに添付するか、ファイルの場所を指定します。「■ 起きていること」の分からない項目は、空けたままで構いません。</p>
+            <div class="prompt">
+              <span class="label">依頼文（不具合調査）</span>
+              <button class="copy" type="button" data-copy="trouble-text">コピー</button>
+              <pre><code id="trouble-text">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac に直接つなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、公開ソースに基づいて、私の環境で起きている問題の原因を調べ、私ができる対処を教えてください。
 
 ■ デバッグログ
 （添付したファイル、またはファイルのパス。どの端末のログかは、各ファイル先頭の OS の行で分かります）
@@ -253,88 +216,42 @@ Exported: 2026-12-15T23:36:00+09:00</code></pre>
 - JIKA の不具合の可能性が高い場合は、GitHub Issues に投稿できる報告文（IP アドレスは伏せて）
 
 調べるだけにして、ソースコードや Mac の設定は変更しないでください。</code></pre>
+            </div>
+          </details>
+          <details id="privacy">
+            <summary><h3>ログを共有する前に</h3></summary>
+            <p>デバッグログには日時、接続の経過、IPアドレス、接続情報（SDPやICEの候補）、アプリとOSのバージョンなどが含まれます。ログは、自分で保存・共有したときだけ端末の外に出ます。</p>
+            <p>AIにログを渡すと、そのサービスにデータが送られます。データの取り扱いを確認し、必要な行だけを選び、個人情報やIPアドレスを伏せてください。公開の場にはログ全体や招待コードを貼らないでください。<a href="/privacy/">プライバシーポリシー</a></p>
+          </details>
+        </section>
+        <p class="updated">2026年12月16日 更新</p>
+      </article>
+      <aside class="doc contact" id="report" aria-labelledby="contact-title">
+        <h2 id="contact-title">お問い合わせ</h2>
+        <a class="contact-link" href="https://discord.gg/way3w8HHer"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#chat"/></svg><span><strong>Discord</strong><small>使い方の質問・相談</small></span><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+        <a class="contact-link" href="https://github.com/hideden/jika/issues"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#report"/></svg><span><strong>GitHub Issues</strong><small>不具合の報告・機能の要望</small></span><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+        <p>端末名やIPアドレス、招待コード、ログ全文などは投稿しないでください。</p>
+        <details id="report-template">
+          <summary><h3>報告用テンプレート</h3></summary>
+          <div class="prompt">
+            <button class="copy" type="button" data-copy="report-text">コピー</button>
+            <pre><code id="report-text">・やりたいこと
+・起きたこととエラー表示
+・手元の機種、OS、JIKAのバージョン
+・接続先のMac、OS、JIKAのバージョン
+・接続方法と回線
+・発生した日時と頻度
+・試したこと</code></pre>
+          </div>
+          <a href="/docs/#debug-log">バージョンの確認方法</a>
+        </details>
+        <a class="log-link" href="#save-log">デバッグログの保存方法<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+      </aside>
     </div>
-
-    <h3 id="log-example">ログから分かること</h3>
-    <p class="caption">例：Mac のログ（iCloud で接続を受けて、画面共有を始めたところ。一部省略）</p>
-<pre><code>2026-12-15T09:36:39.164+09:00 icloud.offer.received session=4B61DD93-…
-2026-12-15T09:36:39.337+09:00 ice.state … ice=checking …
-2026-12-15T09:36:40.097+09:00 icloud.answer.sent session=4B61DD93-…
-2026-12-15T09:36:41.894+09:00 ice.selected … local=host remote=srflx …
-2026-12-15T09:36:41.896+09:00 connection.transport.connected
-2026-12-15T09:36:43.135+09:00 host.capture.started</code></pre>
-    <p>iCloud で接続の依頼を受け取り（<code>icloud.offer.received</code>）、返事を送り（<code>icloud.answer.sent</code>）、端末どうしを直接つなぐ経路が決まって（<code>ice.selected</code>）、接続が完了し、画面の送信を始めています。接続できないときは、この流れのどこで止まったかが手がかりになります。たとえば、iPhone には依頼を送った記録があるのに Mac に受け取った記録がなければ、依頼が Mac に届いていません。依頼と返事は届いたのに <code>ice.state</code> が <code>checking</code> から進まず <code>ice.failure</code> になるなら、ネットワークが端末どうしの直接の通信を許していない可能性があります。</p>
-
-    <h2 id="tips">5. うまく聞くコツ</h2>
-    <ul>
-      <li><strong>根拠を確かめる。</strong>答えに根拠となるソースの場所やログの行がないときは、「根拠を示して」と頼みます。もっともらしいけれど間違った答えを避けられます。</li>
-      <li><strong>使っているバージョンを伝える。</strong>iPhone・iPad では「設定」の「JIKAについて」、Mac では設定のサイドバーの下で確かめられます。バージョンによって動きが違うことがあるので、AI はそのバージョンのソースで調べられます。</li>
-      <li><strong>続けて聞く。</strong>「そのコードをもう少し詳しく」「では、こうしたらどうなる？」と、同じ会話で掘り下げられます。</li>
-      <li><strong>表示されたメッセージはそのまま伝える。</strong>文言をそのまま書くか、スクリーンショットを渡すと、AI がその文言を出しているコードを探せます。</li>
-      <li><strong>不具合のログは、すぐに、両方の端末で。</strong>JIKA を一度終了して開き直し、問題を再現してからすぐに保存すると、関係のある行だけを渡せます。Mac の JIKA は起動したままにすることが多いので、特に早めに保存してください。</li>
-    </ul>
-
-    <h2 id="privacy">6. AI に渡すデータ</h2>
-    <p>質問だけなら、AI のサービスに送られるのは、あなたの質問の文章と、公開しているソースコードです。</p>
-    <p>デバッグログには、接続の経過（時刻とイベント名）、IP アドレス、接続の詳細（SDP、ICE の候補、WebRTC の統計）、JIKA と OS のバージョンが含まれます。ターミナルの入出力、画面の映像や音声、共有したマイク音声、キーボードやマウスの操作、クリップボードやファイルの中身、暗号鍵は記録しません。</p>
-    <ul>
-      <li>AI にログを渡すと、ログはそのサービスに送られます。各サービスのデータの扱い（学習への利用の設定など）を確かめてから使ってください。</li>
-      <li>GitHub Issues は誰でも読めます。ログを貼るときは必要な行だけにし、IP アドレスを伏せてください。<code>192.168.</code> で始まる家庭内のアドレスかどうかは調査の手がかりになるので、全部を消さずに後半だけ伏せる（例：<code>203.0.x.x</code>）と助かります。</li>
-      <li>ログは、自分で保存・共有しない限り端末の外に出ません。詳しくは<a href="/privacy/">プライバシーポリシー</a>をご覧ください。</li>
-    </ul>
-
-    <h2 id="report">7. 解決しないとき</h2>
-    <p>AI と調べても解決しないとき、JIKA の不具合らしいと分かったとき、作ってほしい機能があるときは、開発者に知らせてください。</p>
-    <div class="contact">
-      <a href="https://github.com/hideden/jika/issues"><strong>GitHub Issues</strong><span>不具合の報告や要望。AI がまとめた報告文をそのまま貼ってください。</span></a>
-      <a href="https://discord.gg/way3w8HHer"><strong>Discord</strong><span>質問や相談。ほかの利用者とも情報を交換できます。</span></a>
-    </div>
-    <p>報告には、JIKA のバージョンとビルド番号、端末と OS のバージョン、接続方法、起きたこと、試したことを含めてください。AI に「GitHub Issues に投稿する報告文を書いて」と頼めば、原因の見立てと根拠まで含めてまとめてくれます。AI が修正案を示した場合は、それも添えていただけると、修正が早くなります。</p>
-  </article></div></main>
+    <p class="copy-status" role="status"></p>
+  </main>
   <footer><div class="wrap footer-inner"><a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
     <nav class="footer-links" aria-label="フッター"><a href="/keyboard/layouts/">キーボード配列</a><a href="/docs/">使い方</a><a href="/support/">サポート</a><a href="/privacy/">プライバシーポリシー</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Discordでサポート</a></nav>
   </div></footer>
-  <script>
-    // Copying needs a user gesture and may be refused; then the text is selected for ⌘C instead.
-    function selectText(element) {
-      const range = document.createRange();
-      range.selectNodeContents(element);
-      getSelection().removeAllRanges();
-      getSelection().addRange(range);
-    }
-
-    document.querySelectorAll(".copy[data-copy]").forEach(button => {
-      const label = button.textContent;
-      button.addEventListener("click", async () => {
-        const target = document.getElementById(button.dataset.copy);
-        try {
-          await navigator.clipboard.writeText(target.textContent);
-          button.textContent = "コピーしました";
-        } catch {
-          selectText(target);
-          button.textContent = "⌘C でコピー";
-        }
-        setTimeout(() => { button.textContent = label; }, 2000);
-      });
-    });
-
-    // An example question goes into the request template, and the whole request is copied.
-    const slot = document.getElementById("question");
-    const request = document.getElementById("ask-text");
-    document.querySelectorAll(".ask").forEach(button => {
-      button.addEventListener("click", async () => {
-        slot.textContent = button.textContent.trim();
-        document.querySelectorAll(".ask.copied").forEach(other => other.classList.remove("copied"));
-        try {
-          await navigator.clipboard.writeText(request.textContent);
-          button.classList.add("copied");
-          setTimeout(() => button.classList.remove("copied"), 2000);
-        } catch {
-          document.getElementById("ask-prompt").scrollIntoView({ behavior: "smooth", block: "center" });
-          selectText(request);
-        }
-      });
-    });
-  </script>
 </body>
 </html>

@@ -4,478 +4,549 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
-  <title>使い方 — JIKA</title>
+  <title>JIKAの使い方 — 初期設定・機能・トラブル解決</title>
   <meta name="description" content="JIKA の使い方。iPhone・iPad・Mac の登録と接続、接続診断、ターミナル、画面共有、Mac の音声再生とマイク送信、ファイル転送、ブラウザ、キーボード、困ったときの対処を説明します。">
   <link rel="canonical" href="https://jika.hideden.dev/docs/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/docs/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/docs/">
   <link rel="icon" href="/assets/jika.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/site.css">
-  <style>
-    .doc{max-width:760px;margin:0 auto;padding:56px 0 88px;line-height:1.8}
-    .doc h1{font-size:clamp(28px,4vw,38px);line-height:1.3;margin:0 0 8px}
-    .doc h2{font-size:22px;line-height:1.45;margin:56px 0 12px;padding-top:24px;border-top:1px solid var(--line)}
-    .doc h3{font-size:17px;line-height:1.5;margin:32px 0 6px}
-    .doc p,.doc li{font-size:16px}
-    .doc p{margin:10px 0}
-    .doc ul,.doc ol{margin:10px 0;padding-left:1.4em}
-    .doc li{margin:6px 0}
-    .doc li>ul,.doc li>ol{margin:4px 0}
-    .doc a{color:var(--pine);text-decoration:underline;text-underline-offset:.2em}
-    .doc a:hover{text-decoration-thickness:2px}
-    .doc .updated{opacity:.7;font-size:14px;margin:0 0 24px}
-    .doc .lead{font-size:17px}
-    .doc .toc{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:14px 20px;margin:24px 0 8px;background:#f0f3eb}
-    .doc .toc-title{font-weight:700;margin:0}
-    .doc .toc ol{columns:2;column-gap:2.2rem;margin:6px 0 0}
-    .doc .toc li{margin:4px 0;break-inside:avoid}
-    .doc .note{border:1px solid rgba(127,127,127,.3);border-radius:14px;padding:10px 18px;margin:16px 0}
-    .doc .note.caution{border-color:#d8b56e;background:#fbf6ea}
-    .doc .note p{margin:6px 0}
-    .doc code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em;background:#eaf0e6;border-radius:5px;padding:.1em .35em;white-space:nowrap}
-    .doc pre{background:#eaf0e6;border-radius:10px;padding:12px 16px;margin:12px 0;overflow-x:auto;line-height:1.6}
-    .doc pre code{background:none;padding:0;font-size:14px;white-space:pre}
-    .doc .table-wrap{overflow-x:auto;margin:14px 0}
-    .doc table{border-collapse:collapse;width:100%}
-    .doc th,.doc td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top;line-height:1.65;font-size:15px}
-    .doc th{color:var(--muted);font-size:14px;font-weight:650;white-space:nowrap}
-    .doc td:first-child{font-weight:650}
-    @media (max-width:600px){
-      .doc{padding:36px 0 64px}
-      .doc .toc ol{columns:1}
-      .doc h2{margin-top:44px;font-size:20px}
-      .doc th,.doc td{font-size:14px;padding:8px 6px}
-    }
-  </style>
+  <link rel="stylesheet" href="/assets/help.css">
+  <script src="/assets/site.js" defer></script>
+  <script src="/assets/help.js" defer></script>
 </head>
 <body>
-  <header><div class="wrap nav"><a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a><nav aria-label="メインナビゲーション">
-    <a class="language-link" lang="en" hreflang="en" href="/en/docs/">English</a><a class="nav-cta" href="/#download">無料で入手</a>
-  </nav></div></header>
-  <main id="main"><div class="wrap"><article class="doc">
-    <h1>JIKA の使い方</h1>
-    <p class="updated">最終更新日：2026年12月15日</p>
-
-    <p class="lead">JIKA は、iPhone・iPad（または別の Mac）から Mac に直接つないで、Mac のターミナル、画面、ファイル、Mac 経由のブラウザを使うためのアプリです。このページでは、最初の登録から毎日の使い方、困ったときの対処までを説明します。</p>
-
-    <nav class="toc" aria-labelledby="toc-title">
-      <p class="toc-title" id="toc-title">目次</p>
-      <ol>
-        <li><a href="#requirements">必要なもの</a></li>
-        <li><a href="#setup">はじめての設定</a></li>
-        <li><a href="#connect">接続する</a></li>
-        <li><a href="#permissions">Mac での許可</a></li>
-        <li><a href="#terminal">ターミナル</a></li>
-        <li><a href="#screen">画面共有</a>・<a href="#screen-audio">音声とマイク</a></li>
-        <li><a href="#files">ファイル転送</a></li>
-        <li><a href="#browser">Mac 経由のブラウザ</a></li>
-        <li><a href="#keyboard">JIKAキーボードと配列</a></li>
-        <li><a href="#security">セキュリティとプライバシー</a></li>
-        <li><a href="#troubleshooting">困ったとき</a>・<a href="#connection-test">接続診断</a></li>
-        <li><a href="#support">サポート</a></li>
-      </ol>
+  <a class="skip" href="#main">本文へ移動</a>
+  <header><div class="wrap nav">
+    <a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
+    <nav aria-label="メインナビゲーション">
+      <a class="nav-text" href="/#features">機能</a>
+      <a class="nav-text" href="/#connection">接続のしくみ</a>
+      <a class="nav-help" href="/docs/" aria-current="page">使い方</a>
+      <a class="nav-help" href="/support/">サポート</a>
+      <a class="language-link" lang="en" hreflang="en" href="/en/docs/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span>English</span></a>
+      <a class="nav-cta" href="/#download">無料で入手</a>
     </nav>
-
-    <h2 id="requirements">1. 必要なもの</h2>
-    <ul>
-      <li><strong>操作したい Mac</strong>：macOS 14 以降。Mac 版 JIKA を入れます。</li>
-      <li><strong>手元の端末</strong>：iOS 17 以降の iPhone、iPadOS 17 以降の iPad、または macOS 14 以降の別の Mac。こちらにも JIKA を入れます。</li>
-    </ul>
-    <p><a href="/#download">Mac 版 1.1.1（150）</a>と<a href="https://apps.apple.com/jp/app/jika/id6839673618?uo=4">iPhone・iPad 版</a>は、アカウント登録なしですべての機能を無料で使えます。Mac 版は ZIP ファイルで配布しています。展開した JIKA を「アプリケーション」フォルダに入れて開いてください。</p>
-    <div class="note">
-      <p>iPhone で使えるターミナルは、<strong>Mac 版 JIKA の中で開いているターミナルのタブ</strong>です（macOS の「ターミナル」アプリのウインドウではありません）。Mac 版 JIKA は、初期設定では起動するとホームを表示します。手元の端末からつないだとき、Mac 側にターミナルのタブがなければ1枚開きます。起動時からタブを開いておきたいときは、Mac 版の設定 → ターミナル → 起動で「起動時にシェルを開かない」をオフにします。</p>
+  </div></header>
+  <main id="main">
+    <div class="help-heading">
+      <div class="wrap">
+        <h1>JIKAの使い方</h1>
+        <div class="guide-search" role="search" hidden>
+          <label><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#search"/></svg><input id="guide-search" type="search" aria-label="使い方を検索" placeholder="使い方を検索　例：マイク、QRコード" autocomplete="off" maxlength="100"></label>
+          <div class="results" hidden>
+            <p role="status"></p>
+            <ul></ul>
+            <a href="/support/">見つからないときはサポートへ<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+          </div>
+        </div>
+        <nav class="help-jumps" aria-label="よく使う項目">
+          <a href="#setup">初期設定</a>
+          <a href="#connection-test">接続診断</a>
+          <a href="/support/">困ったとき<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+        </nav>
+      </div>
     </div>
+    <div class="wrap guide-layout">
+      <nav class="toc" aria-labelledby="toc-title">
+        <button type="button" id="toc-title" aria-controls="chapters" aria-expanded="true"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#list"/></svg>目次<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#expand"/></svg></button>
+        <ol id="chapters">
+          <li><a href="#requirements">必要なもの</a></li>
+          <li><a href="#setup">はじめての設定</a></li>
+          <li><a href="#connect">接続方法</a></li>
+          <li><a href="#permissions">Macでの許可</a></li>
+          <li><a href="#terminal">ターミナル</a></li>
+          <li><a href="#screen">画面共有と音声</a></li>
+          <li><a href="#files">ファイル転送</a></li>
+          <li><a href="#browser">ブラウザ</a></li>
+          <li><a href="#keyboard">キーボード配列</a></li>
+          <li><a href="#security">セキュリティ</a></li>
+          <li><a href="#troubleshooting">困ったとき</a></li>
+          <li><a href="#support">お問い合わせ</a></li>
+        </ol>
+        <a class="top-link" href="#guide-search"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#search"/></svg>ガイドを検索</a>
+      </nav>
+      <article class="doc">
+        <details id="whats-new" class="release" data-search="アップデート 新着 更新履歴 1.1.0">
+          <summary><h2>JIKA 1.1.1 の新機能と改善</h2></summary>
+          <ul>
+            <li><a href="#connection-test">接続診断</a>（Mac・iPhone・iPad）<br>つながらないときも、それぞれの端末で回線を調べられます。<a href="/nat/">2台の診断コードを比較</a>して、先に確認したい回線と対処方法を調べましょう。</li>
+            <li><a href="#screen-control">拡大中の画面移動</a>（iPhone・iPad）<br>Macの操作中でも、拡大した画面を2本指で移動できます。指を置いて約0.2秒待ち、「表示領域を移動中」と出たら動かします。</li>
+            <li><a href="#terminal-input">ペーストの改善</a>（iPhone・iPad）<br>ターミナルと画面共有で、補助キーボードや「…」メニューからの貼り付けが安定しました。</li>
+          </ul>
+          <p>1.1.0 では画面共有の音が途切れにくくなり、<a href="#screen-audio">手元のマイクをMacの通話アプリで使える</a>ようになりました。受信には macOS 14.2 以降が必要です。</p>
+        </details>
+        <section class="guide-section">
+          <h2 id="requirements">1. 必要なもの</h2>
+          <ul>
+            <li><strong>操作したいMac</strong>（macOS 14 以降）に<a href="/#download">Mac版JIKA</a>をダウンロードします。ZIPを展開し、JIKAを「アプリケーション」に移して開きます。</li>
+            <li><strong>手元の端末</strong>にもJIKAを入れます。<a href="https://apps.apple.com/jp/app/jika/id6839673618?uo=4">iPhone・iPad版</a>は iOS 17・iPadOS 17 以降に対応しています。<a href="#from-mac">別のMacから接続</a>する場合は、手元にもMac版を使います。</li>
+          </ul>
+        </section>
+        <section class="guide-section">
+          <h2 id="setup">2. はじめての設定</h2>
+          <p>同じApple AccountならiCloudで、別のアカウントならQRコードか招待コードで登録します。登録後は、Macで<a href="#permissions">必要な機能を許可</a>してください。</p>
+          <details id="setup-icloud" data-search="ペアリング Apple ID">
+            <summary><h3>同じ Apple Account の Mac を登録する</h3></summary>
+            <ol>
+              <li>Mac と iPhone の両方で JIKA を開きます。</li>
+              <li>iPhone のホームの「Macに接続」に Mac が表示されたら、「登録」をタップします。</li>
+              <li>両方の画面に表示された照合コードが同じことを確かめ、Mac で「一致している — この端末を信頼」、iPhone で「一致している — 登録する」を押します。</li>
+            </ol>
+            <p>Mac が表示されないときは、一覧を下に引くか、「Macに接続」の横の更新ボタンで一覧を更新してください。</p>
+          </details>
+          <details id="setup-qr" data-search="ペアリング QRコード">
+            <summary><h3>QR コードで登録する</h3></summary>
+            <ol>
+              <li>Mac の JIKA で「このMacを共有」→「新しい端末を追加」→「QRコード表示」を選びます。まだ端末を登録していない Mac では、「アクセス許可」の画面の「QRコードを表示して追加」からも始められます。</li>
+              <li>iPhone の JIKA で「QRコードを読み取る」をタップします。すでに Mac を登録している場合は、ホームの「新しいMacに接続」を開くと表示されます。</li>
+              <li>iPhone のカメラで、Mac に表示された QR コードを読み取ります。</li>
+              <li>登録が終わると、Mac に端末の名前と指紋の先頭が表示されます。「アクセス許可を設定」を押して、この端末に使わせる機能を選びます（<a href="#permissions">4. Mac での許可</a>）。心当たりのない端末なら「心当たりがなければ登録を解除」を押します。</li>
+            </ol>
+          </details>
+          <details id="setup-code">
+            <summary><h3>招待コードで登録する</h3></summary>
+            <ol>
+              <li>Mac の JIKA で「このMacを共有」→「新しい端末を追加」→「招待コードを発行」を選び、「招待コードをコピー」でコピーして、メッセージなどで相手の端末に送ります。</li>
+              <li>iPhone の JIKA で「招待コードを入力」（Mac を登録済みなら「新しいMacに接続」→「招待コードを入力」）を開き、コードを貼り付けて「照合に進む」をタップします。</li>
+              <li>両方の画面に表示された「照合コード」を、対面や通話で見比べます。「指紋を表示」を開くと、2つの端末の鍵の指紋も比べられます。</li>
+              <li>一致していれば、両方で「一致している — 登録する」を押します。</li>
+            </ol>
+            <div class="note caution">
+              <p>照合コードが違うときは、別の端末が割り込んでいる可能性があります。登録せずに「一致しない」を選んでください。招待コードは、発行から5分以内に両方の画面で照合を済ませてください。</p>
+            </div>
+          </details>
+          <details id="mac-ready" data-search="ふたを閉じる 蓋を閉じる スリープ防止">
+            <summary><h3>Mac を接続できる状態にしておく</h3></summary>
+            <ul>
+              <li><strong>JIKA を起動したままにします。</strong>ウインドウを閉じても、JIKA はメニューバーのアイコンで動き続け、接続を待ち受けます。完全に終了するのは、メニューの「JIKAを終了」を選んだときです。Mac の「設定」→「共通」→「ログイン時にJIKAを起動」をオンにすると、ログインするたびに自動で待ち受けます（初期値はオフ）。</li>
+              <li><strong>Mac をスリープさせないようにします。</strong>Mac がスリープしていると接続できません。Mac の「設定」→「共通」の「このMac」で「画面ロックを防止する」をオンにし、「防止するタイミング」で「JIKA起動中は防止」か「画面共有中は防止」を選びます。</li>
+              <li><strong>MacBook のふたを閉じて使うとき</strong>は、「ふたを閉じてもスリープしない」もオンにします。初回は管理者が macOS の「システム設定」の「ログイン項目」（macOS 15 以降は「ログイン項目と機能拡張」）で JIKA のバックグラウンド実行を許可します。JIKA に表示される「システム設定を開く」から開けます。</li>
+              <li><strong>通知を許可します。</strong>Mac で JIKA の通知を許可すると、接続や登録のリクエストがバナーで表示されます。通知がオフの間は「アクセス許可」の画面に「通知がオフです」と表示され、「システム設定を開く」から許可できます。</li>
+            </ul>
+            <div class="note caution">
+              <p>ふたを閉じても Mac は動き続け、バッテリーを消費します。バッグやケースに入れると高温になるおそれがあります。できるだけ電源につなぎ、通気を確保してください。</p>
+            </div>
+          </details>
+          <details id="settings">
+            <summary><h3>設定の開き方</h3></summary>
+            <ul>
+              <li><strong>iPhone・iPad</strong>：ホーム右上の歯車ボタンで「設定」を開きます。接続中の Mac の画面の右上にも歯車ボタンがあり、同じ設定を開けます。その隣の「…」ボタンでは、その Mac についての設定（表示リクエストの扱い、鍵の指紋、登録の解除）を開きます。</li>
+              <li><strong>Mac</strong>：ウインドウ上部のホームの右にある歯車ボタン、または <code>⌘,</code> で「設定」を開きます。</li>
+              <li>接続相手に表示されるこの端末の名前は、iPhone の「設定」→「接続設定」の「表示名」で変えられます。</li>
+            </ul>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="connect">3. 接続する</h2>
+          <details id="connect-basics">
+            <summary><h3>ふだんの接続</h3></summary>
+            <ol>
+              <li>iPhone のホームの「Macに接続」で、登録した Mac をタップします（「接続」）。JIKA は、オンになっている接続方法の中から使えるものを選んでつなぎます。</li>
+              <li>接続すると、Mac の名前の下に、その Mac が許可した「ターミナル」「画面共有」「ファイル転送」「ブラウザ」が並びます。まだ何も許可されていないときは、各機能が「未許可」と表示されます。Mac で許可すると、この画面のまま使えるようになります。</li>
+              <li>終わるときは、画面下の「切断」をタップします。</li>
+            </ol>
+            <p>接続できなかったときは「もう一度試す」でやり直せます。iCloud とプッシュ通知の両方が使える Mac に、今回だけ別の方法でつなぐときは、一覧の Mac を長押しして「iCloudで接続」か「プッシュ通知で接続」を選びます。</p>
+          </details>
+          <details id="connect-methods">
+            <summary><h3>接続方法</h3></summary>
+            <p>使う方法は、iPhone と Mac の「設定」→「接続設定」→「使用する接続方法」で個別にオン・オフできます。オフにした方法は接続に使われません。</p>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>方法</th><th>必要なこと</th><th>向いている場面</th></tr></thead>
+                <tbody>
+                  <tr><td>「iCloud」</td><td>両方の端末が同じ Apple Account</td><td>自分の端末どうし。自宅でも外出先でも</td></tr>
+                  <tr><td>「プッシュ通知」</td><td>QR コードか招待コードで登録してあること</td><td>Apple Account が違う Mac。外出先から</td></tr>
+                  <tr><td>「テザリング時は直結」</td><td>Mac を iPhone・iPad のインターネット共有に Wi-Fi でつなぐ</td><td>移動中。インターネットを通らずにつながります</td></tr>
+                  <tr><td>「同じWi-Fiでは直結」</td><td>両方の端末でオンにし、使うネットワークを登録（Mac では「同じネットワークでは直結」）</td><td>自宅や職場。通信が LAN の中で完結します</td></tr>
+                  <tr><td>「ゲスト接続」</td><td>Mac 側からの招待</td><td>登録せずに一時的につなぐとき</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>初期設定では「iCloud」「プッシュ通知」「ゲスト接続」「テザリング時は直結」がオン、「同じWi-Fiでは直結」（Mac では「同じネットワークでは直結」）がオフです。</p>
+            <p>iCloud とプッシュ通知は、接続に必要な情報をインターネット経由で交換したあと、端末どうしを直接つなぎます。両方が使える Mac には、初期設定では iCloud でつなぎます。プッシュ通知を優先するには、「接続設定」の「登録済みのMacへの接続」→「優先する方法」を変えます。iCloud では、Mac が接続要求に気づくまで10〜30秒ほどかかることがあります。</p>
 
-    <h2 id="setup">2. はじめての設定（Mac を登録する）</h2>
-    <p>最初に一度だけ、手元の端末に Mac を「登録」します。登録すると両方の端末に相手の鍵が保存され、次からは一覧から選ぶだけで接続できます。方法は3つあります。</p>
-    <ul>
-      <li>Mac と iPhone が<strong>同じ Apple Account</strong>なら、iCloud で登録するのがかんたんです。</li>
-      <li>Apple Account が違う場合や iCloud を使わない場合は、<strong>QR コード</strong>（目の前に Mac があるとき）か<strong>招待コード</strong>（離れているとき）で登録します。</li>
-    </ul>
+            <p>手動でポートを開く必要はありません。インターネット経由の直結が進まない場合、JIKA は対応ルーターに UDP ポートの一時転送を要求することがあります。つながらないときは<a href="#connection-test">接続診断</a>で両方の回線を確認できます。</p>
+          </details>
+          <details id="hotspot" data-search="テザリング インターネット共有">
+            <summary><h3>テザリングで直結する</h3></summary>
+            <ol>
+              <li>Mac を、iPhone（または iPad）のインターネット共有に Wi-Fi で接続します。</li>
+              <li>iPhone の JIKA で、登録済みの Mac をタップします。</li>
+            </ol>
+            <p>「テザリング時は直結」は、両方の端末で初期設定でオンです。この方法では、通信がインターネットを通りません。Mac が見つからないときや直結できないときは、使える iCloud かプッシュ通知の方法でつなぎます。</p>
+          </details>
+          <details id="lan" data-search="LAN WiFi ローカルネットワーク">
+            <summary><h3>自宅などのネットワークで直結する</h3></summary>
+            <ol>
+              <li>iPhone と Mac の両方で、「設定」→「接続設定」の「同じWi-Fiでは直結」（Mac では「同じネットワークでは直結」）をオンにします。</li>
+              <li>iPhone では、「現在のWi-Fi「…」を追加」か「Wi-Fiを追加」で Wi-Fi 名を登録します。Wi-Fi 名を確かめるために位置情報の許可が必要です。「正確な位置情報」もオンにしてください。位置そのものは取得・保存・送信しません。</li>
+              <li>Mac では、いま接続しているネットワークを「現在のWi-Fi「…」を追加」か「現在のゲートウェイ … を追加」で登録します。有線 LAN の Mac はゲートウェイで登録します（一覧の下の「ゲートウェイ情報の使用を許可」で読み取りを許可します）。接続していないネットワークは「手動で追加」から登録できます。</li>
+            </ol>
+            <p>登録したネットワークにいるときは、スイッチの下に「いまのネットワークで直結できます」と表示されます。直結できると、相手を見つけるところから画面共有まで、通信が LAN の中で完結します。インターネット回線がなくても使えます。</p>
+          </details>
+          <details id="guest">
+            <summary><h3>ゲスト接続（登録せずに一時的につなぐ）</h3></summary>
+            <p>端末を登録せずに、今回だけ Mac につなぐ方法です。Mac 側が招待します。</p>
+            <ol>
+              <li>Mac の JIKA で「ゲスト（登録せずに一時接続）」→「ゲストを招待」を開き、「QRコード」か「招待コードを発行」を選びます。招待は発行から5分間、1回だけ有効です。</li>
+              <li>iPhone の JIKA で「ゲストとして接続」を開き、「QRコード」で読み取るか、「招待コードを入力」にコードを貼り付けます。招待コードのときは、両方の画面の照合コードを見比べてから承認します。</li>
+              <li>ゲストは何も許可されていない状態で始まります。Mac の「アクセス許可」のゲストの行で、ターミナルや画面共有を選びます。QR・招待コード・手動接続のどれでも同じです。</li>
+            </ol>
+            <p>ゲストにターミナルを許可すると、そのゲスト専用のシェルが開き、切断すると終了します。ふだん使っているタブはゲストに見えません。QR コードと招待コードでのゲスト接続には、「プッシュ通知」もオンにしておく必要があります。</p>
+            <p>同じ LAN の中などでは、「手動コードを発行」と「手動コードを受け取る」で接続できます。最初の手動コードには IP アドレスやポート番号が含まれる場合があります。相手にだけ渡し、両端末の照合コードが一致することを確かめてから、両方で承認してください。</p>
+          </details>
+          <details id="from-mac">
+            <summary><h3>別の Mac から接続する</h3></summary>
+            <p>Mac から別の Mac を操作することもできます。操作する側の Mac のホームで「別のMacに接続」を開き、新しい Mac は「新しいMacに接続」から QR コードか招待コードで登録します。登録済みの Mac は「登録済みのMac」から「接続」を押します。接続先の Mac のターミナルは、手元の JIKA のタブバーに雲のアイコン付きで並びます。</p>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="permissions">4. Mac での許可</h2>
+          <p>登録したばかりの端末は、同じ Apple Account の端末も含めて、すべての機能がオフです。Mac の JIKA で「このMacを共有」→「アクセス許可」を開き、端末ごとに使わせる機能を選びます。切り替えにポインタを重ねると、選んだ段階で相手にできることが表示されます。</p>
+          <div class="note caution">
+            <p>ターミナルの「入力」、画面共有の「操作」、ファイル共有の「読み書き」は強い権限です。「入力」を許可した相手は、あなたの Mac のユーザー権限でコマンドを実行できます。自分の端末や信頼できる相手にだけ許可してください。</p>
+          </div>
+          <details id="feature-permissions">
+            <summary><h3>機能ごとに許可できる操作</h3></summary>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>機能</th><th>選べる段階</th><th>できること</th></tr></thead>
+                <tbody>
+                  <tr><td>ターミナル</td><td>「オフ」「閲覧」「入力」</td><td>「閲覧」はこの Mac で開いているタブの表示を見るだけ。「入力」はキー入力とタブの作成・終了ができ、この Mac で任意のコマンドを実行できます。「入力」のときは「画像貼り付けを許可」も選べます。</td></tr>
+                  <tr><td>画面共有</td><td>「オフ」「閲覧」「操作」</td><td>「閲覧」は画面を見るだけ。「操作」はマウスとキーボードでこの Mac 全体を操作できます。ディスプレイが複数あるときは「共有するディスプレイ」で選びます。</td></tr>
+                  <tr><td>ファイル共有</td><td>「オフ」「読み取り」「読み書き」</td><td>「読み取り」は選んだフォルダからの取り出しだけ。「読み書き」は新しいファイルの保存もできます（既存のファイルは上書きしません）。</td></tr>
+                  <tr><td>ブラウザ</td><td>「オフ」「有効」</td><td>この Mac を経由して Web ページを開けます。この Mac の localhost や、同じネットワークのサイトも含みます。</td></tr>
+                </tbody>
+              </table>
+            </div>
 
-    <h3 id="setup-icloud">同じ Apple Account の Mac を登録する</h3>
-    <ol>
-      <li>Mac と iPhone の両方で JIKA を開きます。</li>
-      <li>iPhone のホームの「Macに接続」に Mac が表示されたら、「登録」をタップします。</li>
-      <li>両方の画面に表示された照合コードが同じことを確かめ、Mac で「一致している — この端末を信頼」、iPhone で「一致している — 登録する」を押します。</li>
-    </ol>
-    <p>Mac が表示されないときは、一覧を下に引くか、「Macに接続」の横の更新ボタンで一覧を更新してください。</p>
+            <p>許可はいつでも変えられます。「強制切断」はいまの接続を終了し、「登録を解除」はその端末の鍵と許可の設定も削除します（次に使うには登録し直します）。</p>
+          </details>
+          <details id="macos-permissions">
+            <summary><h3>macOS 側で必要な許可</h3></summary>
+            <ul>
+              <li><strong>画面収録</strong>：初めて画面を共有するとき、macOS が画面収録の許可を求めます。JIKA の「システム設定を開く」から「プライバシーとセキュリティ」→「画面収録とシステムオーディオ録音」（macOS 14 では「画面収録」）を開き、JIKA をオンにします。再起動を求められたときや、許可しても画面が映らないときは、Mac の JIKA を一度終了して開き直し、「アクセス許可」で「閲覧」か「操作」をもう一度選びます。</li>
+              <li><strong>アクセシビリティ</strong>：画面共有の「操作」を使うときは、同じ「プライバシーとセキュリティ」の「アクセシビリティ」でも JIKA をオンにし、JIKA に戻って「操作」を選び直します。</li>
+              <li>ターミナルだけを使う場合、これらの許可は不要です。</li>
+            </ul>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="terminal">5. ターミナル</h2>
+          <p>Mac 版 JIKA で開いているターミナルのタブを、iPhone から表示・入力できます。Mac で動いているコーディングエージェントなどの CLI に、そのまま次の指示を送れます。SSH のログインは不要で、Mac の「リモートログイン」はオフのままで使えます。tmux も使えます。</p>
+          <details id="terminal-tabs">
+            <summary><h3>開く・タブを切り替える</h3></summary>
+            <ol>
+              <li>接続中の Mac の画面で「ターミナル」をタップすると、全画面で開きます。</li>
+              <li>上部に Mac のシェルがタブで並びます。タブをタップするか、本文を左右にスワイプして切り替えます。</li>
+              <li>「入力」が許可されていれば、「＋」でタブを追加し、選択中のタブの「×」で閉じられます。タブを閉じると、Mac 上のシェルと実行中のコマンドも終了します。</li>
+              <li>右側の「…」ボタン（ドラッグで移動できます）から、接続先と往復遅延の確認、「ターミナル設定」、ペースト、「接続画面に戻る」を選べます。接続画面に戻っても、シェルは Mac で動き続けます。</li>
+            </ol>
+            <ul>
+              <li>「閲覧」だけが許可されているときは、タブの右に「閲覧のみ」と表示され、キー入力は送られません。</li>
+              <li>Mac で別のタブを表示しても、iPhone で開いているタブは変わりません。iPhone が離れたり接続が切れたりしても、シェルは実行を続けます。</li>
+              <li>表示の大きさがこの端末に合っていないときは「この端末にサイズを合わせる」を押します。</li>
+            </ul>
 
-    <h3 id="setup-qr">QR コードで登録する</h3>
-    <ol>
-      <li>Mac の JIKA で「このMacを共有」→「新しい端末を追加」→「QRコード表示」を選びます。まだ端末を登録していない Mac では、「アクセス許可」の画面の「QRコードを表示して追加」からも始められます。</li>
-      <li>iPhone の JIKA で「QRコードを読み取る」をタップします。すでに Mac を登録している場合は、ホームの「新しいMacに接続」を開くと表示されます。</li>
-      <li>iPhone のカメラで、Mac に表示された QR コードを読み取ります。</li>
-      <li>登録が終わると、Mac に端末の名前と指紋の先頭が表示されます。「アクセス許可を設定」を押して、この端末に使わせる機能を選びます（<a href="#permissions">4. Mac での許可</a>）。心当たりのない端末なら「心当たりがなければ登録を解除」を押します。</li>
-    </ol>
-
-    <h3 id="setup-code">招待コードで登録する</h3>
-    <ol>
-      <li>Mac の JIKA で「このMacを共有」→「新しい端末を追加」→「招待コードを発行」を選び、「招待コードをコピー」でコピーして、メッセージなどで相手の端末に送ります。</li>
-      <li>iPhone の JIKA で「招待コードを入力」（Mac を登録済みなら「新しいMacに接続」→「招待コードを入力」）を開き、コードを貼り付けて「照合に進む」をタップします。</li>
-      <li>両方の画面に表示された「照合コード」を、対面や通話で見比べます。「指紋を表示」を開くと、2つの端末の鍵の指紋も比べられます。</li>
-      <li>一致していれば、両方で「一致している — 登録する」を押します。</li>
-    </ol>
-    <div class="note caution">
-      <p>照合コードが違うときは、別の端末が割り込んでいる可能性があります。登録せずに「一致しない」を選んでください。招待コードは、発行から5分以内に両方の画面で照合を済ませてください。</p>
-    </div>
-
-    <h3 id="mac-ready">Mac を接続できる状態にしておく</h3>
-    <ul>
-      <li><strong>JIKA を起動したままにします。</strong>ウインドウを閉じても、JIKA はメニューバーのアイコンで動き続け、接続を待ち受けます。完全に終了するのは、メニューの「JIKAを終了」を選んだときです。Mac の「設定」→「共通」→「ログイン時にJIKAを起動」をオンにすると、ログインするたびに自動で待ち受けます（初期値はオフ）。</li>
-      <li><strong>Mac をスリープさせないようにします。</strong>Mac がスリープしていると接続できません。Mac の「設定」→「共通」の「このMac」で「画面ロックを防止する」をオンにし、「防止するタイミング」で「JIKA起動中は防止」か「画面共有中は防止」を選びます。</li>
-      <li><strong>MacBook のふたを閉じて使うとき</strong>は、「ふたを閉じてもスリープしない」もオンにします。初回は管理者が macOS の「システム設定」の「ログイン項目」（macOS 15 以降は「ログイン項目と機能拡張」）で JIKA のバックグラウンド実行を許可します。JIKA に表示される「システム設定を開く」から開けます。</li>
-      <li><strong>通知を許可します。</strong>Mac で JIKA の通知を許可すると、接続や登録のリクエストがバナーで表示されます。通知がオフの間は「アクセス許可」の画面に「通知がオフです」と表示され、「システム設定を開く」から許可できます。</li>
-    </ul>
-    <div class="note caution">
-      <p>ふたを閉じても Mac は動き続け、バッテリーを消費します。バッグやケースに入れると高温になるおそれがあります。できるだけ電源につなぎ、通気を確保してください。</p>
-    </div>
-
-    <h3 id="settings">設定の開き方</h3>
-    <ul>
-      <li><strong>iPhone・iPad</strong>：ホーム右上の歯車ボタンで「設定」を開きます。接続中の Mac の画面の右上にも歯車ボタンがあり、同じ設定を開けます。その隣の「…」ボタンでは、その Mac についての設定（表示リクエストの扱い、鍵の指紋、登録の解除）を開きます。</li>
-      <li><strong>Mac</strong>：ウインドウ上部のホームの右にある歯車ボタン、または <code>⌘,</code> で「設定」を開きます。</li>
-      <li>接続相手に表示されるこの端末の名前は、iPhone の「設定」→「接続設定」の「表示名」で変えられます。</li>
-    </ul>
-
-    <h2 id="connect">3. 接続する</h2>
-    <h3 id="connect-basics">ふだんの接続</h3>
-    <ol>
-      <li>iPhone のホームの「Macに接続」で、登録した Mac をタップします（「接続」）。JIKA は、オンになっている接続方法の中から使えるものを選んでつなぎます。</li>
-      <li>接続すると、Mac の名前の下に、その Mac が許可した「ターミナル」「画面共有」「ファイル転送」「ブラウザ」が並びます。まだ何も許可されていないときは、各機能が「未許可」と表示されます。Mac で許可すると、この画面のまま使えるようになります。</li>
-      <li>終わるときは、画面下の「切断」をタップします。</li>
-    </ol>
-    <p>接続できなかったときは「もう一度試す」でやり直せます。iCloud とプッシュ通知の両方が使える Mac に、今回だけ別の方法でつなぐときは、一覧の Mac を長押しして「iCloudで接続」か「プッシュ通知で接続」を選びます。</p>
-
-    <h3 id="connect-methods">接続方法</h3>
-    <p>使う方法は、iPhone と Mac の「設定」→「接続設定」→「使用する接続方法」で個別にオン・オフできます。オフにした方法は接続に使われません。</p>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>方法</th><th>必要なこと</th><th>向いている場面</th></tr></thead>
-        <tbody>
-          <tr><td>「iCloud」</td><td>両方の端末が同じ Apple Account</td><td>自分の端末どうし。自宅でも外出先でも</td></tr>
-          <tr><td>「プッシュ通知」</td><td>QR コードか招待コードで登録してあること</td><td>Apple Account が違う Mac。外出先から</td></tr>
-          <tr><td>「テザリング時は直結」</td><td>Mac を iPhone・iPad のインターネット共有に Wi-Fi でつなぐ</td><td>移動中。インターネットを通らずにつながります</td></tr>
-          <tr><td>「同じWi-Fiでは直結」</td><td>両方の端末でオンにし、使うネットワークを登録（Mac では「同じネットワークでは直結」）</td><td>自宅や職場。通信が LAN の中で完結します</td></tr>
-          <tr><td>「ゲスト接続」</td><td>Mac 側からの招待</td><td>登録せずに一時的につなぐとき</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p>初期設定では「iCloud」「プッシュ通知」「ゲスト接続」「テザリング時は直結」がオン、「同じWi-Fiでは直結」（Mac では「同じネットワークでは直結」）がオフです。</p>
-    <p>iCloud とプッシュ通知は、接続に必要な情報をインターネット経由で交換したあと、端末どうしを直接つなぎます。両方が使える Mac には、初期設定では iCloud でつなぎます。プッシュ通知を優先するには、「接続設定」の「登録済みのMacへの接続」→「優先する方法」を変えます。iCloud では、Mac が接続要求に気づくまで10〜30秒ほどかかることがあります。</p>
-
-    <p>手動でポートを開く必要はありません。インターネット経由の直結が進まない場合、JIKA は対応ルーターに UDP ポートの一時転送を要求することがあります。つながらないときは<a href="#connection-test">接続診断</a>で両方の回線を確認できます。</p>
-
-    <h3 id="hotspot">テザリングで直結する</h3>
-    <ol>
-      <li>Mac を、iPhone（または iPad）のインターネット共有に Wi-Fi で接続します。</li>
-      <li>iPhone の JIKA で、登録済みの Mac をタップします。</li>
-    </ol>
-    <p>「テザリング時は直結」は、両方の端末で初期設定でオンです。この方法では、通信がインターネットを通りません。Mac が見つからないときや直結できないときは、使える iCloud かプッシュ通知の方法でつなぎます。</p>
-
-    <h3 id="lan">自宅などのネットワークで直結する</h3>
-    <ol>
-      <li>iPhone と Mac の両方で、「設定」→「接続設定」の「同じWi-Fiでは直結」（Mac では「同じネットワークでは直結」）をオンにします。</li>
-      <li>iPhone では、「現在のWi-Fi「…」を追加」か「Wi-Fiを追加」で Wi-Fi 名を登録します。Wi-Fi 名を確かめるために位置情報の許可が必要です。「正確な位置情報」もオンにしてください。位置そのものは取得・保存・送信しません。</li>
-      <li>Mac では、いま接続しているネットワークを「現在のWi-Fi「…」を追加」か「現在のゲートウェイ … を追加」で登録します。有線 LAN の Mac はゲートウェイで登録します（一覧の下の「ゲートウェイ情報の使用を許可」で読み取りを許可します）。接続していないネットワークは「手動で追加」から登録できます。</li>
-    </ol>
-    <p>登録したネットワークにいるときは、スイッチの下に「いまのネットワークで直結できます」と表示されます。直結できると、相手を見つけるところから画面共有まで、通信が LAN の中で完結します。インターネット回線がなくても使えます。</p>
-
-    <h3 id="guest">ゲスト接続（登録せずに一時的につなぐ）</h3>
-    <p>端末を登録せずに、今回だけ Mac につなぐ方法です。Mac 側が招待します。</p>
-    <ol>
-      <li>Mac の JIKA で「ゲスト（登録せずに一時接続）」→「ゲストを招待」を開き、「QRコード」か「招待コードを発行」を選びます。招待は発行から5分間、1回だけ有効です。</li>
-      <li>iPhone の JIKA で「ゲストとして接続」を開き、「QRコード」で読み取るか、「招待コードを入力」にコードを貼り付けます。招待コードのときは、両方の画面の照合コードを見比べてから承認します。</li>
-      <li>ゲストは何も許可されていない状態で始まります。Mac の「アクセス許可」のゲストの行で、ターミナルや画面共有を選びます。QR・招待コード・手動接続のどれでも同じです。</li>
-    </ol>
-    <p>ゲストにターミナルを許可すると、そのゲスト専用のシェルが開き、切断すると終了します。ふだん使っているタブはゲストに見えません。QR コードと招待コードでのゲスト接続には、「プッシュ通知」もオンにしておく必要があります。</p>
-    <p>同じ LAN の中などでは、「手動コードを発行」と「手動コードを受け取る」で接続できます。最初の手動コードには IP アドレスやポート番号が含まれる場合があります。相手にだけ渡し、両端末の照合コードが一致することを確かめてから、両方で承認してください。</p>
-
-    <h3 id="from-mac">別の Mac から接続する</h3>
-    <p>Mac から別の Mac を操作することもできます。操作する側の Mac のホームで「別のMacに接続」を開き、新しい Mac は「新しいMacに接続」から QR コードか招待コードで登録します。登録済みの Mac は「登録済みのMac」から「接続」を押します。接続先の Mac のターミナルは、手元の JIKA のタブバーに雲のアイコン付きで並びます。</p>
-
-    <h2 id="permissions">4. Mac での許可</h2>
-    <p>登録したばかりの端末は、同じ Apple Account の端末も含めて、すべての機能がオフです。Mac の JIKA で「このMacを共有」→「アクセス許可」を開き、端末ごとに使わせる機能を選びます。切り替えにポインタを重ねると、選んだ段階で相手にできることが表示されます。</p>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>機能</th><th>選べる段階</th><th>できること</th></tr></thead>
-        <tbody>
-          <tr><td>ターミナル</td><td>「オフ」「閲覧」「入力」</td><td>「閲覧」はこの Mac で開いているタブの表示を見るだけ。「入力」はキー入力とタブの作成・終了ができ、この Mac で任意のコマンドを実行できます。「入力」のときは「画像貼り付けを許可」も選べます。</td></tr>
-          <tr><td>画面共有</td><td>「オフ」「閲覧」「操作」</td><td>「閲覧」は画面を見るだけ。「操作」はマウスとキーボードでこの Mac 全体を操作できます。ディスプレイが複数あるときは「共有するディスプレイ」で選びます。</td></tr>
-          <tr><td>ファイル共有</td><td>「オフ」「読み取り」「読み書き」</td><td>「読み取り」は選んだフォルダからの取り出しだけ。「読み書き」は新しいファイルの保存もできます（既存のファイルは上書きしません）。</td></tr>
-          <tr><td>ブラウザ</td><td>「オフ」「有効」</td><td>この Mac を経由して Web ページを開けます。この Mac の localhost や、同じネットワークのサイトも含みます。</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="note caution">
-      <p>ターミナルの「入力」、画面共有の「操作」、ファイル共有の「読み書き」は強い権限です。「入力」を許可した相手は、あなたの Mac のユーザー権限でコマンドを実行できます。自分の端末や信頼できる相手にだけ許可してください。</p>
-    </div>
-    <p>許可はいつでも変えられます。「強制切断」はいまの接続を終了し、「登録を解除」はその端末の鍵と許可の設定も削除します（次に使うには登録し直します）。</p>
-
-    <h3 id="macos-permissions">macOS 側で必要な許可</h3>
-    <ul>
-      <li><strong>画面収録</strong>：初めて画面を共有するとき、macOS が画面収録の許可を求めます。JIKA の「システム設定を開く」から「プライバシーとセキュリティ」→「画面収録とシステムオーディオ録音」（macOS 14 では「画面収録」）を開き、JIKA をオンにします。再起動を求められたときや、許可しても画面が映らないときは、Mac の JIKA を一度終了して開き直し、「アクセス許可」で「閲覧」か「操作」をもう一度選びます。</li>
-      <li><strong>アクセシビリティ</strong>：画面共有の「操作」を使うときは、同じ「プライバシーとセキュリティ」の「アクセシビリティ」でも JIKA をオンにし、JIKA に戻って「操作」を選び直します。</li>
-      <li>ターミナルだけを使う場合、これらの許可は不要です。</li>
-    </ul>
-
-    <h2 id="terminal">5. ターミナル</h2>
-    <p>Mac 版 JIKA で開いているターミナルのタブを、iPhone から表示・入力できます。Mac で動いているコーディングエージェントなどの CLI に、そのまま次の指示を送れます。SSH のログインは不要で、Mac の「リモートログイン」はオフのままで使えます。tmux も使えます。</p>
-
-    <h3 id="terminal-tabs">開く・タブを切り替える</h3>
-    <ol>
-      <li>接続中の Mac の画面で「ターミナル」をタップすると、全画面で開きます。</li>
-      <li>上部に Mac のシェルがタブで並びます。タブをタップするか、本文を左右にスワイプして切り替えます。</li>
-      <li>「入力」が許可されていれば、「＋」でタブを追加し、選択中のタブの「×」で閉じられます。タブを閉じると、Mac 上のシェルと実行中のコマンドも終了します。</li>
-      <li>右側の「…」ボタン（ドラッグで移動できます）から、接続先と往復遅延の確認、「ターミナル設定」、ペースト、「接続画面に戻る」を選べます。接続画面に戻っても、シェルは Mac で動き続けます。</li>
-    </ol>
-    <ul>
-      <li>「閲覧」だけが許可されているときは、タブの右に「閲覧のみ」と表示され、キー入力は送られません。</li>
-      <li>Mac で別のタブを表示しても、iPhone で開いているタブは変わりません。iPhone が離れたり接続が切れたりしても、シェルは実行を続けます。</li>
-      <li>表示の大きさがこの端末に合っていないときは「この端末にサイズを合わせる」を押します。</li>
-    </ul>
-
-    <h3 id="terminal-input">入力する</h3>
-    <ul>
-      <li><strong>キーボード</strong>：画面下のボタンで、標準キーボードと <a href="#keyboard">JIKAキーボード</a>を切り替えます。</li>
-      <li><strong>補助キー</strong>：Ctrl・Alt は1回タップすると次の1キーに効き、ダブルタップでロック、もう一度タップで解除します。Ctrl をタップすると Ctrl+C などのショートカット一覧も開きます。Alt は入力の先頭に ESC を付けます。矢印・Esc・Tab は押し続けるとリピートします。並べるキーは「ターミナル設定」→「補助キーをカスタマイズ」で追加・非表示・並べ替えできます。</li>
-      <li><strong>音声入力</strong>：マイクをタップすると音声で下書きを作れます。音声は端末内で文字にします。内容を確かめて「下書きを入力」で入れます。</li>
-      <li><strong>補助入力</strong>：マイクを長押しすると「補助入力」が開きます。ユーザー名を入力したり、キーボードの自動入力からパスワード管理アプリに保存したパスワードを選んだりできます。「送信」を押すと、入力した文字と Return が Mac に届きます。</li>
-      <li><strong>ペースト</strong>：マイクの右の貼り付けボタンをタップすると、iPhone のクリップボードのテキストを貼り付けます。長押しすると「貼り付け履歴」（この端末で貼り付けた直近20件）が開きます。「…」メニューからも同じ操作ができます。履歴はこの端末にだけ保存され、「履歴をクリア」で消せます。保存しないときは「設定」→「共通」の「貼り付け履歴を保存」をオフにします。</li>
-      <li><strong>タップ</strong>：Codex などマウス入力に対応したアプリには、本文のタップが届きます。マウス入力を受け取っていないときは、本文をダブルタップするとクリップボードのテキストを貼り付けます。</li>
-      <li><strong>コピー</strong>：本文の文字を少し長押ししてからなぞると、選んだ文字を iPhone のクリップボードにコピーします。</li>
-    </ul>
-
-    <h3 id="image-paste">画像を貼り付ける</h3>
-    <ol>
-      <li>Mac の「アクセス許可」で、その端末のターミナルを「入力」にし、「画像貼り付けを許可」をオンにします。</li>
-      <li>iPhone で画像（指で丸を付けたスクリーンショットなど）をコピーします。</li>
-      <li>JIKA のターミナルで貼り付けると、画像が Mac の TerminalImages フォルダに保存され、入力欄にそのファイルのパスが入ります。</li>
-    </ol>
-
-    <h3 id="terminal-links">リンク・パス・分割表示</h3>
-    <ul>
-      <li>ターミナルに共有フォルダ内の絶対パスが表示されたときは、タップすると<a href="#files">ファイル転送</a>で開きます。ブラウザが許可されていれば、URL をタップして JIKA のブラウザで開けます。</li>
-      <li>iPhone を横向きにしたときや iPad では、タブの並びにある分割表示のボタンから、右側に別のタブ（「新しいタブを右に開く」）やブラウザ（「ブラウザを右に開く」）を開けます。「分割を閉じる」で元に戻ります。</li>
-      <li>Codex CLI などの SIXEL 画像を表示するには、Mac の「設定」→「ターミナル」と iPhone の「ターミナル設定」の両方で「ターミナル内の画像（SIXEL）」をオンにし、Mac で新しいタブを開いてコマンドを起動します（初期値はオフ）。</li>
-    </ul>
-
-    <h3 id="jika-command">jika コマンド</h3>
-    <p>Mac 版 JIKA のターミナルでは、<code>jika</code> コマンドを使えます（Mac の「設定」→「ターミナル」→「起動」の「jikaコマンドをPATHに加える」。初期値はオンで、新しく開いたシェルから使えます）。</p>
-<pre><code>jika open ./photo.jpg
+            <div class="note">
+              <p>iPhone で使えるターミナルは、<strong>Mac 版 JIKA の中で開いているターミナルのタブ</strong>です（macOS の「ターミナル」アプリのウインドウではありません）。Mac 版 JIKA は、初期設定では起動するとホームを表示します。手元の端末からつないだとき、Mac 側にターミナルのタブがなければ1枚開きます。起動時からタブを開いておきたいときは、Mac 版の設定 → ターミナル → 起動で「起動時にシェルを開かない」をオフにします。</p>
+            </div>
+          </details>
+          <details id="terminal-input" data-search="音声入力 コピー ペースト 貼り付け履歴">
+            <summary><h3>キーボード・音声入力・ペースト</h3></summary>
+            <ul>
+              <li><strong>キーボード</strong>：画面下のボタンで、標準キーボードと <a href="#keyboard">JIKAキーボード</a>を切り替えます。</li>
+              <li><strong>補助キー</strong>：Ctrl・Alt は1回タップすると次の1キーに効き、ダブルタップでロック、もう一度タップで解除します。Ctrl をタップすると Ctrl+C などのショートカット一覧も開きます。Alt は入力の先頭に ESC を付けます。矢印・Esc・Tab は押し続けるとリピートします。並べるキーは「ターミナル設定」→「補助キーをカスタマイズ」で追加・非表示・並べ替えできます。</li>
+              <li><strong>音声入力</strong>：マイクをタップすると音声で下書きを作れます。音声は端末内で文字にします。内容を確かめて「下書きを入力」で入れます。</li>
+              <li><strong>補助入力</strong>：マイクを長押しすると「補助入力」が開きます。ユーザー名を入力したり、キーボードの自動入力からパスワード管理アプリに保存したパスワードを選んだりできます。「送信」を押すと、入力した文字と Return が Mac に届きます。</li>
+              <li><strong>ペースト</strong>：マイクの右の貼り付けボタンをタップすると、iPhone のクリップボードのテキストを貼り付けます。長押しすると「貼り付け履歴」（この端末で貼り付けた直近20件）が開きます。「…」メニューからも同じ操作ができます。履歴はこの端末にだけ保存され、「履歴をクリア」で消せます。保存しないときは「設定」→「共通」の「貼り付け履歴を保存」をオフにします。</li>
+              <li><strong>タップ</strong>：Codex などマウス入力に対応したアプリには、本文のタップが届きます。マウス入力を受け取っていないときは、本文をダブルタップするとクリップボードのテキストを貼り付けます。</li>
+              <li><strong>コピー</strong>：本文の文字を少し長押ししてからなぞると、選んだ文字を iPhone のクリップボードにコピーします。</li>
+            </ul>
+          </details>
+          <details id="image-paste">
+            <summary><h3>画像を貼り付ける</h3></summary>
+            <ol>
+              <li>Mac の「アクセス許可」で、その端末のターミナルを「入力」にし、「画像貼り付けを許可」をオンにします。</li>
+              <li>iPhone で画像（指で丸を付けたスクリーンショットなど）をコピーします。</li>
+              <li>JIKA のターミナルで貼り付けると、画像が Mac の TerminalImages フォルダに保存され、入力欄にそのファイルのパスが入ります。</li>
+            </ol>
+          </details>
+          <details id="terminal-links">
+            <summary><h3>リンク・パス・分割表示</h3></summary>
+            <ul>
+              <li>ターミナルに共有フォルダ内の絶対パスが表示されたときは、タップすると<a href="#files">ファイル転送</a>で開きます。ブラウザが許可されていれば、URL をタップして JIKA のブラウザで開けます。</li>
+              <li>iPhone を横向きにしたときや iPad では、タブの並びにある分割表示のボタンから、右側に別のタブ（「新しいタブを右に開く」）やブラウザ（「ブラウザを右に開く」）を開けます。「分割を閉じる」で元に戻ります。</li>
+              <li>Codex CLI などの SIXEL 画像を表示するには、Mac の「設定」→「ターミナル」と iPhone の「ターミナル設定」の両方で「ターミナル内の画像（SIXEL）」をオンにし、Mac で新しいタブを開いてコマンドを起動します（初期値はオフ）。</li>
+            </ul>
+          </details>
+          <details id="jika-command">
+            <summary><h3>jika コマンド</h3></summary>
+            <p>Mac 版 JIKA のターミナルでは、<code>jika</code> コマンドを使えます（Mac の「設定」→「ターミナル」→「起動」の「jikaコマンドをPATHに加える」。初期値はオンで、新しく開いたシェルから使えます）。</p>
+            <pre><code>jika open ./photo.jpg
 jika browser http://localhost:3000/
 jika list</code></pre>
-    <ul>
-      <li><code>jika open</code> は1つのファイル（最大 64 MiB）を、操作している iPhone などに一時的に送ってプレビューします。プレビューを閉じると一時コピーは削除されます。操作している端末が Mac なら、依頼ごとに別の窓で開きます（10枚を超えると古い窓から閉じます）。iPhone では、新しい依頼が表示中の画面を置き換えます。</li>
-      <li><code>jika browser</code> は、操作している端末の JIKA ブラウザで URL を開きます。Mac でその端末のブラウザを許可しておきます。</li>
-      <li><code>jika list</code> は、接続中の端末を一覧表示します。</li>
-      <li>操作している端末が複数あるときは、<code>--to 端末名</code> で送り先を選びます。</li>
-      <li>iPhone での受け取り方は、「設定」→「接続設定」→「登録済みのMac」で Mac を選び、「このMacからの表示リクエスト」の「ブラウザ」「ファイル・画像」ごとに「毎回確認」（初期値）「自動で開く」「拒否」から選びます。</li>
-      <li>Mac から別の Mac を操作しているときは、作業先の Mac で <code>jika send ./build.zip</code> を実行すると、ファイルを操作元の Mac に送り返せます。</li>
-      <li>JIKA のターミナルで実行した <code>jika</code> コマンドは、Mac で確認せずに実行します。Terminal.app など JIKA の外から実行したときは、毎回確認が表示されます。ターミナルごとの承認は、Mac の「設定」→「AI連携（MCP）」→「許可中のセッション」で取り消せます。</li>
-    </ul>
+            <ul>
+              <li><code>jika open</code> は1つのファイル（最大 64 MiB）を、操作している iPhone などに一時的に送ってプレビューします。プレビューを閉じると一時コピーは削除されます。操作している端末が Mac なら、依頼ごとに別の窓で開きます（10枚を超えると古い窓から閉じます）。iPhone では、新しい依頼が表示中の画面を置き換えます。</li>
+              <li><code>jika browser</code> は、操作している端末の JIKA ブラウザで URL を開きます。Mac でその端末のブラウザを許可しておきます。</li>
+              <li><code>jika list</code> は、接続中の端末を一覧表示します。</li>
+              <li>操作している端末が複数あるときは、<code>--to 端末名</code> で送り先を選びます。</li>
+              <li>iPhone での受け取り方は、「設定」→「接続設定」→「登録済みのMac」で Mac を選び、「このMacからの表示リクエスト」の「ブラウザ」「ファイル・画像」ごとに「毎回確認」（初期値）「自動で開く」「拒否」から選びます。</li>
+              <li>Mac から別の Mac を操作しているときは、作業先の Mac で <code>jika send ./build.zip</code> を実行すると、ファイルを操作元の Mac に送り返せます。</li>
+              <li>JIKA のターミナルで実行した <code>jika</code> コマンドは、Mac で確認せずに実行します。Terminal.app など JIKA の外から実行したときは、毎回確認が表示されます。ターミナルごとの承認は、Mac の「設定」→「AI連携（MCP）」→「許可中のセッション」で取り消せます。</li>
+            </ul>
+          </details>
+          <details id="mcp">
+            <summary><h3>Codex・Claude Code から使う（MCP）</h3></summary>
+            <ol>
+              <li>Mac の「設定」→「AI連携（MCP）」で「ローカルMCPクライアントからJIKAを使う」をオンにします。</li>
+              <li>「MCPの登録コマンド」で Codex か Claude Code のコマンドをコピーし、ターミナルで実行します。Claude Code のコマンドは、使うプロジェクトのディレクトリで実行します。</li>
+              <li>MCP クライアントが最初の操作を依頼すると、Mac の JIKA に承認画面が表示されます。一度許可すると、切断するまでそのセッションから操作できます。</li>
+            </ol>
+            <p>使わせる操作は「MCPの共通権限」と、接続先の Mac ごとの「MCPの権限設定」（ホームの「別のMacに接続」→「登録済みのMac」で Mac の名前を押す）で選びます。どちらも初期状態ではオフです。承認は「許可中のセッション」で取り消せます。使っている間は、この Mac の JIKA を起動しておいてください。</p>
+            <p>MCP で接続先の Mac にファイルを送らせるときは、「MCPの送信元フォルダ」でフォルダを選び、送るファイルをそこに置きます。JIKA が読み取るのはこのフォルダ内のファイルだけです。接続先の Mac には書き込み可能な共有フォルダが必要です。</p>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="screen">6. 画面共有</h2>
+          <p>Mac のデスクトップを iPhone に映し、「操作」が許可されていればアプリをクリックしたり文字を入力したりできます。Mac 側では「アクセス許可」で画面共有を「閲覧」か「操作」にし、<a href="#macos-permissions">macOS の画面収録（操作する場合はアクセシビリティも）</a>を許可しておきます。</p>
+          <details id="screen-control" data-search="ジェスチャー 画面移動 表示領域を移動中 ズーム パン 2本指">
+            <summary><h3>クリック・スクロール・拡大中の画面移動</h3></summary>
+            <ul>
+              <li>接続中の Mac の画面で「画面共有」をタップします。</li>
+              <li>1本指でカーソルを移動、タップでクリック、長押しでドラッグします。ピンチで拡大・縮小できます。</li>
+              <li><strong>Macの中でスクロール</strong>するには、2本指を置いてすぐになぞります。</li>
+              <li><strong>拡大した画面の別の場所を見る</strong>には、2本指を置いて約0.2秒待ちます。左上に「表示領域を移動中」と出たら、そのまま指を動かします。離すと元の操作に戻ります（iPhone・iPad 版 1.1.1 以降）。「閲覧」の場合は、拡大後すぐに2本指で移動できます。</li>
+              <li>画面下のボタンで、標準キーボードと JIKAキーボードを開きます。⌘・⇧・⌥・⌃ はタップすると次のキーやクリックに効き、ダブルタップで押したままにでき、もう一度タップで離します。⌘ をタップすると、コピー、ペースト、アプリ切替などの一覧も開きます。</li>
+              <li>共有画面の上での ⌘C・⌘V は、Mac 側のクリップボードを使います。iPhone のクリップボードのテキストを送るときは、「…」から「ペースト」を選びます。</li>
+              <li>「Macのディスプレイは消灯中です」と表示されたときは、「操作」が許可されていれば、タップかキー入力で点灯させられます。</li>
+            </ul>
+          </details>
+          <details id="screen-menu">
+            <summary><h3>「…」メニューと画質</h3></summary>
+            <p>画面に浮かぶ「…」ボタン（ドラッグで移動できます）から、次の操作ができます。映像の受信帯域、表示フレームレート、解像度も確認できます。</p>
+            <ul>
+              <li>「Macの音を聞く」：Mac で再生中の音を聞きます。画面共有を開くたびにオフから始まります。</li>
+              <li>「<a href="#screen-audio">マイクをMacに送る</a>」で、手元のマイクの音声を接続先の Mac に送ります。</li>
+              <li>「画面共有設定」：次の項目と、JIKAキーボードの設定（<a href="#keyboard">9章</a>）、「最小表示のキーをカスタマイズ」があります。</li>
+              <li>「ペースト」「貼り付け履歴」、「接続画面へ戻る」。</li>
+            </ul>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>項目</th><th>内容</th></tr></thead>
+                <tbody>
+                  <tr><td>「受信画質」</td><td>「高画質」「標準」「通信量を節約」から選びます。</td></tr>
+                  <tr><td>「最低フレームレート」</td><td>0.5〜30 fps（初期値 10 fps）。回線が混み合うと、ここまでコマ数を下げてから解像度を下げます。左（「文字をくっきり」）ほど文字の読みやすさ、右（「動きをなめらかに」）ほど動きのなめらかさを優先します。</td></tr>
+                  <tr><td>「カーソル表示」</td><td>「Macのカーソル」か「iPhoneで描画」（iPad では「iPadで描画」）。</td></tr>
+                  <tr><td>「3本指スワイプを使う」</td><td>オンにすると「送信方法」を選べます（初期値はオフ）。「ショートカットキー」では、上にスワイプで Mission Control、左で次のデスクトップ、右で前のデスクトップに切り替えます。「指の動きをそのまま送る」には、対応する JIKA が Mac 側に必要です。</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>同じ項目は、iPhone の「設定」→「画面共有」でも変えられます。</p>
+          </details>
+          <details id="screen-audio" data-search="マイク 音声 通話 オーディオ">
+            <summary><h3>Mac の音を聞く・手元のマイク音声を送る</h3></summary>
+            <p>1.1.0 では、画面共有中の音声が途切れにくくなりました。音を聞く機能とマイクを送る機能は、片方だけでも同時でも使えます。iPhone・iPad では共有画面の「…」を開きます。Mac では画面共有のツールバーにあるスピーカーとマイクのボタンを使います。</p>
+            <p><strong>接続先の音を聞く</strong>ときは「Macの音を聞く」をオンにします。画面共有を開くたびにオフから始まります。</p>
+            <p>Mac の音を相手に聞かせたくないときは、接続先の Mac の JIKA で「設定」→「画面共有」で「閲覧中の相手にこのMacの音を聞かせる」をオフにします（初期値はオン）。</p>
 
-    <h3 id="mcp">Codex・Claude Code から使う（MCP）</h3>
-    <ol>
-      <li>Mac の「設定」→「AI連携（MCP）」で「ローカルMCPクライアントからJIKAを使う」をオンにします。</li>
-      <li>「MCPの登録コマンド」で Codex か Claude Code のコマンドをコピーし、ターミナルで実行します。Claude Code のコマンドは、使うプロジェクトのディレクトリで実行します。</li>
-      <li>MCP クライアントが最初の操作を依頼すると、Mac の JIKA に承認画面が表示されます。一度許可すると、切断するまでそのセッションから操作できます。</li>
-    </ol>
-    <p>使わせる操作は「MCPの共通権限」と、接続先の Mac ごとの「MCPの権限設定」（ホームの「別のMacに接続」→「登録済みのMac」で Mac の名前を押す）で選びます。どちらも初期状態ではオフです。承認は「許可中のセッション」で取り消せます。使っている間は、この Mac の JIKA を起動しておいてください。</p>
-    <p>MCP で接続先の Mac にファイルを送らせるときは、「MCPの送信元フォルダ」でフォルダを選び、送るファイルをそこに置きます。JIKA が読み取るのはこのフォルダ内のファイルだけです。接続先の Mac には書き込み可能な共有フォルダが必要です。</p>
-
-    <h2 id="screen">6. 画面共有</h2>
-    <p>Mac のデスクトップを iPhone に映し、「操作」が許可されていればアプリをクリックしたり文字を入力したりできます。Mac 側では「アクセス許可」で画面共有を「閲覧」か「操作」にし、<a href="#macos-permissions">macOS の画面収録（操作する場合はアクセシビリティも）</a>を許可しておきます。</p>
-
-    <h3 id="screen-control">操作のしかた</h3>
-    <ul>
-      <li>接続中の Mac の画面で「画面共有」をタップします。</li>
-      <li>1本指でカーソルを移動、タップでクリック、長押しでドラッグします。2本指でなぞるとスクロール、ピンチで拡大・縮小します。「閲覧」のときは、ピンチで拡大し、2本指で表示範囲を動かせます。</li>
-      <li>画面下のボタンで、標準キーボードと JIKAキーボードを開きます。⌘・⇧・⌥・⌃ はタップすると次のキーやクリックに効き、ダブルタップで押したままにでき、もう一度タップで離します。⌘ をタップすると、コピー、ペースト、アプリ切替などの一覧も開きます。</li>
-      <li>共有画面の上での ⌘C・⌘V は、Mac 側のクリップボードを使います。iPhone のクリップボードのテキストを送るときは、「…」から「ペースト」を選びます。</li>
-      <li>「Macのディスプレイは消灯中です」と表示されたときは、「操作」が許可されていれば、タップかキー入力で点灯させられます。</li>
-    </ul>
-
-    <h3 id="screen-menu">「…」メニューと画質</h3>
-    <p>画面に浮かぶ「…」ボタン（ドラッグで移動できます）から、次の操作ができます。映像の受信帯域、表示フレームレート、解像度も確認できます。</p>
-    <ul>
-      <li>「Macの音を聞く」：Mac で再生中の音を聞きます。画面共有を開くたびにオフから始まります。</li>
-      <li>「<a href="#screen-audio">マイクをMacに送る</a>」で、手元のマイクの音声を接続先の Mac に送ります。</li>
-      <li>「画面共有設定」：次の項目と、JIKAキーボードの設定（<a href="#keyboard">9章</a>）、「最小表示のキーをカスタマイズ」があります。</li>
-      <li>「ペースト」「貼り付け履歴」、「接続画面へ戻る」。</li>
-    </ul>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th>項目</th><th>内容</th></tr></thead>
-        <tbody>
-          <tr><td>「受信画質」</td><td>「高画質」「標準」「通信量を節約」から選びます。</td></tr>
-          <tr><td>「最低フレームレート」</td><td>0.5〜30 fps（初期値 10 fps）。回線が混み合うと、ここまでコマ数を下げてから解像度を下げます。左（「文字をくっきり」）ほど文字の読みやすさ、右（「動きをなめらかに」）ほど動きのなめらかさを優先します。</td></tr>
-          <tr><td>「カーソル表示」</td><td>「Macのカーソル」か「iPhoneで描画」（iPad では「iPadで描画」）。</td></tr>
-          <tr><td>「3本指スワイプを使う」</td><td>オンにすると「送信方法」を選べます（初期値はオフ）。「ショートカットキー」では、上にスワイプで Mission Control、左で次のデスクトップ、右で前のデスクトップに切り替えます。「指の動きをそのまま送る」には、対応する JIKA が Mac 側に必要です。</td></tr>
-        </tbody>
-      </table>
+            <p><strong>手元のマイク音声を送る</strong>には、両方の端末で JIKA 1.1.0 以降を使います。接続先の Mac には macOS 14.2 以降が必要です。</p>
+            <ol>
+              <li>接続先の Mac の JIKA で「設定」→「画面共有」を開き、「画面共有中に相手のマイクを受け取る」をオンにします。初期設定はオフです。</li>
+              <li>手元の iPhone・iPad または Mac で共有画面を開き、「マイクをMacに送る」をオンにします。初回は JIKA にマイクの使用を許可します。</li>
+              <li>接続先の Mac に「マイク音声を受信中」と表示されたら、その Mac の通話アプリや音声入力を使うアプリで、入力に「JIKA Microphone」を選びます。macOS の標準入力は変わりません。追加ドライバーは不要です。</li>
+            </ol>
+            <p>止めるには、手元で「マイクをMacに送る」をオフにするか、接続先で「マイク共有を停止」を押します。画面共有を終了しても送信は止まります。<a href="/support/#audio">音声やマイクが使えないときの確認項目</a>もご覧ください。</p>
+          </details>
+          <details id="screen-from-mac">
+            <summary><h3>Mac から操作するとき</h3></summary>
+            <ul>
+              <li>共有画面の入力したい場所をクリックして、そのままキーボードで入力できます。日本語の変換には接続先の Mac の入力ソースを使います。</li>
+              <li>「ショートカット送信」をオンにすると、ポインタが共有映像の上にある間だけ、⌘W などのショートカットを接続先に送ります（「設定」→「画面共有」→「キーボード」にも同じスイッチがあります）。⌘Tab などのシステムショートカットを送るには、操作する側の Mac でも JIKA にアクセシビリティを許可します。</li>
+              <li>Mac 同士で操作が許可されているときは、「クリップボードを同期」で、オンにした後のコピーを双方向に同期できます。ほかのタブに切り替えても同期は続き、画面共有タブを閉じると止まります。</li>
+            </ul>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="files">7. ファイル転送</h2>
+          <details id="files-share">
+            <summary><h3>Mac で共有するフォルダを選ぶ</h3></summary>
+            <ol>
+              <li>Mac の「アクセス許可」で、その端末の「ファイル共有」を「読み取り」か「読み書き」にします。</li>
+              <li>共有するフォルダを選びます。「フォルダを追加…」で複数のフォルダを共有できます。</li>
+            </ol>
+          </details>
+          <details id="files-download">
+            <summary><h3>ダウンロード・プレビュー</h3></summary>
+            <ol>
+              <li>接続中の Mac の画面で「ファイル転送」を開くと、共有フォルダの中を移動できます。フォルダをタップすると次の画面に進み、左上の戻るボタンで上のフォルダに戻ります。</li>
+              <li>画像や PDF などはタップするとプレビューします。各ファイルの右端の矢印（「ダウンロードして保存」）で、保存先を選んで保存します。プレビューできないファイルは、タップすると保存できます。</li>
+            </ol>
+            <ul>
+              <li>右上の並べ替えボタンで、名前・変更日・サイズの順を選べます。下に引っ張るとフォルダを読み込み直します。</li>
+              <li>Mac から開くときは、名前・変更日・サイズ・種類の列が並び、列の見出しをクリックすると並べ替えられます。右上の表示方法で「リスト」（フォルダに入って移動）と「アコーディオン」（その場で展開）を切り替えられます。ダブルクリックでプレビューまたは保存、スペースキーでクイックルック、右クリックでメニューを開けます。</li>
+            </ul>
+          </details>
+          <details id="files-upload" data-search="ファイルを送れない 送信できない ファイルが送れない アップロードできない">
+            <summary><h3>アップロード</h3></summary>
+            <p>「読み書き」が許可されているときは、いま開いているフォルダにファイルを送れます。</p>
+            <ol>
+              <li>右上の「＋」をタップします。フォルダが空のときは、中央の「アップロード」からも選べます。Mac から開くときは、右上の「アップロード」をクリックします。</li>
+              <li>スクリーンショットやカメラで撮った写真は「写真から選ぶ」（複数選べます）、それ以外は「ファイルから選ぶ」で選びます。</li>
+            </ol>
+            <ul>
+              <li>同じ名前のファイルがあるとエラーになります。既存のファイルは上書きされません。</li>
+              <li>Mac から送るときは、Finder から開いている共有フォルダに複数のファイルをドロップすることもできます。</li>
+              <li>Mac に届いたファイルは、インターネットからダウンロードしたファイルと同じく Gatekeeper の確認対象になります。届いたアプリなどを開くときは、macOS の確認が表示されます。自分でビルドしたアプリをやり取りする端末では、Mac の「アクセス許可」で端末を選び、「ファイル共有」にある「Gatekeeperで確認」をオフにすると、確認なしで開けます。</li>
+              <li>途中でキャンセルしたり、Mac 側で共有をオフにしたりすると、転送も終了します。</li>
+            </ul>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="browser">8. Mac 経由のブラウザ</h2>
+          <p>ページを表示するのは手元の iPhone ですが、サイトへの接続と名前解決は接続先の Mac が行います。Mac で動かしている開発サーバーや、Mac と同じネットワークにある社内サイトも iPhone で開けます。</p>
+          <ol>
+            <li>Mac の「アクセス許可」で、その端末の「ブラウザ」を「有効」にします。</li>
+            <li>接続中の Mac の画面で「ブラウザ」を開き、アドレス欄に URL を入力します。たとえば Mac で起動した開発サーバーは <code>http://localhost:3000</code> で開けます。</li>
+          </ol>
+          <details id="browser-tabs">
+            <summary><h3>タブ、サイトデータ、使えるポート</h3></summary>
+            <ul>
+              <li>アドレス欄には、証明書を確認できた HTTPS には鍵、HTTP には警告、Mac の localhost には Mac のアイコンが付きます。</li>
+              <li>localhost のページが別のポートを使っているときは「このページは別のポートを参照しています」と表示されます。「確認」から「許可」を選ぶと、そのポートも使えるようになります。</li>
+              <li>タブを複数開けます。ブラウザを開き直すと、ピン留めしたタブだけが戻ります。iPhone・iPad では、アドレス欄の横のタブ数をタップし、一覧のピンボタンでピン留めします。</li>
+              <li>Cookie などのサイトデータは、接続先の Mac ごとにこの端末に保存されます。「ブラウザ設定」の「キャッシュを削除」「すべてのサイトデータを削除」で消せます。</li>
+              <li>手元の回線で直接通信しないように、ページは一部の Web 機能を制限して開きます。WebRTC や WebTransport は使えず、ほかにも動かない機能がある場合があります。また、SSH（22番）やメール（25番）など、Web 用以外のポートには接続できません。</li>
+            </ul>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="keyboard">9. JIKAキーボードと配列</h2>
+          <p>JIKAキーボードは、ターミナルと画面共有のために作った iPhone・iPad 用のキーボードです。よく使う記号をフリックで入力したり、英字面からテンキーや定型文のページに切り替えたりできます。キーの位置・大きさ・長押しの動作は、端末や縦横の向きごとに変えられます。</p>
+          <details id="keyboard-use">
+            <summary><h3>基本の使い方</h3></summary>
+            <ul>
+              <li>ターミナルや画面共有の画面下のボタンで「JIKAキーボード」を開きます。</li>
+              <li>標準の配列では、「123」をタップするとフルとコンパクトが切り替わり、長押しするとショートカットの一覧が開きます。文字、Enter、削除、矢印は押し続けるとリピートします。</li>
+              <li>「…」→「ターミナル設定」または「画面共有設定」の「JIKAキーボード」で、「縦向き」「横向き」それぞれに「フル」か「コンパクト」を選べます。コンパクトでは、英字キーをフリックして数字を入力できます。「キーリピート開始まで」の時間も変えられます。</li>
+            </ul>
+            <p><a href="/keyboard/">ブラウザのシミュレーター</a>で、JIKAキーボードを試せます。</p>
+          </details>
+          <details id="keyboard-layouts" data-search="配列 ダウンロード 追加する キーボードの変更">
+            <summary><h3>配列を選ぶ・追加する</h3></summary>
+            <p>内蔵の配列は「ターミナル標準」と「画面共有標準」です。ほかの配列は<a href="/keyboard/layouts/">キーボード配列のページ</a>から <code>.jikakey.json</code> ファイルをダウンロードして追加できます（日本語配列（JIS）、高さを抑えた Tiny、自分の配列を作るもとになる標準配列など）。</p>
+            <ul>
+              <li><strong>読み込む</strong>：iPhone の「設定」→「キーボード配列」→「配列を読み込む」でファイルを選びます。「ファイル」App で対象を長押しして「共有」から JIKA を選ぶか、JIKA のファイル転送で対象のファイルの横の「配列を読み込む」をタップしても読み込めます。「公式サイトで配列を探す」で配列のページを開けます。</li>
+              <li><strong>既定の配列</strong>：「設定」→「キーボード配列」の「既定の配列」で、「ターミナル」と「画面共有」の配列を別々に選びます。</li>
+              <li><strong>この接続だけ変える</strong>：「…」→「ターミナル設定」または「画面共有設定」の「JIKAキーボード」にある「配列」のメニューで、「この接続だけ変更」から選びます。選んだ配列は、いまの接続の間だけ使います。「既定に戻す」（またはメニューの「既定（…）」）で既定の配列に戻ります。同じメニューの「既定の配列を設定…」で既定の配列を変えられます。</li>
+              <li><strong>削除</strong>：「キーボード配列」の「配列一覧」で、その行を左にスワイプします。</li>
+            </ul>
+            <p>同じ名前の配列を読み込むと置き換わります。読み込みに失敗したときは、ファイル名と原因が表示されます。「エラー内容をコピー」で内容をコピーできます。</p>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="security">10. セキュリティとプライバシー</h2>
+          <details id="app-lock" data-search="生体認証 FaceID TouchID">
+            <summary><h3>アプリロックと登録の解除</h3></summary>
+            <ul>
+              <li><strong>アプリロック（iPhone・iPad）</strong>：「設定」→「共通」→「アプリロック」の「生体認証でロック」をオンにすると、JIKA を開くときに Face ID か Touch ID で本人確認をします。使えないときは端末のパスコードで確認します。「再認証までの時間」も選べます。アプリを入れ直しても、ロックは残ります。</li>
+              <li><strong>登録をまとめて消す</strong>：「設定」→「接続設定」の「すべての登録を解除」で、登録した端末と許可をすべて解除できます。</li>
+            </ul>
+          </details>
+          <details id="data-safety">
+            <summary><h3>通信・端末の認証・画面共有の保護</h3></summary>
+            <ul>
+              <li><strong>端末どうしで直接、暗号化して通信します。</strong>ターミナルの入出力、画面の映像と音声、共有したマイクの音声、キー入力、ファイル、Mac 経由のブラウザの通信は、接続中の端末どうしが暗号化された接続で直接やり取りします。開発者のサーバーはこれらのデータを受け取らず、中継もしません。</li>
+              <li><strong>相手を確かめてから登録します。</strong>最初の登録では、照合コード（または QR コードの読み取り）で相手を確かめます。その後の接続では、登録時に保存した相手の鍵で、接続のたびに相手を確認します。</li>
+              <li><strong>許可は端末ごと・機能ごとです。</strong>登録直後はすべてオフです。「強制切断」「登録を解除」はいつでも使えます。Mac のメニューバーのアイコンからも、「この端末を切断」「すべての接続を切断」を選べます。接続中は、メニューバーのアイコンが緑色になります。</li>
+              <li><strong>共有画面から JIKA を守ります。</strong>Mac の「設定」→「画面共有」で「画面共有からJIKAの操作を禁止」をオンにすると、共有画面上の JIKA は閲覧専用になります（ほかのアプリは操作できます）。</li>
+            </ul>
+            <p>どのデータがどこに送られ、どこに保存されるかは、<a href="/privacy/">プライバシーポリシー</a>で説明しています。</p>
+          </details>
+        </section>
+        <section class="guide-section">
+          <h2 id="troubleshooting">11. 困ったとき</h2>
+          <details id="trouble-connect" data-search="つながらない 繋がらない つなげない 接続できない 接続できません 接続失敗 オフライン Macが出てこない Macが表示されない">
+            <summary><h3>Mac が見つからない・接続できない</h3></summary>
+            <ul>
+              <li>Mac で JIKA が起動しているか（メニューバーにアイコンがあるか）、Mac がスリープしていないかを確かめます。</li>
+              <li>両方の端末の「設定」→「接続設定」→「使用する接続方法」で、使いたい方法がオンになっているか確かめます。</li>
+              <li>同じ Apple Account の Mac が表示されないときは、Mac で JIKA を開いてから、iPhone で一覧を更新します。</li>
+              <li>iCloud では Mac が気づくまで10〜30秒ほどかかることがあります。プッシュ通知は、Apple 側の都合で届くのが遅れることがあります。</li>
+              <li>接続には、中継サーバーを使わずに端末どうしを直接つなぎます。ネットワークやファイアウォールが直接の通信を許さない場合は接続できません。その場合は、<a href="#hotspot">テザリングでの直結</a>や<a href="#lan">同じネットワークでの直結</a>を試してください。</li>
+              <li>JIKA の更新を求めるメッセージが表示されたときは、表示された側の端末の JIKA を最新版にします。「両方の端末でJIKAを更新し、Macの新しい登録QRまたは招待コードでもう一度登録してください。」と表示されたときは、そのとおりに登録し直します。</li>
+            </ul>
+          </details>
+          <details id="connection-test" data-search="診断コード NAT つながらない 繋がらない 通信テスト">
+            <summary><h3>接続診断で2台の回線を比較する（1.1.1 以降）</h3></summary>
+            <p>外出先から自宅の Mac につながらないときは、手元の端末と自宅の Mac で別々に診断できます。端末の登録は不要です。</p>
+            <ol>
+              <li>各端末を実際に使う回線につなぎ、JIKA の<strong>「設定」→「接続設定」→「接続診断」</strong>で「診断を開始」を選びます。接続失敗の画面に「接続診断」が表示された場合は、そこからも開けます。</li>
+              <li>片方で <code>J1-</code> から始まる診断コードをコピーします。招待コードやゲスト接続用のコードは使いません。もう片方で「2台の結果を比較」を開くと、その端末のコードは入力済みです。「相手の端末の診断コード」にコピーしたコードを貼り付けます。<a href="/nat/">ブラウザの比較ページ</a>では2台分のコードを入力します。</li>
+              <li>表示された「まず試すこと」を確認します。「片側の回線を変えたら？」で、片方の外部ポートが安定した場合に、どんな受信条件なら届きそうかを試算できます。</li>
+            </ol>
+            <div class="note">
+              <p>比較画面の「例で試す」を選ぶと、1台でも試せます。手元が <code>APDM+APDF</code>、自宅が <code>EIM+APDF</code> の例では、手元の送信元ポートが宛先によって変わるため、自宅側が最初の通信を受け取れないことがあります。実際にこの組み合わせなら、手元の端末を別の利用可能な回線につなぎ、再診断してから接続を試してください。</p>
+            </div>
+            <p>診断は測定時の目安です。「未確認」は診断用サーバーの一時的な不調でも表示されます。「ルーターの機能も確認」は初期設定でオフです。ご自身で管理する回線か、管理者の許可を得た回線でのみ使ってください。診断はルーターの設定を変更しません。応答があってもポート転送が使えるとは限りません。</p>
+            <p>診断時には、問い合わせ先の STUN サーバーに公開 IP アドレスと UDP ポート番号が伝わります。診断コードにはどちらも含まれず、比較は端末内で行います。<a href="/privacy/#connection-test">診断で使う情報</a>をご覧ください。</p>
+          </details>
+          <details id="trouble-register" data-search="登録できない QRコードが読めない">
+            <summary><h3>登録のボタンが押せない</h3></summary>
+            <p>「プッシュ通知」がオフの間は、QR コードや招待コードで登録できません。表示される「設定を開く」から「接続設定」に進み、「使用する接続方法」の「プッシュ通知」をオンにします。ほかの登録や接続の処理中も、終わるまで待つ必要があります。</p>
+          </details>
+          <details id="trouble-direct" data-search="直結できない WiFi つながらない">
+            <summary><h3>テザリングや同じ Wi-Fi で直結できない</h3></summary>
+            <ul>
+              <li>テザリング：Mac が iPhone のインターネット共有に Wi-Fi でつながっているか、両方の端末で「テザリング時は直結」がオンか確かめます。</li>
+              <li>同じ Wi-Fi：両方の端末でスイッチをオンにし、両方にネットワークを登録します。iPhone では JIKA に位置情報（「正確な位置情報」を含む）を許可します。</li>
+              <li>iPhone の「設定」で、JIKA の「ローカルネットワーク」がオンか確かめます。</li>
+            </ul>
+          </details>
+          <details id="trouble-features" data-search="未許可 権限 入力できない 操作できない 文字が打てない">
+            <summary><h3>機能が「未許可」・入力できない</h3></summary>
+            <ul>
+              <li>Mac の「このMacを共有」→「アクセス許可」で、その端末に機能を許可します。</li>
+              <li>ターミナルに「閲覧のみ」と表示されるときは、ターミナルを「入力」にします。画像を貼り付けられないときは「画像貼り付けを許可」もオンにします。</li>
+              <li>「接続先に共有中のターミナルがありません。」と表示されたときは、Mac の JIKA でターミナルのタブを開きます。</li>
+            </ul>
+          </details>
+          <details id="trouble-screen" data-search="画面が真っ黒 画面が出ない クリックできない 映らない 固まる">
+            <summary><h3>画面が映らない・操作できない</h3></summary>
+            <ul>
+              <li>「Macからの映像を待っています」が続くときは、Mac がスリープしているか、画面収録が許可されていない可能性があります。<a href="#macos-permissions">macOS の許可</a>を確かめ、「再読み込み」を押します。</li>
+              <li>許可したのに映らないときは、Mac の JIKA を一度終了して開き直し、「アクセス許可」で「閲覧」か「操作」を選び直します。</li>
+              <li>操作できないときは、画面共有が「操作」になっているか、Mac で JIKA にアクセシビリティが許可されているかを確かめます。</li>
+            </ul>
+          </details>
+          <details id="trouble-audio" data-search="音が出ない 音声が出ない マイクが使えない マイクが出ない 声が届かない 無音 聞こえない">
+            <summary><h3>Mac の音が聞こえない・マイクが使えない</h3></summary>
+            <p>接続先の音を聞くには「<a href="#screen-audio">Macの音を聞く</a>」、手元の声を届けるには「マイクをMacに送る」をオンにします。通話アプリに「JIKA Microphone」が出ないときは、<a href="/support/#audio">音声とマイクのサポート</a>で順に確認してください。</p>
+          </details>
+          <details id="debug-log" data-search="ログ保存 ログの保存 ビルド番号">
+            <summary><h3>デバッグログとバージョン</h3></summary>
+            <ul>
+              <li>iPhone・iPad：「設定」→「サポート」→「デバッグログ」で「ログを保存」を選びます。バージョンは「JIKAについて」の「バージョン」で確認できます（長押しでコピー）。</li>
+              <li>Mac：「設定」→「デバッグログ」で保存します。バージョンは設定のサイドバーの下に表示されます。</li>
+              <li>ログには IP アドレスなどの接続情報が含まれます。共有するときは注意してください。ログは、自分で保存・共有したときだけ端末の外に出ます。</li>
+              <li>保存したログを Claude や Codex に渡して原因を調べてもらう方法は、<a href="/support/#troubleshoot">サポート</a>のページで説明しています。</li>
+            </ul>
+          </details>
+          <details id="trouble-paste" data-search="コピペ 貼り付けできない 貼り付けられない ペーストできない クリップボード">
+            <summary><h3>ペーストができない・別の内容が貼り付く</h3></summary>
+            <p>ターミナルには「入力」、画面共有には「操作」の許可が必要です。手元のテキストを送るには「…」→「ペースト」を使います。共有画面の ⌘V ではMac側の内容が貼り付きます。iPhone・iPad 版 1.1.1 でペーストが安定しました。画像の場合は<a href="#image-paste">画像貼り付けの許可</a>も確認してください。</p>
+          </details>
+        </section>
+        <section class="guide-section" data-search="問い合わせ 質問 不具合 報告 相談 要望 サポート">
+          <h2 id="support">12. サポート</h2>
+          <p><a href="/support/">症状別のサポート</a>で解決しないときは、<a href="https://discord.gg/way3w8HHer">Discordで質問</a>するか、<a href="https://github.com/hideden/jika/issues">GitHub Issuesで不具合や要望を報告</a>できます。<a href="/support/#report">報告用のテンプレート</a>もご利用ください。</p>
+          <p>公開ソースを使って自分で調べる場合は、<a href="/support/#ask">Claude CodeやCodexへの依頼例</a>があります。</p>
+        </section>
+        <p class="updated">2026年12月16日 更新</p>
+      </article>
     </div>
-    <p>同じ項目は、iPhone の「設定」→「画面共有」でも変えられます。</p>
-
-    <h3 id="screen-audio">Mac の音を聞く・手元のマイク音声を送る</h3>
-    <p>1.1.0 では、画面共有中の音声が途切れにくくなりました。音を聞く機能とマイクを送る機能は、片方だけでも同時でも使えます。iPhone・iPad では共有画面の「…」を開きます。Mac では画面共有のツールバーにあるスピーカーとマイクのボタンを使います。</p>
-    <p><strong>接続先の音を聞く</strong>ときは「Macの音を聞く」をオンにします。画面共有を開くたびにオフから始まります。</p>
-    <p>Mac の音を相手に聞かせたくないときは、接続先の Mac の JIKA で「設定」→「画面共有」で「閲覧中の相手にこのMacの音を聞かせる」をオフにします（初期値はオン）。</p>
-
-    <p><strong>手元のマイク音声を送る</strong>には、両方の端末で JIKA 1.1.0 以降を使います。接続先の Mac には macOS 14.2 以降が必要です。</p>
-    <ol>
-      <li>接続先の Mac の JIKA で「設定」→「画面共有」を開き、「画面共有中に相手のマイクを受け取る」をオンにします。初期設定はオフです。</li>
-      <li>手元の iPhone・iPad または Mac で共有画面を開き、「マイクをMacに送る」をオンにします。初回は JIKA にマイクの使用を許可します。</li>
-      <li>接続先の Mac に「マイク音声を受信中」と表示されたら、その Mac の通話アプリや音声入力を使うアプリで、入力に「JIKA Microphone」を選びます。macOS の標準入力は変わりません。追加ドライバーは不要です。</li>
-    </ol>
-    <p>止めるには、手元で「マイクをMacに送る」をオフにするか、接続先で「マイク共有を停止」を押します。画面共有を終了しても送信は止まります。<a href="/support/#audio">音声やマイクが使えないときの確認項目</a>もご覧ください。</p>
-
-    <h3 id="screen-from-mac">Mac から操作するとき</h3>
-    <ul>
-      <li>共有画面の入力したい場所をクリックして、そのままキーボードで入力できます。日本語の変換には接続先の Mac の入力ソースを使います。</li>
-      <li>「ショートカット送信」をオンにすると、ポインタが共有映像の上にある間だけ、⌘W などのショートカットを接続先に送ります（「設定」→「画面共有」→「キーボード」にも同じスイッチがあります）。⌘Tab などのシステムショートカットを送るには、操作する側の Mac でも JIKA にアクセシビリティを許可します。</li>
-      <li>Mac 同士で操作が許可されているときは、「クリップボードを同期」で、オンにした後のコピーを双方向に同期できます。ほかのタブに切り替えても同期は続き、画面共有タブを閉じると止まります。</li>
-    </ul>
-
-    <h2 id="files">7. ファイル転送</h2>
-    <h3 id="files-share">Mac で共有するフォルダを選ぶ</h3>
-    <ol>
-      <li>Mac の「アクセス許可」で、その端末の「ファイル共有」を「読み取り」か「読み書き」にします。</li>
-      <li>共有するフォルダを選びます。「フォルダを追加…」で複数のフォルダを共有できます。</li>
-    </ol>
-
-    <h3 id="files-download">ダウンロード・プレビュー</h3>
-    <ol>
-      <li>接続中の Mac の画面で「ファイル転送」を開くと、共有フォルダの中を移動できます。フォルダをタップすると次の画面に進み、左上の戻るボタンで上のフォルダに戻ります。</li>
-      <li>画像や PDF などはタップするとプレビューします。各ファイルの右端の矢印（「ダウンロードして保存」）で、保存先を選んで保存します。プレビューできないファイルは、タップすると保存できます。</li>
-    </ol>
-    <ul>
-      <li>右上の並べ替えボタンで、名前・変更日・サイズの順を選べます。下に引っ張るとフォルダを読み込み直します。</li>
-      <li>Mac から開くときは、名前・変更日・サイズ・種類の列が並び、列の見出しをクリックすると並べ替えられます。右上の表示方法で「リスト」（フォルダに入って移動）と「アコーディオン」（その場で展開）を切り替えられます。ダブルクリックでプレビューまたは保存、スペースキーでクイックルック、右クリックでメニューを開けます。</li>
-    </ul>
-
-    <h3 id="files-upload">アップロード</h3>
-    <p>「読み書き」が許可されているときは、いま開いているフォルダにファイルを送れます。</p>
-    <ol>
-      <li>右上の「＋」をタップします。フォルダが空のときは、中央の「アップロード」からも選べます。Mac から開くときは、右上の「アップロード」をクリックします。</li>
-      <li>スクリーンショットやカメラで撮った写真は「写真から選ぶ」（複数選べます）、それ以外は「ファイルから選ぶ」で選びます。</li>
-    </ol>
-    <ul>
-      <li>同じ名前のファイルがあるとエラーになります。既存のファイルは上書きされません。</li>
-      <li>Mac から送るときは、Finder から開いている共有フォルダに複数のファイルをドロップすることもできます。</li>
-      <li>Mac に届いたファイルは、インターネットからダウンロードしたファイルと同じく Gatekeeper の確認対象になります。届いたアプリなどを開くときは、macOS の確認が表示されます。自分でビルドしたアプリをやり取りする端末では、Mac の「アクセス許可」で端末を選び、「ファイル共有」にある「Gatekeeperで確認」をオフにすると、確認なしで開けます。</li>
-      <li>途中でキャンセルしたり、Mac 側で共有をオフにしたりすると、転送も終了します。</li>
-    </ul>
-
-    <h2 id="browser">8. Mac 経由のブラウザ</h2>
-    <p>ページを表示するのは手元の iPhone ですが、サイトへの接続と名前解決は接続先の Mac が行います。Mac で動かしている開発サーバーや、Mac と同じネットワークにある社内サイトも iPhone で開けます。</p>
-    <ol>
-      <li>Mac の「アクセス許可」で、その端末の「ブラウザ」を「有効」にします。</li>
-      <li>接続中の Mac の画面で「ブラウザ」を開き、アドレス欄に URL を入力します。たとえば Mac で起動した開発サーバーは <code>http://localhost:3000</code> で開けます。</li>
-    </ol>
-    <ul>
-      <li>アドレス欄には、証明書を確認できた HTTPS には鍵、HTTP には警告、Mac の localhost には Mac のアイコンが付きます。</li>
-      <li>localhost のページが別のポートを使っているときは「このページは別のポートを参照しています」と表示されます。「確認」から「許可」を選ぶと、そのポートも使えるようになります。</li>
-      <li>タブを複数開けます。ブラウザを開き直すと、ピン留めしたタブだけが戻ります。iPhone・iPad では、アドレス欄の横のタブ数をタップし、一覧のピンボタンでピン留めします。</li>
-      <li>Cookie などのサイトデータは、接続先の Mac ごとにこの端末に保存されます。「ブラウザ設定」の「キャッシュを削除」「すべてのサイトデータを削除」で消せます。</li>
-      <li>手元の回線で直接通信しないように、ページは一部の Web 機能を制限して開きます。WebRTC や WebTransport は使えず、ほかにも動かない機能がある場合があります。また、SSH（22番）やメール（25番）など、Web 用以外のポートには接続できません。</li>
-    </ul>
-
-    <h2 id="keyboard">9. JIKAキーボードと配列</h2>
-    <p>JIKAキーボードは、ターミナルと画面共有のために作った iPhone・iPad 用のキーボードです。よく使う記号をフリックで入力したり、英字面からテンキーや定型文のページに切り替えたりできます。キーの位置・大きさ・長押しの動作は、端末や縦横の向きごとに変えられます。</p>
-
-    <h3 id="keyboard-use">基本の使い方</h3>
-    <ul>
-      <li>ターミナルや画面共有の画面下のボタンで「JIKAキーボード」を開きます。</li>
-      <li>標準の配列では、「123」をタップするとフルとコンパクトが切り替わり、長押しするとショートカットの一覧が開きます。文字、Enter、削除、矢印は押し続けるとリピートします。</li>
-      <li>「…」→「ターミナル設定」または「画面共有設定」の「JIKAキーボード」で、「縦向き」「横向き」それぞれに「フル」か「コンパクト」を選べます。コンパクトでは、英字キーをフリックして数字を入力できます。「キーリピート開始まで」の時間も変えられます。</li>
-    </ul>
-    <p><a href="/keyboard/">ブラウザのシミュレーター</a>で、JIKAキーボードを試せます。</p>
-
-    <h3 id="keyboard-layouts">配列を選ぶ・追加する</h3>
-    <p>内蔵の配列は「ターミナル標準」と「画面共有標準」です。ほかの配列は<a href="/keyboard/layouts/">キーボード配列のページ</a>から <code>.jikakey.json</code> ファイルをダウンロードして追加できます（日本語配列（JIS）、高さを抑えた Tiny、自分の配列を作るもとになる標準配列など）。</p>
-    <ul>
-      <li><strong>読み込む</strong>：iPhone の「設定」→「キーボード配列」→「配列を読み込む」でファイルを選びます。「ファイル」App で対象を長押しして「共有」から JIKA を選ぶか、JIKA のファイル転送で対象のファイルの横の「配列を読み込む」をタップしても読み込めます。「公式サイトで配列を探す」で配列のページを開けます。</li>
-      <li><strong>既定の配列</strong>：「設定」→「キーボード配列」の「既定の配列」で、「ターミナル」と「画面共有」の配列を別々に選びます。</li>
-      <li><strong>この接続だけ変える</strong>：「…」→「ターミナル設定」または「画面共有設定」の「JIKAキーボード」にある「配列」のメニューで、「この接続だけ変更」から選びます。選んだ配列は、いまの接続の間だけ使います。「既定に戻す」（またはメニューの「既定（…）」）で既定の配列に戻ります。同じメニューの「既定の配列を設定…」で既定の配列を変えられます。</li>
-      <li><strong>削除</strong>：「キーボード配列」の「配列一覧」で、その行を左にスワイプします。</li>
-    </ul>
-    <p>同じ名前の配列を読み込むと置き換わります。読み込みに失敗したときは、ファイル名と原因が表示されます。「エラー内容をコピー」で内容をコピーできます。</p>
-
-    <h2 id="security">10. セキュリティとプライバシー</h2>
-    <ul>
-      <li><strong>端末どうしで直接、暗号化して通信します。</strong>ターミナルの入出力、画面の映像と音声、共有したマイクの音声、キー入力、ファイル、Mac 経由のブラウザの通信は、接続中の端末どうしが暗号化された接続で直接やり取りします。開発者のサーバーはこれらのデータを受け取らず、中継もしません。</li>
-      <li><strong>相手を確かめてから登録します。</strong>最初の登録では、照合コード（または QR コードの読み取り）で相手を確かめます。その後の接続では、登録時に保存した相手の鍵で、接続のたびに相手を確認します。</li>
-      <li><strong>許可は端末ごと・機能ごとです。</strong>登録直後はすべてオフです。「強制切断」「登録を解除」はいつでも使えます。Mac のメニューバーのアイコンからも、「この端末を切断」「すべての接続を切断」を選べます。接続中は、メニューバーのアイコンが緑色になります。</li>
-      <li><strong>共有画面から JIKA を守ります。</strong>Mac の「設定」→「画面共有」で「画面共有からJIKAの操作を禁止」をオンにすると、共有画面上の JIKA は閲覧専用になります（ほかのアプリは操作できます）。</li>
-      <li><strong>アプリロック（iPhone・iPad）</strong>：「設定」→「共通」→「アプリロック」の「生体認証でロック」をオンにすると、JIKA を開くときに Face ID か Touch ID で本人確認をします。使えないときは端末のパスコードで確認します。「再認証までの時間」も選べます。アプリを入れ直しても、ロックは残ります。</li>
-      <li><strong>登録をまとめて消す</strong>：「設定」→「接続設定」の「すべての登録を解除」で、登録した端末と許可をすべて解除できます。</li>
-    </ul>
-    <p>どのデータがどこに送られ、どこに保存されるかは、<a href="/privacy/">プライバシーポリシー</a>で説明しています。</p>
-
-    <h2 id="troubleshooting">11. 困ったとき</h2>
-    <h3 id="trouble-connect">Mac が見つからない・接続できない</h3>
-    <ul>
-      <li>Mac で JIKA が起動しているか（メニューバーにアイコンがあるか）、Mac がスリープしていないかを確かめます。</li>
-      <li>両方の端末の「設定」→「接続設定」→「使用する接続方法」で、使いたい方法がオンになっているか確かめます。</li>
-      <li>同じ Apple Account の Mac が表示されないときは、Mac で JIKA を開いてから、iPhone で一覧を更新します。</li>
-      <li>iCloud では Mac が気づくまで10〜30秒ほどかかることがあります。プッシュ通知は、Apple 側の都合で届くのが遅れることがあります。</li>
-      <li>接続には、中継サーバーを使わずに端末どうしを直接つなぎます。ネットワークやファイアウォールが直接の通信を許さない場合は接続できません。その場合は、<a href="#hotspot">テザリングでの直結</a>や<a href="#lan">同じネットワークでの直結</a>を試してください。</li>
-      <li>JIKA の更新を求めるメッセージが表示されたときは、表示された側の端末の JIKA を最新版にします。「両方の端末でJIKAを更新し、Macの新しい登録QRまたは招待コードでもう一度登録してください。」と表示されたときは、そのとおりに登録し直します。</li>
-    </ul>
-
-    <h3 id="connection-test">接続診断で2台の回線を比較する（1.1.1 以降）</h3>
-    <p>外出先から自宅の Mac につながらないときは、手元の端末と自宅の Mac で別々に診断できます。端末の登録は不要です。</p>
-    <ol>
-      <li>各端末を実際に使う回線につなぎ、JIKA の<strong>「設定」→「接続設定」→「接続診断」</strong>で「診断を開始」を選びます。接続失敗の画面に「接続診断」が表示された場合は、そこからも開けます。</li>
-      <li>片方で <code>J1-</code> から始まる診断コードをコピーします。招待コードやゲスト接続用のコードは使いません。もう片方で「2台の結果を比較」を開くと、その端末のコードは入力済みです。「相手の端末の診断コード」にコピーしたコードを貼り付けます。<a href="/nat/">ブラウザの比較ページ</a>では2台分のコードを入力します。</li>
-      <li>表示された「まず試すこと」を確認します。「片側の回線を変えたら？」で、片方の外部ポートが安定した場合に、どんな受信条件なら届きそうかを試算できます。</li>
-    </ol>
-    <div class="note">
-      <p>比較画面の「例で試す」を選ぶと、1台でも試せます。手元が <code>APDM+APDF</code>、自宅が <code>EIM+APDF</code> の例では、手元の送信元ポートが宛先によって変わるため、自宅側が最初の通信を受け取れないことがあります。実際にこの組み合わせなら、手元の端末を別の利用可能な回線につなぎ、再診断してから接続を試してください。</p>
-    </div>
-    <p>診断は測定時の目安です。「未確認」は診断用サーバーの一時的な不調でも表示されます。「ルーターの機能も確認」は初期設定でオフです。ご自身で管理する回線か、管理者の許可を得た回線でのみ使ってください。診断はルーターの設定を変更しません。応答があってもポート転送が使えるとは限りません。</p>
-    <p>診断時には、問い合わせ先の STUN サーバーに公開 IP アドレスと UDP ポート番号が伝わります。診断コードにはどちらも含まれず、比較は端末内で行います。<a href="/privacy/#connection-test">診断で使う情報</a>をご覧ください。</p>
-
-    <h3 id="trouble-register">登録のボタンが押せない</h3>
-    <p>「プッシュ通知」がオフの間は、QR コードや招待コードで登録できません。表示される「設定を開く」から「接続設定」に進み、「使用する接続方法」の「プッシュ通知」をオンにします。ほかの登録や接続の処理中も、終わるまで待つ必要があります。</p>
-
-    <h3 id="trouble-direct">テザリングや同じ Wi-Fi で直結できない</h3>
-    <ul>
-      <li>テザリング：Mac が iPhone のインターネット共有に Wi-Fi でつながっているか、両方の端末で「テザリング時は直結」がオンか確かめます。</li>
-      <li>同じ Wi-Fi：両方の端末でスイッチをオンにし、両方にネットワークを登録します。iPhone では JIKA に位置情報（「正確な位置情報」を含む）を許可します。</li>
-      <li>iPhone の「設定」で、JIKA の「ローカルネットワーク」がオンか確かめます。</li>
-    </ul>
-
-    <h3 id="trouble-features">機能が「未許可」・入力できない</h3>
-    <ul>
-      <li>Mac の「このMacを共有」→「アクセス許可」で、その端末に機能を許可します。</li>
-      <li>ターミナルに「閲覧のみ」と表示されるときは、ターミナルを「入力」にします。画像を貼り付けられないときは「画像貼り付けを許可」もオンにします。</li>
-      <li>「接続先に共有中のターミナルがありません。」と表示されたときは、Mac の JIKA でターミナルのタブを開きます。</li>
-    </ul>
-
-    <h3 id="trouble-screen">画面が映らない・操作できない</h3>
-    <ul>
-      <li>「Macからの映像を待っています」が続くときは、Mac がスリープしているか、画面収録が許可されていない可能性があります。<a href="#macos-permissions">macOS の許可</a>を確かめ、「再読み込み」を押します。</li>
-      <li>許可したのに映らないときは、Mac の JIKA を一度終了して開き直し、「アクセス許可」で「閲覧」か「操作」を選び直します。</li>
-      <li>操作できないときは、画面共有が「操作」になっているか、Mac で JIKA にアクセシビリティが許可されているかを確かめます。</li>
-    </ul>
-
-    <h3 id="trouble-audio">Mac の音が聞こえない・マイクが使えない</h3>
-    <p>接続先の音を聞くには「<a href="#screen-audio">Macの音を聞く</a>」、手元の声を届けるには「マイクをMacに送る」をオンにします。通話アプリに「JIKA Microphone」が出ないときは、<a href="/support/#audio">音声とマイクのサポート</a>で順に確認してください。</p>
-
-    <h3 id="debug-log">デバッグログとバージョン</h3>
-    <ul>
-      <li>iPhone・iPad：「設定」→「サポート」→「デバッグログ」で「ログを保存」を選びます。バージョンは「JIKAについて」の「バージョン」で確認できます（長押しでコピー）。</li>
-      <li>Mac：「設定」→「デバッグログ」で保存します。バージョンは設定のサイドバーの下に表示されます。</li>
-      <li>ログには IP アドレスなどの接続情報が含まれます。共有するときは注意してください。ログは、自分で保存・共有したときだけ端末の外に出ます。</li>
-      <li>保存したログを Claude や Codex に渡して原因を調べてもらう方法は、<a href="/support/#troubleshoot">サポート</a>のページで説明しています。</li>
-    </ul>
-
-    <h2 id="support">12. サポート</h2>
-    <p>JIKA は Claude Code と Codex で開発し、ソースコードを GitHub で公開しています。Claude や Codex に GitHub の URL を渡せば、使い方の質問から、仕組みや安全性の確認、不具合の原因まで、ソースコードを読んで答えてもらえます。依頼文のテンプレートは<a href="/support/">サポート</a>のページにまとめています。</p>
-    <p>解決しないときや、不具合・要望があるときは、<a href="https://discord.gg/way3w8HHer">Discord</a> か <a href="https://github.com/hideden/jika/issues">GitHub の Issues</a> でお知らせください。使っている端末と OS のバージョン、JIKA のバージョン、接続方法、起きたことを書いていただくと調べやすくなります。ソースコードは <a href="https://github.com/hideden/jika">GitHub</a> で公開しています。</p>
-  </article></div></main>
+  </main>
   <footer><div class="wrap footer-inner"><a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
     <nav class="footer-links" aria-label="フッター"><a href="/keyboard/layouts/">キーボード配列</a><a href="/docs/">使い方</a><a href="/support/">サポート</a><a href="/privacy/">プライバシーポリシー</a><a href="https://github.com/hideden/jika">GitHub</a><a href="https://discord.gg/way3w8HHer">Discordでサポート</a></nav>
   </div></footer>

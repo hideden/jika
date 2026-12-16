@@ -1,39 +1,37 @@
-/* The features: an overview beside the app's home screen, a row for each of its four tools, then the
-   features for coding agents. Each screen sits on a tinted stage; the stage follows the text on a phone. */
 .agents { background: #f0f3eb; }
-.feature-intro { display: grid; grid-template-columns: minmax(0,1.08fr) minmax(0,.92fr); align-items: center; gap: clamp(2rem, 5vw, 5rem); }
-.feature-intro .chapter { margin-bottom: 0; }
-.features .chapter h2, .agents .chapter h2 { text-wrap: balance; }
-.section-lead { max-width: 34em; margin-top: 1rem; font-size: 1.05rem; line-height: 1.85; color: var(--muted); }
-.tool-list { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: .75rem; margin-top: 1.8rem; padding: 0; list-style: none; }
-.tool-list a { display: flex; gap: .85rem; height: 100%; padding: 1rem 1.05rem; border: 1px solid var(--line); border-radius: 10px; background: #fdfdfa; }
-.tool-list a:hover { border-color: #65896b; background: white; }
-.tool-list a:hover strong { text-decoration: underline; text-underline-offset: .22em; }
-.tool-icon { display: grid; place-items: center; width: 2.5rem; height: 2.5rem; flex: none; border-radius: 9px; color: var(--green); background: var(--pine); }
-.tool-list strong, .tool-list small { display: block; }
-.tool-list strong { font-size: 1.05rem; line-height: 1.45; }
-.tool-list small { margin-top: .2rem; font-size: .9rem; line-height: 1.6; color: var(--muted); }
-
+/* The selected tool has one shared space for its screenshot on wider screens. */
+.showcase { position: relative; display: flex; flex-direction: column; justify-content: center; min-height: clamp(32rem,40vw,36rem); }
+.showcase .chapter { margin-bottom: 1.8rem; }
+.showcase .chapter h2 { font-size: clamp(1.8rem,2.7vw,2.4rem); line-height: 1.35; text-wrap: balance; }
+.tool-list { border-bottom: 1px solid var(--line); }
+.tool-list details { border-top: 1px solid var(--line); }
+.tool-list summary { justify-content: flex-start; gap: .85rem; padding-block: 1rem; font-size: 1.2rem; }
+.tool-list summary .icon { width: 1.45rem; height: 1.45rem; color: var(--pine); }
+.tool-list summary::after { color: var(--pine); margin-left: auto; }
+.tool-list summary:hover, .tool-list [open] summary { color: #136340; }
+.tool-copy { padding: 0 0 .8rem 2.3rem; line-height: 1.8; color: var(--muted); }
+.tool-list .shot-stage, .showcase::before { position: absolute; inset: 0 0 0 49%; }
+.showcase:not(:has(details[open]))::before {
+  content: "";
+  background: #17372a url(/assets/hero-devices.webp) center / 90% auto no-repeat;
+  border-radius: 14px;
+}
+:lang(en) .showcase:not(:has(details[open]))::before { background-image: url(/assets/hero-devices-en.webp); }
 .shot-stage { display: grid; place-items: center; min-width: 0; padding: clamp(1.25rem, 3vw, 2.5rem); background: #e4ece0; border: 1px solid #cfdccb; border-radius: 14px; }
 .feature-shot { display: grid; justify-items: center; gap: .65rem; max-width: 100%; color: var(--pine); cursor: zoom-in; }
 .feature-shot img { width: auto; height: auto; max-width: 100%; max-height: 31rem; border-radius: .65rem; box-shadow: 0 0 0 1px #182c242b, 0 .55rem 1.2rem #233d2829; }
 .phone-shot img { max-height: 34rem; border-radius: 1.1rem; }
-.feature-shot span { font-size: .85rem; text-decoration: underline; text-underline-offset: .22em; }
+.feature-shot span { display: flex; align-items: center; gap: .4rem; font-size: .85rem; }
+.feature-shot:hover span { text-decoration: underline; text-underline-offset: .22em; }
 
-.feature-rows { display: grid; gap: clamp(3.5rem, 7vw, 6.5rem); margin-top: clamp(3.5rem, 7vw, 6.5rem); }
 .feature-row { display: grid; grid-template-columns: minmax(0,1.12fr) minmax(0,.88fr); align-items: center; gap: clamp(2rem, 5vw, 5rem); }
-.feature-row:nth-child(even) .shot-stage { order: 2; }
 .feature-kicker { display: flex; align-items: center; gap: .55rem; color: var(--pine); font-size: .95rem; font-weight: 680; }
 .feature-kicker .icon { width: 1.3rem; height: 1.3rem; }
 .feature-text h3 { margin-top: .6rem; font-size: clamp(1.45rem, 2.3vw, 2.2rem); line-height: 1.4; font-weight: 740; letter-spacing: -.045em; text-wrap: balance; }
 .feature-text > p:not(.feature-kicker) { margin-top: .9rem; font-size: 1.02rem; line-height: 1.85; color: var(--muted); }
-.feature-text > .feature-note { padding-top: .8rem; border-top: 1px solid var(--line); font-size: .9rem; line-height: 1.7; }
-.feature-points { display: grid; gap: .45rem; margin: 1.1rem 0 0; padding: 0; list-style: none; }
-.feature-points li { position: relative; padding-left: 1.65rem; font-size: .96rem; line-height: 1.7; }
-.feature-points li::before { content: ""; position: absolute; left: .2rem; top: .5em; width: .75rem; height: .42rem; border-left: 2px solid #2b8a52; border-bottom: 2px solid #2b8a52; transform: rotate(-45deg); }
-.text-links { display: flex; flex-wrap: wrap; column-gap: 1.5rem; }
-.text-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: .5rem; color: var(--pine); font-size: .95rem; font-weight: 650; text-decoration: underline; text-underline-offset: .24em; }
-.text-link:hover { text-decoration-thickness: 2px; }
+.text-links { display: flex; flex-wrap: wrap; column-gap: 1.15rem; }
+.text-link { display: inline-flex; gap: .4rem; align-items: center; min-height: 44px; margin-top: .5rem; color: var(--pine); font-size: .95rem; font-weight: 650; }
+.text-link:hover { text-decoration: underline; text-underline-offset: .24em; }
 
 .agent-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: clamp(1.5rem, 3.5vw, 3rem); }
 .agent-card { display: flex; flex-direction: column; }
@@ -43,17 +41,25 @@
 .keyboard-demo { width: min(100%, 25.125rem); cursor: pointer; }
 .keyboard-demo img { width: 100%; }
 
-/* Beside the home screen, two tools to a row leave too little room for their names below this width. */
-@media (max-width: 1180px) {
-  .tool-list { grid-template-columns: minmax(0,1fr); gap: .5rem; }
-  .tool-list a { align-items: center; padding: .8rem .9rem; }
+@media (min-width: 761px) {
+  .showcase > * { width: 44%; }
+  .tool-list .feature-shot img { max-height: clamp(24rem,31vw,28rem); }
+  .tool-list .shot-stage { padding: clamp(1rem,2.4vw,2.5rem); }
+  .commute-grid .phone-shot img { max-height: 27rem; }
 }
 @media (max-width: 760px) {
-  .feature-intro, .feature-row, .agent-grid { grid-template-columns: minmax(0,1fr); }
-  .feature-intro, .feature-row { gap: 1.4rem; }
-  .feature-row .shot-stage, .feature-row:nth-child(even) .shot-stage, .agent-card .shot-stage { order: 2; }
-  .agent-card .feature-text { padding: 0 0 1.4rem; }
+  .showcase { padding: 0; min-height: 0; }
+  .showcase .chapter h2 { font-size: clamp(1.5rem,6.45vw,2rem); }
+  .showcase:not(:has(details[open]))::before { content: none; }
+  .tool-copy { padding-left: 0; }
+  .tool-list .shot-stage { position: static; margin-bottom: 1.2rem; }
+  .tool-list summary { padding-block: .9rem; font-size: 1.1rem; }
+  .feature-row, .agent-grid { grid-template-columns: minmax(0,1fr); }
+  .feature-row { gap: 1.4rem; }
+  .feature-row .shot-stage, .agent-card .shot-stage { order: 2; }
+  .agent-card .feature-text { padding: 0 0 1rem; }
   .shot-stage { padding: 1.1rem; }
-  .feature-shot img { max-height: min(60svh, 28rem); }
-  .phone-shot img { max-height: min(62svh, 30rem); }
+  .feature-shot img { max-height: min(60svh,28rem); }
+  .phone-shot img { max-height: min(62svh,30rem); }
+  .text-link { font-size: .9rem; margin-top: .25rem; }
 }

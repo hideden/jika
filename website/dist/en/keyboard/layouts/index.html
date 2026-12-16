@@ -11,14 +11,23 @@
   <link rel="icon" href="/assets/jika.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/site.css">
   <link rel="stylesheet" href="/keyboard/layouts/catalog.css">
+  <script src="/assets/site.js" defer></script>
   <script src="/keyboard/layouts/previews.js" defer></script>
 </head>
 <body>
+  <a class="skip" href="#main">Skip to content</a>
   <header><div class="wrap nav">
-    <a class="brand" href="/en/"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
-    <a class="language-link" href="/keyboard/layouts/" lang="ja" hreflang="ja"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"></use></svg>日本語</a>
+    <a class="brand" href="/en/" aria-label="JIKA home"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
+    <nav aria-label="Main navigation">
+      <a class="nav-text" href="/en/#features">Features</a>
+      <a class="nav-text" href="/en/#connection">Connections</a>
+      <a class="nav-help" href="/en/docs/">Guide</a>
+      <a class="nav-help" href="/en/support/">Support</a>
+      <a class="language-link" lang="ja" hreflang="ja" href="/keyboard/layouts/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span>日本語</span></a>
+      <a class="nav-cta" href="/en/#download">Get JIKA</a>
+    </nav>
   </div></header>
-  <main class="catalog wrap">
+  <main id="main" class="catalog wrap">
     <h1>Keyboard layouts</h1>
     <p class="intro">Download a layout, then choose it in JIKA under Settings → Keyboard Layouts → Import a Layout. <a href="/keyboard/?lang=en">Try a layout in the browser simulator</a></p>
     <label class="device-picker" for="preview-device">Preview device

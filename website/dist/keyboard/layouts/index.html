@@ -11,14 +11,23 @@
   <link rel="icon" href="/assets/jika.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/assets/site.css">
   <link rel="stylesheet" href="/keyboard/layouts/catalog.css">
+  <script src="/assets/site.js" defer></script>
   <script src="/keyboard/layouts/previews.js" defer></script>
 </head>
 <body>
+  <a class="skip" href="#main">本文へ移動</a>
   <header><div class="wrap nav">
-    <a class="brand" href="/"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
-    <a class="language-link" href="/en/keyboard/layouts/" lang="en" hreflang="en"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"></use></svg>English</a>
+    <a class="brand" href="/" aria-label="JIKA ホーム"><img src="/assets/jika.svg" width="34" height="34" alt=""><span>JIKA</span></a>
+    <nav aria-label="メインナビゲーション">
+      <a class="nav-text" href="/#features">機能</a>
+      <a class="nav-text" href="/#connection">接続のしくみ</a>
+      <a class="nav-help" href="/docs/">使い方</a>
+      <a class="nav-help" href="/support/">サポート</a>
+      <a class="language-link" lang="en" hreflang="en" href="/en/keyboard/layouts/"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg><span>English</span></a>
+      <a class="nav-cta" href="/#download">無料で入手</a>
+    </nav>
   </div></header>
-  <main class="catalog wrap">
+  <main id="main" class="catalog wrap">
     <h1>キーボード配列</h1>
     <p class="intro">使いたい配列をダウンロードし、JIKAの「設定 → キーボード配列 → 配列を読み込む」でファイルを選んでください。 <a href="/keyboard/">ブラウザのシミュレーターで配列を試す</a></p>
     <label class="device-picker" for="preview-device">プレビューする端末
