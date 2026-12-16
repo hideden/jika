@@ -14,6 +14,12 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 
 公開前に `python3 check-links.py` を実行すると、サイト内のリンク先、両言語の `id` の対応、配布ファイル名と一覧の対応をオフラインで確認できます。
 
+## アクセス解析タグを追加させない設定
+
+`dist/_headers` では、トップと末尾が `/` の各ページに `Cache-Control: public, no-transform, max-age=0, must-revalidate` を指定しています。[Cloudflare Web Analytics の自動挿入](https://developers.cloudflare.com/web-analytics/get-started/)を防ぎ、ブラウザには引き続き更新の確認を求めます。新しい HTML ページを末尾が `/` 以外の URL で公開するときは、そのパスにも同じ設定を追加してください。
+
+公開後はブラウザのネットワークタブで、トップやガイド、接続診断の比較ページを再読み込みし、`static.cloudflareinsights.com` や `/cdn-cgi/rum` への通信がないことを確認します。
+
 ## 接続診断
 
 日本語は `/nat/`、英語は `/en/nat/` で開けます。どちらもアプリに同梱する `shared/JIKA/nat-check.html` と同じファイルです。比較は利用者のブラウザ内で動作します。入力内容をサーバーに送るフォームや分析用スクリプトはありません。

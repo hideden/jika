@@ -1,3 +1,10 @@
+# Keep HTML free of Cloudflare's automatically injected Web Analytics script.
+/
+  Cache-Control: public, no-transform, max-age=0, must-revalidate
+
+/*/
+  Cache-Control: public, no-transform, max-age=0, must-revalidate
+
 /keyboard/layouts/files/*
   Content-Type: application/json; charset=utf-8
   Content-Disposition: attachment
