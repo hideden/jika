@@ -120,7 +120,7 @@
             </ul>
             <p>For connection problems, logs from both sides — the device that connects (such as your iPhone) and the Mac — make the cause much easier to pin down. The file name uses local time. The header shows the app build and OS. Since 1.1.0, timestamps have included the device’s UTC offset. The example below uses Japan time (+09:00).</p>
             <pre><code>JIKA debug log
-App: JIKA 1.1.1 (build 150)
+App: JIKA 1.2.0 (build 155)
 OS: macOS Version 27.2.1 (Build 26B131)
 Exported: 2026-12-15T23:36:00+09:00</code></pre>
             <h4 id="log-example">What the log shows</h4>
@@ -205,7 +205,7 @@ Question: <span class="slot" id="question">(write your question here)</span>
 
 ## How to investigate
 1. First, read “Repository map,” “Where connection code lives” and “Reading a debug log” in README.md.
-2. Check the App line in each log. In hideden/jika, use commit 93a63fa for JIKA 1.1.1 (Mac 150, iOS 167) or commit 2d55bce for 1.1.0 (Mac 149, iOS 165). For other builds, check the history of mac/Configuration/App.xcconfig or ios/Configuration/App.xcconfig for the matching version and build. Say if you cannot verify an exact match.
+2. Check the App line in each log. In hideden/jika, use commit 0444f57 for JIKA 1.2.0 (Mac 155, iOS 171), commit 93a63fa for 1.1.1 (Mac 150, iOS 167) or commit 2d55bce for 1.1.0 (Mac 149, iOS 165). For other builds, check the history of mac/Configuration/App.xcconfig or ios/Configuration/App.xcconfig for the matching version and build. Say if you cannot verify an exact match.
 3. Read each timestamp with its UTC offset. A trailing Z means UTC. Align the times across both devices. Find the lines around when the problem happened, search the source for each event name, and read the code that writes the line.
 4. If there are logs from both devices, match them by the session= value and identify which device stopped at which step.
 

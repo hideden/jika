@@ -67,14 +67,15 @@
         <a class="top-link" href="#guide-search"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#search"/></svg>Search guide</a>
       </nav>
       <article class="doc">
-        <details id="whats-new" class="release" data-search="update release notes 1.1.0">
-          <summary><h2>What’s new in JIKA 1.1.1</h2></summary>
+        <details id="whats-new" class="release" data-search="update release notes">
+          <summary><h2>What’s new in JIKA 1.2.0</h2></summary>
           <ul>
-            <li><a href="#connection-test">Connection Test</a> (Mac, iPhone and iPad)<br>Run a test on each device even if they can’t connect. <a href="/en/nat/">Compare the two test codes</a> to see which network to check and what to try first.</li>
-            <li><a href="#screen-control">Pan while zoomed in</a> (iPhone and iPad)<br>While controlling a Mac, hold two fingers still for about 0.2 seconds. When “Panning” appears, drag to see another part of the screen.</li>
-            <li><a href="#terminal-input">More reliable paste</a> (iPhone and iPad)<br>Paste from the keyboard shortcut bar or the … menu in Terminal and Screen Sharing.</li>
+            <li><a href="#terminal-tabs">Terminal tabs</a><br>See the task name, status and elapsed time. On iPhone and iPad, tabs waiting for approval or an answer appear first. On Mac, the new left sidebar also shows working folders and process names.</li>
+            <li><a href="#terminal-notifications">Terminal notifications</a><br>Tap an alert when a task finishes or needs input to return to its tab. With <a href="#jika-command">jika notify</a>, you can also send alerts that open screen sharing, shared folders or the browser.</li>
+            <li><a href="#browser">Browser</a> and <a href="#screen-menu">screen sharing</a><br>On iPhone and iPad, the margins and address bar now match the page background. When a connection stabilizes during screen sharing, text becomes sharper sooner.</li>
           </ul>
-          <p>Version 1.1.0 reduced audio dropouts and added <a href="#screen-audio">microphone sharing</a> for calls on the remote Mac. Receiving audio from a microphone requires macOS 14.2 or later.</p>
+          <p>To use terminal notifications, <a href="/en/#download">update JIKA on both the remote Mac and your device to 1.2.0 or later</a>.</p>
+          <p>Version 1.1.1 added <a href="#connection-test">Connection Test</a> and <a href="#screen-control">panning while zoomed in</a>, and made <a href="#terminal-input">pasting</a> more reliable. Version 1.1.0 reduced audio dropouts and added <a href="#screen-audio">microphone sharing</a>.</p>
         </details>
         <section class="guide-section">
           <h2 id="requirements">1. What you need</h2>
@@ -214,6 +215,7 @@
                 <thead><tr><th>Feature</th><th>Levels</th><th>What the device can do</th></tr></thead>
                 <tbody>
                   <tr><td>Terminal</td><td><strong>Off</strong>, <strong>View</strong>, <strong>Input</strong></td><td><strong>View</strong> only shows the tabs open on this Mac. <strong>Input</strong> allows typing and opening or closing tabs, so the device can run any command on this Mac. With <strong>Input</strong>, you can also turn on <strong>Allow image paste</strong>.</td></tr>
+                  <tr><td><a href="#terminal-notifications">Send alerts</a></td><td><strong>Off</strong>, <strong>On</strong></td><td>Send notifications to this device. Each feature you open from an alert requires its own permission.</td></tr>
                   <tr><td>Screen Sharing</td><td><strong>Off</strong>, <strong>View</strong>, <strong>Control</strong></td><td><strong>View</strong> only shows the screen. <strong>Control</strong> lets the device control this entire Mac with the mouse and keyboard. With several displays, pick one under <strong>Display to share</strong>.</td></tr>
                   <tr><td>File Sharing</td><td><strong>Off</strong>, <strong>Read</strong>, <strong>Write</strong></td><td><strong>Read</strong> lets the device copy files out of the folders you choose. <strong>Write</strong> also lets it save new files there; existing files are never overwritten.</td></tr>
                   <tr><td>Browser</td><td><strong>Off</strong>, <strong>Enabled</strong></td><td>The device can open web pages through this Mac, including this Mac’s localhost and sites on its network.</td></tr>
@@ -240,10 +242,12 @@
             <ol>
               <li>On the page of a connected Mac, tap <strong>Terminal</strong>. It opens full screen.</li>
               <li>The Mac’s shells appear as tabs along the top. Tap a tab, or swipe left or right on the text, to switch.</li>
+              <li>Tap the tab count at the top to open <strong>All Tabs</strong>. For tools that report their status, such as Codex or Claude Code, you’ll see the task name and how long it’s been in its current state. Opening a completed tab marks it as seen on this device.</li>
               <li>With <strong>Input</strong> permission, tap <strong>+</strong> (<strong>New Tab</strong>) to add a tab, and tap <strong>×</strong> on the selected tab to close it. Closing a tab also ends its shell and any running commands on the Mac.</li>
               <li>The <strong>…</strong> button on the right (drag it to move it) shows the Mac and the round-trip time, and opens <strong>Terminal settings</strong>, <strong>Paste</strong> and <strong>Back to connection</strong>. Going back to the connection screen leaves the shells running on the Mac.</li>
             </ol>
             <ul>
+              <li>On the Mac, go to <strong>Settings</strong> → <strong>General</strong> → <strong>App Appearance</strong> → <strong>Tab Layout</strong> to switch between <strong>Top (Compact)</strong> and <strong>Left Sidebar (Detailed)</strong>.</li>
               <li>With only <strong>View</strong> permission, the tab shows <strong>View only</strong> and keystrokes aren’t sent.</li>
               <li>Showing a different tab on the Mac doesn’t change the tab open on your iPhone. If the iPhone leaves or disconnects, the shell keeps running.</li>
               <li>If the terminal size doesn’t fit this device, tap <strong>Fit to This Device</strong>.</li>
@@ -252,6 +256,16 @@
             <div class="note">
               <p>The terminal you use from your iPhone is <strong>the terminal tabs open inside JIKA on your Mac</strong>, not windows of the macOS Terminal app. By default, JIKA for Mac shows Home when it starts. When you connect from your device and the Mac has no terminal tab open, JIKA opens one. To have a tab open at launch, turn off “Skip opening a shell at launch” in Settings → Terminal → Startup on your Mac.</p>
             </div>
+          </details>
+          <details id="terminal-notifications" data-search="missing notifications bell Codex Claude Code OSC 7501">
+            <summary><h3>Get notified when a task finishes or needs input</h3></summary>
+            <ol>
+              <li>On the Mac running the task, hover over its terminal tab in JIKA and click the bell. A green bell means this Mac will show alerts when a supported tool finishes, needs approval or an answer, or encounters an error. New tabs start with the bell off.</li>
+              <li>To send alerts to another device, open <a href="#feature-permissions">Permissions</a> on the Mac. Turn on <strong>Send alerts</strong> for that device and set Terminal to <strong>View</strong> or <strong>Input</strong>. Approving a request or replying requires <strong>Input</strong>.</li>
+              <li>For iPhone or iPad, turn on <strong>Settings</strong> → <strong>Connections</strong> → <strong>Push notifications</strong> in JIKA on both devices. Connect to the Mac, turn on <strong>Notifications from this Mac</strong> on the connection screen of your iPhone or iPad, and allow notifications for JIKA.</li>
+            </ol>
+            <p>As long as the Mac stays awake with JIKA running, your iPhone or iPad can receive alerts even after you disconnect. Tap an alert to reconnect if needed and return to the original tab. Another Mac receives alerts only while connected.</p>
+            <p>Ordinary shell commands don’t trigger alerts when they finish. You can use <a href="#jika-command"><code>jika notify</code></a> in scripts.</p>
           </details>
           <details id="terminal-input" data-search="voice dictation paste history copy text">
             <summary><h3>Typing, dictation and paste</h3></summary>
@@ -290,6 +304,7 @@ jika list</code></pre>
             <ul>
               <li><code>jika open</code> sends one file (up to 64 MiB) temporarily to the iPhone or other device you are using and opens a preview. The temporary copy is deleted when you close the preview. On a Mac, each request opens in its own window (past 10 windows, the oldest closes). On an iPhone, a new request replaces the one on screen.</li>
               <li><code>jika browser</code> opens a URL in JIKA’s browser on the device you are using. It needs browser access for that device on the Mac.</li>
+              <li><code>jika notify "Build complete"</code> sends a single alert even when the bell is off. Tap it to open the sending tab. Add <code>--open screen</code> for screen sharing, <code>--open files</code> for shared folders or <code>--open http://localhost:3000</code> for the browser. Without <code>--to DEVICE</code>, the alert goes to all recipients with the required permissions.</li>
               <li><code>jika list</code> lists the connected devices.</li>
               <li>If more than one device is using the Mac, choose one with <code>--to DEVICE</code>.</li>
               <li>On the iPhone, choose how requests are handled under <strong>Settings</strong> → <strong>Connections</strong> → <strong>Paired</strong> → your Mac → <strong>Display requests from this Mac</strong>: for <strong>Browser</strong> and for <strong>Files and images</strong>, pick <strong>Ask each time</strong> (the default), <strong>Open automatically</strong> or <strong>Decline</strong>.</li>
@@ -305,6 +320,7 @@ jika list</code></pre>
               <li>The first time an MCP client asks JIKA to do something, JIKA on the Mac asks you to approve the session. Once approved, that session can use the allowed operations until it disconnects.</li>
             </ol>
             <p>Choose the allowed operations under <strong>Shared MCP permissions</strong> and, for each remote Mac, under <strong>MCP permissions</strong> (select the Mac’s name under <strong>Connect to Another Mac</strong> → <strong>Paired</strong> on the Home screen). Both start off. Revoke approvals under <strong>Approved Sessions</strong>. Keep JIKA running on the Mac while you use it.</p>
+            <p>To send alerts, enable <strong>Send a notification to a device</strong> and give <code>send_notification</code> one device ID from <code>list_peers</code>. Also <a href="#terminal-notifications">set up the sending and receiving devices</a>.</p>
             <p>To let an MCP client send files to a remote Mac, choose a folder under <strong>Source folder for MCP uploads</strong> and put the files there. JIKA reads only files inside that folder. The remote Mac needs a writable shared folder.</p>
           </details>
         </section>
