@@ -6,6 +6,101 @@ import XCTest
 
 @MainActor
 final class BrowserWebKitTests: XCTestCase {
+    #if os(iOS)
+    func testBackdropFollowsNestedAppThemeAndFallsBackToWebKit() async throws {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.defaultWebpagePreferences.isLockdownModeEnabled = true
+        BrowserPageBackdrop.install(in: config.userContentController)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let controller = UIViewController()
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 382, height: 586), configuration: config)
+        controller.view.addSubview(view)
+        window.rootViewController = controller
+        window.isHidden = false
+        defer { window.isHidden = true }
+
+        func waitForBackground(_ expected: [Int]) async throws {
+            let deadline = ContinuousClock.now + .seconds(6)
+            while true {
+                // WebKit can return a different UIColor color space with the same RGB values.
+                var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
+                if view.underPageBackgroundColor.getRed(&r, green: &g, blue: &b, alpha: nil),
+                   [r, g, b].map({ Int(($0 * 255).rounded()) }) == expected { return }
+                guard ContinuousClock.now < deadline else {
+                    return XCTFail("Expected \(expected), got \(String(describing: view.underPageBackgroundColor))")
+                }
+                try await Task.sleep(for: .milliseconds(30))
+            }
+        }
+        view.loadHTMLString("""
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <style>
+              html, body { margin:0; height:100%; background:white }
+              main { height:100%; background:#1a1d21 }
+              @media (orientation: landscape) { main { background:#202428 } }
+              .light main { background:#eef2ff }
+              .mixed main { background:transparent }
+              .mixed div { height:45%; background:#103050 }
+              .mixed footer { height:45%; background:#607080 }
+            </style>
+            <main><div></div><footer></footer></main>
+            """, baseURL: nil)
+        try await waitForBackground([26, 29, 33])
+        XCTAssertTrue(BrowserPageBackdrop.isDark(view.underPageBackgroundColor))
+        view.frame.size = CGSize(width: 867, height: 577)
+        try await waitForBackground([32, 36, 40])
+        _ = try await view.evaluateJavaScript("document.body.className = 'light'")
+        try await waitForBackground([238, 242, 255])
+        XCTAssertFalse(BrowserPageBackdrop.isDark(view.underPageBackgroundColor))
+        _ = try await view.evaluateJavaScript("document.body.className = 'mixed'")
+        try await waitForBackground([255, 255, 255])
+    }
+    #endif
+
+    func testUserAgentChangesAcrossTabsAndPersists() async throws {
+        let suite = "BrowserWebKitTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let preferences = BrowserPreferences(defaults: defaults)
+        let first = WKWebView()
+        func pageUserAgent(_ title: String) async throws -> String {
+            first.loadHTMLString("<title>\(title)</title>", baseURL: nil)
+            let deadline = ContinuousClock.now + .seconds(8)
+            while await contentTitle(first) != title {
+                guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let value = try await first.evaluateJavaScript("navigator.userAgent")
+            return try XCTUnwrap(value as? String)
+        }
+        let original = try await pageUserAgent("Original")
+        let binding = preferences.bindUserAgent(to: first)
+        XCTAssertEqual(preferences.userAgent, .system)
+        preferences.userAgent = .safari
+        let desktop = try await pageUserAgent("Desktop")
+        XCTAssertEqual(desktop, first.customUserAgent)
+        XCTAssertTrue(desktop.contains("Macintosh"))
+        XCTAssertTrue(first.customUserAgent?.contains("Version/26.0 Safari/") == true)
+        let second = WKWebView()
+        let secondBinding = preferences.bindUserAgent(to: second)
+        defer { binding.cancel(); secondBinding.cancel() }
+        XCTAssertEqual(second.customUserAgent, first.customUserAgent)
+        preferences.userAgent = .mobileSafari
+        XCTAssertEqual(BrowserPreferences(defaults: defaults).userAgent, .mobileSafari)
+        XCTAssertEqual(second.customUserAgent, first.customUserAgent)
+        let ua = try await pageUserAgent("Mobile")
+        XCTAssertEqual(ua, first.customUserAgent)
+        XCTAssertTrue(ua.contains("iPhone"))
+        XCTAssertTrue(ua.contains("Mobile/"))
+        preferences.userAgent = .system
+        let restored = try await pageUserAgent("Restored")
+        XCTAssertEqual(restored, original)
+        XCTAssertEqual(second.customUserAgent, first.customUserAgent)
+        XCTAssertEqual(BrowserPreferences(defaults: defaults).userAgent, .system)
+    }
+
     func testFindOnPageSearchesVisibleTextAndClearsOnTabChange() async throws {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()

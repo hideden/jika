@@ -20,14 +20,18 @@ struct TerminalPage: View {
     @State private var keyboardMode = TerminalPhoneKeyboardMode.closed
     @State private var sharedKeyboardHeight: CGFloat = 0
     @State private var tabError: String?
+    @State private var tabNavigation: PhoneTerminalTabNavigation
+    @State private var detailViewerID = UUID()
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage(JIKAStyle.appearancePreferenceKey) private var appAppearance = JIKAAppearance.system
     @Environment(\.viewerCameraEdge) private var cameraEdge
 
-    init(model: SessionModel, peerName: String? = nil,
+    init(model: SessionModel, peerName: String? = nil, tabNavigation: PhoneTerminalTabNavigation? = nil,
          onReturn: (() -> Void)? = nil, onOpenURL: ((URL) -> Void)? = nil,
          presentation: PeerPresentationRequest? = nil,
          closePresentation: @escaping (PeerPresentationRequest) -> Void = { _ in }) {
         self.model = model
+        _tabNavigation = State(initialValue: tabNavigation ?? PhoneTerminalTabNavigation())
         self.browser = model.browser
         self.peerName = peerName
         self.onReturn = onReturn
@@ -38,20 +42,52 @@ struct TerminalPage: View {
 
     private var presentationOnly: Bool { presentation != nil && !canSplit }
     private var isSplit: Bool { right != nil || (presentation != nil && canSplit) }
+    private var showsTerminalTabs: Bool {
+        !presentationOnly && scenePhase != .background && model.terminalChannelReady && model.remoteTerminalAllowed
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             if !presentationOnly {
                 PhoneTerminalTabStrip(model: model, selectedTab: focusedTabID,
                                       leftPaneTab: isSplit ? primary.tabID : nil, rightPaneTab: model.secondaryTerminal?.tabID,
-                                      viewOnly: TerminalViewOnlyChip.isShown(state: (focusedTerminal ?? primary).state,
-                                                                             inputAllowed: model.remoteTerminalInputAllowed),
                                       select: selectTab, add: createTab,
-                                      splitControl: showsSplitControl ? splitMenu : nil)
+                                      splitControl: showsSplitControl ? splitMenu : nil, navigation: tabNavigation)
                     .environment(\.colorScheme, .dark)
+                if let notice = model.terminalAlertMessage, notice.tab == focusedTabID, let message = notice.message {
+                    HStack(spacing: 10) {
+                        Image(systemName: "bell.fill").foregroundStyle(JIKAStyle.brandGreen)
+                        Text(verbatim: message).font(.callout).lineLimit(4)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Button { model.terminalAlertMessage = nil } label: {
+                            Image(systemName: "xmark.circle.fill").frame(width: 36, height: 36)
+                        }
+                        .accessibilityLabel("action.close")
+                    }
+                    .padding(.horizontal, 12).padding(.vertical, 4)
+                    .foregroundStyle(JIKAStyle.ink)
+                    .background(JIKAStyle.raised)
+                    .accessibilityIdentifier("terminal.alerts.message")
+                }
             }
             GeometryReader { area in
                 sessionArea(availableHeight: area.size.height)
+                    .allowsHitTesting(!tabNavigation.showsList)
+                    .accessibilityHidden(tabNavigation.showsList)
+                    .overlay {
+                        if !presentationOnly {
+                            let terminal = focusedTerminal ?? primary
+                            PhoneTerminalTabOverlay(model: model, display: terminal.display,
+                                navigation: tabNavigation, selectedTab: focusedTabID,
+                                leftPaneTab: isSplit ? primary.tabID : nil, rightPaneTab: model.secondaryTerminal?.tabID,
+                                peerName: model.peerDisplayName ?? peerName ?? "Mac",
+                                viewOnly: TerminalViewOnlyChip.isShown(state: terminal.state,
+                                                                       inputAllowed: model.remoteTerminalInputAllowed),
+                                splitKeyboardHeight: isSplit ? sharedKeyboardHeight : nil,
+                                select: selectTab, add: createTab)
+                                .environment(\.colorScheme, .dark)
+                        }
+                    }
             }
         }
         .background {
@@ -75,7 +111,18 @@ struct TerminalPage: View {
         .environment(\.layoutDirection, .leftToRight)
         .preferredColorScheme(appAppearance.colorScheme)
         .immersiveScreenPresentation()
-        .onAppear { GuestDiagnostics.record("viewer.terminal.visible") }
+        .onAppear {
+            GuestDiagnostics.record("viewer.terminal.visible")
+            model.setTerminalTabDetailsVisible(showsTerminalTabs, owner: detailViewerID)
+        }
+        .onChange(of: showsTerminalTabs) { _, visible in
+            model.setTerminalTabDetailsVisible(visible, owner: detailViewerID)
+            if !visible { tabNavigation.dismiss() }
+        }
+        .onChange(of: model.remoteTerminalTabs.isEmpty) { _, empty in
+            // The strip is removed with the last shell, so it cannot observe this change.
+            if empty { tabNavigation.clear() }
+        }
         .onChange(of: presentation?.id) { _, id in
             keyboardMode = .closed
             if id != nil {
@@ -86,7 +133,13 @@ struct TerminalPage: View {
                 focus = right == nil ? .left : focusBeforePresentation
             }
         }
+        .onChange(of: focusedTabID) { _, next in
+            if let next, model.terminalAlertMessage?.tab != next { model.terminalAlertMessage = nil }
+        }
         .onDisappear {
+            tabNavigation.dismiss()
+            model.setTerminalTabDetailsVisible(false, owner: detailViewerID)
+            model.terminalAlertMessage = nil
             keyboardMode = .closed
             closeSplit()
         }
@@ -237,6 +290,7 @@ struct TerminalPage: View {
     private func terminal(_ attachment: RemoteTerminalAttachment, side: Focus) -> some View {
         let focused = focus == side && (side == .left || presentation == nil)
         return PhoneTerminalPane(model: model, attachment: attachment, paneFocused: focused,
+                                 tabOverviewVisible: tabNavigation.showsList,
                                  peerName: peerName, onReturn: onReturn, onOpenURL: linkHandler,
                                  sharedKeyboardMode: keyboardMode, usesSharedKeyboard: isSplit,
                                  onKeyboardModeChange: { mode in
@@ -294,7 +348,7 @@ struct TerminalPage: View {
                 Section("terminal.split.right.terminal") {
                     ForEach(model.remoteTerminalTabs.filter { $0.id != primary.tabID }) { tab in
                         Button { openTerminal(tab.id) } label: {
-                            Label(L(.terminalTabNumberTitle(tab.number, tab.title)),
+                            Label(L(.terminalTabNumberTitle(tab.number, tabNavigation.item(tab, in: model).name)),
                                   systemImage: model.secondaryTerminal?.tabID == tab.id ? "checkmark" : "terminal")
                         }
                     }

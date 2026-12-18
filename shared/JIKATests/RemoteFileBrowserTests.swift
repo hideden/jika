@@ -242,8 +242,12 @@ final class RemoteFileBrowserTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(200))
             try click(row: 0, offset: 7, in: rows, window: window)
             try await waitUntil { rows.numberOfRows == 12 }
+            // NSTableView publishes its new row count before the disclosure
+            // buttons in the inserted rows have finished moving into place.
+            try await Task.sleep(for: .milliseconds(300))
             try click(row: 1, offset: 16 + 7, in: rows, window: window)
             try await waitUntil { rows.numberOfRows == 13 }
+            try await Task.sleep(for: .milliseconds(300))
             try click(row: 7, offset: 7, in: rows, window: window)
             try await waitUntil { rows.numberOfRows == 16 }
             let expanded = await listRequests(model)

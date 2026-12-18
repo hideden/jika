@@ -52,6 +52,31 @@
     // A remote terminal program may emit clipboard and hyperlink escape sequences.
     terminal.parser.registerOscHandler(52, () => true);
     terminal.parser.registerOscHandler(8, () => true);
+    // Window titles (OSC 0 / 2) are display hints for the local Mac sidebar.
+    // Leave the foreground process name and the shared tab catalog alone.
+    terminal.onTitleChange(value => {
+        if (host) notify({type: "windowTitle", value: value.length <= 512 ? value : ""});
+    });
+    // Only the PTY owner answers and tracks Program Status. Viewers get a
+    // catalog, so replaying a snapshot can never trigger a second alert.
+    terminal.parser.registerOscHandler(7501, body => {
+        if (host && body.length <= 4087) {
+            if (body.trim() === "?") input(encoder.encode("\x1b]7501;?\x1b\\"), true);
+            else notify({type: "programStatus", value: body});
+        }
+        return true;
+    });
+    terminal.parser.registerOscHandler(133, body => {
+        if (host && (body === "A" || body.startsWith("A;"))) notify({type: "programPrompt"});
+        return false;
+    });
+    terminal.parser.registerEscHandler({final: "c"}, () => {
+        if (host) {
+            notify({type: "windowTitle", value: ""});
+            notify({type: "programStatus", value: "state=clear"});
+        }
+        return false;
+    });
     const panel = document.getElementById("terminal");
     const viewport = document.createElement("div");
     viewport.className = "terminal-viewport";

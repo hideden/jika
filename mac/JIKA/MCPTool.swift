@@ -10,6 +10,9 @@ enum MCPTool: String, CaseIterable {
     case guestGet = "get_guest_exchange", guestInput = "enter_guest_exchange"
     case localCreate = "create_local_terminal", localList = "list_local_terminals"
     case localRead = "read_local_terminal", localInput = "write_local_terminal"
+    case localNotifications = "set_local_terminal_notifications"
+    case peerNotifications = "set_peer_notifications"
+    case notify = "send_notification"
     case powerGet = "get_sleep_prevention", powerSet = "set_sleep_prevention"
 
     var common: MCPCommonAccess? {
@@ -24,6 +27,9 @@ enum MCPTool: String, CaseIterable {
         case .localCreate: .localCreate
         case .localList, .localRead: .localRead
         case .localInput: .localInput
+        case .localNotifications: .localNotifications
+        case .peerNotifications: .peerNotifications
+        case .notify: .notify
         case .powerGet, .powerSet: .power
         default: nil
         }
@@ -56,7 +62,7 @@ enum MCPTool: String, CaseIterable {
 
     var description: String {
         switch self {
-        case .peers: "List paired devices, their stable peer IDs, live connection directions and allowed MCP tools."
+        case .peers: "List paired devices, IDs, connection directions, allowed tools, notifications_enabled, notification_delivery (push, live, waiting, blocked, off or unavailable) notification_preview_registered (active iPhone push with a preview key), and notification_actions (non-terminal tap targets supported)."
         case .connect: "Request a connection to a registered Mac."
         case .pairingQR: "Get a time-limited pairing QR for this Mac as ordered PNG frames. A recipient can pair using this invitation."
         case .pairingCode: "Get a time-limited pairing invitation code for this Mac."
@@ -64,7 +70,10 @@ enum MCPTool: String, CaseIterable {
         case .guestGet: "Get a guest invitation (qr or code), create or retrieve a manual offer, or retrieve a locally approved answer with its session_id."
         case .guestInput: "Enter a guest invitation (qr payload or code), a manual offer, or a manual answer for its session_id. Complete approvals in JIKA."
         case .localCreate: "Open a local JIKA shell on this Mac and return its tab_id."
-        case .localList: "List active local JIKA shells on this Mac and their tab IDs."
+        case .localList: "List active local JIKA shells, their tab IDs and notifications_enabled (per-tab bell)."
+        case .localNotifications: "Set the automatic notification bell for one local JIKA tab. Does not change recipients."
+        case .peerNotifications: "Set whether this Mac sends notifications to one Access Permissions device. This does not grant access to tools or enable notifications on the receiving device."
+        case .notify: "Send one notification to an enabled peer ID. Optional message is one line up to 320 UTF-8 bytes. On tap open home (default), screen, files, or an HTTP(S) URL in the JIKA browser on this Mac. To open an existing local shell, supply tab_id with open omitted or set to terminal. No shell is created or written to. Queued does not mean delivered."
         case .localRead: "Read the snapshot of a local JIKA shell by tab_id."
         case .localInput: "Send text to a local JIKA shell by tab_id. Set submit to append Return."
         case .powerGet: "Get JIKA sleep-prevention preferences on this Mac."
@@ -132,6 +141,12 @@ enum MCPTool: String, CaseIterable {
             fields["kind"]?["enum"] = ["qr", "code", "offer", "answer"]
             add("session_id", optional: true)
             if self == .guestInput { add("value") }
+        case .localNotifications: add("tab_id"); add("enabled", "boolean")
+        case .peerNotifications: add("peer_id"); add("enabled", "boolean")
+        case .notify:
+            add("peer_id"); add("message", optional: true); add("open", optional: true); add("tab_id", optional: true)
+            fields["open"]?["description"] = "home, terminal, screen, files, or a complete HTTP(S) URL. localhost means the sending Mac."
+            fields["tab_id"]?["description"] = "An existing local JIKA terminal tab ID. Only for terminal notifications."
         case .powerSet:
             add("enabled", "boolean", optional: true)
             add("mode", optional: true)

@@ -27,6 +27,16 @@ struct BrowserLoopbackOrigin: Hashable {
     init?(_ url: URL) throws {
         guard var name = url.host?.lowercased() else { throw URLError(.badURL) }
         if name.hasPrefix("["), name.hasSuffix("]") { name = String(name.dropFirst().dropLast()) }
+        guard try Self.isLoopbackHost(name) else { return nil }
+        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), let number = url.port,
+              let port = UInt16(exactly: number), port != 0 else { throw URLError(.unsupportedURL) }
+        self.host = name
+        self.port = port
+        secure = scheme == "https"
+    }
+
+    static func isLoopbackHost(_ host: String) throws -> Bool {
+        let name = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
         let exact = ["localhost", "127.0.0.1", "::1"].contains(name)
         if !exact {
             let bare = name.trimmingCharacters(in: CharacterSet(charactersIn: "."))
@@ -46,13 +56,9 @@ struct BrowserLoopbackOrigin: Hashable {
                     throw URLError(.unsupportedURL)
                 }
             }
-            return nil
+            return false
         }
-        guard let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), let number = url.port,
-              let port = UInt16(exactly: number), port != 0 else { throw URLError(.unsupportedURL) }
-        self.host = name
-        self.port = port
-        secure = scheme == "https"
+        return true
     }
 }
 

@@ -25,6 +25,13 @@ struct TerminalPerson: Codable, Equatable, Identifiable {
         var terminalEnabled: Bool?
         var terminalInputAllowed: Bool?
         var terminalImagePasteAllowed: Bool?
+        var terminalAlertGrant: APNSGateway.Envelope?
+        // nil preserves subscriptions granted before the Mac had a per-device switch.
+        // A refresh of the phone's token must never undo an explicit choice on this Mac.
+        var terminalNotificationsEnabled: Bool?
+        var receivesTerminalNotifications: Bool {
+            terminalNotificationsEnabled ?? (terminalAlertGrant != nil)
+        }
         // Store the physical display identity across launches, never fall back to another screen.
         var screenDisplayUUID: String?
         var screenControlAllowed: Bool?

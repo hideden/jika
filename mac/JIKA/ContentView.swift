@@ -41,6 +41,7 @@ struct MacUnifiedView: View {
     @ObservedObject var guestReception: MacGuestReception
     @ObservedObject var navigation: MacWorkspaceNavigation
     @ObservedObject private var terminalWorkspace: TerminalWorkspace
+    @AppStorage(MacWorkspaceTabLayout.key) private var tabLayout = MacWorkspaceTabLayout.top
     let terminalProfiles: TerminalProfileStore?
     let openTerminal: (SessionModel, String) -> Void
 
@@ -85,36 +86,43 @@ struct MacUnifiedView: View {
             }
     }
 
+    private var openWorkspaceTab: (UUID) -> Void {
+        { [weak terminalWorkspace, weak navigation] id in
+            guard let terminalWorkspace, let navigation else { return }
+            terminalWorkspace.selectTab(id)
+            navigation.page = .terminal
+        }
+    }
+
+    private func openLocalTab() {
+        terminalWorkspace.openLocal()
+        navigation.page = .terminal
+    }
+
     var body: some View {
+        let showsSidebar = tabLayout == .sidebar && terminalWorkspace.hasTabs
+        let openHome = { navigation.page = .home }
+        let openSettings = { navigation.showPreferences(navigation.preferences) }
         VStack(spacing: 0) {
-            MacWorkspaceBar(workspace: terminalWorkspace, page: navigation.page,
-                            openHome: { navigation.page = .home },
-                            openSettings: { navigation.showPreferences(navigation.preferences) },
-                            openTab: { [weak terminalWorkspace, weak navigation] id in
-                                guard let terminalWorkspace, let navigation else { return }
-                                terminalWorkspace.selectTab(id)
-                                navigation.page = .terminal
-                            }, newTab: {
-                                terminalWorkspace.openLocal()
-                                navigation.page = .terminal
-                            }) {
+            MacWorkspaceBar(workspace: terminalWorkspace, page: navigation.page, showsSidebar: showsSidebar,
+                            openHome: openHome, openSettings: openSettings,
+                            openTab: openWorkspaceTab, newTab: openLocalTab) {
                 MacConnectedDeviceBadge(model: model, guests: guestReception,
                                         openPermissions: navigation.showPermissions)
             }
-            ZStack {
-                // Keep terminal renderers and their scrollback attached while browsing home or settings.
-                TerminalWorkspaceView(workspace: terminalWorkspace, isVisible: navigation.page == .terminal,
-                                      profiles: terminalProfiles)
-                    .opacity(navigation.page == .terminal ? 1 : 0)
-                    .allowsHitTesting(navigation.page == .terminal)
-                    .accessibilityHidden(navigation.page != .terminal)
-                switch navigation.page {
-                case .home: home
-                case .settings: MacPreferencesView(section: $navigation.preferences, connections: connections.registered)
-                case .terminal: EmptyView()
+            GeometryReader { area in
+                HStack(spacing: 0) {
+                    if showsSidebar {
+                        MacWorkspaceSidebar(workspace: terminalWorkspace, page: navigation.page,
+                                            availableWidth: area.size.width, openHome: openHome, openSettings: openSettings,
+                                            openTab: openWorkspaceTab, newTab: openLocalTab)
+                    }
+                    workspaceContent
+                }
+                .overlay(alignment: .topTrailing) {
+                    if hostsTransports { MacTerminalNotificationBanner(notices: .shared) }
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .ignoresSafeArea(.container, edges: .top)
         .tint(JIKAStyle.accent)
@@ -224,6 +232,25 @@ struct MacUnifiedView: View {
                 if case .incomingPush = destination { destination = .permissions }
             }
         }
+    }
+
+    // Keep the same mount points across layout changes, home and settings so
+    // renderers, scrollback and remote tool state stay with their tabs.
+    private var workspaceContent: some View {
+        ZStack {
+            TerminalWorkspaceView(workspace: terminalWorkspace, isVisible: navigation.page == .terminal,
+                                  profiles: terminalProfiles)
+                .opacity(navigation.page == .terminal ? 1 : 0)
+                .allowsHitTesting(navigation.page == .terminal)
+                .accessibilityHidden(navigation.page != .terminal)
+            switch navigation.page {
+            case .home: home
+            case .settings: MacPreferencesView(section: $navigation.preferences, connections: connections.registered)
+            case .terminal: EmptyView()
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 
     private var home: some View {

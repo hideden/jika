@@ -13,11 +13,34 @@ enum BrowserWebsiteStore {
         return WKWebsiteDataStore(forIdentifier: identifier)
     }
 
+    // WebKit can reuse a previous server trust decision even after all proxy
+    // connections close. Never share a website data store across trust policies.
+    private static func profileKey(_ registration: UUID) -> String { "browser.ca.profiles." + registration.uuidString }
+
+    static func profile(for scope: BrowserTabStore, enabled: [String]) -> UUID {
+        guard !enabled.isEmpty else { return scope.registration }
+        let key = profileKey(scope.registration)
+        var profiles = scope.defaults.dictionary(forKey: key) as? [String: String] ?? [:]
+        let policy = enabled.sorted().joined(separator: ",")
+        if let value = profiles[policy], let id = UUID(uuidString: value), id != invalidIdentifier { return id }
+        let id = UUID()
+        profiles[policy] = id.uuidString
+        scope.defaults.set(profiles, forKey: key)
+        return id
+    }
+
+    static func profiles(for registration: UUID, defaults: UserDefaults) -> [UUID] {
+        let profiles = defaults.dictionary(forKey: profileKey(registration)) as? [String: String] ?? [:]
+        return [registration] + profiles.values.compactMap(UUID.init(uuidString:))
+    }
+
     static func retire(_ identifier: UUID, defaults: UserDefaults) {
         BrowserLocalGateway.retire(identifier)
+        BrowserAuthorities.forget(identifier, defaults: defaults)
         BrowserTabStore(registration: identifier, defaults: defaults).forget()
         var pending = Set(defaults.stringArray(forKey: pendingKey) ?? [])
-        pending.insert(identifier.uuidString)
+        pending.formUnion(profiles(for: identifier, defaults: defaults).map(\.uuidString))
+        defaults.removeObject(forKey: profileKey(identifier))
         defaults.set(Array(pending), forKey: pendingKey)
         resumeRemoval(in: defaults)
     }

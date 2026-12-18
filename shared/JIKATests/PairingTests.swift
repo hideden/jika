@@ -285,6 +285,11 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(reloaded.browserDataStoreIdentifier(for: first.fingerprint), firstID)
         XCTAssertEqual(reloaded.browserDataStoreIdentifier(for: second.fingerprint), secondID)
 
+        let scope = BrowserTabStore(registration: firstID, defaults: defaults)
+        let extra = BrowserWebsiteStore.profile(for: scope, enabled: ["A", "B"])
+        XCTAssertEqual(extra, BrowserWebsiteStore.profile(for: scope, enabled: ["B", "A"]))
+        XCTAssertNotEqual(extra, firstID)
+        XCTAssertNotEqual(extra, BrowserWebsiteStore.profile(for: scope, enabled: ["A"]))
         // Materialize the old profile in WebKit so removal checks the data on disk as well as the registry.
         let cookie = try XCTUnwrap(HTTPCookie(properties: [
             .domain: "example.invalid", .path: "/", .name: "login", .value: "old registration",
@@ -293,6 +298,7 @@ final class PairingTests: XCTestCase {
         do {
             let store = BrowserWebsiteStore.dataStore(for: firstID)
             await store.httpCookieStore.setCookie(cookie)
+            await BrowserWebsiteStore.dataStore(for: extra).httpCookieStore.setCookie(cookie)
             let identifiers = await WKWebsiteDataStore.allDataStoreIdentifiers
             XCTAssertTrue(identifiers.contains(firstID))
         }
@@ -303,7 +309,7 @@ final class PairingTests: XCTestCase {
         XCTAssertNotEqual(firstID, newID)
         XCTAssertEqual(local.browserDataStoreIdentifier(for: second.fingerprint), secondID)
         let deadline = ContinuousClock.now + .seconds(10)
-        while await WKWebsiteDataStore.allDataStoreIdentifiers.contains(firstID) {
+        while await WKWebsiteDataStore.allDataStoreIdentifiers.contains(where: { $0 == firstID || $0 == extra }) {
             guard ContinuousClock.now < deadline else { return XCTFail("Removed Mac still has a WebKit profile") }
             try await Task.sleep(for: .milliseconds(50))
         }

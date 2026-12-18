@@ -1578,6 +1578,105 @@ final class CloudExchangeTests: XCTestCase {
         }
     }
 
+    func testMacSidebarKeepsScreenBrowserAndFilesOnTheSameConnection() async throws {
+        let (viewer, host) = try devices(using: TestCloudMailbox(sharesAppleAccount: true), initiatorRole: .mac)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let shared = folder.appendingPathComponent("Studio")
+        try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try await withLoopbackDevices([viewer, host]) {
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            viewer.connectUsingCloud()
+            try await waitUntil({ viewer.terminalChannelReady && host.terminalChannelReady }, timeout: .seconds(25))
+            var captures = 0
+            host.setRegisteredScreenDisplay(CGMainDisplayID()) { _, _ in captures += 1 }
+            host.setBrowserAllowed(true, for: viewer.ownFingerprint)
+            try host.setSharedFolder(shared, access: .readWrite, for: viewer.ownFingerprint)
+            try await waitUntil { viewer.remoteScreenAvailable && viewer.browser.allowed && viewer.files.access == .readWrite }
+
+            let defaults = viewer.cloudPreferences
+            defaults.set("dark", forKey: JIKAStyle.appearancePreferenceKey)
+            let setup = SessionModel(role: .mac, identityProvider: { throw PairingError.missingPeer }, cloudPreferences: defaults)
+            let connections = MacConnections(setup: setup)
+            let workspace = connections.terminalWorkspace
+            let peer = TerminalWorkspace.RemotePeer(session: viewer, name: "Studio Mac")
+            let shellID = try XCTUnwrap(workspace.createLocalTerminalForPeer(in: shared, environment: [
+                "SHELL": "/bin/zsh", "HOME": folder.path, "ZDOTDIR": folder.path, "PATH": "/bin:/usr/bin"
+            ]))
+            let shell = try XCTUnwrap(workspace.localTerminals.first)
+            _ = try await shell.display.snapshot()
+            shell.display.append(Data("\u{1b}]2;JIKA · macOS\u{7}\u{1b}]7501;state=working\u{7}".utf8))
+            let browser = try XCTUnwrap(workspace.openTool(.browser, for: peer))
+            let page = try XCTUnwrap(browser.browserTabs?.selectedTab)
+            let files = try XCTUnwrap(workspace.openTool(.files, for: peer))
+            let screen = try XCTUnwrap(workspace.openTool(.screen, for: peer))
+            let navigation = MacWorkspaceNavigation()
+            navigation.page = .terminal
+            let name = "JIKA.Sidebar." + UUID().uuidString
+            let window = UnifiedWorkspaceWindow(workspace: workspace, navigation: navigation,
+                                                autosaveName: name, appearancePreferences: defaults) {
+                MacUnifiedView(model: setup, connections: connections, guestReception: MacGuestReception(preferences: defaults),
+                               navigation: navigation, openTerminal: { _, _ in })
+            }
+            defer {
+                workspace.closeAll()
+                window.close()
+                NSWindow.removeFrame(usingName: name + ".v2")
+            }
+            window.makeKeyAndOrderFront(nil)
+            try await waitUntil { captures == 1 && workspace.stripAnchor?.bounds.height == 32 }
+            let stream = try XCTUnwrap(viewer.registeredScreen)
+            let connection = try XCTUnwrap(viewer.connectedAt)
+            defaults.set("sidebar", forKey: MacWorkspaceTabLayout.key)
+            try await waitUntil { (workspace.stripAnchor?.bounds.height ?? 0) > 32 && shell.programStatus == .working }
+            XCTAssertEqual(workspace.selectedTabID, screen.id)
+            XCTAssertTrue(viewer.registeredScreen === stream)
+            try await attachWorkspacePreview(window, "shared-screen")
+            navigation.showPreferences(.general)
+            try await attachWorkspacePreview(window, "mixed-settings")
+            window.closePage()
+            XCTAssertEqual(workspace.selectedTabID, screen.id)
+            window.setContentSize(NSSize(width: 540, height: 380))
+            try await waitUntil { workspace.stripAnchor?.bounds.width == 180 }
+            try await attachWorkspacePreview(window, "shared-screen-compact")
+            workspace.selectTab(files.id)
+            try await attachWorkspacePreview(window, "files-compact")
+            workspace.selectTab(browser.id)
+            try await attachWorkspacePreview(window, "browser-compact")
+            defaults.set("top", forKey: MacWorkspaceTabLayout.key)
+            try await waitUntil { workspace.stripAnchor?.bounds.height == 32 }
+            XCTAssertTrue(browser.browserTabs?.selectedTab === page)
+            workspace.selectTab(screen.id)
+            XCTAssertTrue(viewer.registeredScreen === stream)
+            XCTAssertEqual(captures, 1)
+            XCTAssertEqual(viewer.connectedAt, connection)
+            XCTAssertEqual(workspace.tabs.map(\.id), [shellID, browser.id, files.id, screen.id])
+            XCTAssertEqual(shell.state, .active)
+            XCTAssertEqual(shell.programStatus, .working)
+
+            // The fixed sidebar button should present the same remote choices
+            // as the title bar without opening an extra local shell.
+            workspace.setRemotePeers([peer])
+            workspace.closeTab(files.id)
+            defaults.set("sidebar", forKey: MacWorkspaceTabLayout.key)
+            try await waitUntil { workspace.stripAnchor?.bounds.width == 180 && workspace.hasRemoteTabChoices }
+            let existing = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            try clickWorkspace(NSPoint(x: 26, y: 18), window: window)
+            @MainActor func picker() -> NSWindow? {
+                NSApp.windows.first { $0.isVisible && !existing.contains($0.windowNumber) && $0.frame.width >= 268 }
+            }
+            try await waitUntil { workspace.showingNewTabDestinations && picker() != nil }
+            let menu = try XCTUnwrap(picker())
+            try await attachWorkspacePreview(menu, "sidebar-destinations")
+            XCTAssertEqual(workspace.localTerminals.map(\.id), [shellID])
+            try clickWorkspace(NSPoint(x: menu.frame.width / 2, y: 34), window: menu)
+            try await waitUntil { !workspace.showingNewTabDestinations && workspace.selectedTab?.tool?.kind == .files }
+            XCTAssertEqual(workspace.tabs.count, 4)
+            XCTAssertEqual(viewer.connectedAt, connection)
+        }
+    }
+
     func testHiddenMacScreenTabClosesOnlyVideoAndReopensOnSelection() async throws {
         let (viewer, host) = try devices(using: TestCloudMailbox(sharesAppleAccount: true), initiatorRole: .mac)
         try await withLoopbackDevices([viewer, host]) {
@@ -3102,6 +3201,46 @@ extension CloudExchangeTests {
         }
     }
 
+    func testBrowserDistributesOnlyOfferedRootsAndRevokesLive() async throws {
+        let (viewer, host) = try devices(using: TestCloudMailbox())
+        let distribution = MacBrowserAuthorities(defaults: host.cloudPreferences)
+        let ca = try XCTUnwrap(BrowserAuthority(Data(BrowserAuthorityTests.root.utf8)))
+        XCTAssertNil(distribution.add(ca))
+        try await withLoopbackDevices([viewer, host]) {
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            viewer.connectUsingCloud()
+            try await waitUntil({ viewer.browser.tabStore != nil }, timeout: .seconds(25))
+            XCTAssertFalse(viewer.browser.allowed)
+            XCTAssertTrue(viewer.browser.offeredAuthorities.isEmpty)
+            host.setBrowserAllowed(true, for: viewer.ownFingerprint)
+            try await waitUntil { viewer.browser.allowed }
+            let tabs = RemoteBrowserTabs(session: viewer.browser)
+            defer { tabs.stop() }
+            let roots = try XCTUnwrap(tabs.authorities)
+            let gateway = BrowserLocalGateway.shared(for: viewer.browser)
+            let originalID = try XCTUnwrap(gateway.store.identifier)
+            let originalTab = tabs.selectedTab
+            XCTAssertEqual(roots.items.map(\.id), [ca.id])
+            XCTAssertEqual(roots.items.first?.enabled, false)
+            roots.setEnabled(true, id: ca.id)
+            XCTAssertEqual(roots.items.first?.enabled, true)
+            XCTAssertNotEqual(gateway.store.identifier, originalID)
+            XCTAssertFalse(originalTab === tabs.selectedTab)
+            distribution.remove(id: ca.id)
+            try await waitUntil { roots.items.isEmpty }
+            XCTAssertEqual(gateway.store.identifier, originalID)
+            XCTAssertTrue(viewer.browser.allowed)
+            XCTAssertNil(distribution.add(ca))
+            try await waitUntil { roots.items.first?.enabled == false }
+            host.setBrowserAllowed(false, for: viewer.ownFingerprint)
+            try await waitUntil { !viewer.browser.allowed }
+            XCTAssertTrue(viewer.browser.offeredAuthorities.isEmpty)
+            await viewer.reset()
+            await host.reset()
+        }
+    }
+
     func testBrowserTabsKeepTheirPagesAndShareTheConnectedMacsLocalhost() async throws {
         let (viewer, host) = try devices(using: TestCloudMailbox())
         let site = try BrowserPageTestServer()
@@ -3692,8 +3831,43 @@ extension CloudExchangeTests {
         XCTAssertEqual(rows.first?["enabled_tools"] as? [String], ["connect_peer"])
         let created = try decode(await call(.localCreate), as: [String:String].self)
         let tab = try XCTUnwrap(created["tab_id"])
-        let shells = try decode(await call(.localList), as: [[String:String]].self)
-        XCTAssertTrue(shells.contains { $0["tab_id"] == tab })
+        let shells = try decode(await call(.localList), as: [[String:Any]].self)
+        XCTAssertTrue(shells.contains { $0["tab_id"] as? String == tab && $0["notifications_enabled"] as? Bool == false })
+        let peerID = peer.ownFingerprint
+        let tabOn: [String: Any] = ["tab_id":tab, "enabled":true]
+        let peerOn: [String: Any] = ["peer_id":peerID, "enabled":true]
+        await expectFailure(.localNotifications, ["tab_id":tab, "enabled":1])
+        await expectFailure(.localNotifications, ["tab_id":UUID().uuidString, "enabled":true])
+        await expectFailure(.peerNotifications, peerOn)
+        XCTAssertTrue(setup.updateReceiverDevice(peerID) { $0.isListed = true })
+        let independent = try decode(await call(.peerNotifications, peerOn), as: [String: Any].self)
+        XCTAssertEqual(independent["notifications_enabled"] as? Bool, true)
+        XCTAssertNil(setup.terminalNotificationRoute(for: peerID), "Notifications do not grant access to terminals")
+        _ = try await call(.peerNotifications, ["peer_id":peerID, "enabled":false])
+        XCTAssertFalse(setup.receiverServices(for: peerID).terminalEnabled)
+        setup.setReceiverTerminalPermissions(enabled: true, allowsInput: false, for: peerID)
+        settings.update { $0.common.subtract([.localNotifications, .peerNotifications]) }
+        await expectFailure(.localNotifications, tabOn)
+        await expectFailure(.peerNotifications, peerOn)
+        settings.update { $0.common.insert(.localNotifications) }
+        _ = try await call(.localNotifications, tabOn)
+        XCTAssertTrue(workspace.activeLocalTerminals.first?.notificationsEnabled == true)
+        let updatedTabs = try decode(await call(.localList), as: [[String: Any]].self)
+        XCTAssertEqual(updatedTabs.first?["notifications_enabled"] as? Bool, true)
+        await expectFailure(.peerNotifications, peerOn)
+        settings.update { $0.common.insert(.peerNotifications) }
+        let subscribed = try decode(await call(.peerNotifications, peerOn), as: [String: Any].self)
+        XCTAssertEqual(subscribed["notifications_enabled"] as? Bool, true)
+        XCTAssertEqual(subscribed["notification_delivery"] as? String, "waiting")
+        XCTAssertFalse(setup.receiverServices(for: peerID).terminalInputAllowed)
+        let updatedPeers = try decode(await call(.peers), as: [[String: Any]].self)
+        XCTAssertEqual(updatedPeers.first?["notifications_enabled"] as? Bool, true)
+        XCTAssertEqual(updatedPeers.first?["notification_delivery"] as? String, "waiting")
+        _ = try await call(.localNotifications, ["tab_id":tab, "enabled":false])
+        XCTAssertTrue(workspace.activeLocalTerminals.first?.notificationsEnabled == false)
+        XCTAssertTrue(TerminalNotificationPreference(model: setup, peer: peerID).enabled)
+        _ = try await call(.peerNotifications, ["peer_id":peerID, "enabled":false])
+        XCTAssertFalse(TerminalNotificationPreference(model: setup, peer: peerID).enabled)
         let text = "JIKA_MCP_" + UUID().uuidString
         _ = try await call(.localInput, ["tab_id":tab, "text":"printf '%s\\n' '\(text)'", "submit":true])
         _ = try await call(.localInput, ["tab_id":tab, "text":"", "submit":true])
@@ -4831,6 +5005,511 @@ extension CloudExchangeTests {
             } catch {}
             await client.reset()
             await host.reset()
+        }
+    }
+}
+#endif
+
+#if os(iOS)
+extension CloudExchangeTests {
+    func testNotificationColdLaunchWaitsForPermissionAndOpensOnlySignedTab() async throws {
+        let mailbox = TestCloudMailbox(sharesAppleAccount: true)
+        let (phone, preferences) = try device()
+        let (mac, hostPreferences) = try device()
+        try phone.pair(with: mac.pairingCode)
+        try mac.pair(with: phone.pairingCode)
+        let directory = InMemoryPersonalDirectory()
+        let targetMac = PersonalDevice(id: mac.fingerprint, name: "Mac", kind: .mac)
+        _ = try await directory.register(targetMac)
+        func viewer() -> OutgoingConnections {
+            let setup = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: mailbox,
+                                     cloudPollInterval: .milliseconds(25), cloudPreferences: preferences,
+                                     personalDirectoryFactory: { directory }, pushRouteStore: TestPushRoutes())
+            setup.personalDevices = [targetMac]
+            return OutgoingConnections(setup: setup, localDiscovery: nil, resumePreferences: preferences)
+        }
+        let host = SessionModel(role: .mac, identityProvider: { mac }, cloudStore: mailbox,
+                                cloudPollInterval: .milliseconds(25), cloudPreferences: hostPreferences)
+        var first: OutgoingConnections? = viewer()
+        let setup = try XCTUnwrap(first?.setup)
+        let tabs = [TerminalTabInfo(id: UUID(), number: 1, title: "codex", status: .working),
+                    TerminalTabInfo(id: UUID(), number: 2, title: "claude", status: .permission)]
+        let grant = TerminalFrame.permission(true, allowsInput: false, supportsSplit: true, supportsAlerts: true)
+        var received: [TerminalFrame] = []
+        let forward = host.transport.onEvent
+        host.transport.onEvent = { event in
+            if case .terminal(let frame) = event { received.append(frame) }
+            forward?(event)
+        }
+        defer { host.transport.onEvent = forward }
+        func subscriptionRequest() -> (UUID, APNSGateway.Envelope?)? {
+            received.compactMap {
+                if case .alertSubscription(let id, let proof) = $0 { return (id, proof) }
+                return nil
+            }.last
+        }
+        try await withLoopbackDevices([setup, host]) {
+            let container = try XCTUnwrap(setup.transport.webView.superview)
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            setup.updatePushDeviceToken(Data(repeating: 42, count: 32))
+            let before = try XCTUnwrap(first?.connect(to: mac.fingerprint))
+            before.model.transport.webView.frame = CGRect(x: 0, y: 0, width: 80, height: 60)
+            container.addSubview(before.model.transport.webView)
+            try await waitUntil({ before.model.terminalChannelReady && host.terminalChannelReady }, timeout: .seconds(25))
+            try await host.transport.sendTerminal(.permission(true))
+            try await waitUntil { before.model.remoteTerminalAllowed }
+            XCTAssertFalse(before.model.supportsTerminalAlerts)
+            try await host.transport.sendTerminal(grant)
+            try await waitUntil { before.model.supportsTerminalAlerts }
+            XCTAssertNil(subscriptionRequest(), "Opt-in must be explicit")
+            XCTAssertFalse(before.model.terminalAlertsEnabled)
+            before.model.setTerminalAlerts(true)
+            try await waitUntil { subscriptionRequest() != nil }
+            let (id, proof) = try XCTUnwrap(subscriptionRequest())
+            let signed = try XCTUnwrap(proof)
+            let initial = try APNSGateway.terminalSubscription(signed, identity: mac, phone: phone.fingerprint)
+            defer { TerminalPreviewKeyStore.remove(initial) }
+            let previewID = TerminalNotificationPreview.keyID(for: initial)
+            let previewKey = try XCTUnwrap(TerminalPreviewKeyStore.read(previewID))
+            let manual = try TerminalTestPush.decode(APNSGateway.terminalAlertRequest(tab: tabs[0].id, status: .done,
+                                           phone: phone.fingerprint, grant: signed, identity: mac, message: "Subscribed"))
+            let encrypted = try XCTUnwrap(manual.preview)
+            XCTAssertEqual(try TerminalNotificationPreview.open(encrypted, signal: manual.signal,
+                                                               key: TerminalPreviewKeyStore.read), "Subscribed")
+            @MainActor func tap(_ tab: UUID) throws -> OutgoingConnections.AlertTap {
+                let request = try APNSGateway.terminalAlertRequest(tab: tab, status: .permission,
+                                                                  phone: phone.fingerprint, grant: signed, identity: mac)
+                let push = try TerminalTestPush.decode(request)
+                return try XCTUnwrap(OutgoingConnections.AlertTap(["kind": push.kind, "s": push.signal]))
+            }
+            let alert = try tap(tabs[1].id)
+            let other = try tap(tabs[0].id)
+            let missing = try tap(UUID())
+            XCTAssertNil(setup.verifiedTerminalAlert(signal: alert.signal, kind: alert.kind))
+            try await host.transport.sendTerminal(.alertResult(id: UUID(), accepted: true))
+            try await host.transport.sendTerminal(.alertResult(id: id, accepted: true))
+            try await waitUntil { before.model.terminalAlertsEnabled }
+            XCTAssertNotNil(setup.verifiedTerminalAlert(signal: alert.signal, kind: alert.kind))
+            XCTAssertNil(setup.verifiedTerminalAlert(signal: alert.signal, kind: "terminal-done"))
+            first?.clientWillResignActive()
+            first?.clientDidEnterBackground()
+            first = nil
+            await before.model.reset()
+            try await waitUntil { host.phase == .ended }
+            received.removeAll()
+
+            let relaunched = viewer()
+            relaunched.setup.stunAddress = setup.stunAddress
+            relaunched.setup.personalDevices = []
+            let notifications = NotificationCenter()
+            let lifecycle = PhoneConnectionLifecycle(connections: relaunched, notifications: notifications)
+            notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+            XCTAssertNil(relaunched.followTerminalAlert(alert))
+            XCTAssertTrue(relaunched.links.isEmpty)
+            relaunched.pendingAlertTap = alert
+            preferences.set(true, forKey: "phone.appLock.enabled")
+            var unlock: PhoneAppLock.Reply?
+            let lock = PhoneAppLock(defaults: preferences, evaluate: { _, _, reply in unlock = reply })
+            let root = ContentView(connections: relaunched, lifecycle: lifecycle, appLock: lock)
+                .environment(\.scenePhase, .active)
+            let controller = UIHostingController(rootView: root)
+            let window = UIWindow(windowScene: try XCTUnwrap(container.window?.windowScene))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                relaunched.setup.stopPersonalDiscovery()
+            }
+            lock.scenePhaseChanged(.active)
+            window.layoutIfNeeded()
+            XCTAssertTrue(lock.isShielded)
+            XCTAssertTrue(relaunched.links.isEmpty)
+            XCTAssertEqual(relaunched.pendingAlertTap, alert)
+            try XCTUnwrap(unlock)(.success(()))
+            try await waitUntil { relaunched.link(for: mac.fingerprint) != nil }
+            let after = try XCTUnwrap(relaunched.link(for: mac.fingerprint))
+            try await waitUntil({ after.model.terminalChannelReady && host.terminalChannelReady }, timeout: .seconds(25))
+            XCTAssertNil(controller.presentedViewController)
+            XCTAssertEqual(after.model.alertTabState(tabs[1].id), .waitingForPermission)
+            try await host.transport.sendTerminal(grant)
+            try await waitUntil { received.contains(.requestAlertTabs) }
+            XCTAssertFalse(received.contains(.requestTabs), "Checking a notification must not create a shell")
+            XCTAssertNil(controller.presentedViewController)
+            try await host.transport.sendTerminal(.tabs(tabs))
+            try await waitUntil { controller.presentedViewController != nil && after.model.selectedRemoteTerminalTabID == tabs[1].id }
+            XCTAssertFalse(after.model.remoteTerminalInputAllowed)
+            XCTAssertEqual(after.model.remoteTerminalTabs, tabs)
+            XCTAssertTrue(after.model.terminalAlertsEnabled)
+            XCTAssertEqual(TerminalPreviewKeyStore.read(previewID), previewKey, "Disconnecting does not revoke previews")
+            XCTAssertFalse(after.model.openAlertTab(UUID()))
+            XCTAssertEqual(after.model.selectedRemoteTerminalTabID, tabs[1].id)
+            XCTAssertFalse(received.contains { if case .openTab(_, let tab, _, _, _, _) = $0 { return tab != tabs[1].id }; return false })
+
+            let cover = try XCTUnwrap(controller.presentedViewController)
+            try await waitUntil { cover.viewIfLoaded?.window != nil && !cover.isBeingPresented }
+            let bar = UIGraphicsImageRenderer(size: CGSize(width: window.bounds.width, height: 136)).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let preview = XCTAttachment(image: bar)
+            preview.name = "Terminal notifications – iPhone tabs"
+            preview.lifetime = .keepAlways
+            add(preview)
+
+            relaunched.pendingAlertTap = other
+            try await waitUntil {
+                controller.presentedViewController === cover && relaunched.pendingAlertTap == nil &&
+                    after.model.selectedRemoteTerminalTabID == tabs[0].id
+            }
+            try await waitUntil { controller.presentedViewController?.isBeingPresented == false }
+            relaunched.pendingAlertTap = missing
+            try await waitUntil { relaunched.pendingAlertTap == nil && cover.presentedViewController is UIAlertController }
+            XCTAssertTrue(controller.presentedViewController === cover)
+            XCTAssertEqual(cover.presentedViewController?.title, L("terminal.alerts.closed"))
+            XCTAssertEqual(after.model.selectedRemoteTerminalTabID, tabs[0].id,
+                           "A stale alert must not open a fallback tab")
+            // A valid alert while another modal is still displayed must
+            // wait for dismissal, without replaying an old destination.
+            relaunched.pendingAlertTap = try tap(tabs[1].id)
+            try await waitUntil { cover.presentedViewController == nil }
+            try await waitUntil { relaunched.pendingAlertTap == nil }
+            XCTAssertTrue(controller.presentedViewController === cover)
+            XCTAssertEqual(after.model.selectedRemoteTerminalTabID, tabs[1].id)
+            XCTAssertFalse(received.contains(.requestTabs))
+            XCTAssertEqual(mailbox.offers.count, 2, "Warm taps reuse the current connection")
+            received.removeAll()
+            relaunched.setup.updatePushDeviceToken(Data(repeating: 43, count: 32))
+            after.model.usePushRegistration(from: relaunched.setup)
+            try await waitUntil { subscriptionRequest() != nil }
+            let (renew, replacement) = try XCTUnwrap(subscriptionRequest())
+            let updated = try XCTUnwrap(replacement)
+            XCTAssertNotEqual(updated, signed)
+            XCTAssertEqual(try APNSGateway.terminalSubscription(updated, identity: mac, phone: phone.fingerprint),
+                           try APNSGateway.terminalSubscription(signed, identity: mac, phone: phone.fingerprint))
+            relaunched.setup.updatePushDeviceToken(Data(repeating: 44, count: 32))
+            after.model.usePushRegistration(from: relaunched.setup)
+            try await host.transport.sendTerminal(.alertResult(id: renew, accepted: true))
+            try await waitUntil { subscriptionRequest()?.0 != renew }
+            let (latestID, latestProof) = try XCTUnwrap(subscriptionRequest())
+            XCTAssertNotEqual(try XCTUnwrap(latestProof), updated)
+            try await host.transport.sendTerminal(.alertResult(id: latestID, accepted: true))
+            try await waitUntil { !after.model.savingTerminalAlerts }
+            received.removeAll()
+            after.model.setTerminalAlerts(false)
+            try await waitUntil { subscriptionRequest() != nil }
+            let (cancel, empty) = try XCTUnwrap(subscriptionRequest())
+            XCTAssertNil(empty)
+            try await host.transport.sendTerminal(.alertResult(id: cancel, accepted: true))
+            try await waitUntil { !after.model.terminalAlertsEnabled && !after.model.savingTerminalAlerts }
+            XCTAssertNil(relaunched.followTerminalAlert(alert), "Old notifications cannot re-open a revoked subscription")
+            XCTAssertNil(TerminalPreviewKeyStore.read(previewID))
+            XCTAssertThrowsError(try TerminalNotificationPreview.open(encrypted, signal: manual.signal,
+                                                                     key: TerminalPreviewKeyStore.read))
+            received.removeAll()
+            after.model.setTerminalAlerts(true)
+            try await waitUntil { subscriptionRequest() != nil }
+            let (newID, newProof) = try XCTUnwrap(subscriptionRequest())
+            let next = try XCTUnwrap(newProof)
+            let renewed = try APNSGateway.terminalSubscription(next, identity: mac, phone: phone.fingerprint)
+            defer { TerminalPreviewKeyStore.remove(renewed) }
+            let newKey = try XCTUnwrap(TerminalPreviewKeyStore.read(TerminalNotificationPreview.keyID(for: renewed)))
+            XCTAssertNotEqual(newKey.publicKey, previewKey.publicKey)
+            XCTAssertNotEqual(try APNSGateway.terminalSubscription(next, identity: mac, phone: phone.fingerprint),
+                              try APNSGateway.terminalSubscription(signed, identity: mac, phone: phone.fingerprint))
+            try await host.transport.sendTerminal(.alertResult(id: newID, accepted: true))
+            try await waitUntil { after.model.terminalAlertsEnabled }
+            XCTAssertNil(relaunched.followTerminalAlert(alert), "Re-subscribing must not restore old notifications")
+
+            @MainActor func actionTap(_ action: NotificationDestination) throws -> OutgoingConnections.AlertTap {
+                let request = try APNSGateway.terminalAlertRequest(tab: nil, status: .done, phone: phone.fingerprint,
+                                                                   grant: next, identity: mac, action: action)
+                let push = try TerminalTestPush.decode(request)
+                return try XCTUnwrap(OutgoingConnections.AlertTap(["kind":push.kind, "s":push.signal]))
+            }
+            @MainActor func snapshot(_ name: String) {
+                let image = UIGraphicsImageRenderer(size: window.bounds.size).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let attachment = XCTAttachment(image: image)
+                attachment.name = name
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+            // Open the dashboard instead of reactivating a previous shell. A
+            // separate grant controls notifications even when shell access is off.
+            received.removeAll()
+            relaunched.pendingAlertTap = try actionTap(.home)
+            try await waitUntil { controller.presentedViewController == nil && relaunched.pendingAlertTap == nil }
+            try await host.transport.sendTerminal(.permission(false, supportsAlerts: true))
+            try await waitUntil { !after.model.remoteTerminalAllowed && after.model.supportsTerminalAlerts }
+            XCTAssertTrue(after.model.terminalAlertsEnabled)
+            let folder = UUID()
+            relaunched.pendingAlertTap = try actionTap(.files)
+            try await waitUntil { relaunched.pendingAlertTap == nil }
+            XCTAssertNil(controller.presentedViewController, "A tap cannot grant access to files")
+            try await host.transport.sendFileFrame(.permission(grant: folder, access: .readOnly, name: "Demo"))
+            try await waitUntil { after.model.files.hasFolder(folder) && controller.presentedViewController?.isBeingPresented == false }
+            snapshot("Notification – shared folders")
+            relaunched.pendingAlertTap = try actionTap(.home)
+            try await waitUntil { controller.presentedViewController == nil && relaunched.pendingAlertTap == nil }
+            let registration = try XCTUnwrap(after.model.browserDataStoreIdentifier)
+            let key = PeerPresentationPolicy.key(for: registration, browser: true)
+            preferences.set(PeerPresentationPolicy.ask.rawValue, forKey: key)
+            try await host.transport.sendBrowserFrame(.permission(grant: UUID(), secureLoopback: true))
+            try await waitUntil { after.model.browser.allowed }
+            let browser = try actionTap(.browser("http://localhost:3000/demo"))
+            snapshot("Notification – device home")
+            relaunched.pendingAlertTap = browser
+            try await waitUntil { controller.presentedViewController?.isBeingPresented == false && relaunched.pendingAlertTap == nil }
+            snapshot("Notification – browser confirmation")
+            relaunched.pendingAlertTap = try actionTap(.home)
+            try await waitUntil { controller.presentedViewController == nil && relaunched.pendingAlertTap == nil }
+            preferences.set(PeerPresentationPolicy.deny.rawValue, forKey: key)
+            relaunched.pendingAlertTap = try actionTap(.browser("http://localhost:3000/private"))
+            try await waitUntil { relaunched.pendingAlertTap == nil }
+            try await Task.sleep(for: .milliseconds(350))
+            XCTAssertNil(controller.presentedViewController, "Browser display policy must also apply on tap")
+            XCTAssertFalse(received.contains(.requestAlertTabs))
+            XCTAssertFalse(received.contains(.requestTabs))
+            XCTAssertFalse(received.contains { if case .createTab = $0 { return true }; return false })
+            XCTAssertEqual(mailbox.offers.count, 2)
+            await relaunched.disconnect(mac.fingerprint)
+            try await waitUntil { host.phase == .ended }
+            received.removeAll()
+
+            // Tapping a screen notification when disconnected must reconnect
+            // only to its sender and wait for a new screen-sharing grant.
+            let screenTap = try actionTap(.screen)
+            XCTAssertNil(relaunched.link(for: mac.fingerprint))
+            relaunched.pendingAlertTap = screenTap
+            try await waitUntil { relaunched.link(for: mac.fingerprint) != nil }
+            let fresh = try XCTUnwrap(relaunched.link(for: mac.fingerprint))
+            try await waitUntil({ fresh.model.terminalChannelReady && host.terminalChannelReady }, timeout: .seconds(25))
+            try await host.transport.sendTerminal(.permission(false, supportsAlerts: true))
+            try await waitUntil { fresh.model.supportsTerminalAlerts }
+            XCTAssertNil(fresh.model.registeredScreen)
+            XCTAssertNil(controller.presentedViewController)
+            try await host.transport.setRegisteredScreenGrant(UUID())
+            try await waitUntil { fresh.model.registeredScreen != nil && controller.presentedViewController != nil }
+            XCTAssertFalse(fresh.model.remoteTerminalAllowed)
+            XCTAssertEqual(mailbox.offers.count, 3)
+            XCTAssertFalse(received.contains(.requestTabs))
+            XCTAssertFalse(received.contains(.requestAlertTabs))
+            try await host.transport.setRegisteredScreenGrant(nil)
+            try await waitUntil { fresh.model.registeredScreen == nil && controller.presentedViewController == nil }
+            await relaunched.disconnect(mac.fingerprint)
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+extension CloudExchangeTests {
+    func testHostReportsPTYStatusAndSendsOnlySubscribedAlertsEvenAfterDisconnect() async throws {
+        let mailbox = TestCloudMailbox()
+        let (phone, preferences) = try device(), (mac, hostPreferences) = try device()
+        try phone.pair(with: mac.pairingCode)
+        try mac.pair(with: phone.pairingCode)
+        let viewer = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: mailbox,
+                                  cloudPollInterval: .milliseconds(25), cloudPreferences: preferences,
+                                  pushRouteStore: TestPushRoutes())
+        let host = SessionModel(role: .mac, identityProvider: { mac }, cloudStore: mailbox,
+                                cloudPollInterval: .milliseconds(25), cloudPreferences: hostPreferences,
+                                pushRouteStore: TestPushRoutes())
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let terminal = LocalTerminalSession(directory: directory)
+        defer { terminal.close() }
+        var requests: [URLRequest] = [], prepared = 0
+        host.onPrepareLocalTerminal = { prepared += 1 }
+        host.terminalAlertSender.send = { requests.append($0) }
+        var received: [TerminalFrame] = []
+        let forward = viewer.transport.onEvent
+        viewer.transport.onEvent = { event in
+            if case .terminal(let frame) = event { received.append(frame) }
+            forward?(event)
+        }
+        defer { viewer.transport.onEvent = forward }
+        let subscription = UUID()
+        let proof = try APNSGateway.terminalGrant(identity: phone, mac: mac.fingerprint,
+                                                 local: (String(repeating: "11", count: 32), "sandbox"),
+                                                 subscription: subscription)
+        try await withLoopbackDevices([viewer, host]) {
+            host.setReceiverTerminalPermissions(enabled: true, allowsInput: false, for: phone.fingerprint)
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            viewer.connectUsingCloud()
+            try await waitUntil({ viewer.remoteTerminalAllowed && host.terminalChannelReady }, timeout: .seconds(25))
+            XCTAssertFalse(viewer.remoteTerminalInputAllowed)
+            XCTAssertTrue(received.contains { if case .permission(true, _, _, _, true) = $0 { return true }; return false })
+            try await viewer.transport.sendTerminal(.requestAlertTabs)
+            try await waitUntil { viewer.remoteTerminalTabsAvailable }
+            XCTAssertTrue(viewer.remoteTerminalTabs.isEmpty)
+            XCTAssertEqual(prepared, 0)
+            let badID = UUID(), subscribe = UUID()
+            let forged = APNSGateway.Envelope(body: proof.body, signature: String(repeating: "a", count: 86))
+            try await viewer.transport.sendTerminal(.alertSubscription(id: badID, grant: forged))
+            try await waitUntil { received.contains(.alertResult(id: badID, accepted: false)) }
+            try await viewer.transport.sendTerminal(.alertSubscription(id: subscribe, grant: proof))
+            try await waitUntil { received.contains(.alertResult(id: subscribe, accepted: true)) }
+            XCTAssertEqual(host.terminalPerson(for: phone.fingerprint)?.devices.first?.terminalAlertGrant, proof)
+            XCTAssertFalse(terminal.notificationsEnabled)
+            XCTAssertNil(host.terminalNotificationRoute(for: phone.fingerprint))
+            host.setReceiverTerminalNotifications(true, for: phone.fingerprint)
+            XCTAssertEqual(host.terminalNotificationRoute(for: phone.fingerprint), .phone(proof))
+            terminal.notificationsEnabled = true
+            terminal.start(environment: ["SHELL": "/bin/sh", "HOME": directory.path, "PATH": "/usr/bin:/bin",
+                                         "ENV": "/dev/null", "HISTFILE": "/dev/null", "PS1": "> ", "LC_CTYPE": "UTF-8"])
+            XCTAssertEqual(terminal.state, .active)
+            host.setLocalTerminals([terminal])
+            try await waitUntil { viewer.remoteTerminalTabs.first?.id == terminal.id }
+            @MainActor func report(_ body: String) {
+                terminal.sendInput(Data("printf '\\033]7501;\(body)\\007'\n".utf8))
+            }
+            report("app=codex:state=working")
+            try await waitUntil { viewer.remoteTerminalTabs.first?.status == .working }
+            XCTAssertTrue(requests.isEmpty)
+            report("app=codex:state=blocked:kind=permission")
+            report("app=codex:state=blocked:kind=permission:progress=5")
+            try await waitUntil { viewer.remoteTerminalTabs.first?.status == .permission && requests.count == 1 }
+            let first = try TerminalTestPush.decode(requests[0])
+            let alert = try APNSGateway.readTerminalAlert(signal: first.signal, kind: first.kind, identity: phone)
+            XCTAssertEqual(alert.status, .permission)
+            XCTAssertEqual(alert.subscription, subscription)
+            XCTAssertEqual(alert.tab, terminal.id)
+            report("app=codex:state=working")
+            try await waitUntil { viewer.remoteTerminalTabs.first?.status == .working }
+            await viewer.reset()
+            try await waitUntil { host.phase == .ended }
+            report("app=codex:state=done")
+            try await waitUntil { requests.count == 2 }
+            let second = try TerminalTestPush.decode(requests[1])
+            XCTAssertEqual(second.kind, "terminal-done")
+            XCTAssertEqual(terminal.programStatus, .done)
+            report("app=claude-code:state=blocked:kind=question")
+            try await waitUntil { terminal.programStatus == .question }
+            host.setReceiverTerminalEnabled(false, for: phone.fingerprint)
+            try await Task.sleep(for: .milliseconds(850))
+            XCTAssertEqual(requests.count, 2, "Revoking terminal access must cancel a pending banner")
+        }
+    }
+}
+#endif
+
+#if os(macOS)
+extension CloudExchangeTests {
+    func testMacAlertsUseOnlyTheCurrentAuthorizedConnectionAndReturnToTheExactShell() async throws {
+        let store = TestCloudMailbox(sharesAppleAccount: true)
+        let (setup, host) = try devices(using: store, initiatorRole: .mac)
+        setup.personalDevices = [PersonalDevice(id: host.ownFingerprint, name: "Host", kind: .mac)]
+        let connections = MacConnections(setup: setup)
+        let viewer = connections.terminalWorkspace, sibling = viewer.makeSibling(), hosted = TerminalWorkspace(model: host)
+        defer { viewer.closeAll(); sibling.closeAll(); hosted.closeAll() }
+        let environment = ["SHELL": "/bin/sh", "PATH": "/bin:/usr/bin", "HISTFILE": "/dev/null", "ENV": "/dev/null"]
+        _ = try XCTUnwrap(hosted.createLocalTerminalForPeer(environment: environment))
+        let target = try XCTUnwrap(hosted.createLocalTerminalForPeer(environment: environment))
+        let terminal = try XCTUnwrap(hosted.localTerminals.last)
+        var received = [TerminalNotice](), local = [TerminalNotice]()
+        host.onLocalTerminalAlert = { local.append($0) }
+        host.terminalAlertSender.send = { _ in XCTFail("An alert to a Mac cannot go through the Worker") }
+        connections.registered.onLiveTerminalAlert = { link, notice in
+            XCTAssertEqual(link.id, host.ownFingerprint)
+            received.append(notice)
+        }
+        let peer = setup.ownFingerprint
+        host.setReceiverTerminalPermissions(enabled: true, allowsInput: false, for: peer)
+        host.cloudPreferences.set(false, forKey: ConnectionRoute.apns.preferenceKey)
+        setup.cloudPreferences.set(false, forKey: ConnectionRoute.apns.preferenceKey)
+        host.enableConcurrentRegisteredReception()
+        try await withLoopbackDevices([setup, host]) {
+            host.enableAutomaticCloudListening()
+            defer { host.stopCloudListening() }
+            let container = try XCTUnwrap(setup.transport.webView.superview)
+            let link = try XCTUnwrap(connections.registered.connect(to: host.ownFingerprint))
+            container.addSubview(link.model.transport.webView)
+            try await waitUntil({
+                for child in host.incomingRegisteredSessions where child.transport.webView.superview == nil {
+                    container.addSubview(child.transport.webView)
+                }
+                return link.model.remoteTerminalAllowed && link.model.canReceiveLiveTerminalAlert
+            }, timeout: .seconds(25))
+            XCTAssertFalse(link.model.remoteTerminalInputAllowed)
+            XCTAssertNil(host.terminalNotificationRoute(for: peer))
+            XCTAssertTrue(host.setReceiverTerminalNotifications(true, for: peer))
+            try await waitUntil { host.terminalNotificationRoute(for: peer) != nil }
+            // Session-local channel tokens differ at the two ends of the connection.
+            let hostRoute = try XCTUnwrap(host.terminalNotificationRoute(for: peer))
+            let channel = link.model.liveAlertChannel
+            @MainActor func report(_ body: String) {
+                terminal.display.append(Data("\u{1b}]7501;\(body)\u{7}".utf8))
+            }
+            report("app=codex:state=blocked:kind=permission")
+            try await waitUntil { terminal.programStatus == .permission }
+            try await Task.sleep(for: .milliseconds(775))
+            XCTAssertTrue(received.isEmpty && local.isEmpty, "The bell starts off even for subscribed peers")
+            terminal.notificationsEnabled = true
+            report("app=codex:state=working")
+            report("app=codex:state=done")
+            try await waitUntil { local.count == 1 && received.count == 1 }
+            XCTAssertEqual(received, local)
+            XCTAssertEqual(received.first?.tab, target)
+            XCTAssertFalse(link.model.remoteTerminalTabsAvailable)
+            let opened = await viewer.revealLiveNotification(target, from: link.model, channel: channel, name: link.name)
+            XCTAssertTrue(opened)
+            XCTAssertEqual(viewer.selectedTab?.remote?.shell?.id, target)
+            let id = try XCTUnwrap(viewer.selectedTabID)
+            XCTAssertTrue(viewer.transferTab(id, to: sibling, at: 0))
+            var activations = 0
+            sibling.onActivate = { activations += 1 }
+            let next = TerminalNotice(tab: target, status: .done, message: "Only on the connected Mac")
+            let count = try await host.notifyTerminalOnce(next, target: peer)
+            XCTAssertEqual(count, 1)
+            try await waitUntil { received.last == next }
+            XCTAssertEqual(local.count, 1)
+            let moved = await viewer.revealLiveNotification(target, from: link.model, channel: channel, name: link.name)
+            XCTAssertTrue(moved)
+            XCTAssertEqual(activations, 1)
+            XCTAssertEqual(sibling.selectedTab?.remote?.shell?.id, target)
+            let unknown = await viewer.revealLiveNotification(UUID(), from: link.model, channel: channel, name: link.name)
+            XCTAssertFalse(unknown)
+            XCTAssertEqual(activations, 1)
+            host.setReceiverTerminalNotifications(false, for: peer)
+            report("app=claude-code:state=blocked:kind=question")
+            try await waitUntil { local.count == 2 }
+            XCTAssertEqual(received.count, 2)
+            host.setReceiverTerminalNotifications(true, for: peer)
+            report("app=claude-code:state=blocked:kind=permission")
+            try await waitUntil { terminal.programStatus == .permission }
+            terminal.notificationsEnabled = false
+            terminal.notificationsEnabled = true
+            try await Task.sleep(for: .milliseconds(800))
+            XCTAssertEqual(local.count, 2)
+            XCTAssertEqual(received.count, 2)
+            // A non-terminal message uses the encrypted live channel, even
+            // with all shell access removed. It cannot resurrect a connection.
+            host.setReceiverTerminalPermissions(enabled: false, allowsInput: false, for: peer)
+            try await waitUntil { !link.model.remoteTerminalAllowed }
+            XCTAssertNil(host.terminalNotificationRoute(for: peer))
+            XCTAssertEqual(host.terminalNotificationRoute(for: peer, action: .home), hostRoute)
+            let home = TerminalNotice(action: .home, message: "Select a tool")
+            let homeCount = try await host.notifyTerminalOnce(home, target: peer)
+            XCTAssertEqual(homeCount, 1)
+            try await waitUntil { received.last == home }
+            XCTAssertEqual(received.count, 3)
+            XCTAssertFalse(link.model.canReceiveLiveTerminalAlert)
+            XCTAssertTrue(link.model.canReceiveLiveNotice)
+            host.setReceiverTerminalPermissions(enabled: true, allowsInput: false, for: peer)
+            try await waitUntil { link.model.remoteTerminalAllowed }
+            await connections.registered.disconnect(link.id)
+            try await waitUntil { host.terminalNotificationRoute(for: peer) == nil }
+            let stale = await viewer.revealLiveNotification(target, from: link.model, channel: channel, name: link.name)
+            XCTAssertFalse(stale, "A notification must not reconnect a disconnected Mac")
+            report("app=claude-code:state=done")
+            try await waitUntil { local.count == 3 }
+            XCTAssertEqual(received.count, 3)
+            XCTAssertNil(host.terminalNotificationRoute(for: peer, action: .home))
+            XCTAssertEqual(TerminalNotificationPreference(model: host, peer: peer).delivery, .waiting)
         }
     }
 }

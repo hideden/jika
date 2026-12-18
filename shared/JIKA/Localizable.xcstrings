@@ -1,6 +1,856 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "mcp.common.notify": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send a notification to a device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末に通知を送信"
+          }
+        }
+      }
+    },
+    "command.notify": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send this notification?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この通知を送信しますか？"
+          }
+        }
+      }
+    },
+    "command.notify.all": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac and eligible devices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacと受信可能な端末"
+          }
+        }
+      }
+    },
+    "command.notify.remote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eligible remote devices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "受信可能なリモート端末"
+          }
+        }
+      }
+    },
+    "command.field.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Message"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本文"
+          }
+        }
+      }
+    },
+    "command.field.open": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open on tap"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップ時に開くもの"
+          }
+        }
+      }
+    },
+    "notification.terminal.notice": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to open JIKA."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップしてJIKAを開く"
+          }
+        }
+      }
+    },
+    "notification.open.home": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to open this Mac in JIKA."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップしてMacの操作を選ぶ"
+          }
+        }
+      }
+    },
+    "notification.open.screen": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to open Screen Sharing."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップして画面共有を開く"
+          }
+        }
+      }
+    },
+    "notification.open.files": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to open shared folders."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップして共有フォルダを開く"
+          }
+        }
+      }
+    },
+    "notification.open.browser": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to open the JIKA browser."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タップしてJIKAブラウザを開く"
+          }
+        }
+      }
+    },
+    "mcp.common.localnotifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change local tab notification bells"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ローカルタブの通知を変更"
+          }
+        }
+      }
+    },
+    "mcp.common.peernotifications": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change notification recipients"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知の送信先を変更"
+          }
+        }
+      }
+    },
+    "command.notification.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send notifications to this device?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末に通知を送信しますか？"
+          }
+        }
+      }
+    },
+    "command.notification.disable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop sending notifications to this device?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末への通知を停止しますか？"
+          }
+        }
+      }
+    },
+    "terminal.bell.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on notifications for this tab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このタブの通知をオンにする"
+          }
+        }
+      }
+    },
+    "terminal.bell.disable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn off notifications for this tab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このタブの通知をオフにする"
+          }
+        }
+      }
+    },
+    "terminal.bell.on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン"
+          }
+        }
+      }
+    },
+    "terminal.bell.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ"
+          }
+        }
+      }
+    },
+    "terminal.bell.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notify this Mac and enabled devices when a task finishes or needs attention."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了や承認待ちを、このMacと通知先の端末に知らせます。"
+          }
+        }
+      }
+    },
+    "terminal.bell.local": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMac"
+          }
+        }
+      }
+    },
+    "terminal.recipient.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send alerts"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知を送る"
+          }
+        }
+      }
+    },
+    "terminal.recipient.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Alerts pending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知先・待機中"
+          }
+        }
+      }
+    },
+    "terminal.recipient.needs.access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow terminal access to send notifications to this device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末に通知を送るにはターミナルの閲覧または入力を許可してください。"
+          }
+        }
+      }
+    },
+    "terminal.recipient.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send notifications while this Mac is connected. Access to each tool is checked separately."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続中のMacに通知を送ります。各機能を開くには、その機能の許可が必要です。"
+          }
+        }
+      }
+    },
+    "terminal.recipient.phone": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable notifications from this Mac on the iPhone to receive notifications even when disconnected."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhoneでも「このMacからの通知」をオンにすると、切断中も通知が届きます。"
+          }
+        }
+      }
+    },
+    "terminal.status.idle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Idle"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待機中"
+          }
+        }
+      }
+    },
+    "terminal.status.working": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "作業中"
+          }
+        }
+      }
+    },
+    "terminal.status.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "入力待ち"
+          }
+        }
+      }
+    },
+    "terminal.status.permission": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Approval"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認待ち"
+          }
+        }
+      }
+    },
+    "terminal.status.question": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Question"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答待ち"
+          }
+        }
+      }
+    },
+    "terminal.status.auth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ログイン待ち"
+          }
+        }
+      }
+    },
+    "terminal.status.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了"
+          }
+        }
+      }
+    },
+    "terminal.status.done.viewed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Done, viewed"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了、確認済み"
+          }
+        }
+      }
+    },
+    "terminal.status.error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Error"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "エラー"
+          }
+        }
+      }
+    },
+    "terminal.alerts.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notifications from this Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacからの通知"
+          }
+        }
+      }
+    },
+    "terminal.alerts.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Receive manual notifications and alerts from tabs with the bell on, even when disconnected. The Mac must allow notifications to this iPhone."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MacでこのiPhoneへの通知を許可すると、切断中も手動通知とベルをオンにしたタブの通知が届きます。タップすると許可された画面が開きます。"
+          }
+        }
+      }
+    },
+    "terminal.alerts.route": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Push Notifications in Connection Settings to receive alerts."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「接続設定」で「プッシュ通知」をオンにしてください。"
+          }
+        }
+      }
+    },
+    "terminal.alerts.registration": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for a push notification token. Please try again shortly."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知の登録が終わっていません。少し待ってからもう一度お試しください。"
+          }
+        }
+      }
+    },
+    "terminal.alerts.denied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow notifications for JIKA in Settings to receive alerts."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iOSの設定でJIKAの通知を許可してください。"
+          }
+        }
+      }
+    },
+    "terminal.alerts.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Notification Settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知設定を開く"
+          }
+        }
+      }
+    },
+    "terminal.alerts.failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t confirm the change with the Mac. Reconnect and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macで設定の変更を確認できませんでした。再接続してもう一度お試しください。"
+          }
+        }
+      }
+    },
+    "terminal.alerts.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The destination of this notification is unavailable."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この通知の開き先を利用できません。"
+          }
+        }
+      }
+    },
+    "terminal.alerts.closed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The tab in this notification has closed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知のタブはすでに閉じています。"
+          }
+        }
+      }
+    },
+    "notification.terminal.done": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task in Terminal has finished."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルの作業が完了しました。"
+          }
+        }
+      }
+    },
+    "notification.terminal.permission": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task in Terminal needs your approval."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルで承認を求められています。"
+          }
+        }
+      }
+    },
+    "notification.terminal.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task in Terminal needs your input."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルで入力を待っています。"
+          }
+        }
+      }
+    },
+    "notification.terminal.question": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task in Terminal is waiting for your answer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルで回答を待っています。"
+          }
+        }
+      }
+    },
+    "notification.terminal.auth": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to continue a task in Terminal."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルでログインが必要です。"
+          }
+        }
+      }
+    },
+    "notification.terminal.error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task in Terminal stopped with an error."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナルの作業がエラーで停止しました。"
+          }
+        }
+      }
+    },
     "nat.title": {
       "extractionState": "manual",
       "localizations": {
@@ -3007,6 +3857,312 @@
         }
       }
     },
+    "browser.ca.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Additional Certificate Authorities"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "追加の認証局"
+          }
+        }
+      }
+    },
+    "browser.ca.peer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先のMac"
+          }
+        }
+      }
+    },
+    "browser.ca.import": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import Root Certificate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ルート証明書を読み込む"
+          }
+        }
+      }
+    },
+    "browser.ca.scope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only for JIKA browsing through this Mac, excluding localhost. Changing trusted CAs reopens tabs with separate website data. Save your work first. You may need to sign in again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMac経由のJIKAブラウザにのみ適用されます（localhostを除く）。設定を変更すると、別のサイトデータでタブを開き直します。入力内容は先に保存してください。再ログインが必要になる場合があります。"
+          }
+        }
+      }
+    },
+    "browser.ca.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trust this root certificate?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このルート証明書を信頼しますか？"
+          }
+        }
+      }
+    },
+    "browser.ca.warning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This authority can issue certificates for any site you visit through this Mac and may allow inspection of encrypted traffic. JIKA also accepts server certificates from this authority when the only issue is a missing Extended Key Usage (EKU) extension. Verify the SHA-256 fingerprint with your administrator before trusting it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この認証局は、このMac経由で開くすべてのサイトの証明書を発行でき、暗号化された通信の内容を確認できる場合があります。この認証局のサーバー証明書で、拡張キー使用法（EKU）の記載がないことだけが問題の場合も接続を許可します。信頼する前に管理者にSHA-256指紋を確認してください。"
+          }
+        }
+      }
+    },
+    "browser.ca.trust": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trust"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "信頼する"
+          }
+        }
+      }
+    },
+    "browser.ca.error": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t Import Certificate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "証明書を読み込めませんでした"
+          }
+        }
+      }
+    },
+    "browser.ca.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select a single X.509 root CA certificate in DER or PEM format (up to 64 KB)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DERまたはPEM形式のX.509ルートCA証明書を1件選択してください（64 KBまで）。"
+          }
+        }
+      }
+    },
+    "browser.ca.duplicate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This certificate is already registered for this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この証明書はこのMacに登録済みです。"
+          }
+        }
+      }
+    },
+    "browser.ca.read": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t read the file. Check the file and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルを確認して、もう一度お試しください。"
+          }
+        }
+      }
+    },
+    "browser.ca.delete": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop sharing and remove this certificate?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この証明書の配布を停止して削除しますか？"
+          }
+        }
+      }
+    },
+    "browser.ca.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No certificates shared by this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacから配布された証明書はありません。"
+          }
+        }
+      }
+    },
+    "browser.ca.distribute": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Browser Root Certificate Sharing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ブラウザ用ルート証明書の配布"
+          }
+        }
+      }
+    },
+    "browser.ca.distribute.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share public root certificates (.cer, .crt, .pem) with all devices allowed to use this Mac’s browser connection. Each device must enable them separately. Removing an active certificate reopens tabs and may discard unsaved input."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacでブラウザの利用を許可したすべての端末に公開ルート証明書（.cer、.crt、.pem）を配布します。各端末で有効にするまで信頼されません。使用中の証明書を削除するとタブが開き直され、未保存の入力内容が失われる場合があります。"
+          }
+        }
+      }
+    },
+    "browser.ca.share.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share this root certificate?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このルート証明書を配布しますか？"
+          }
+        }
+      }
+    },
+    "browser.ca.share": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share Certificate"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配布する"
+          }
+        }
+      }
+    },
+    "browser.ca.limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Share up to 16 root certificates totaling 12 KB in DER format."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配布できるルート証明書は16件まで、DER形式で合計12 KBまでです。"
+          }
+        }
+      }
+    },
     "browser.certificate.fingerprint": {
       "extractionState": "manual",
       "localizations": {
@@ -3676,13 +4832,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device stores cookies and other website data separately for each Mac you connect to."
+            "value": "Website data is stored separately for each Mac and set of trusted CAs. Clearing data affects all CA settings for this Mac."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cookieなどのサイトデータは、この端末に接続先のMacごとに保存されます。"
+            "value": "サイトデータは接続先のMacと有効な認証局の組み合わせごとに保存されます。削除すると、このMacのすべての組み合わせのサイトデータが消去されます。"
           }
         }
       }
@@ -3700,6 +4856,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "ブラウザ設定"
+          }
+        }
+      }
+    },
+    "browser.settings.user.agent": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "User Agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ユーザーエージェント"
+          }
+        }
+      }
+    },
+    "browser.settings.user.agent.system": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Default"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "標準"
+          }
+        }
+      }
+    },
+    "browser.settings.user.agent.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to all tabs on this device. Reload open pages to use the new user agent."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末のすべてのタブに適用されます。開いているページには再読み込みで反映されます。"
           }
         }
       }
@@ -21333,6 +22540,142 @@
         }
       }
     },
+    "terminal.tabs.overview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All Tabs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブ一覧"
+          }
+        }
+      }
+    },
+    "terminal.tabs.attention.count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs attention: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要対応 %lld件"
+          }
+        }
+      }
+    },
+    "terminal.tabs.offscreen.count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offscreen tabs needing attention: %lld"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面外に要対応が%lld件"
+          }
+        }
+      }
+    },
+    "terminal.tabs.offscreen.left": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offscreen to the left"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面外の左側"
+          }
+        }
+      }
+    },
+    "terminal.tabs.offscreen.right": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offscreen to the right"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "画面外の右側"
+          }
+        }
+      }
+    },
+    "terminal.tabs.return": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Back to previous tab"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のタブに戻る"
+          }
+        }
+      }
+    },
+    "terminal.tabs.rename": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename on This Device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末で名前を変更"
+          }
+        }
+      }
+    },
+    "terminal.tabs.rename.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leave blank to use the Mac’s title. The name lasts until you leave this terminal."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空欄にするとMacの表示に戻ります。変更はこのターミナル画面を閉じるまで有効です。"
+          }
+        }
+      }
+    },
     "terminal.tabs.count": {
       "extractionState": "manual",
       "localizations": {
@@ -22383,6 +23726,91 @@
           "stringUnit": {
             "state": "translated",
             "value": "この端末ではWebRTCを利用できません。"
+          }
+        }
+      }
+    },
+    "workspace.tabs.layout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tab Layout"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブの表示"
+          }
+        }
+      }
+    },
+    "workspace.tabs.top": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Top (Compact)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上部（簡易）"
+          }
+        }
+      }
+    },
+    "workspace.tabs.sidebar": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left Sidebar (Detailed)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "左サイドバー（詳細）"
+          }
+        }
+      }
+    },
+    "workspace.tabs.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to Terminal, Screen Sharing, Browser and File Sharing tabs in all windows."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ターミナル、画面共有、ブラウザ、ファイル共有のタブを全ウィンドウで切り替えます。"
+          }
+        }
+      }
+    },
+    "workspace.tabs.resize": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resize the tab sidebar"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タブのサイドバーの幅を変更"
           }
         }
       }
@@ -25107,53 +26535,19 @@
         }
       }
     },
-    "mcp.sessions.kind.mcp": {
+    "terminal.tab.revoke.commands": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "MCP"
+            "value": "Revoke Automatic Command Approval for This Tab"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "MCP"
-          }
-        }
-      }
-    },
-    "mcp.sessions.kind.terminal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Terminal"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ターミナル"
-          }
-        }
-      }
-    },
-    "mcp.sessions.terminal.note": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "jika commands (send, open, browser) run in a JIKA terminal don’t ask for approval. A terminal whose approval you revoke asks each time."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "JIKAのターミナルで実行したjikaコマンド（send・open・browser）は、確認なしで実行します。承認を取り消したターミナルでは毎回確認します。"
+            "value": "このタブのコマンドの自動許可を取り消す"
           }
         }
       }

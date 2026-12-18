@@ -15,6 +15,17 @@ const topicsByEnvironment = new Map([
 const wireLimit = 10 * 1024;
 const apnsLimit = 4096;
 const sessionFormat = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+// Never forward a title, body or command from a terminal program. The tab
+// target is an encrypted, signed blob which only the paired phone can read.
+const terminalAlerts = new Map([
+  ["terminal-done", "notification.terminal.done"],
+  ["terminal-notice", "notification.terminal.notice"],
+  ["terminal-permission", "notification.terminal.permission"],
+  ["terminal-waiting", "notification.terminal.waiting"],
+  ["terminal-question", "notification.terminal.question"],
+  ["terminal-auth", "notification.terminal.auth"],
+  ["terminal-error", "notification.terminal.error"]
+]);
 const noticeBodyKey = {
   JIKA_CONNECTION_REQUEST: "notification.connection.request.body",
   JIKA_CONNECTION_REPLY: "notification.connection.response.body",
@@ -140,7 +151,9 @@ async function authorizePush(wire, env) {
   const grant = await verifyHostEnvelope(wire?.grant, "grant", env);
   checkDestination(env, grant);
   const isReturn = grant.purpose === "bilateral-answer";
-  const validRole = isReturn || (grant.purpose === undefined && macTopics.has(grant.topic));
+  const isTerminal = grant.purpose === "terminal-alert" && !macTopics.has(grant.topic) &&
+    typeof grant.subscription === "string" && sessionFormat.test(grant.subscription);
+  const validRole = isReturn || isTerminal || (grant.purpose === undefined && macTopics.has(grant.topic));
   if (!validRole || !validToken(grant.token) || grant.sender === grant.owner) throw new RequestError(403, "DestinationDenied");
   const message = await verify(wire.request, "request", decodeBase64url(grant.sender, 32));
   if (message?.grant !== wire.grant.signature) throw new RequestError(403, "Unauthorized");
@@ -184,6 +197,34 @@ function wantsDeliveryID(request, destination) {
 
 async function handlePost(request, env, send) {
   const {grant, message, now} = await authorizePush(await limitedBody(request, wireLimit), env);
+  if (grant.purpose === "terminal-alert") {
+    const key = terminalAlerts.get(message.kind);
+    const action = message.kind === "terminal-notice";
+    if (action && grant.notificationActions !== true) throw new RequestError(403, "DestinationDenied");
+    if (!key || typeof message.signal !== "string" || message.signal.length > 3000 ||
+        decodeBase64url(message.signal).length <= 48) throw new RequestError(400, "InvalidSignal");
+    const notification = {
+      aps: {category: "JIKA_TERMINAL", alert: {"loc-key": key}, sound: "default"},
+      kind: message.kind, s: message.signal
+    };
+    if (message.preview !== undefined) {
+      // The phone must authorize previews in its signed grant. The Mac signs
+      // both opaque fields. Neither client can supply visible APNs text.
+      if (grant.previewKey === undefined) throw new RequestError(403, "DestinationDenied");
+      decodeBase64url(grant.previewKey, 32);
+      if ((!action && message.kind !== "terminal-done") || typeof message.preview !== "string" ||
+          message.preview.length > 1400 || decodeBase64url(message.preview).length <= 144) {
+        throw new RequestError(400, "InvalidSignal");
+      }
+      notification.aps["mutable-content"] = 1;
+      notification.aps.alert.title = "JIKA";
+      notification.p = message.preview;
+      if (encoder.encode(JSON.stringify(notification)).byteLength > apnsLimit) {
+        throw new RequestError(413, "PayloadTooLarge");
+      }
+    }
+    return forwardToApple(env, grant, notification, message.expires, now, send, wantsDeliveryID(request, grant));
+  }
   if (grant.purpose === "bilateral-answer") {
     if (typeof message.session !== "string" || !sessionFormat.test(message.session)) throw new RequestError(400, "InvalidSession");
     if (message.kind === "answer") validateSignal(message.signal);

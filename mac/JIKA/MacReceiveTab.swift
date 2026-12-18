@@ -282,6 +282,7 @@ struct MacReceiveTab: View {
                     .font(.headline)
                     .foregroundStyle(JIKAStyle.ink)
                     .accessibilityAddTraits(.isHeader)
+                MacTerminalDeviceToggle(model: model, session: session ?? model, peer: row.id)
                 MacReceiverServices(model: model, fingerprint: row.id, layout: .detail)
             }
             if let session {
@@ -365,6 +366,7 @@ struct MacReceiveTab: View {
         }
         .accessibilityIdentifier("receive.device.row")
 
+        let notifications = MacTerminalDeviceToggle(model: model, session: incomingSession ?? model, peer: device.id)
         let controls = MacReceiverServices(model: model, fingerprint: device.id, columnWidth: columns.service,
                                            columnCount: columns.serviceCount, showsColumnLabels: !columns.inline)
         let menu = Menu {
@@ -407,12 +409,17 @@ struct MacReceiveTab: View {
         return VStack(alignment: .leading, spacing: 4) {
             if columns.inline {
                 HStack(alignment: .top, spacing: 0) {
-                    identity.padding(.trailing, 8).frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 4) {
+                        identity
+                        notifications
+                    }
+                    .padding(.trailing, 8).frame(maxWidth: .infinity, alignment: .leading)
                     controls
                     menu.frame(width: Columns.more)
                 }
             } else {
                 HStack { identity; Spacer(minLength: 0); menu }
+                notifications
                 controls
             }
             if let hotspotStage, let route = incomingSession?.localDirectRoute {

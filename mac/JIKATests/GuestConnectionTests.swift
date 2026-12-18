@@ -1290,11 +1290,13 @@ final class GuestConnectionTests: XCTestCase {
                     var rejected = false
                     phone.transport.onEvent = { event in
                         receive?(event)
+                        if case .terminal(.tabDetails) = event { XCTFail("Guest received shell metadata") }
                         if case let .terminal(.tabCloseRejected(id)) = event, id == guestTab { rejected = true }
                     }
+                    try await phone.transport.sendTerminal(.requestPermission(wantsTabDetails: true))
+                    try await phone.transport.sendTerminal(.requestTabs)
                     try await phone.transport.sendTerminal(.closeTab(tabID: guestTab))
                     try await waitFor("Host rejects a read-only guest's close request") { rejected }
-                    phone.transport.onEvent = receive
                     XCTAssertEqual(phone.remoteTerminalTabs.map(\.id), [guestTab])
                     mac.setGuestTerminalInputAllowed(true)
                     try await waitFor("Guest may manage tabs again") { phone.canCloseRemoteTerminalTab(guestTab) }
@@ -1305,6 +1307,7 @@ final class GuestConnectionTests: XCTestCase {
                     XCTAssertEqual(viewer.phase, .connected)
                     phone.createRemoteTerminalTab()
                     try await waitFor("Guest creates a fresh shell in the same connection") { phone.terminalState == .active }
+                    phone.transport.onEvent = receive
                     XCTAssertNotEqual(phone.selectedRemoteTerminalTabID, guestTab)
                     host.captureDidStart(nil)
                     try await waitFor("Sharing starts again on the same connection") { viewer.remoteScreenAvailable }

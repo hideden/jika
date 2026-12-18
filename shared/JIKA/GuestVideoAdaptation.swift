@@ -57,7 +57,8 @@ struct GuestVideoAdaptation {
     fileprivate static let minimumPressureDuration: TimeInterval = 0.45
     fileprivate static let minimumOverflows = 3
     private static let downgradeCooldown: TimeInterval = 1.5
-    private static let recoveryDuration: TimeInterval = 12
+    private static let retryDuration: TimeInterval = 12
+    private static let recoveryDuration: TimeInterval = 3
 
     let preference: ScreenVideoPreference
     private let profiles: [GuestVideoProfile]
@@ -65,6 +66,8 @@ struct GuestVideoAdaptation {
     var profile: GuestVideoProfile { profiles[level] }
     private var lastObservation: TimeInterval?
     private var lastChange: TimeInterval?
+    private var lastUpgrade: TimeInterval?
+    private var retrySlowly = false
     private var pressureStartedAt: TimeInterval?
     private var overflowCount = 0
     private var recoveryStartedAt: TimeInterval?
@@ -129,14 +132,21 @@ struct GuestVideoAdaptation {
             && pressureStartedAt.map { time - $0 >= Self.minimumPressureDuration } == true
         guard sustainedFeedback || sustainedEvictions,
               lastChange.map({ time - $0 >= Self.downgradeCooldown }) ?? true else { return nil }
+        // Wait longer before retrying a profile that quickly caused congestion.
+        if let upgrade = lastUpgrade, time - upgrade < Self.retryDuration {
+            retrySlowly = true
+        }
+        lastUpgrade = nil
         return changeLevel(to: level + 1, at: time)
     }
 
     private mutating func recordSuccess(at time: TimeInterval) -> GuestVideoProfile? {
         guard level > 0 else { return nil }
+        // Allow at least three frame intervals at very low FPS, including some timing jitter.
+        let duration = retrySlowly ? Self.retryDuration : max(Self.recoveryDuration, 3 * profile.frameInterval)
         let maximumDeliveryGap = max(0.75, 1.5 * profile.frameInterval)
         // Require sustained motion, but do not demand more samples than this profile can produce.
-        let minimumRecentDeliveries = min(48, max(3, Int(0.8 * profile.framesPerSecond * Self.recoveryDuration)))
+        let minimumRecentDeliveries = max(3, Int(min(4, 0.8 * profile.framesPerSecond) * duration))
         if recentDeliveries.last.map({ time - $0 > maximumDeliveryGap }) ?? true {
             clearRecovery()
             recoveryStartedAt = time
@@ -144,8 +154,10 @@ struct GuestVideoAdaptation {
         if recentDeliveries.count == minimumRecentDeliveries { recentDeliveries.removeFirst() }
         recentDeliveries.append(time)
         guard let recoveryStartedAt, let earliestRecent = recentDeliveries.first,
-              time - recoveryStartedAt >= Self.recoveryDuration, time - earliestRecent <= Self.recoveryDuration,
+              time - recoveryStartedAt >= duration, time - earliestRecent <= duration,
               recentDeliveries.count >= minimumRecentDeliveries else { return nil }
+        lastUpgrade = time
+        retrySlowly = false
         return changeLevel(to: level - 1, at: time)
     }
 

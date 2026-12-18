@@ -54,6 +54,11 @@ final class TerminalWorkspace: ObservableObject {
         let id: UUID
         let peer: RemotePeer
         let shell: TerminalTabInfo?
+
+        @MainActor var completionViewed: Bool {
+            guard let shell else { return false }
+            return peer.session.viewedTerminalCompletions.contains(shell)
+        }
     }
 
     enum Tab: Identifiable {
@@ -126,14 +131,24 @@ final class TerminalWorkspace: ObservableObject {
     private var attachments: [ObjectIdentifier: RemoteTerminalAttachment] = [:]
     var onActivate: (() -> Void)?
     var finishExternalDrag: ((UUID, NSPoint) -> Bool)?
-    weak var stripAnchor: NSView?
-    var tabSlotWidth: CGFloat = 0
+    // SwiftUI can update a departing strip after creating the next one.
+    // Only the document actually mounted in this window owns drag geometry.
+    fileprivate weak var mountedStrip: TabStripAnchor.Anchor?
+    var stripAnchor: NSView? { mountedStrip }
+    private var stripMetrics: MacTabStripMetrics? { mountedStrip?.metrics }
+    var tabSlotWidth: CGFloat { stripMetrics?.width ?? 0 }
     @Published fileprivate(set) var incomingTabInsertion: Int?
 
+    func sidebarContains(_ point: NSPoint) -> Bool {
+        guard stripMetrics?.vertical == true, let stripAnchor, let window = stripAnchor.window else { return false }
+        return stripAnchor.visibleRect.contains(stripAnchor.convert(window.convertPoint(fromScreen: point), from: nil))
+    }
+
     func insertionIndex(at point: NSPoint) -> Int {
-        guard let stripAnchor, let window = stripAnchor.window, tabSlotWidth > 0 else { return tabs.count }
-        let x = stripAnchor.convert(window.convertPoint(fromScreen: point), from: nil).x
-        return min(tabs.count, max(0, Int((x / tabSlotWidth).rounded())))
+        guard let stripAnchor, let window = stripAnchor.window, let stripMetrics,
+              !stripMetrics.vertical || sidebarContains(point) else { return tabs.count }
+        let location = stripAnchor.convert(window.convertPoint(fromScreen: point), from: nil)
+        return stripMetrics.insertionIndex(at: location, count: tabs.count)
     }
     let model: SessionModel
     var onRequestCloseTab: ((UUID) -> Void)?
@@ -369,6 +384,42 @@ final class TerminalWorkspace: ObservableObject {
             catalogWindow.onActivate?()
         }
         peer.requestWorkspaceCatalogIfNeeded()
+        return true
+    }
+
+    @discardableResult
+    func revealLocalNotification(_ tab: UUID) -> Bool {
+        guard let owner = family.owner(of: tab),
+              owner.activeLocalTerminals.contains(where: { $0.id == tab }) else { return false }
+        owner.selectTab(tab)
+        owner.onActivate?()
+        return true
+    }
+
+    /// Resolve the host's shell ID through the workspace map, including a hidden
+    /// or moved tab. Never select the first shell as a fallback for a stale tap.
+    func revealLiveNotification(_ tab: UUID, from session: SessionModel, channel: UUID, name: String) async -> Bool {
+        func current() -> Bool {
+            !Task.isCancelled && session.liveAlertChannel == channel && session.canReceiveLiveTerminalAlert
+        }
+        guard current() else { return false }
+        if !session.remoteTerminalTabsAvailable {
+            session.requestLiveAlertCatalog()
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !session.remoteTerminalTabsAvailable {
+                guard current(), ContinuousClock.now < deadline else { return false }
+                do { try await Task.sleep(for: .milliseconds(40)) } catch { return false }
+            }
+        }
+        let peer = RemotePeer(session: session, name: name)
+        guard current(), session.remoteTerminalTabs.contains(where: { $0.id == tab }),
+              let group = prepareRemote(peer) else { return false }
+        group.hiddenShells.remove(tab)
+        updateRemoteTabs(for: peer)
+        guard let id = group.tabIDs[tab], let owner = family.owner(of: id) else { return false }
+        owner.selectTab(id)
+        guard owner.selectedTabID == id, owner.attachment(for: peer)?.tabID == tab else { return false }
+        owner.onActivate?()
         return true
     }
 
@@ -759,9 +810,28 @@ struct MacTabInsertion {
     var offset: Int { index + (after ? 1 : 0) }
 
     init?(at point: CGPoint, slotWidth: CGFloat, rowHeight: CGFloat, count: Int) {
-        guard count > 0, (-12...rowHeight + 12).contains(point.y) else { return nil }
+        guard count > 0, slotWidth > 0, (-12...rowHeight + 12).contains(point.y) else { return nil }
         index = min(count - 1, max(0, Int(floor(point.x / slotWidth))))
         after = point.x > (CGFloat(index) + 0.5) * slotWidth
+    }
+}
+
+/// Coordinates are in the scrolling document, not its clipped viewport.
+struct MacTabStripMetrics {
+    let width: CGFloat
+    let height: CGFloat
+    let vertical: Bool
+    var length: CGFloat { vertical ? height : width }
+
+    func insertion(at point: NSPoint, count: Int) -> MacTabInsertion? {
+        let location = vertical ? NSPoint(x: point.y, y: point.x) : point
+        return MacTabInsertion(at: location, slotWidth: length, rowHeight: vertical ? width : height, count: count)
+    }
+
+    func insertionIndex(at point: NSPoint, count: Int) -> Int {
+        guard length > 0 else { return count }
+        let offset = vertical ? point.y : point.x
+        return min(count, max(0, Int((offset / length).rounded())))
     }
 }
 
@@ -847,55 +917,76 @@ final class MacWorkspaceTabDragPanel: NSPanel {
 }
 
 @MainActor
-private struct TabStripAnchor: NSViewRepresentable {
+fileprivate struct TabStripAnchor: NSViewRepresentable {
     final class Anchor: NSView {
+        weak var workspace: TerminalWorkspace?
+        var metrics: MacTabStripMetrics?
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { workspace?.mountedStrip = self }
+            else if workspace?.mountedStrip === self { workspace?.mountedStrip = nil }
+        }
     }
     let workspace: TerminalWorkspace
-    let slotWidth: CGFloat
+    let metrics: MacTabStripMetrics
 
-    func makeNSView(context: Context) -> Anchor { Anchor() }
+    func makeNSView(context: Context) -> Anchor {
+        let view = Anchor()
+        view.workspace = workspace
+        return view
+    }
     func updateNSView(_ view: Anchor, context: Context) {
-        workspace.stripAnchor = view
-        workspace.tabSlotWidth = slotWidth
+        view.metrics = metrics
     }
 }
 
 struct MacWorkspaceBar<Incoming: View>: View {
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var workspace: TerminalWorkspace
     let page: MacWorkspacePage
+    var showsSidebar = false
     let openHome: () -> Void
     let openSettings: () -> Void
     let openTab: (UUID) -> Void
     let newTab: () -> Void
     @ViewBuilder let incoming: () -> Incoming
-    private let buttonWidth: CGFloat = 30
-    @GestureState private var tabDrag: (source: UUID, location: CGPoint)?
-    @State private var dragPanel: MacWorkspaceTabDragPanel?
-    @State private var dragCancelled = false
+    private let buttonWidth = MacNewTabButton.toolbarWidth
 
     var body: some View {
         HStack(spacing: 4) {
-            Button(action: openHome) {
-                JIKAMark()
-                    .frame(width: 15, height: 15)
-                    .frame(width: buttonWidth, height: 28)
-                    .contentShape(Rectangle())
+            if showsSidebar {
+                sidebarBar
+            } else {
+                Button(action: openHome) {
+                    JIKAMark()
+                        .frame(width: 15, height: 15)
+                        .frame(width: buttonWidth, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(WorkspaceIconStyle(selected: page == .home, tint: page == .home ? JIKAStyle.brandGreen : nil))
+                .accessibilityLabel(Text(L("home.title")))
+                .accessibilityAddTraits(page == .home ? .isSelected : [])
+                .accessibilityIdentifier("mac.workspace.home")
+                .help(L("home.title"))
+                Button(action: openSettings) {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 13, weight: page == .settings ? .medium : .regular))
+                        .frame(width: buttonWidth, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(WorkspaceIconStyle(selected: page == .settings, tint: nil))
+                .accessibilityLabel(Text("settings.title"))
+                .accessibilityAddTraits(page == .settings ? .isSelected : [])
+                .accessibilityIdentifier("mac.workspace.settings")
+                .help("settings.title")
+                Rectangle().fill(Color.white.opacity(0.14))
+                    .frame(width: 1 / displayScale, height: 16).padding(.horizontal, 5)
+                    .accessibilityHidden(true)
+                tabStrip
             }
-            .buttonStyle(WorkspaceIconStyle(selected: page == .home, tint: page == .home ? JIKAStyle.brandGreen : nil))
-            .accessibilityLabel(Text(L("home.title")))
-            .accessibilityAddTraits(page == .home ? .isSelected : [])
-            .accessibilityIdentifier("mac.workspace.home")
-            .help(L("home.title"))
-            barButton(L("settings.title"), icon: "gearshape", selected: page == .settings,
-                      id: "mac.workspace.settings", action: openSettings)
-            Rectangle().fill(Color.white.opacity(0.14))
-                .frame(width: 1 / displayScale, height: 16).padding(.horizontal, 5)
-                .accessibilityHidden(true)
-            tabStrip
             incoming()
         }
         .padding(.leading, 78)
@@ -906,16 +997,30 @@ struct MacWorkspaceBar<Incoming: View>: View {
             Rectangle().fill(Color.white.opacity(0.10)).frame(height: 1 / displayScale).allowsHitTesting(false)
         }
         .environment(\.colorScheme, .dark)
-        .onChange(of: tabDrag?.source) { _, source in
-            if source == nil { endDrag() }
-        }
-        .onChange(of: workspace.tabs.map(\.id)) { _, ids in
-            if let panel = dragPanel, !ids.contains(panel.tabID) { cancelDrag() }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            if dragPanel != nil { cancelDrag() }
-        }
-        .onDisappear { endDrag() }
+    }
+
+    private var sidebarBar: some View {
+        MacTitleBarDragRegion()
+            .frame(minWidth: 24, maxWidth: .infinity)
+            .frame(height: 32)
+            .workspaceTabLayoutMenu()
+            .overlay {
+                Group {
+                    switch page {
+                    case .terminal:
+                        if let tab = workspace.selectedTab {
+                            WorkspaceTabTitle(tab: tab, remoteTitle: tab.remote.map { workspace.remoteTitle($0) },
+                                              detailed: true)
+                        }
+                    case .settings: Text("settings.title")
+                    case .home: Text("home.title")
+                    }
+                }
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(JIKAStyle.ink)
+                .lineLimit(1)
+                .allowsHitTesting(false)
+            }
     }
 
     private var tabStrip: some View {
@@ -927,99 +1032,209 @@ struct MacWorkspaceBar<Incoming: View>: View {
                     let availableWidth = max(0, area.size.width - buttonWidth - minimumDragWidth - 2 * spacing)
                     let count = CGFloat(workspace.tabs.count)
                     let tabWidth = min(184, max(108, availableWidth / count))
-                    let viewportWidth = min(availableWidth, tabWidth * count)
-                    let displayedTabs = previewOrder(width: tabWidth)
-                    ScrollViewReader { proxy in
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 0) { tabs(displayedTabs, width: tabWidth, proxy: proxy) }
-                                .frame(height: area.size.height)
-                                .animation(reduceMotion || tabDrag == nil ? nil : .easeOut(duration: 0.14),
-                                           value: displayedTabs.map(\.id))
-                                .background(TabStripAnchor(workspace: workspace, slotWidth: tabWidth))
-                                .coordinateSpace(name: "workspace.tabStrip")
-                        }
-                        .frame(width: viewportWidth)
-                        .overlay(alignment: .leading) {
-                            if let index = workspace.incomingTabInsertion {
-                                let x = CGFloat(index) * tabWidth - (workspace.stripAnchor?.visibleRect.minX ?? 0)
-                                insertionMark.offset(x: max(0, min(viewportWidth - 3, x - 1.5)))
-                            }
-                        }
-                        .scrollIndicators(.hidden)
-                        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                        .onChange(of: workspace.selectedTabID, initial: true) { _, id in
-                            if let id { proxy.scrollTo(id) }
-                        }
-                        .onChange(of: availableWidth) { _, _ in
-                            if let id = workspace.selectedTabID { proxy.scrollTo(id) }
-                        }
-                        .onChange(of: workspace.tabs.count) { _, _ in
-                            if let id = workspace.selectedTabID { proxy.scrollTo(id) }
+                    MacWorkspaceTabList(workspace: workspace, page: page, openTab: openTab, newTab: newTab, tabWidth: tabWidth)
+                        .frame(width: min(availableWidth, tabWidth * count))
+                }
+                MacNewTabButton(workspace: workspace, layout: .top, openTab: openTab, newTab: newTab)
+                    .overlay(alignment: .leading) {
+                        if !workspace.hasTabs && workspace.incomingTabInsertion != nil {
+                            Capsule().fill(JIKAStyle.brandGreen).frame(width: 3, height: 28)
+                                .allowsHitTesting(false).accessibilityHidden(true)
                         }
                     }
-                }
-                addButton.overlay(alignment: .leading) {
-                    if !workspace.hasTabs && workspace.incomingTabInsertion != nil { insertionMark }
-                }
                 MacTitleBarDragRegion()
                     .frame(minWidth: minimumDragWidth, maxWidth: .infinity)
                     .frame(height: area.size.height)
+                    .workspaceTabLayoutMenu()
             }
             .frame(height: area.size.height)
         }
     }
+}
 
-    private var addButton: some View {
+/// Only one button owns the destination popover, including when the last
+/// sidebar tab closes and the window goes back to its empty title bar.
+struct MacNewTabButton: View {
+    static let toolbarWidth: CGFloat = 30
+    static let sidebarHeight: CGFloat = 36
+    @ObservedObject var workspace: TerminalWorkspace
+    let layout: MacWorkspaceTabLayout
+    let openTab: (UUID) -> Void
+    let newTab: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
         let hasRemotes = workspace.hasRemoteTabChoices
         let help = hasRemotes ? L("workspace.tab.choose") :
             workspace.canAddTab ? L("terminal.tab.open.on.mac") : L(.terminalTabLimit(TerminalTabInfo.maximumOpenTabs))
-        return barButton(L("workspace.tab.new"), icon: "plus", selected: workspace.showingNewTabDestinations,
-                         id: "terminal.workspace.new", help: help) {
+        let selected = workspace.showingNewTabDestinations
+        Button {
             if !workspace.hasRemoteTabChoices { newTab() }
             else { workspace.showingNewTabDestinations.toggle() }
+        } label: {
+            if layout == .sidebar {
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(maxWidth: .infinity)
+                    .frame(height: Self.sidebarHeight - 8)
+                    .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+                    .contentShape(Rectangle())
+                    .onHover { hovered = $0 }
+            } else {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: selected ? .medium : .regular))
+                    .frame(width: Self.toolbarWidth, height: 28)
+                    .contentShape(Rectangle())
+            }
         }
-        .fixedSize()
+        .buttonStyle(WorkspaceIconStyle(selected: selected || hovered, tint: nil))
+        .accessibilityLabel(Text("workspace.tab.new"))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("terminal.workspace.new")
+        .help(help)
         .disabled(!hasRemotes && !workspace.canAddTab)
         .popover(isPresented: Binding(get: { workspace.showingNewTabDestinations }, set: { presented in
             guard workspace.showingNewTabDestinations != presented else { return }
             Task { @MainActor in workspace.showingNewTabDestinations = presented }
-        }), arrowEdge: .bottom) {
+        }), arrowEdge: layout == .sidebar ? .top : .bottom) {
             WorkspaceTabDestinations(workspace: workspace, openLocal: newTab, openTab: openTab)
         }
     }
+}
 
-    private func tabs(_ displayedTabs: [TerminalWorkspace.Tab], width: CGFloat, proxy: ScrollViewProxy) -> some View {
-        ForEach(Array(displayedTabs.enumerated()), id: \.element.id) { index, tab in
-            let lifted = !dragCancelled && tabDrag?.source == tab.id
-            MacWorkspaceTab(tab: tab, position: index + 1,
-                            remoteTitle: tab.remote.map { workspace.remoteTitle($0) },
-                            selected: page == .terminal && workspace.selectedTabID == tab.id,
-                            lifted: lifted,
-                            activate: { openTab(tab.id) }, close: { workspace.onRequestCloseTab?(tab.id) },
-                            reorder: reorderGesture(for: tab.id, width: width, proxy: proxy))
-                .frame(width: width)
-                .overlay(alignment: .trailing) {
-                    if !lifted && index < displayedTabs.count - 1 {
-                        Rectangle().fill(Color.white.opacity(0.16))
-                            .frame(width: 1 / displayScale, height: 16)
-                            .allowsHitTesting(false).accessibilityHidden(true)
+/// Both tab layouts use the same selection, scrolling and drag session,
+/// including tear-off, cross-window destinations, and Escape cancellation.
+@MainActor
+struct MacWorkspaceTabList: View {
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @ObservedObject var workspace: TerminalWorkspace
+    let page: MacWorkspacePage
+    let openTab: (UUID) -> Void
+    let newTab: () -> Void
+    var tabWidth: CGFloat = 0
+    var sidebar: [UUID: MacSidebarTab]? = nil
+
+    @GestureState private var tabDrag: (source: UUID, location: CGPoint)?
+    @State private var dragPanel: MacWorkspaceTabDragPanel?
+    @State private var dragCancelled = false
+
+    var body: some View {
+        let items = workspace.tabs
+        GeometryReader { area in
+            let vertical = sidebar != nil
+            let available = area.size.height - MacNewTabButton.sidebarHeight
+            let height = vertical ? MacSidebarTab.rowHeight(count: items.count, available: available) : area.size.height
+            let metrics = MacTabStripMetrics(width: vertical ? area.size.width : tabWidth,
+                                             height: height, vertical: vertical)
+            let axis: Axis.Set = vertical ? .vertical : .horizontal
+            let stack = vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            let displayed = previewOrder(items, metrics: metrics)
+            ScrollViewReader { proxy in
+                ScrollView(axis) {
+                    stack {
+                        ForEach(Array(displayed.enumerated()), id: \.element.id) { index, item in
+                            let nextID = index + 1 < displayed.count ? displayed[index + 1].id : nil
+                            tab(item, index: index, nextID: nextID, items: items, metrics: metrics, proxy: proxy)
+                        }
+                        if vertical {
+                            MacNewTabButton(workspace: workspace, layout: .sidebar, openTab: openTab, newTab: newTab)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .frame(width: metrics.width, height: MacNewTabButton.sidebarHeight)
+                                .id(SidebarEnd.add)
+                        }
+                    }
+                    .frame(minWidth: vertical ? area.size.width : nil, minHeight: area.size.height, alignment: .top)
+                    .animation(reduceMotion || tabDrag == nil ? nil : .easeOut(duration: 0.14), value: displayed.map(\.id))
+                    .background(TabStripAnchor(workspace: workspace, metrics: metrics))
+                    .coordinateSpace(name: "workspace.tabStrip")
+                }
+                .overlay(alignment: .topLeading) {
+                    if let index = workspace.incomingTabInsertion {
+                        insertionMark(index, metrics: metrics, size: area.size)
                     }
                 }
-                .id(tab.id)
+                .scrollIndicators(vertical ? .automatic : .hidden)
+                .scrollBounceBehavior(.basedOnSize, axes: axis)
+                .onChange(of: workspace.selectedTabID, initial: true) { _, id in
+                    reveal(id, using: proxy)
+                }
+                .onChange(of: area.size) { _, _ in
+                    reveal(workspace.selectedTabID, using: proxy)
+                }
+                .onChange(of: items.map(\.id)) { previous, ids in
+                    if let panel = dragPanel, !ids.contains(panel.tabID) { cancelDrag() }
+                    if ids.count != previous.count { reveal(workspace.selectedTabID, using: proxy) }
+                }
+            }
+        }
+        .workspaceTabLayoutMenu()
+        .onChange(of: tabDrag?.source) { _, source in
+            if source == nil { endDrag() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            if dragPanel != nil { cancelDrag() }
+        }
+        .onDisappear { endDrag() }
+    }
+
+    private enum SidebarEnd: Hashable { case add }
+
+    private func reveal(_ id: UUID?, using proxy: ScrollViewProxy) {
+        guard let id else { return }
+        // Keep the next add action in view after appending a tab to a long list.
+        if sidebar != nil, id == workspace.tabs.last?.id {
+            proxy.scrollTo(SidebarEnd.add)
+        } else {
+            proxy.scrollTo(id)
         }
     }
 
-    private func previewOrder(width: CGFloat) -> [TerminalWorkspace.Tab] {
-        var tabs = workspace.tabs
-        guard !dragCancelled, let drag = tabDrag, overTabStrip(drag.location),
-              let source = tabs.firstIndex(where: { $0.id == drag.source }),
-              let insertion = insertion(at: drag.location, width: width) else { return tabs }
-        tabs.move(fromOffsets: IndexSet(integer: source), toOffset: insertion.offset)
-        return tabs
+    private func tab(_ tab: TerminalWorkspace.Tab, index: Int, nextID: UUID?, items: [TerminalWorkspace.Tab],
+                     metrics: MacTabStripMetrics, proxy: ScrollViewProxy) -> some View {
+        let row = sidebar?[tab.id]
+        let lifted = !dragCancelled && tabDrag?.source == tab.id
+        let selectedID = page == .terminal ? workspace.selectedTabID : nil
+        return MacWorkspaceTab(tab: tab, model: workspace.model, position: row?.position ?? index + 1,
+                               remoteTitle: tab.remote.map { workspace.remoteTitle($0) },
+                               sidebar: row, compactSidebar: metrics.vertical && metrics.height < 60,
+                               selected: tab.id == selectedID,
+                               lifted: lifted,
+                               activate: { openTab(tab.id) }, close: { workspace.onRequestCloseTab?(tab.id) },
+                               reorder: reorderGesture(for: tab.id, items: items, metrics: metrics, proxy: proxy))
+            .frame(width: metrics.width, height: metrics.height)
+            .overlay(alignment: metrics.vertical ? .bottom : .trailing) {
+                // The selected sidebar row already has its own outline.
+                if let nextID, !lifted, !metrics.vertical || (tab.id != selectedID && nextID != selectedID) {
+                    Rectangle().fill(JIKAStyle.separatorStrong)
+                        .frame(width: metrics.vertical ? nil : 1 / displayScale,
+                               height: metrics.vertical ? 1 / displayScale : 16)
+                        .padding(.horizontal, metrics.vertical ? 14 : 0)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            }
+            .workspaceTabLayoutMenu(for: tab)
+            .id(tab.id)
     }
 
-    private var insertionMark: some View {
-        Capsule().fill(JIKAStyle.brandGreen).frame(width: 3, height: 28)
+    private func previewOrder(_ items: [TerminalWorkspace.Tab], metrics: MacTabStripMetrics) -> [TerminalWorkspace.Tab] {
+        guard !dragCancelled, let drag = tabDrag, overTabStrip(drag.location),
+              let source = items.firstIndex(where: { $0.id == drag.source }),
+              let insertion = metrics.insertion(at: drag.location, count: items.count) else { return items }
+        var preview = items
+        preview.move(fromOffsets: IndexSet(integer: source), toOffset: insertion.offset)
+        return preview
+    }
+
+    private func insertionMark(_ index: Int, metrics: MacTabStripMetrics, size: CGSize) -> some View {
+        let rect = workspace.stripAnchor?.visibleRect ?? .zero
+        let vertical = metrics.vertical
+        let offset = CGFloat(index) * metrics.length - (vertical ? rect.minY : rect.minX)
+        let clamped = max(0, min((vertical ? size.height : size.width) - 3, offset - 1.5))
+        return Capsule().fill(JIKAStyle.brandGreen)
+            .frame(width: vertical ? max(0, size.width - 16) : 3, height: vertical ? 3 : 28)
+            .offset(x: vertical ? 8 : clamped, y: vertical ? clamped : 2)
             .allowsHitTesting(false).accessibilityHidden(true)
     }
 
@@ -1038,31 +1253,32 @@ struct MacWorkspaceBar<Incoming: View>: View {
         dragCancelled = true
     }
 
-    private func insertion(at point: CGPoint, width: CGFloat) -> MacTabInsertion? {
-        MacTabInsertion(at: point, slotWidth: width, rowHeight: 32, count: workspace.tabs.count)
-    }
-
-    private func reorderGesture(for source: UUID, width: CGFloat, proxy: ScrollViewProxy) -> some Gesture {
+    private func reorderGesture(for source: UUID, items: [TerminalWorkspace.Tab], metrics: MacTabStripMetrics,
+                                proxy: ScrollViewProxy) -> some Gesture {
         DragGesture(minimumDistance: 5, coordinateSpace: .named("workspace.tabStrip"))
             .updating($tabDrag) { value, drag, _ in
                 drag = (source, value.location)
             }
             .onChanged { value in
                 guard !dragCancelled, let anchor = workspace.stripAnchor, let window = anchor.window,
-                      let index = workspace.tabs.firstIndex(where: { $0.id == source }) else { return }
+                      let index = items.firstIndex(where: { $0.id == source }) else { return }
                 if dragPanel == nil {
-                    let tab = workspace.tabs[index]
-                    let grab = NSPoint(x: value.startLocation.x - CGFloat(index) * width - 4, y: value.startLocation.y - 2)
+                    let tab = items[index]
+                    let grab = metrics.vertical ? NSPoint(x: value.startLocation.x - 4, y: 10) :
+                        NSPoint(x: value.startLocation.x - CGFloat(index) * metrics.width - 4, y: value.startLocation.y - 2)
                     dragPanel = MacWorkspaceTabDragPanel(tab: tab, remoteTitle: tab.remote.map { workspace.remoteTitle($0) },
-                                                        width: width - 8, grab: grab, cancel: cancelDrag)
+                                                        width: metrics.width - 8, grab: grab, cancel: cancelDrag)
                 }
                 dragPanel?.follow(window.convertPoint(toScreen: anchor.convert(value.location, to: nil)), from: window)
                 guard overTabStrip(value.location) else { return }
-                // Reveal the next tab as the pointer approaches it in an overflowing strip.
-                let direction: CGFloat = value.translation.width < 0 ? -1 : 1
-                let point = CGPoint(x: value.location.x + direction * width / 2, y: value.location.y)
-                if let neighbor = insertion(at: point, width: width) {
-                    proxy.scrollTo(workspace.tabs[neighbor.index].id)
+                var point = value.location
+                if metrics.vertical {
+                    point.y += (value.translation.height < 0 ? -1 : 1) * metrics.height / 2
+                } else {
+                    point.x += (value.translation.width < 0 ? -1 : 1) * metrics.width / 2
+                }
+                if let neighbor = metrics.insertion(at: point, count: items.count) {
+                    proxy.scrollTo(items[neighbor.index].id)
                 }
             }
             .onEnded { value in
@@ -1073,25 +1289,10 @@ struct MacWorkspaceBar<Incoming: View>: View {
                     let point = window.convertPoint(toScreen: anchor.convert(value.location, to: nil))
                     if workspace.finishExternalDrag?(source, point) == true { return }
                 }
-                if let insertion = insertion(at: value.location, width: width) {
-                    workspace.moveTab(source, relativeTo: workspace.tabs[insertion.index].id, after: insertion.after)
+                if let insertion = metrics.insertion(at: value.location, count: items.count) {
+                    workspace.moveTab(source, relativeTo: items[insertion.index].id, after: insertion.after)
                 }
             }
-    }
-
-    private func barButton(_ name: String, icon: String, selected: Bool, id: String,
-                           tint: Color? = nil, help: String? = nil, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 13, weight: selected ? .medium : .regular))
-                .frame(width: buttonWidth, height: 28)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(WorkspaceIconStyle(selected: selected, tint: tint))
-        .accessibilityLabel(Text(name))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier(id)
-        .help(help ?? name)
     }
 }
 
@@ -1255,8 +1456,11 @@ private struct WorkspaceIconStyle: ButtonStyle {
 @MainActor
 private struct MacWorkspaceTab<Reorder: Gesture>: View {
     let tab: TerminalWorkspace.Tab
+    let model: SessionModel
     let position: Int
     let remoteTitle: String?
+    let sidebar: MacSidebarTab?
+    let compactSidebar: Bool
     let selected: Bool
     let lifted: Bool
     let activate: () -> Void
@@ -1265,8 +1469,27 @@ private struct MacWorkspaceTab<Reorder: Gesture>: View {
     @State private var hovered = false
 
     var body: some View {
+        Group {
+            if let sidebar {
+                MacSidebarRow(row: sidebar, compact: compactSidebar, selected: selected, lifted: lifted, hovered: hovered,
+                              activate: activate, close: close, reorder: reorder)
+            } else {
+                compact
+            }
+        }
+        .overlay(alignment: sidebar == nil ? .trailing : .bottomTrailing) {
+            if case .local(let terminal) = tab, !lifted {
+                MacTerminalBell(terminal: terminal, model: model, position: position, hovered: hovered)
+                    .padding(.trailing, sidebar == nil ? 25 : 15)
+                    .padding(.bottom, sidebar == nil ? 0 : compactSidebar ? 2 : 7)
+            }
+        }
+        .onHover { hovered = $0 }
+    }
+
+    private var compact: some View {
         Button(action: activate) {
-            WorkspaceTabTitle(tab: tab, remoteTitle: remoteTitle)
+            WorkspaceTabTitle(tab: tab, remoteTitle: remoteTitle, reserveBell: hovered && !lifted)
                 .lineLimit(1).truncationMode(.tail)
                 .opacity(lifted ? 0 : 1)
                 .padding(.leading, 8)
@@ -1314,7 +1537,6 @@ private struct MacWorkspaceTab<Reorder: Gesture>: View {
                 Rectangle().fill(JIKAStyle.brandGreen).frame(height: 2).allowsHitTesting(false).accessibilityHidden(true)
             }
         }
-        .onHover { hovered = $0 }
     }
 
     private var closeLabel: Text {
@@ -1330,28 +1552,33 @@ private struct MacWorkspaceTab<Reorder: Gesture>: View {
 private struct WorkspaceTabTitle: View {
     let tab: TerminalWorkspace.Tab
     let remoteTitle: String?
+    var detailed = false
+    var reserveBell = false
 
     var body: some View {
         switch tab {
         case let .local(terminal):
-            LocalProcessTitle(terminal: terminal)
+            LocalProcessTitle(terminal: terminal, detailed: detailed, reserveBell: reserveBell)
         case let .tool(tab):
             HStack(spacing: 5) {
                 Image(systemName: tab.kind.icon).foregroundStyle(JIKAStyle.brandGreen).fixedSize()
-                Text(verbatim: tab.peer.name)
+                Text(verbatim: detailed ? "\(tab.kind.title) · \(tab.peer.name)" : tab.peer.name)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(verbatim: tab.label))
         case let .remote(tab):
-            let name = remoteTitle ?? tab.peer.name
+            let title = remoteTitle ?? tab.shell?.title ?? tab.peer.name
+            let name = detailed && tab.shell != nil ? "\(title) · \(tab.peer.name)" : title
             HStack(spacing: 5) {
                 Image(systemName: remoteTerminalIcon)
                     .foregroundStyle(JIKAStyle.brandGreen)
                     .font(.system(size: 11, weight: .medium))
                     .fixedSize()
                     .accessibilityHidden(true)
-                Text(verbatim: name)
-                    .accessibilityLabel(Text(verbatim: tab.shell == nil ? name : "\(name), \(tab.peer.name)"))
+                MacProgramTitle(status: tab.shell?.status, startedAt: tab.shell?.statusStartedAt, viewed: tab.completionViewed) {
+                    Text(verbatim: name)
+                        .accessibilityLabel(Text(verbatim: tab.shell == nil || detailed ? name : "\(name), \(tab.peer.name)"))
+                }
             }
         }
     }
@@ -1440,8 +1667,47 @@ private struct WorkspacePaneVisibility: ViewModifier {
 
 private struct LocalProcessTitle: View {
     @ObservedObject var terminal: LocalTerminalSession
+    let detailed: Bool
+    let reserveBell: Bool
 
-    var body: some View { Text(verbatim: "\(terminal.number)  \(terminal.title)") }
+    var body: some View {
+        MacProgramTitle(status: terminal.programStatus, startedAt: terminal.statusStartedAt, viewed: terminal.completionViewed) {
+            Text(verbatim: detailed ? terminal.sidebarTitle ?? terminal.tabTitle : "\(terminal.number)  \(terminal.tabTitle)")
+        }
+        .padding(.trailing, !detailed && terminal.canNotify && (reserveBell || terminal.notificationsEnabled) ? 22 : 0)
+    }
+}
+
+private struct MacProgramTitle<Title: View>: View {
+    let status: TerminalProgramStatus?
+    let startedAt: TimeInterval?
+    let viewed: Bool
+    @ViewBuilder let title: () -> Title
+
+    var body: some View {
+        if let status {
+            TerminalStatusLine(status: status, startedAt: startedAt, viewed: viewed) { badge in
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 5) {
+                        title()
+                        badge.label(.compact)
+                    }.fixedSize()
+                    if badge.elapsed != nil {
+                        HStack(spacing: 5) {
+                            title()
+                            badge.label(.statusOnly)
+                        }.fixedSize()
+                    }
+                    HStack(spacing: 5) {
+                        title()
+                        badge.label(.symbolOnly).fixedSize()
+                    }
+                }
+            }
+        } else {
+            title()
+        }
+    }
 }
 
 /// Let the unused space in a custom title bar act like a window title bar.
@@ -1449,9 +1715,15 @@ struct MacTitleBarDragRegion: NSViewRepresentable {
     final class DragView: NSView {
         private var dragStart: (frame: NSRect, pointer: NSPoint)?
 
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
             dragStart = nil
+            if event.modifierFlags.contains(.control) {
+                rightMouseDown(with: event)
+                return
+            }
             if event.clickCount == 2 {
                 window.performZoom(nil)
             } else if !window.styleMask.contains(.fullScreen) {

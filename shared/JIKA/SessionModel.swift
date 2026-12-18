@@ -352,6 +352,29 @@ final class SessionModel: ObservableObject {
     private var startRegisteredCapture: (@MainActor (GuestConnectionModel, CGDirectDisplayID) async -> Void)?
     #endif
     @Published private(set) var terminalChannelReady = false
+    #if os(iOS)
+    @Published private(set) var supportsTerminalAlerts = false
+    @Published private(set) var receivedTerminalPermission = false
+    @Published private(set) var terminalAlertsEnabled = false
+    @Published private(set) var terminalAlertError: String?
+    @Published var terminalAlertMessage: APNSGateway.TerminalAlert?
+    @Published private var pendingAlertUpdate: UUID?
+    private var pendingSubscription: UUID?
+    private var pendingAlertPreference: String?
+    // A newly enabled subscription isn't committed until the Mac acknowledges it.
+    private var uncommittedPreview: UUID?
+    private var alertUpdateTimeout: Task<Void, Never>?
+    private var refreshAlertRegistrationAfterSave = false
+    var savingTerminalAlerts: Bool { pendingAlertUpdate != nil }
+    #else
+    let terminalAlertSender = TerminalAlertSender()
+    var onLocalTerminalAlert: ((TerminalNotice) async throws -> Void)?
+    var onLiveTerminalAlert: ((TerminalNotice) -> Void)?
+    private var acceptsLiveTerminalAlerts = false
+    private var acceptsNotificationActions = false
+    private var liveAlertHistory: [(id: UUID, date: ContinuousClock.Instant)] = []
+    private(set) var liveAlertChannel = UUID()
+    #endif
     @Published private(set) var remoteTabCreationError: String?
     @Published private(set) var remoteTabClosureError: String?
     @Published private var tabsAwaitingClosure: Set<UUID> = []
@@ -366,6 +389,11 @@ final class SessionModel: ObservableObject {
     private static let maxCatalogTabs = 4096
     @Published private(set) var remoteTerminalTabsAvailable = false
     @Published private(set) var remoteTerminalTabs: [TerminalTabInfo] = []
+    let viewedTerminalCompletions = ViewedTerminalCompletions()
+    #if os(iOS)
+    @Published private(set) var remoteTerminalTabDetails: [UUID: TerminalTabDetails] = [:]
+    private var terminalDetailViewers: Set<UUID> = []
+    #endif
     var selectedRemoteTerminalTabID: UUID? { primaryTerminal.tabID }
     var preferredTerminalTabOnReconnect: UUID?
     var pendingTerminalReturn: PeerToolReturnPermission?
@@ -426,7 +454,10 @@ final class SessionModel: ObservableObject {
     }
     private var hostedTerminals: [UUID: HostedTerminalAttachment] = [:]
     private var remoteRequestedTerminalTabs = false
+    private var viewerWantsTabDetails = false
+    private var tabDetailSubscriptions: [UUID: AnyCancellable] = [:]
     private var lastPublishedTerminalTabs: [TerminalTabInfo]?
+    private var pendingTerminalCatalog: Task<Void, Never>?
     #endif
 
     private var identity: PairingIdentity?
@@ -1320,6 +1351,13 @@ final class SessionModel: ObservableObject {
         updatePersonalDiscoveryRoute()
         updateCloudListener()
         if !isConnectionRouteEnabled(.apns) {
+            #if os(iOS)
+            // Preserve the subscription preference so enabling APNs can renew it.
+            for peer in registeredPeerFingerprints {
+                if let id = alertSubscription(for: peer) { TerminalPreviewKeyStore.remove(id) }
+            }
+            discardPendingPreview()
+            #endif
             pushRegistration = nil
             pushDeviceTokenAvailable = false
             if registrationInvite != nil || registrationBusy || lastEnrollmentReply != nil || pushPairingQR != nil {
@@ -1330,6 +1368,7 @@ final class SessionModel: ObservableObject {
             pushStatus = nil
         }
         #if os(macOS)
+        if !isConnectingToPeer, terminalChannelReady { publishTerminalPermission() }
         for session in incomingRegisteredSessions {
             if let route = session.registeredConnectionRoute, !isConnectionRouteEnabled(route) {
                 releaseIncomingRegisteredSession(session)
@@ -1780,7 +1819,14 @@ final class SessionModel: ObservableObject {
             if phase == .connected {
                 pendingTerminalReturn?.didConnect()
                 terminalChannelReady = true
-                if isConnectingToPeer { enqueue(.requestPermission) }
+                if isConnectingToPeer {
+                    #if os(macOS)
+                    let live = !isGuestTerminal && onLiveTerminalAlert != nil
+                    enqueue(.requestPermission(supportsLiveAlerts: live ? true : nil, notificationActions: live ? true : nil))
+                    #else
+                    enqueue(.requestPermission())
+                    #endif
+                }
                 #if os(macOS)
                 updateRemoteTerminalAuthorization()
                 if !isConnectingToPeer { publishTerminalPermission() }
@@ -2296,9 +2342,31 @@ final class SessionModel: ObservableObject {
 
     func fitTerminalToThisDevice() { primaryTerminal.fitToThisDevice() }
 
+    #if os(iOS)
+    /// Two presentations can briefly overlap while the live renderer changes
+    /// owners. Only the last one leaving should stop the detail subscription.
+    func setTerminalTabDetailsVisible(_ visible: Bool, owner: UUID) {
+        let wasActive = !terminalDetailViewers.isEmpty
+        if visible && !isGuestTerminal && canOpenRemoteTerminal && terminalChannelReady && remoteTerminalAllowed {
+            terminalDetailViewers.insert(owner)
+        } else {
+            terminalDetailViewers.remove(owner)
+        }
+        let active = !terminalDetailViewers.isEmpty
+        guard active != wasActive else { return }
+        if !active { remoteTerminalTabDetails = [:] }
+        enqueue(.requestPermission(wantsTabDetails: active))
+    }
+    #endif
+
     func closeTerminal() {
         guard remoteTerminalRequested else { return }
         #if os(iOS)
+        if !terminalDetailViewers.isEmpty {
+            terminalDetailViewers.removeAll()
+            remoteTerminalTabDetails = [:]
+            enqueue(.requestPermission(wantsTabDetails: false))
+        }
         terminalKeyboardLayout.reset()
         #endif
         finishTabCreation()
@@ -2354,6 +2422,12 @@ final class SessionModel: ObservableObject {
         pendingRemoteTerminalTabIDs.removeAll(keepingCapacity: true)
         let isInitialCatalog = !remoteTerminalTabsAvailable
         let previousIndex = remoteTerminalTabs.firstIndex { $0.id == selectedRemoteTerminalTabID }
+        #if os(iOS)
+        if !remoteTerminalTabDetails.keys.allSatisfy(ids.contains) {
+            remoteTerminalTabDetails = remoteTerminalTabDetails.filter { ids.contains($0.key) }
+        }
+        #endif
+        viewedTerminalCompletions.reconcile(with: catalog)
         remoteTerminalTabs = catalog
         if !tabsAwaitingClosure.isEmpty { tabsAwaitingClosure.formIntersection(ids) }
         remoteAllowsTabCreation = allowsCreation
@@ -2374,7 +2448,7 @@ final class SessionModel: ObservableObject {
     private func receiveTerminal(_ frame: TerminalFrame) {
         if isConnectingToPeer, terminalAttachments.contains(where: { $0.receive(frame) }) { return }
         switch (isConnectingToPeer, frame) {
-        case let (true, .permission(allowed, allowsInput, supportsSplit, maximumAttachments)):
+        case let (true, .permission(allowed, allowsInput, supportsSplit, maximumAttachments, supportsAlerts)):
             remoteAttachmentLimit = allowed ? min(TerminalTabInfo.maximumOpenTabs, max(1, maximumAttachments ?? (supportsSplit == true ? 2 : 1))) : 1
             let canSplit = allowed && supportsSplit == true
             if remoteTerminalSplitSupported != canSplit {
@@ -2390,6 +2464,19 @@ final class SessionModel: ObservableObject {
                 if !isGuestTerminal { onViewerToolDenied?(.terminal) }
             }
             if remoteTerminalAllowed != allowed { remoteTerminalAllowed = allowed }
+            #if os(iOS)
+            if !allowed {
+                terminalDetailViewers.removeAll()
+                if !remoteTerminalTabDetails.isEmpty { remoteTerminalTabDetails = [:] }
+            }
+            receivedTerminalPermission = true
+            let supports = !isGuestTerminal && supportsAlerts == true
+            if supportsTerminalAlerts != supports {
+                supportsTerminalAlerts = supports
+                if supports { refreshTerminalAlerts() }
+                else { resetTerminalAlerts() }
+            }
+            #endif
             let writable = allowed && (allowsInput ?? true)
             if remoteTerminalInputAllowed != writable { remoteTerminalInputAllowed = writable }
             if isGuestTerminal, !allowed, remoteTerminalRequested {
@@ -2416,9 +2503,39 @@ final class SessionModel: ObservableObject {
             case .workspace(let onCreated): onCreated(tabID)
             case nil: break
             }
-        #if os(macOS)
-        case (false, .requestPermission):
+        #if os(iOS)
+        case let (true, .tabDetails(id, details)):
+            guard !terminalDetailViewers.isEmpty, !isGuestTerminal, remoteTerminalAllowed,
+                  details.isValid, remoteTerminalTabs.contains(where: { $0.id == id }),
+                  remoteTerminalTabDetails[id] != details else { return }
+            remoteTerminalTabDetails[id] = details
+        case let (true, .alertResult(id, accepted)):
+            finishAlertUpdate(id: id, accepted: accepted)
+        #elseif os(macOS)
+        case (false, .requestAlertTabs) where !isGuestTerminal && allowRemoteTerminal:
+            // A notification for a closed tab must never create a new shell.
+            remoteRequestedTerminalTabs = true
+            publishLocalTerminalTabs(force: true)
+        case let (false, .alertSubscription(id, proof)):
+            let accepted = saveTerminalSubscription(proof)
+            enqueue(.alertResult(id: id, accepted: accepted))
+        case let (false, .requestPermission(live, actions, wantsDetails)):
+            if let wantsDetails {
+                // Never opt in via an alert lookup, a legacy viewer or a guest.
+                viewerWantsTabDetails = wantsDetails && allowRemoteTerminal && registeredScreenPeer != nil
+                updateTabDetailSubscriptions()
+                return
+            }
+            acceptsLiveTerminalAlerts = !isGuestTerminal && live == true
+            acceptsNotificationActions = acceptsLiveTerminalAlerts && actions == true
             publishTerminalPermission()
+        case let (true, .liveAlert(notice)):
+            guard notice.isValid, (notice.action == nil ? canReceiveLiveTerminalAlert : canReceiveLiveNotice) else { return }
+            let now = ContinuousClock.now
+            liveAlertHistory.removeAll { now - $0.date >= .seconds(60) }
+            guard liveAlertHistory.count < 24, !liveAlertHistory.contains(where: { $0.id == notice.id }) else { return }
+            liveAlertHistory.append((notice.id, now))
+            onLiveTerminalAlert?(notice)
         case (false, .requestTabs):
             GuestDiagnostics.record("host.terminal.catalog-request")
             remoteRequestedTerminalTabs = false
@@ -2516,16 +2633,19 @@ final class SessionModel: ObservableObject {
             for terminal in localTerminals where !ids.contains(terminal.id) {
                 terminal.onStateChange = nil
                 terminal.onTitleChange = nil
+                terminal.onProgramEvent = nil
+                terminal.onNotificationsDisabled = nil
+                terminalAlertSender.cancel(tab: terminal.id)
             }
             for terminal in terminals {
                 let id = terminal.id
                 terminal.onStateChange = { [weak self] state in
                     self?.localTerminalChanged(id: id, state: state)
                 }
-                terminal.onTitleChange = { [weak self] in
-                    guard let self else { return }
-                    self.publishLocalTerminalTabs()
-                    for session in self.incomingRegisteredSessions { session.publishLocalTerminalTabs() }
+                terminal.onTitleChange = { [weak self] in self?.scheduleTerminalCatalog() }
+                terminal.onNotificationsDisabled = { [weak self] in self?.terminalAlertSender.cancel(tab: id) }
+                terminal.onProgramEvent = { [weak self] status in
+                    self?.scheduleTerminalAlert(for: id, status: status)
                 }
             }
         }
@@ -2720,6 +2840,10 @@ final class SessionModel: ObservableObject {
         guard allowRemoteTerminal != permitted || allowRemoteTerminalInput != writable else { return }
         allowRemoteTerminal = permitted
         allowRemoteTerminalInput = writable
+        if !permitted {
+            viewerWantsTabDetails = false
+            tabDetailSubscriptions.removeAll()
+        }
         if !isConnectingToPeer, terminalChannelReady { publishTerminalPermission() }
         for (id, stream) in hostedTerminals {
             if permitted { stream.terminal.setRemoteWritable(writable, for: stream.attachmentID) }
@@ -2729,7 +2853,9 @@ final class SessionModel: ObservableObject {
     }
 
     private func publishTerminalPermission() {
-        enqueue(.permission(allowRemoteTerminal, allowsInput: allowRemoteTerminalInput, supportsSplit: true, maximumAttachments: TerminalTabInfo.maximumOpenTabs))
+        let alerts = registeredScreenPeer != nil && isConnectionRouteEnabled(.apns)
+        enqueue(.permission(allowRemoteTerminal, allowsInput: allowRemoteTerminalInput, supportsSplit: true,
+                            maximumAttachments: TerminalTabInfo.maximumOpenTabs, supportsAlerts: alerts ? true : nil))
     }
 
     private func localTerminalChanged(id: UUID, state: TerminalState) {
@@ -2742,13 +2868,51 @@ final class SessionModel: ObservableObject {
         for session in incomingRegisteredSessions { session.localTerminalChanged(id: id, state: state) }
     }
 
+    /// Limit snapshots of the whole tab strip when a program updates its
+    /// status rapidly. Permission and explicit catalog requests stay immediate.
+    private func scheduleTerminalCatalog() {
+        guard pendingTerminalCatalog == nil else { return }
+        pendingTerminalCatalog = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard let self else { return }
+            self.pendingTerminalCatalog = nil
+            self.publishLocalTerminalTabs()
+            for session in self.incomingRegisteredSessions { session.publishLocalTerminalTabs() }
+        }
+    }
+
+    private var canSendTabDetails: Bool {
+        viewerWantsTabDetails && remoteRequestedTerminalTabs && terminalChannelReady &&
+            allowRemoteTerminal && canShareLocalTerminal && registeredScreenPeer != nil
+    }
+
+    private func updateTabDetailSubscriptions() {
+        guard canSendTabDetails else {
+            tabDetailSubscriptions.removeAll()
+            return
+        }
+        let active = localTerminals.filter { $0.state == .active }
+        let ids = Set(active.map(\.id))
+        tabDetailSubscriptions = tabDetailSubscriptions.filter { ids.contains($0.key) }
+        for terminal in active where tabDetailSubscriptions[terminal.id] == nil {
+            let id = terminal.id
+            tabDetailSubscriptions[id] = terminal.tabDetailChanges.sink { [weak self] details in
+                guard let self, self.canSendTabDetails else { return }
+                self.enqueue(.tabDetails(tabID: id, details: details))
+            }
+        }
+    }
+
     private func publishLocalTerminalTabs(force: Bool = false) {
         guard role == .mac, !isConnectingToPeer, terminalChannelReady,
               remoteRequestedTerminalTabs else { return }
         let allowed = allowRemoteTerminal && canShareLocalTerminal
         let allowsCreation = canManageLocalTerminalTabs && workspaceHasCapacity
         let tabs = allowed
-            ? localTerminals.filter { $0.state == .active }.map { TerminalTabInfo(id: $0.id, number: $0.number, title: $0.title) }
+            ? localTerminals.filter { $0.state == .active }.map {
+                TerminalTabInfo(id: $0.id, number: $0.number, title: $0.tabTitle,
+                                status: $0.programStatus, statusStartedAt: $0.statusStartedAt)
+            }
             : []
         guard force || tabs != lastPublishedTerminalTabs else { return }
         lastPublishedTerminalTabs = tabs
@@ -2760,6 +2924,8 @@ final class SessionModel: ObservableObject {
                 enqueue(.tabs(Array(tabs[start..<end]), more: end < tabs.count, allowsCreation: allowsCreation))
             }
         }
+        // The viewer must know the tab ID before any of its hints arrive.
+        updateTabDetailSubscriptions()
     }
 
     private func attachLocalTerminalPeer(id: UUID, tabID: UUID, columns: Int, rows: Int,
@@ -2880,7 +3046,9 @@ final class SessionModel: ObservableObject {
     private func frameCost(_ frame: TerminalFrame) -> Int {
         switch frame {
         case let .output(_, bytes), let .input(_, bytes): return bytes.count + 128
-        case let .tabs(tabs, _, _): return tabs.reduce(128) { $0 + $1.title.utf8.count * 2 + 128 }
+        case let .tabs(tabs, _, _): return tabs.reduce(128) { $0 + $1.title.utf8.count * 2 + 168 }
+        case let .tabDetails(_, details):
+            return 128 + 2 * ((details.title?.utf8.count ?? 0) + (details.directory?.utf8.count ?? 0))
         default: return 1024
         }
     }
@@ -2888,6 +3056,14 @@ final class SessionModel: ObservableObject {
     private func enqueue(_ frame: TerminalFrame) {
         guard terminalChannelReady else { return }
         #if os(macOS)
+        // A busy shell may change its title faster than a slow viewer can
+        // receive it. Keep just the latest hint, after its catalog entry.
+        if case let .tabDetails(id, _) = frame, let previous = outbox.lastIndex(where: {
+            if case let .tabDetails(other, _) = $0 { return id == other }
+            return false
+        }) {
+            queuedBytes -= frameCost(outbox.remove(at: previous))
+        }
         let stream = frame.hostAttachmentID.flatMap { hostedTerminals[$0] }
         if frame.hostAttachmentID != nil && stream == nil { return }
         // Control and catalog traffic have their own budget when multiple PTYs are producing output.
@@ -2909,6 +3085,7 @@ final class SessionModel: ObservableObject {
             cost = frameCost(frame)
             guard budgetBytes + cost <= 1_048_576, budgetFrames < 2048 else {
                 #if os(macOS)
+                if case .tabDetails = frame { return }
                 if let id = frame.hostAttachmentID {
                     endLocalTerminalAttachment(id, reason: "screen.sharing.backpressure")
                     return
@@ -2947,6 +3124,8 @@ final class SessionModel: ObservableObject {
                 let cost = self.frameCost(frame)
                 self.queuedBytes -= cost
                 #if os(macOS)
+                if case let .tabDetails(tabID, _) = frame,
+                   !self.canSendTabDetails || self.tabDetailSubscriptions[tabID] == nil { continue }
                 var reservedOutput: (stream: HostedTerminalAttachment, count: Int)?
                 if let id = frame.hostAttachmentID, let stream = self.hostedTerminals[id] {
                     if case let .output(_, bytes) = frame, stream.usesOutputFlow {
@@ -2990,6 +3169,10 @@ final class SessionModel: ObservableObject {
 
     private func clearTerminal() {
         #if os(iOS)
+        terminalDetailViewers.removeAll()
+        remoteTerminalTabDetails = [:]
+        receivedTerminalPermission = false
+        resetTerminalAlerts()
         terminalKeyboardLayout.reset()
         #endif
         pendingTerminalReturn = nil
@@ -3010,9 +3193,15 @@ final class SessionModel: ObservableObject {
         guestTerminalInputConsent = false
         remoteAllowsTabCreation = false
         #if os(macOS)
+        acceptsLiveTerminalAlerts = false
+        acceptsNotificationActions = false
+        liveAlertHistory.removeAll()
+        liveAlertChannel = UUID()
         allowRemoteTerminal = false
         allowRemoteTerminalInput = false
         remoteRequestedTerminalTabs = false
+        viewerWantsTabDetails = false
+        tabDetailSubscriptions.removeAll()
         createdTabsByRequest.removeAll()
         lastPublishedTerminalTabs = nil
         for id in hostedTerminals.keys { detachLocalTerminalPeer(id) }
@@ -3026,6 +3215,7 @@ final class SessionModel: ObservableObject {
         secondaryTerminal?.clear(sendClose: false)
         secondaryTerminal = nil
         remoteTerminalTabsAvailable = false
+        viewedTerminalCompletions.reconcile(with: [])
         remoteTerminalTabs = []
         pendingRemoteTerminalTabs.removeAll()
         preferredTerminalTabOnReconnect = nil
@@ -3098,8 +3288,13 @@ extension SessionModel {
     }
 
     func usePushRegistration(from setup: SessionModel) {
-        pushRegistration = isConnectionRouteEnabled(.apns) && setup.isConnectionRouteEnabled(.apns) ? setup.pushRegistration : nil
+        let next = isConnectionRouteEnabled(.apns) && setup.isConnectionRouteEnabled(.apns) ? setup.pushRegistration : nil
+        guard next?.token != pushRegistration?.token || next?.environment != pushRegistration?.environment else { return }
+        pushRegistration = next
         pushDeviceTokenAvailable = pushRegistration != nil
+        #if os(iOS)
+        refreshTerminalAlerts()
+        #endif
     }
 
     func clearPushPairingQR() {
@@ -3946,3 +4141,323 @@ extension SessionModel {
         GuestDiagnostics.record("push.connect.verified durationMs=\(total)")
     }
 }
+
+// MARK: - Terminal notifications on registered devices
+#if os(iOS)
+extension SessionModel {
+    enum AlertTabState: Equatable {
+        case connecting, waitingForPermission, denied, needsCatalog, missing, ready
+    }
+
+    func alertTabState(_ tab: UUID) -> AlertTabState {
+        guard phase == .connected else { return .connecting }
+        guard terminalChannelReady, receivedTerminalPermission else { return .waitingForPermission }
+        guard remoteTerminalAllowed, supportsTerminalAlerts, !isGuestTerminal, isConnectingToPeer else { return .denied }
+        guard remoteTerminalTabsAvailable else { return .needsCatalog }
+        return remoteTerminalTabs.contains(where: { $0.id == tab }) ? .ready : .missing
+    }
+
+    func requestAlertTabs() {
+        guard !isGuestTerminal, terminalChannelReady, remoteTerminalAllowed, supportsTerminalAlerts else { return }
+        enqueue(.requestAlertTabs)
+    }
+
+    func openAlertTab(_ tab: UUID) -> Bool {
+        guard alertTabState(tab) == .ready else { return false }
+        closeSecondaryTerminal()
+        preferredTerminalTabOnReconnect = nil
+        selectRemoteTerminalTab(tab)
+        return selectedRemoteTerminalTabID == tab
+    }
+
+    private func alertPreferenceKey(for peer: String) -> String? {
+        identity?.browserDataStoreIdentifier(for: peer).map(TerminalPreviewKeyStore.preferenceKey(for:))
+    }
+
+    private func alertSubscription(for peer: String) -> UUID? {
+        guard let key = alertPreferenceKey(for: peer), let value = cloudPreferences.string(forKey: key) else { return nil }
+        return UUID(uuidString: value)
+    }
+
+    func verifiedTerminalAlert(signal: String, kind: String) -> APNSGateway.TerminalAlert? {
+        guard isConnectionRouteEnabled(.apns), let identity,
+              let notice = try? APNSGateway.readTerminalAlert(signal: signal, kind: kind, identity: identity),
+              hasCurrentSubscription(for: notice) else { return nil }
+        return notice
+    }
+
+    func hasCurrentSubscription(for notice: APNSGateway.TerminalAlert) -> Bool {
+        isConnectionRouteEnabled(.apns) && alertSubscription(for: notice.sender) == notice.subscription
+    }
+
+    private func refreshTerminalAlerts() {
+        guard supportsTerminalAlerts, let peer = outgoingPeerFingerprint else { return }
+        // APNs may rotate the token while a previous grant is in transit.
+        guard pendingAlertUpdate == nil else {
+            refreshAlertRegistrationAfterSave = true
+            return
+        }
+        let subscription = alertSubscription(for: peer)
+        terminalAlertsEnabled = subscription != nil
+        if subscription != nil, pushRegistration != nil, isConnectionRouteEnabled(.apns) {
+            setTerminalAlerts(true)
+        }
+    }
+
+    func setTerminalAlerts(_ enabled: Bool) {
+        guard supportsTerminalAlerts, terminalChannelReady, !isGuestTerminal,
+              pendingAlertUpdate == nil, let peer = outgoingPeerFingerprint,
+              peerPublicKeys?.fingerprint == peer, let identity, let preference = alertPreferenceKey(for: peer) else { return }
+        let existing = alertSubscription(for: peer)
+        let subscription = enabled ? (existing ?? UUID()) : nil
+        var proof: APNSGateway.Envelope?
+        if let subscription {
+            guard let registration = pushRegistration, isConnectionRouteEnabled(.apns) else {
+                terminalAlertError = L("terminal.alerts.registration")
+                return
+            }
+            // Refresh the signed public key even for subscriptions made before
+            // previews existed. A missing Keychain item never blocks a basic alert.
+            let previewKey = identity.registeredPushSigningKey(for: peer)
+                .flatMap { try? APNSGateway.decodeBase64URL($0) }
+                .flatMap { TerminalPreviewKeyStore.prepare(subscription: subscription, verifier: $0)?.publicKey }
+            if existing == nil, previewKey != nil { uncommittedPreview = subscription }
+            guard let grant = try? APNSGateway.terminalGrant(identity: identity, mac: peer, local: registration,
+                                                             subscription: subscription, previewKey: previewKey,
+                                                             notificationActions: true) else {
+                discardPendingPreview()
+                terminalAlertError = L("terminal.alerts.registration")
+                return
+            }
+            proof = grant
+        }
+        let request = UUID()
+        terminalAlertError = nil
+        pendingAlertUpdate = request
+        pendingSubscription = subscription
+        pendingAlertPreference = preference
+        enqueue(.alertSubscription(id: request, grant: proof))
+        alertUpdateTimeout = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            self?.finishAlertUpdate(id: request, accepted: false)
+        }
+    }
+
+    private func finishAlertUpdate(id: UUID, accepted: Bool) {
+        guard id == pendingAlertUpdate else { return }
+        defer {
+            alertUpdateTimeout?.cancel()
+            alertUpdateTimeout = nil
+            pendingAlertUpdate = nil
+            pendingSubscription = nil
+            pendingAlertPreference = nil
+            if refreshAlertRegistrationAfterSave {
+                refreshAlertRegistrationAfterSave = false
+                refreshTerminalAlerts()
+            }
+        }
+        // Never carry an acknowledgement from a retired pairing over to a replacement.
+        guard accepted, let peer = outgoingPeerFingerprint, let key = alertPreferenceKey(for: peer),
+              key == pendingAlertPreference else {
+            discardPendingPreview()
+            terminalAlertError = L("terminal.alerts.failed")
+            return
+        }
+        uncommittedPreview = nil
+        if pendingSubscription == nil, let id = alertSubscription(for: peer) { TerminalPreviewKeyStore.remove(id) }
+        cloudPreferences.set(pendingSubscription?.uuidString, forKey: key)
+        terminalAlertsEnabled = pendingSubscription != nil
+    }
+
+    private func discardPendingPreview() {
+        if let id = uncommittedPreview { TerminalPreviewKeyStore.remove(id) }
+        uncommittedPreview = nil
+    }
+
+    private func resetTerminalAlerts() {
+        discardPendingPreview()
+        terminalAlertMessage = nil
+        alertUpdateTimeout?.cancel()
+        alertUpdateTimeout = nil
+        refreshAlertRegistrationAfterSave = false
+        pendingAlertUpdate = nil
+        pendingSubscription = nil
+        pendingAlertPreference = nil
+        terminalAlertError = nil
+        supportsTerminalAlerts = false
+        terminalAlertsEnabled = false
+    }
+}
+#elseif os(macOS)
+extension SessionModel {
+    private func saveTerminalSubscription(_ proof: APNSGateway.Envelope?) -> Bool {
+        guard let peer = registeredScreenPeer, let identity else { return false }
+        if let proof {
+            guard isConnectionRouteEnabled(.apns),
+                  let caps = try? APNSGateway.notificationCapabilities(proof, identity: identity, phone: peer),
+                  caps.actions || (allowRemoteTerminal && receiverServices(for: peer).terminalEnabled) else { return false }
+        }
+        return updateReceiverDevice(peer) { device in
+            // A new subscription does not grant itself the host's send permission.
+            // Preserve pre-existing subscriptions and choices across token refreshes.
+            if device.terminalNotificationsEnabled == nil {
+                device.terminalNotificationsEnabled = device.terminalAlertGrant != nil
+            }
+            device.terminalAlertGrant = proof
+        }
+    }
+
+    @discardableResult
+    func setReceiverTerminalNotifications(_ enabled: Bool, for peer: String) -> Bool {
+        guard terminalPerson(for: peer)?.devices.contains(where: { $0.id == peer && $0.isListed == true }) == true else { return false }
+        return updateReceiverDevice(peer) { $0.terminalNotificationsEnabled = enabled }
+    }
+
+    var canReceiveLiveTerminalAlert: Bool { canReceiveLiveNotice && remoteTerminalAllowed }
+
+    var canReceiveLiveNotice: Bool {
+        guard !isGuestTerminal, isConnectingToPeer, phase == .connected, terminalChannelReady,
+              let peer = peerPublicKeys?.fingerprint,
+              peer == (outgoingPeerFingerprint ?? peerFingerprint),
+              registeredPeerFingerprints.contains(peer) else { return false }
+        return onLiveTerminalAlert != nil
+    }
+
+    /// A tap may fetch the catalog, but must never start a new shell or connection.
+    func requestLiveAlertCatalog() {
+        guard canReceiveLiveTerminalAlert else { return }
+        enqueue(.requestAlertTabs)
+    }
+
+    enum TerminalNotificationRoute: Equatable {
+        case phone(APNSGateway.Envelope, previewRegistered: Bool = false)
+        case mac(channel: UUID)
+    }
+
+    /// Device consent is independent of terminal permissions. Check access to
+    /// the chosen tool, and require the recipient to advertise non-tab actions.
+    func terminalNotificationRoute(for peer: String, action: NotificationDestination? = nil) -> TerminalNotificationRoute? {
+        guard !isGuestTerminal, registeredPeerFingerprints.contains(peer),
+              let device = terminalPerson(for: peer)?.devices.first(where: { $0.id == peer }),
+              device.isListed == true, device.receivesTerminalNotifications else { return nil }
+        switch action {
+        case nil: guard receiverServices(for: peer).terminalEnabled else { return nil }
+        case .home: break
+        case .screen: guard receiverServices(for: peer).screenEnabled else { return nil }
+        case .files: guard sharedFolders(for: peer).contains(where: { $0.access != .off }) else { return nil }
+        case .browser: guard browserAllowed(for: peer), action?.isValid == true else { return nil }
+        }
+        let incoming = incomingRegisteredSession(for: peer) ?? self
+        if incoming.registeredScreenPeer == peer, incoming.terminalChannelReady, incoming.acceptsLiveTerminalAlerts,
+           (action == nil ? incoming.allowRemoteTerminal : incoming.acceptsNotificationActions) {
+            return .mac(channel: incoming.liveAlertChannel)
+        }
+        guard let grant = device.terminalAlertGrant, isConnectionRouteEnabled(.apns), let identity,
+              let caps = try? APNSGateway.notificationCapabilities(grant, identity: identity, phone: peer),
+              action == nil || caps.actions else { return nil }
+        return .phone(grant, previewRegistered: caps.preview)
+    }
+
+    private func notificationRoutes(action: NotificationDestination? = nil) -> [String: TerminalNotificationRoute] {
+        var result: [String: TerminalNotificationRoute] = [:]
+        for device in deviceListPeople.flatMap(\.devices) where device.receivesTerminalNotifications {
+            result[device.id] = terminalNotificationRoute(for: device.id, action: action)
+        }
+        return result
+    }
+
+    private func sendLiveAlert(_ notice: TerminalNotice, peer: String, channel: UUID) -> Bool {
+        guard terminalNotificationRoute(for: peer, action: notice.action) == .mac(channel: channel) else { return false }
+        let session = incomingRegisteredSession(for: peer) ?? self
+        session.enqueue(.liveAlert(notice))
+        return session.terminalChannelReady
+    }
+
+    private func acceptsNotice(_ notice: TerminalNotice, automatic: Bool) -> Bool {
+        guard !isGuestTerminal, notice.isValid else { return false }
+        if notice.action != nil { return !automatic }
+        guard let tab = notice.tab, let terminal = localTerminals.first(where: { $0.id == tab }), terminal.canNotify else { return false }
+        return !automatic || (terminal.notificationsEnabled && terminal.programStatus == notice.status)
+    }
+
+    private func phoneRequest(_ notice: TerminalNotice, peer: String, proof: APNSGateway.Envelope) -> URLRequest? {
+        guard let identity, case .phone(let current, _) = terminalNotificationRoute(for: peer, action: notice.action),
+              current == proof else { return nil }
+        return try? APNSGateway.terminalAlertRequest(tab: notice.tab, status: notice.status, phone: peer,
+                                                    grant: proof, identity: identity, message: notice.message, action: notice.action)
+    }
+
+    private func scheduleTerminalAlert(for tab: UUID, status: TerminalProgramStatus) {
+        terminalAlertSender.cancel(tab: tab)
+        let notice = TerminalNotice(tab: tab, status: status)
+        guard acceptsNotice(notice, automatic: true) else { return }
+        // Snapshot the audience at the event, then check authorization again at delivery.
+        // Never replay a missed event to a Mac that subsequently (re)connected.
+        let routes = notificationRoutes()
+        terminalAlertSender.scheduleOnMacs(tab: tab, status: status) { [weak self] in
+            guard let self, self.acceptsNotice(notice, automatic: true) else { return }
+            for (peer, route) in routes {
+                if case .mac(let channel) = route {
+                    _ = self.sendLiveAlert(notice, peer: peer, channel: channel)
+                }
+            }
+            try await self.onLocalTerminalAlert?(notice)
+        }
+        for (peer, route) in routes {
+            guard case .phone(let proof, _) = route else { continue }
+            terminalAlertSender.schedule(tab: tab, phone: peer, status: status) { [weak self] in
+                guard let self, self.acceptsNotice(notice, automatic: true) else { return nil }
+                return self.phoneRequest(notice, peer: peer, proof: proof)
+            }
+        }
+    }
+
+    /// Manual notifications are explicit one-offs. A named destination can only narrow
+    /// the enabled audience, and never silently falls back to another destination.
+    func notifyTerminalOnce(_ notice: TerminalNotice, target: String?,
+                            check: @escaping @MainActor () throws -> Void = {}) async throws -> Int {
+        try Task.checkCancellation()
+        try check()
+        guard acceptsNotice(notice, automatic: false) else { throw MCPFailure("The source tab is unavailable.") }
+        let routes = notificationRoutes(action: notice.action).filter { target == nil || target == $0.key }
+        // Screen, file and browser requests can only be opened by a remote viewer.
+        let includeLocal = target == nil && (notice.action == nil || notice.action == .home)
+        if !includeLocal && routes.isEmpty {
+            throw MCPFailure("No matching device can open this notification. Check access, notification settings, app version and connection.")
+        }
+        var deliveries: [Task<Void, Error>] = []
+        if includeLocal {
+            deliveries.append(Task { @MainActor in
+                try check()
+                guard self.acceptsNotice(notice, automatic: false), let post = self.onLocalTerminalAlert else {
+                    throw MCPFailure("Local terminal notifications are unavailable.")
+                }
+                try await post(notice)
+            })
+        }
+        for (peer, route) in routes {
+            deliveries.append(Task { @MainActor in
+                try check()
+                guard self.acceptsNotice(notice, automatic: false) else { throw MCPFailure(L("command.revoked")) }
+                switch route {
+                case let .mac(channel):
+                    guard self.sendLiveAlert(notice, peer: peer, channel: channel) else { throw MCPFailure(L("command.revoked")) }
+                case let .phone(proof, _):
+                    guard let request = self.phoneRequest(notice, peer: peer, proof: proof) else {
+                        throw MCPFailure(L("command.revoked"))
+                    }
+                    try await self.terminalAlertSender.sendOnce(tab: notice.tab, phone: peer, request: request)
+                }
+            })
+        }
+        var failures = [Error]()
+        for delivery in deliveries {
+            if case .failure(let error) = await delivery.result { failures.append(error) }
+        }
+        if let first = failures.first {
+            throw MCPFailure("Queued \(deliveries.count - failures.count) of \(deliveries.count) notifications. \(first.localizedDescription)")
+        }
+        return deliveries.count
+    }
+}
+#endif

@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Network
 import WebKit
@@ -6,10 +7,12 @@ import WebKit
 /// A forwarded localhost listener survives until its last tab releases it.
 @MainActor
 final class BrowserLocalGateway {
-    let store: WKWebsiteDataStore
+    private(set) var store: WKWebsiteDataStore
+    private let registration: UUID?
+    let trustChanged = PassthroughSubject<Void, Never>()
     private static let openGateways = NSMapTable<NSUUID, BrowserLocalGateway>.strongToWeakObjects()
     private let tunnel: BrowserTunnelSession
-    private let username = UUID().uuidString
+    private var username = UUID().uuidString
     private let password = UUID().uuidString
     private var proxyListener: BrowserLoopbackListener?
     private var proxyStartup: Task<Void, Error>?
@@ -71,9 +74,33 @@ final class BrowserLocalGateway {
     private var active: [UUID: Client] = [:]
     private var stopped = false
 
+    private var authorityObserver: AnyCancellable?
+    private(set) var authorities: BrowserAuthorities?
+
+    private func observeAuthorities() {
+        guard let scope = tunnel.tabStore, scope.registration == registration else { return }
+        let registration = scope.registration
+        let authorities = BrowserAuthorities(registration: registration, defaults: scope.defaults) { [weak self] in
+            guard let self else { return false }
+            return !stopped && tunnel.allowed && tunnel.browserDataStoreIdentifier == registration
+        }
+        self.authorities = authorities
+        authorities.onTrustChange = { [weak self] enabled in
+            guard let self, !stopped else { return }
+            let profile = BrowserWebsiteStore.profile(for: scope, enabled: enabled)
+            guard store.identifier != profile else { return }
+            closeConnections()
+            store = BrowserWebsiteStore.dataStore(for: profile)
+            trustChanged.send()
+        }
+        authorityObserver = tunnel.$offeredAuthorities.sink { [weak authorities] in authorities?.update($0) }
+    }
+
     private init(tunnel: BrowserTunnelSession, identifier: UUID?) {
         self.tunnel = tunnel
+        registration = identifier
         store = BrowserWebsiteStore.dataStore(for: identifier)
+        observeAuthorities()
     }
 
     static func shared(for tunnel: BrowserTunnelSession) -> BrowserLocalGateway {
@@ -106,10 +133,16 @@ final class BrowserLocalGateway {
     }
 
     func clearWebsiteData(_ data: BrowserWebsiteData) async {
-        await data.clear(from: store)
+        if let scope = tunnel.tabStore, scope.registration == registration {
+            for id in BrowserWebsiteStore.profiles(for: scope.registration, defaults: scope.defaults) {
+                await data.clear(from: BrowserWebsiteStore.dataStore(for: id))
+            }
+        } else {
+            await data.clear(from: store)
+        }
         guard case .all = data else { return }
         // A reconnect may have installed a new gateway for this store during the erase.
-        let current = store.identifier.flatMap { Self.openGateways.object(forKey: $0 as NSUUID) } ?? self
+        let current = registration.flatMap { Self.openGateways.object(forKey: $0 as NSUUID) } ?? self
         for grant in current.forwards.values.map(\.grant) { await grant.restoreCookie() }
     }
 
@@ -135,8 +168,10 @@ final class BrowserLocalGateway {
                 store.proxyConfigurations = [proxy]
             } catch {
                 listener.close()
-                proxyListener = nil
-                proxyStartup = nil
+                if proxyListener === listener {
+                    proxyListener = nil
+                    proxyStartup = nil
+                }
                 throw error
             }
         }
@@ -212,10 +247,8 @@ final class BrowserLocalGateway {
         }
     }
 
-    private func stop(error: Error? = nil) {
-        guard !stopped else { return }
-        stopped = true
-        if let identifier = store.identifier { Self.openGateways.removeObject(forKey: identifier as NSUUID) }
+    private func closeConnections() {
+        username = UUID().uuidString
         for forward in Array(forwards.values) { closeForward(forward) }
         proxyStartup?.cancel()
         proxyStartup = nil
@@ -223,6 +256,13 @@ final class BrowserLocalGateway {
         proxyListener = nil
         active.values.forEach { $0.stop() }
         active.removeAll()
+    }
+
+    private func stop(error: Error? = nil) {
+        guard !stopped else { return }
+        stopped = true
+        if let identifier = registration { Self.openGateways.removeObject(forKey: identifier as NSUUID) }
+        closeConnections()
         if let error {
             let notify = Array(browsers.values)
             browsers.removeAll()

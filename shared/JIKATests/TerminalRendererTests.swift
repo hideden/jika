@@ -1,10 +1,10 @@
 import XCTest
 import WebKit
+import SwiftUI
 #if os(macOS)
 import AppKit
 #else
 import CryptoKit
-import SwiftUI
 import UIKit
 #endif
 @testable import JIKA
@@ -30,6 +30,43 @@ private final class TerminalTestEvents: NSObject, WKScriptMessageHandler {
 }
 
 final class TerminalRendererTests: XCTestCase {
+    @MainActor
+    func testVisibleWorkAndUnviewedCompletionDimAt100MinutesWithoutNewReports() async throws {
+        let start = Date.now.timeIntervalSince1970 - 5_998
+        var working: [Bool] = [], done: [Bool] = []
+        let content = VStack {
+            TerminalStatusLine(status: .working, startedAt: start, viewed: false) { badge in
+                badge.label().onChange(of: badge.dimmed, initial: true) { _, value in working.append(value) }
+            }
+            TerminalStatusLine(status: .done, startedAt: start, viewed: false) { badge in
+                badge.label().onChange(of: badge.dimmed, initial: true) { _, value in done.append(value) }
+            }
+        }
+        #if os(macOS)
+        let host = NSHostingView(rootView: content)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 80),
+                              styleMask: .titled, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer { window.close() }
+        #else
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: content)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        #endif
+        let deadline = ContinuousClock.now + .seconds(6)
+        while (working.last != true || done.last != true) && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(working.first, false)
+        XCTAssertEqual(working.last, true)
+        XCTAssertEqual(done.first, false)
+        XCTAssertEqual(done.last, true)
+    }
+
     @MainActor
     private func withBundledTerminal(makeKeyWindow: Bool = false, inspectOptions: Bool = false, screenKeyboard: Bool = false,
                                      _ test: (WKWebView, TerminalTestEvents) async throws -> Void) async throws {
@@ -3702,7 +3739,11 @@ final class TerminalRendererTests: XCTestCase {
             window.jika.createOffer = () => 'test offer';
             window.jika.sendTerminal = (token, {text}) => {
                 const frame = JSON.parse(text);
+                window.terminalTestFrameKinds?.push(Object.keys(frame)[0]);
                 if (frame.openTab) window.terminalTestOpenFrame = text;
+                if (typeof frame.requestPermission?.wantsTabDetails === 'boolean') {
+                    (window.terminalDetailRequests ??= []).push(frame.requestPermission.wantsTabDetails);
+                }
                 if (frame.createTab) window.terminalTestCreateFrame = text;
                 if (frame.input) (window.terminalTestInputs ??= []).push(text);
                 if (frame.takeSizeControl) window.terminalTestTakeSizeControl = text;
@@ -3868,6 +3909,264 @@ final class TerminalRendererTests: XCTestCase {
         let sent = try await model.transport.webView.evaluateJavaScript("window.terminalTestInputs") as? [String]
         XCTAssertEqual(try XCTUnwrap(sent).compactMap(TerminalFrame.decode), expected)
         await model.reset()
+    }
+
+    @MainActor
+    func testRichTabDetailsFollowVisibleViewersAndCannotOutliveTheirTabOrPermission() async throws {
+        let suite = "JIKA.terminal.details." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let model = try await openingTerminal(using: prefs)
+        _ = try await acknowledgeInitialTab(in: model)
+        let deliver = try XCTUnwrap(model.transport.onEvent)
+        let tab = try XCTUnwrap(model.remoteTerminalTabs.first)
+        let other = TerminalTabInfo(id: UUID(), number: 2, title: "zsh")
+        let current = UUID(), replacement = UUID()
+        let info = TerminalTabDetails(title: "Search", directory: "~/work")
+        model.setTerminalTabDetailsVisible(true, owner: current)
+        model.setTerminalTabDetailsVisible(true, owner: replacement)
+        deliver(.terminal(.tabDetails(tabID: tab.id, details: info)))
+        deliver(.terminal(.tabDetails(tabID: other.id, details: info)))
+        XCTAssertEqual(model.remoteTerminalTabDetails, [tab.id: info])
+        model.setTerminalTabDetailsVisible(false, owner: current)
+        XCTAssertEqual(model.remoteTerminalTabDetails[tab.id], info)
+        deliver(.terminal(.tabs([tab, other])))
+        deliver(.terminal(.tabDetails(tabID: other.id, details: info)))
+        XCTAssertEqual(model.remoteTerminalTabDetails.count, 2)
+        deliver(.terminal(.tabs([tab])))
+        deliver(.terminal(.tabDetails(tabID: other.id, details: info)))
+        XCTAssertNil(model.remoteTerminalTabDetails[other.id])
+        deliver(.terminal(.permission(true, allowsInput: false)))
+        XCTAssertEqual(model.remoteTerminalTabDetails[tab.id], info)
+        deliver(.terminal(.permission(false)))
+        XCTAssertTrue(model.remoteTerminalTabDetails.isEmpty)
+        deliver(.terminal(.permission(true)))
+        deliver(.terminal(.tabDetails(tabID: tab.id, details: info)))
+        XCTAssertTrue(model.remoteTerminalTabDetails.isEmpty)
+        model.setTerminalTabDetailsVisible(true, owner: replacement)
+        deliver(.terminal(.tabDetails(tabID: tab.id, details: info)))
+        XCTAssertEqual(model.remoteTerminalTabDetails[tab.id], info)
+        model.closeTerminal()
+        XCTAssertTrue(model.remoteTerminalTabDetails.isEmpty)
+    }
+
+    @MainActor
+    func testRichTabOverviewPreservesKeyboardAndOpensRequestsWithoutSendingInput() async throws {
+        let suite = "JIKA.terminal.tabs." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        let model = try await openingTerminal(using: prefs)
+        let attachment = try await acknowledgeInitialTab(in: model)
+        let deliver = try XCTUnwrap(model.transport.onEvent)
+        let first = try XCTUnwrap(model.selectedRemoteTerminalTabID)
+        let now = Date.now.timeIntervalSince1970
+        var tabs: [TerminalTabInfo] = [
+            .init(id: first, number: 1, title: "codex", status: .working, statusStartedAt: now - 12 * 60),
+            .init(id: UUID(), number: 2, title: "zsh"),
+            .init(id: UUID(), number: 3, title: "claude", status: .done, statusStartedAt: now - 20),
+            .init(id: UUID(), number: 4, title: "npm", status: .error),
+            .init(id: UUID(), number: 5, title: "codex", status: .working, statusStartedAt: now - 30),
+            .init(id: UUID(), number: 6, title: "claude", status: .question, statusStartedAt: now - 105 * 60)
+        ]
+        deliver(.terminal(.tabs(tabs, allowsCreation: true)))
+        let info = TerminalTabDetails(title: "検索の修正", directory: "~/work/jika")
+        deliver(.terminal(.tabDetails(tabID: first, details: info)))
+        XCTAssertTrue(model.remoteTerminalTabDetails.isEmpty, "Do not keep unsolicited shell information.")
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        let container = UIViewController()
+        let navigation = PhoneTerminalTabNavigation()
+        func root(_ phase: ScenePhase, size: DynamicTypeSize = .large) -> some View {
+            TerminalPage(model: model, tabNavigation: navigation)
+                .environment(\.scenePhase, phase).dynamicTypeSize(size).defaultAppStorage(prefs)
+        }
+        let page = UIHostingController(rootView: root(.active))
+        window.rootViewController = container
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true; previous?.makeKey() }
+        container.addChild(page)
+        container.view.addSubview(page.view)
+        page.view.frame = CGRect(x: 0, y: 70, width: 390, height: 730)
+        page.didMove(toParent: container)
+        func capture(_ name: String) async throws {
+            page.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(750))
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2
+            let image = UIGraphicsImageRenderer(bounds: page.view.bounds, format: format).image { _ in
+                page.view.drawHierarchy(in: page.view.bounds, afterScreenUpdates: true)
+            }
+            let attachment = XCTAttachment(image: image)
+            attachment.name = name
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+        func requestedDetails(_ value: Bool) async -> Bool {
+            (try? await model.transport.webView.evaluateJavaScript(
+                "window.terminalDetailRequests?.at(-1) === \(value)")) as? Bool == true
+        }
+        try await waitForWebKit(diagnostic: "Missing tab detail subscription") { await requestedDetails(true) }
+        let titles = ["検索の修正", "差分の確認", "英語対応", "APIテスト", "通知設定", "サイト更新"]
+        let paths = ["jika", "jika/ios", "jika", "api", "jika/mac", "web"]
+        for (index, tab) in tabs.enumerated() {
+            deliver(.terminal(.tabDetails(tabID: tab.id, details: .init(title: titles[index], directory: "~/work/" + paths[index]))))
+        }
+        XCTAssertEqual(model.remoteTerminalTabDetails[first], info)
+        try await waitForWebKit { self.findWebView(in: page.view) != nil }
+        let renderer = try XCTUnwrap(findWebView(in: page.view))
+        try await waitForWebKit {
+            (try? await renderer.evaluateJavaScript("!!document.querySelector('#terminal-closed-keys [data-key=OpenCustom]')?.offsetHeight")) as? Bool == true
+        }
+        _ = try await renderer.evaluateJavaScript("document.querySelector('#terminal-closed-keys [data-key=OpenCustom]').click()")
+        try await waitForWebKit { model.terminalDisplay.keyboardControlsHeight > 120 }
+        let output = [
+            "\u{1b}[32m~/work/jika\u{1b}[0m  git diff --stat",
+            " Search.swift      | 12 ++++++------",
+            " SearchTests.swift |  6 ++++++",
+            "", "\u{1b}[32m~/work/jika\u{1b}[0m  swift test",
+            "Building for debugging…", "[1/3] Compiling Search.swift",
+            "[2/3] Compiling SearchTests.swift", "[3/3] Linking SearchTests",
+            "", "Test Suite 'SearchTests' started",
+            "  \u{1b}[32m✓\u{1b}[0m testExactMatch",
+            "  \u{1b}[32m✓\u{1b}[0m testEmptyQuery",
+            "  \u{1b}[33m…\u{1b}[0m testRanking"
+        ].joined(separator: "\r\n")
+        deliver(.terminal(.output(id: attachment, bytes: Data(output.utf8))))
+        let strip = try XCTUnwrap(descendants(UIScrollView.self, in: page.view).first {
+            $0.bounds.height == 44 && $0.contentSize.width > $0.bounds.width
+        })
+        let viewport = renderer.bounds.size
+        let keyboard = model.terminalDisplay.keyboardControlsHeight
+        func terminalReceivesTouch(at point: CGPoint) -> Bool {
+            guard let hit = window.hitTest(renderer.convert(point, to: window), with: nil) else { return false }
+            return hit === renderer || hit.isDescendant(of: renderer)
+        }
+        let bodyPoint = CGPoint(x: viewport.width * 0.25, y: viewport.height - keyboard - 60)
+        let keyPoint = CGPoint(x: viewport.width / 2, y: viewport.height - keyboard / 2)
+        XCTAssertEqual(navigation.firstID, first)
+        XCTAssertNil(navigation.notice)
+        tabs[4] = .init(id: tabs[4].id, number: 5, title: "codex", status: .permission, statusStartedAt: now - 3 * 60)
+        deliver(.terminal(.tabs(tabs, allowsCreation: true)))
+        try await waitForWebKit { navigation.notice?.id == tabs[4].id }
+        try await capture("Offscreen approval")
+        XCTAssertTrue(terminalReceivesTouch(at: bodyPoint), "Only the banner should intercept a touch")
+        XCTAssertTrue(terminalReceivesTouch(at: keyPoint))
+        navigation.showList()
+        try await capture("Tab overview")
+        let list = try XCTUnwrap(descendants(UIScrollView.self, in: page.view).first {
+            $0 !== strip && !$0.isDescendant(of: renderer) && $0.bounds.height > 80
+        })
+        let grid = list.convert(list.bounds, to: page.view)
+        let display = renderer.convert(renderer.bounds, to: page.view)
+        XCTAssertLessThanOrEqual(grid.maxY, display.maxY - keyboard + 1, "The sheet should sit above the keyboard")
+        XCTAssertFalse(terminalReceivesTouch(at: bodyPoint))
+        XCTAssertFalse(terminalReceivesTouch(at: keyPoint), "Dismissing the overview must not type into the live shell")
+        XCTAssertNil(navigation.notice)
+        XCTAssertTrue(findWebView(in: page.view) === renderer)
+        XCTAssertFalse(model.viewedTerminalCompletions.contains(tabs[2]))
+        XCTAssertEqual(renderer.bounds.size, viewport)
+        XCTAssertEqual(model.terminalDisplay.keyboardControlsHeight, keyboard)
+        XCTAssertEqual(model.selectedRemoteTerminalTabID, first)
+
+        navigation.open(tabs[4], from: first) { model.selectRemoteTerminalTab($0) }
+        let next = try XCTUnwrap(model.primaryTerminal.id)
+        deliver(.terminal(.opened(id: next)))
+        try await waitForWebKit { navigation.firstID == tabs[3].id }
+        XCTAssertFalse(navigation.showsList)
+        XCTAssertEqual(navigation.returnTo, first)
+        XCTAssertEqual(model.selectedRemoteTerminalTabID, tabs[4].id)
+        XCTAssertEqual(model.remoteTerminalTabs[4].status, .permission)
+        deliver(.terminal(.output(id: next, bytes: Data("\u{1b}[32m~/work/jika/mac\u{1b}[0m  codex\r\n\r\n  Update notification preferences?\r\n\r\n  \u{1b}[36m› 1. Yes\u{1b}[0m\r\n    2. No".utf8))))
+        try await waitForWebKit(diagnostic: "Keyboard did not return on switching tabs") {
+            guard let web = self.findWebView(in: page.view), web !== renderer else { return false }
+            return (try? await web.evaluateJavaScript("document.getElementById('terminal-custom-keys')?.offsetHeight > 0")) as? Bool == true
+        }
+        try await capture("Return to previous tab")
+        XCTAssertEqual(strip.contentOffset.x, strip.contentSize.width - strip.bounds.width, accuracy: 1)
+        navigation.open(tabs[0], from: tabs[4].id) { model.selectRemoteTerminalTab($0) }
+        let resumed = try XCTUnwrap(model.primaryTerminal.id)
+        deliver(.terminal(.opened(id: resumed)))
+        deliver(.terminal(.output(id: resumed, bytes: Data(output.utf8))))
+        try await waitForWebKit { navigation.firstID == first }
+        XCTAssertNil(navigation.returnTo)
+        XCTAssertEqual(model.selectedRemoteTerminalTabID, first)
+        // Browsing the strip itself should not reattach the terminal. Once
+        // all three requests are in view the shortcut releases its width.
+        try await waitForWebKit { abs(strip.contentOffset.x) < 1 }
+        let narrowWidth = strip.bounds.width
+        strip.setContentOffset(CGPoint(x: strip.contentSize.width - narrowWidth, y: 0), animated: true)
+        func scrollDiagnostic() -> String {
+            let start = tabs.firstIndex { $0.id == navigation.firstID }
+            return "First index \(start ?? -1), width \(strip.bounds.width) vs \(narrowWidth), x \(strip.contentOffset.x) of \(strip.contentSize.width), mounted \(strip.window != nil)"
+        }
+        try await waitForWebKit(diagnostic: scrollDiagnostic()) {
+            navigation.firstID == tabs[3].id && strip.bounds.width > narrowWidth
+        }
+        XCTAssertEqual(model.selectedRemoteTerminalTabID, first)
+        try await waitForWebKit(diagnostic: scrollDiagnostic()) {
+            abs(strip.contentOffset.x - (strip.contentSize.width - strip.bounds.width)) < 1
+        }
+        strip.setContentOffset(.zero, animated: true)
+        try await waitForWebKit(diagnostic: scrollDiagnostic()) {
+            navigation.firstID == first && strip.bounds.width == narrowWidth
+        }
+        let sent = try await model.transport.webView.evaluateJavaScript("window.terminalTestInputs?.length ?? 0")
+        XCTAssertEqual(sent as? Int, 0)
+
+        // The overview isn't the terminal. A result arriving under it must
+        // remain green, as must the result on the other visible tab.
+        let original = tabs
+        _ = try await model.transport.webView.evaluateJavaScript("window.terminalTestFrameKinds = []")
+        navigation.showList()
+        tabs[0] = .init(id: first, number: 1, title: "codex", status: .done, statusStartedAt: now)
+        tabs[1] = .init(id: tabs[1].id, number: 2, title: "zsh", status: .working, statusStartedAt: now - 100 * 60)
+        tabs[4] = .init(id: tabs[4].id, number: 5, title: "codex", status: .permission, statusStartedAt: Date.now.timeIntervalSince1970 - 10)
+        deliver(.terminal(.tabs(tabs, allowsCreation: true)))
+        func frameKinds() async throws -> [String] {
+            let kinds = try await model.transport.webView.evaluateJavaScript("window.terminalTestFrameKinds")
+            return try XCTUnwrap(kinds as? [String])
+        }
+        let beforeTimeUpdates = try await frameKinds()
+        try await Task.sleep(for: .milliseconds(1200))
+        XCTAssertFalse(model.viewedTerminalCompletions.contains(tabs[0]))
+        navigation.dismiss()
+        try await waitForWebKit(diagnostic: "The completed, focused tab was not marked as viewed") {
+            model.viewedTerminalCompletions.contains(tabs[0])
+        }
+        deliver(.terminal(.tabs(tabs, allowsCreation: true)))
+        XCTAssertTrue(navigation.item(tabs[0], in: model).completionViewed)
+        XCTAssertFalse(navigation.item(tabs[2], in: model).completionViewed)
+        XCTAssertEqual(model.remoteTerminalTabs[0].status, .done)
+        navigation.showList()
+        try await capture("Viewed completion")
+        let afterTimeUpdates = try await frameKinds()
+        XCTAssertEqual(afterTimeUpdates, beforeTimeUpdates, "Elapsed time and reading a result must remain local")
+        XCTAssertEqual(renderer.bounds.size, viewport)
+        navigation.dismiss()
+        tabs = original
+        deliver(.terminal(.tabs(tabs, allowsCreation: true)))
+
+        page.view.frame = CGRect(x: 0, y: 80, width: 320, height: 550)
+        try await waitForWebKit { abs(strip.contentSize.width - 3 * strip.bounds.width) < 1 }
+        navigation.showList()
+        try await capture("Compact overview")
+        page.rootView = root(.active, size: .accessibility2)
+        try await waitForWebKit { abs(strip.contentSize.width - 6 * strip.bounds.width) < 1 }
+        try await capture("Large text overview")
+        page.rootView = root(.background)
+        try await waitForWebKit { await requestedDetails(false) }
+        XCTAssertTrue(model.remoteTerminalTabDetails.isEmpty)
+        XCTAssertFalse(navigation.showsList)
+        page.rootView = root(.active)
+        try await waitForWebKit { await requestedDetails(true) }
+
+        page.willMove(toParent: nil)
+        page.view.removeFromSuperview()
+        page.removeFromParent()
+        try await waitForWebKit { await requestedDetails(false) }
+        XCTAssertTrue(model.remoteTerminalTabDetails.isEmpty)
     }
 
     @MainActor
@@ -5070,6 +5369,45 @@ extension TerminalRendererTests {
             await fulfillment(of: [finished], timeout: 5)
             XCTAssertEqual(selections as? [String], ["alpha", "alpha beta"])
             XCTAssertEqual(copies, ["alpha", "alpha beta"])
+        }
+    }
+}
+
+extension TerminalRendererTests {
+    @MainActor
+    func testProgramReportsAreReassembledAndAnsweredOnlyByThePTYOwner() async throws {
+        try await withBundledTerminal { web, events in
+            var reports: [String] = [], replies: [String] = []
+            events.receive = { message in
+                switch message["type"] as? String {
+                case "programStatus": reports.append(message["value"] as? String ?? "?")
+                case "programPrompt": reports.append("prompt")
+                case "reply":
+                    if let body = message["value"] as? String, let data = Data(base64Encoded: body) {
+                        replies.append(String(decoding: data, as: UTF8.self))
+                    }
+                default: break
+                }
+            }
+            _ = try await web.callAsyncJavaScript(#"""
+                const write = text => peerTerminal.write(btoa(text));
+                peerTerminal.setHost(true, false);
+                peerTerminal.setActive(false, true);
+                await write('\x1b]7501;?\x1b\\\x1b[c');
+                await write('\x1b]75');
+                await write('01;state=wor');
+                await write('king:app=codex\x1b');
+                await write('\\\x1b]7501;state=blocked:kind=permission\x07');
+                await write('\x1b]7501;state=done\x18');
+                await write('\x1b]133;A;prompt=primary\x07\x1b[!p\x1bc');
+                peerTerminal.setHost(false, true);
+                peerTerminal.setActive(true, true);
+                await write('\x1b]7501;state=done\x07\x1b]7501;?\x07\x1b]133;A\x07\x1bc');
+                """#, arguments: [:], in: nil, contentWorld: .page)
+            XCTAssertEqual(reports, ["state=working:app=codex", "state=blocked:kind=permission", "prompt", "state=clear"])
+            XCTAssertEqual(replies.first, "\u{1b}]7501;?\u{1b}\\")
+            XCTAssertEqual(replies.count, 2, "Only the host may reply, including while the tab is in the background")
+            XCTAssertTrue(replies.last?.hasPrefix("\u{1b}[?") == true)
         }
     }
 }

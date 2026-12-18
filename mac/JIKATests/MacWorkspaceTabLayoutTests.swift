@@ -8,6 +8,12 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
     // The pointer may be next to the menu bar. Allow this fixture's title bar to extend offscreen.
     private final class TabStripWindow: NSWindow {
         override var canBecomeKey: Bool { true }
+        // SwiftUI may ask the window again after a synthetic mouse event.
+        // Keep those reads consistent if the user moves the real pointer meanwhile.
+        var testPointer: NSPoint?
+        override var mouseLocationOutsideOfEventStream: NSPoint {
+            testPointer ?? super.mouseLocationOutsideOfEventStream
+        }
         override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     }
 
@@ -57,10 +63,12 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
             }
             activated = nil
             requestedNewTab = false
+            let previousBell = workspace.localTerminals.first?.notificationsEnabled
             NSApp.postEvent(try event(.leftMouseUp), atStart: true)
             window.sendEvent(try event(.leftMouseDown))
             let deadline = ContinuousClock.now + .seconds(1)
-            while activated == nil && requestedClose == nil && !requestedNewTab && ContinuousClock.now < deadline {
+            while activated == nil && requestedClose == nil && !requestedNewTab &&
+                    workspace.localTerminals.first?.notificationsEnabled == previousBell && ContinuousClock.now < deadline {
                 try await Task.sleep(for: .milliseconds(10))
             }
         }
@@ -68,11 +76,12 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
         func placeUnderPointer(x: CGFloat) async throws {
             // Moving only this fixture generates native tracking events without moving the user's pointer.
             let pointer = NSEvent.mouseLocation
-            let target = window.convertPoint(toScreen: NSPoint(x: x, y: host.bounds.midY))
+            let point = NSPoint(x: x, y: host.bounds.midY)
+            window.testPointer = point
+            let target = window.convertPoint(toScreen: point)
             window.setFrameOrigin(NSPoint(x: window.frame.minX + pointer.x - target.x,
                                           y: window.frame.minY + pointer.y - target.y))
             window.orderFrontRegardless()
-            let point = NSPoint(x: x, y: host.bounds.midY)
             let enter = try XCTUnwrap(NSEvent.enterExitEvent(with: .mouseEntered,
                 location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 1, trackingNumber: 0, userData: nil))
@@ -117,14 +126,37 @@ final class MacWorkspaceTabLayoutTests: XCTestCase {
         try await click(x: firstFrame.midX)
         XCTAssertEqual(activated, workspace.tabs.first?.id)
         try attachBar("mac-tab-strip-one-process")
-        try await placeUnderPointer(x: firstFrame.maxX - 14)
-        try attachBar("mac-tab-strip-one-process-hovered")
-        try await click(x: firstFrame.maxX - 14)
-        XCTAssertEqual(requestedClose, workspace.tabs.first?.id, "Hover exposes the close button at the trailing edge")
-        requestedClose = nil
-        try await placeUnderPointer(x: firstFrame.maxX + 30)
-        try await click(x: firstFrame.maxX - 14)
-        XCTAssertNil(requestedClose, "The selected tab does not keep a close button after hover ends")
+        do {
+            // SwiftUI can ignore hover in an inactive app even when its window is frontmost.
+            // Keep activation scoped to the two hover events.
+            let wasActive = NSApp.isActive
+            defer { if !wasActive && NSApp.isActive { NSApp.deactivate() } }
+            if !wasActive {
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                for _ in 0..<50 where !window.isKeyWindow { try await Task.sleep(for: .milliseconds(10)) }
+            }
+            try await placeUnderPointer(x: firstFrame.maxX - 14)
+            try attachBar("mac-tab-strip-one-process-hovered")
+            let shell = try XCTUnwrap(workspace.localTerminals.first)
+            XCTAssertFalse(shell.notificationsEnabled)
+            try await placeUnderPointer(x: firstFrame.maxX - 36)
+            try await click(x: firstFrame.maxX - 36)
+            XCTAssertTrue(shell.notificationsEnabled)
+            XCTAssertNil(requestedClose)
+            try await placeUnderPointer(x: firstFrame.maxX + 30)
+            try attachBar("mac-tab-strip-bell-on")
+            try await click(x: firstFrame.maxX - 36)
+            XCTAssertFalse(shell.notificationsEnabled)
+            try await placeUnderPointer(x: firstFrame.maxX - 14)
+            try await click(x: firstFrame.maxX - 14)
+            XCTAssertEqual(requestedClose, workspace.tabs.first?.id, "Hover exposes the close button at the trailing edge")
+            requestedClose = nil
+            try await placeUnderPointer(x: firstFrame.maxX + 30)
+            try await click(x: firstFrame.maxX - 14)
+            XCTAssertNil(requestedClose, "The selected tab does not keep a close button after hover ends")
+        }
+        window.testPointer = nil
         window.setFrameOrigin(originalOrigin)
         try addShell()
         try await Task.sleep(for: .milliseconds(100))

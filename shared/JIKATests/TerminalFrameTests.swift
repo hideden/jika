@@ -6,6 +6,86 @@ final class TerminalFrameTests: XCTestCase {
         case openTab(id: UUID, tabID: UUID, columns: Int, rows: Int)
     }
 
+    func testTabTimeIsOptionalUnixSecondsAndDoesNotSendViewerState() throws {
+        struct PreviousTab: Codable, Equatable {
+            let id: UUID
+            let number: Int
+            let title: String
+            let status: TerminalProgramStatus?
+        }
+        let previous = PreviousTab(id: UUID(), number: 1, title: "codex", status: .working)
+        let tab = TerminalTabInfo(id: previous.id, number: 1, title: "codex", status: .working,
+                                  statusStartedAt: 1_787_654_321.125)
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        XCTAssertEqual(try decoder.decode(PreviousTab.self, from: encoder.encode(tab)), previous)
+        let legacy = try decoder.decode(TerminalTabInfo.self, from: encoder.encode(previous))
+        XCTAssertNil(legacy.statusStartedAt)
+        XCTAssertEqual(legacy.status, .working)
+        let frame = TerminalFrame.tabs([tab])
+        let wire = String(decoding: try encoder.encode(frame), as: UTF8.self)
+        XCTAssertTrue(wire.contains(#""statusStartedAt":1787654321.125"#))
+        XCTAssertFalse(wire.contains("viewed"))
+        XCTAssertEqual(TerminalFrame.decode(wire), frame)
+        for invalid in [-1, 253_402_300_800, Double.greatestFiniteMagnitude] {
+            let bad = TerminalTabInfo(id: tab.id, number: 1, title: tab.title, status: .working, statusStartedAt: invalid)
+            XCTAssertNil(TerminalFrame.decode(String(decoding: try encoder.encode(TerminalFrame.tabs([bad])), as: UTF8.self)))
+        }
+        XCTAssertFalse(TerminalFrame.tabs([.init(id: tab.id, number: 1, title: tab.title, statusStartedAt: 123)]).isValid)
+    }
+
+    func testStatusClockRoundsDownAndRefreshesAtDisplayBoundaries() {
+        let clock = TerminalStatusClock(startedAt: 1_777_777_777.25)
+        func date(_ elapsed: Double) -> Date { Date(timeIntervalSince1970: clock.startedAt + elapsed) }
+        let ja = Locale(identifier: "ja_JP"), en = Locale(identifier: "en_US")
+        XCTAssertEqual(clock.label(at: date(-5), locale: ja), "0秒")
+        XCTAssertEqual(clock.label(at: date(59.99), locale: en), "59s")
+        XCTAssertEqual(clock.label(at: date(60), locale: ja), "1分")
+        XCTAssertEqual(clock.label(at: date(119.9), locale: en), "1m")
+        XCTAssertEqual(clock.label(at: date(5_999.9), locale: ja), "99分")
+        XCTAssertFalse(clock.isDimmed(at: date(5_999.9)))
+        XCTAssertTrue(clock.isDimmed(at: date(6_000)))
+        XCTAssertEqual(clock.label(at: date(6_000), locale: ja), "1時間40分")
+        XCTAssertEqual(clock.label(at: date(6_000), compact: true, locale: ja), "100分")
+        XCTAssertEqual(clock.label(at: date(90_000), locale: ja), "1日1時間")
+        XCTAssertEqual(Array(clock.entries(from: date(58.2), mode: .normal).prefix(4)),
+                       [date(58.2), date(59), date(60), date(120)])
+        XCTAssertEqual(Array(clock.entries(from: date(5_992), mode: .normal).prefix(2)), [date(5_992), date(6_000)])
+        XCTAssertEqual(Array(clock.entries(from: date(86_399), mode: .normal).prefix(3)),
+                       [date(86_399), date(86_400), date(90_000)])
+        let checkmark = TerminalStatusClock(startedAt: clock.startedAt, showsElapsed: false)
+        XCTAssertEqual(Array(checkmark.entries(from: date(20), mode: .normal).prefix(4)),
+                       [date(20), date(6_000), .distantFuture])
+        let early = TerminalStatusClock(startedAt: 0.3, showsElapsed: false)
+        let boundary = Date(timeIntervalSince1970: 6_000.3)
+        XCTAssertTrue(early.isDimmed(at: boundary))
+        XCTAssertEqual(Array(early.entries(from: boundary, mode: .normal).prefix(3)), [boundary, .distantFuture])
+        XCTAssertEqual(TerminalProgramStatus.allCases.filter(\.showsElapsedTime),
+                       [.working, .waiting, .permission, .question, .auth])
+    }
+
+    @MainActor
+    func testViewingACompletionIsPerTurnLocalAndIndependentOfTheCatalog() throws {
+        let first = ViewedTerminalCompletions(), second = ViewedTerminalCompletions()
+        let id = UUID()
+        let tab = TerminalTabInfo(id: id, number: 1, title: "codex", status: .done, statusStartedAt: 10)
+        first.markViewed(try XCTUnwrap(tab.completion))
+        let renamed = TerminalTabInfo(id: id, number: 1, title: "zsh", status: .done, statusStartedAt: 10)
+        first.reconcile(with: [renamed])
+        XCTAssertTrue(first.contains(renamed))
+        XCTAssertFalse(second.contains(tab))
+        let next = TerminalTabInfo(id: id, number: 1, title: "codex", status: .done, statusStartedAt: 10.5)
+        first.reconcile(with: [next])
+        XCTAssertFalse(first.contains(next))
+        XCTAssertFalse(first.contains(tab))
+        let legacy = TerminalTabInfo(id: id, number: 1, title: "codex", status: .done)
+        first.markViewed(try XCTUnwrap(legacy.completion))
+        first.reconcile(with: [.init(id: id, number: 1, title: "codex", status: .working)])
+        XCTAssertFalse(first.contains(legacy))
+        first.markViewed(try XCTUnwrap(legacy.completion))
+        first.reconcile(with: [])
+        XCTAssertFalse(first.contains(legacy))
+    }
+
     func testEndReasonIsLocalizedByTheViewerAndShellDiagnosticsStayVerbatim() throws {
         for (reason, expected) in [
             ("terminal.remote.closed", L("terminal.remote.closed")),
@@ -78,6 +158,50 @@ final class TerminalFrameTests: XCTestCase {
         XCTAssertEqual(TerminalFrame.decode(#"{"tabs":{"_0":[],"more":false,"allowsCreation":false}}"#),
                        .tabs([], allowsCreation: false))
         XCTAssertNil(TerminalFrame.decode(#"{"tabs":{"_0":[],"more":false,"allowsCreation":1}}"#))
+    }
+
+    func testRichTabDetailsAreOptInAndIndependentOfTheProcessCatalog() throws {
+        enum OldRequest: Codable, Equatable {
+            case requestPermission(supportsLiveAlerts: Bool? = nil, notificationActions: Bool? = nil)
+        }
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        let previous = OldRequest.requestPermission(supportsLiveAlerts: true)
+        XCTAssertEqual(try decoder.decode(TerminalFrame.self, from: encoder.encode(previous)),
+                       .requestPermission(supportsLiveAlerts: true))
+        for wants in [true, false] {
+            let request = TerminalFrame.requestPermission(wantsTabDetails: wants)
+            let wire = try encoder.encode(request)
+            XCTAssertEqual(try decoder.decode(OldRequest.self, from: wire), .requestPermission())
+            XCTAssertEqual(TerminalFrame.decode(String(decoding: wire, as: UTF8.self)), request)
+        }
+        let id = UUID()
+        let details = TerminalTabDetails(title: "  Fix 100% ☕️  ", directory: "~/projects/Café")
+        XCTAssertEqual(details.title, "Fix 100% ☕️")
+        XCTAssertEqual(details.folderName, "Café")
+        let frame = TerminalFrame.tabDetails(tabID: id, details: details)
+        XCTAssertEqual(TerminalFrame.decode(String(decoding: try encoder.encode(frame), as: UTF8.self)), frame)
+        let catalog = TerminalFrame.tabs([TerminalTabInfo(id: id, number: 1, title: "codex", status: .permission)])
+        let wire = String(decoding: try encoder.encode(catalog), as: UTF8.self)
+        XCTAssertFalse(wire.contains("directory"))
+        XCTAssertFalse(wire.contains("Fix"))
+        XCTAssertEqual(TerminalFrame.decode(wire), catalog)
+    }
+
+    func testRemoteDisplayHintsRejectControlCharactersAndExcessiveLengths() throws {
+        let id = UUID()
+        for (key, value) in [("title", "unsafe\u{202E}name"), ("title", "line\nbreak"),
+                             ("directory", "/var/tmp/\u{001b}"), ("directory", "/bad\u{2028}name"),
+                             ("title", String(repeating: "a", count: 513)),
+                             ("directory", String(repeating: "/", count: 1025))] {
+            let object: [String: Any] = ["tabDetails": ["tabID": id.uuidString, "details": [key: value]]]
+            let data = try JSONSerialization.data(withJSONObject: object)
+            XCTAssertNil(TerminalFrame.decode(String(decoding: data, as: UTF8.self)))
+        }
+        let cleaned = TerminalTabDetails(title: "invalid\u{7}", directory: "~/work")
+        XCTAssertNil(cleaned.title)
+        XCTAssertEqual(cleaned.folderName, "work")
+        XCTAssertNil(TerminalTabDetails(title: nil, directory: "~").folderName)
+        XCTAssertNil(TerminalTabDetails(title: nil, directory: "/").folderName)
     }
 
     func testOptInKeepsOpenTabCompatibleWithLegacyPeers() throws {

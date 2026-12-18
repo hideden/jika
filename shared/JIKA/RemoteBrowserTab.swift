@@ -16,6 +16,7 @@ final class RemoteBrowserTabs: ObservableObject {
     private let tabStore: BrowserTabStore?
     private let browserID = UUID()
     private let inSplitPane: Bool
+    private var trustObserver: AnyCancellable?
     private var permissionObserver: AnyCancellable?
     private var stopped = false
 
@@ -35,6 +36,7 @@ final class RemoteBrowserTabs: ObservableObject {
             selectedTab = first
         }
         for tab in tabs { configure(tab) }
+        trustObserver = gateway.trustChanged.sink { [weak self] in self?.reopenTabs() }
         permissionObserver = session.$allowed.dropFirst().sink { [weak self] allowed in
             if !allowed { self?.stop() }
         }
@@ -72,6 +74,8 @@ final class RemoteBrowserTabs: ObservableObject {
         let tab = selectedTab.isBlank ? selectedTab : addTab()
         tab.navigate(url)
     }
+
+    var authorities: BrowserAuthorities? { gateway.authorities }
 
     func clearWebsiteData(_ data: BrowserWebsiteData) async {
         await gateway.clearWebsiteData(data)
@@ -129,6 +133,20 @@ final class RemoteBrowserTabs: ObservableObject {
         }
     }
 
+    private func reopenTabs() {
+        guard !stopped, let index = tabs.firstIndex(where: { $0 === selectedTab }) else { return }
+        let replacements = tabs.map { tab in
+            let page = BrowserTabSession.Page(url: tab.addressURL, title: tab.title, pinned: tab.isPinned)
+            tab.stop()
+            let replacement = RemoteBrowserTab(session: session, gateway: gateway, inSplitPane: inSplitPane, page: page)
+            configure(replacement)
+            return replacement
+        }
+        tabs = replacements
+        selectedTab = replacements[index]
+        Task { await selectedTab.start() }
+    }
+
     private func configure(_ tab: RemoteBrowserTab) {
         tab.pageDidChange = { [weak self] in self?.saveTabs() }
         tab.openLinkInNewTab = { [weak self] request in
@@ -150,6 +168,7 @@ final class RemoteBrowserTabs: ObservableObject {
     func stop(error: Error? = nil) {
         guard !stopped else { return }
         stopped = true
+        trustObserver = nil
         permissionObserver = nil
         for tab in tabs { tab.stop(error: error) }
         gateway.detach(browserID)
@@ -242,6 +261,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
     fileprivate var isBlank: Bool { url == nil && retryURL == nil && pendingRequest == nil && !loading }
     private var generation = 0
     private var stopped = false
+    private var userAgentObserver: AnyCancellable?
     private var observations: [NSKeyValueObservation] = []
 
     fileprivate init(session: BrowserTunnelSession, gateway: BrowserLocalGateway, inSplitPane: Bool, page: BrowserTabSession.Page? = nil) {
@@ -274,6 +294,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
                 portDiscovery.install(in: configuration.userContentController)
                 defaultRules = rules
                 #if os(iOS)
+                BrowserPageBackdrop.install(in: configuration.userContentController)
                 let view: WKWebView
                 if let splitKeyboard {
                     splitKeyboard.install(in: configuration.userContentController)
@@ -287,6 +308,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
                 #else
                 let view = WKWebView(frame: .zero, configuration: configuration)
                 #endif
+                userAgentObserver = BrowserPreferences.shared.bindUserAgent(to: view)
                 portRequests.attach(to: view) { [weak self] ticketID, source, destination, method, path in
                     guard let self, let page = portSettingsOrigin, page == source, destination.host == page.host, destination.secure == page.secure,
                           additionalPorts.contains(destination.port), let holder = portHolders[destination.port] else { return }
@@ -346,6 +368,7 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
         navigationTask?.cancel()
         navigationTask = nil
         restoreDefaultRules()
+        userAgentObserver = nil
         observations.removeAll()
         webView?.stopLoading()
         webView?.navigationDelegate = nil
@@ -586,6 +609,9 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
             }
         }
         observations += [redraw(\.serverTrust), redraw(\.hasOnlySecureContent)]
+        #if os(iOS)
+        observations.append(redraw(\.underPageBackgroundColor))
+        #endif
     }
 
     private func updatePageState() {
@@ -690,13 +716,23 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     func webView(_ view: WKWebView, respondTo challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let space = challenge.protectionSpace
-        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let selected, selected.secure,
+        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust else { return (.performDefaultHandling, nil) }
+        guard view === webView, !stopped, session.allowed else { return (.cancelAuthenticationChallenge, nil) }
+        // Only normal proxied origins can use imported CAs. Loopback must still match the exact gateway pin.
+        if (try? BrowserLoopbackOrigin.isLoopbackHost(space.host)) == false {
+            guard let original = space.serverTrust, let authorities = gateway.authorities,
+                  let validated = await authorities.validatedTrust(original, host: space.host) else {
+                return (.performDefaultHandling, nil)
+            }
+            guard view === webView, !stopped, session.allowed else { return (.cancelAuthenticationChallenge, nil) }
+            return (.useCredential, URLCredential(trust: validated))
+        }
+        guard let selected, selected.secure,
               let port = UInt16(exactly: space.port), port == selected.port || additionalPorts.contains(port),
               space.host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased() == selected.host else {
             return (.performDefaultHandling, nil)
         }
-        guard view === webView, !stopped, session.allowed,
-              let pinned = gateway.pinnedLoopbackCertificate(for: selected.replacingPort(with: port)),
+        guard let pinned = gateway.pinnedLoopbackCertificate(for: selected.replacingPort(with: port)),
               let trust = space.serverTrust, let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first,
               SecCertificateCopyData(leaf) as Data == SecCertificateCopyData(pinned) as Data else { return (.cancelAuthenticationChallenge, nil) }
         guard SecTrustSetAnchorCertificates(trust, [pinned] as CFArray) == errSecSuccess,
@@ -722,6 +758,9 @@ final class RemoteBrowserTab: NSObject, ObservableObject, Identifiable, WKNaviga
 
     func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) {
         guard view === webView, !stopped else { return }
+        #if os(iOS)
+        view.underPageBackgroundColor = nil
+        #endif
         uncommitted = false
         responseAccepted = false
         guard currentNavigation == nil || navigation === currentNavigation else { return }

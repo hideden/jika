@@ -12,10 +12,17 @@ struct TerminalTabInfo: Codable, Equatable, Identifiable {
     let id: UUID
     let number: Int
     let title: String
+    let status: TerminalProgramStatus?
+    /// Host Unix seconds. Older peers omit this field. It stays constant across
+    /// catalog refreshes, even when a program reports progress or changes title.
+    let statusStartedAt: TimeInterval?
 
-    init(id: UUID, number: Int, title: String) {
+    init(id: UUID, number: Int, title: String, status: TerminalProgramStatus? = nil,
+         statusStartedAt: TimeInterval? = nil) {
         self.id = id
         self.number = number
+        self.status = status
+        self.statusStartedAt = statusStartedAt
         let cleaned = String(title.unicodeScalars.filter { !Self.excludedTitleCharacters.contains($0) })
         var shortened = ""
         for character in cleaned {
@@ -26,18 +33,62 @@ struct TerminalTabInfo: Codable, Equatable, Identifiable {
     }
 
     fileprivate var isValid: Bool {
-        number > 0 && !title.isEmpty && title.utf8.count <= Self.maxTitleBytes &&
+        if let statusStartedAt {
+            // Keep untrusted dates in the range 1970...9999 before formatting.
+            guard status != nil, (0..<253_402_300_800).contains(statusStartedAt) else { return false }
+        }
+        return number > 0 && !title.isEmpty && title.utf8.count <= Self.maxTitleBytes &&
             !title.unicodeScalars.contains(where: Self.excludedTitleCharacters.contains)
+    }
+}
+
+/// Untrusted display hints for an open terminal viewer. Never use these as a
+/// process name, a file-system location, or a title for a destructive action.
+struct TerminalTabDetails: Codable, Equatable {
+    let title: String?
+    let directory: String?
+
+    init(title: String?, directory: String?) {
+        self.title = Self.displayText(title)
+        self.directory = Self.displayText(directory, limit: 1024)
+    }
+
+    static func displayText(_ value: String?, limit: Int = 512) -> String? {
+        guard let value, value.utf16.count <= limit,
+              !value.unicodeScalars.contains(where: {
+                  $0.properties.isBidiControl || $0.properties.generalCategory == .control ||
+                  $0.properties.generalCategory == .lineSeparator || $0.properties.generalCategory == .paragraphSeparator
+              }) else { return nil }
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
+    var isValid: Bool {
+        self == Self(title: title, directory: directory)
+    }
+
+    var folderName: String? {
+        guard let directory, directory != "~", directory != "/" else { return nil }
+        return directory.split(separator: "/").last.map(String.init)
     }
 }
 
 // This protocol lives on the reliable peerlink.terminal.v1 channel. Every
 // stream frame carries an attachment ID so data from an old selection is ignored.
 enum TerminalFrame: Codable, Equatable {
-    case permission(Bool, allowsInput: Bool? = nil, supportsSplit: Bool? = nil, maximumAttachments: Int? = nil)
-    case requestPermission
+    case permission(Bool, allowsInput: Bool? = nil, supportsSplit: Bool? = nil, maximumAttachments: Int? = nil,
+                    supportsAlerts: Bool? = nil)
+    case alertSubscription(id: UUID, grant: APNSGateway.Envelope?)
+    case alertResult(id: UUID, accepted: Bool)
+    case requestAlertTabs
+    // An absent key preserves the original permission request on older hosts.
+    case requestPermission(supportsLiveAlerts: Bool? = nil, notificationActions: Bool? = nil,
+                           wantsTabDetails: Bool? = nil)
+    case liveAlert(TerminalNotice)
     case requestTabs
     case tabs([TerminalTabInfo], more: Bool = false, allowsCreation: Bool = false)
+    // Separate from the generic catalog, including the one used by notifications.
+    case tabDetails(tabID: UUID, details: TerminalTabDetails)
     case createTab(requestID: UUID)
     case tabCreated(requestID: UUID, tabID: UUID?)
     case closeTab(tabID: UUID)
@@ -81,6 +132,7 @@ enum TerminalFrame: Codable, Equatable {
             return (!tabs.isEmpty || !more) && tabs.count <= Self.maxTabsPerFrame &&
                 Set(tabs.map(\.id)).count == tabs.count && Set(tabs.map(\.number)).count == tabs.count &&
                 tabs.allSatisfy(\.isValid)
+        case let .tabDetails(_, details): return details.isValid
         case let .input(_, bytes), let .output(_, bytes):
             return !bytes.isEmpty && bytes.count <= Self.maxChunk
         case let .outputConsumed(_, bytes):
@@ -89,6 +141,11 @@ enum TerminalFrame: Codable, Equatable {
             return reason.utf8.count <= 1024
         case let .appearance(_, profile):
             return profile.isValid
+        case let .alertSubscription(_, grant):
+            guard let grant else { return true }
+            return (1...3072).contains(grant.body.utf8.count) && grant.signature.utf8.count == 86
+        case .liveAlert(let notice): return notice.isValid
+        case .alertResult, .requestAlertTabs: return true
         case .close, .opened, .requestTabs, .createTab, .tabCreated, .closeTab, .tabCloseRejected,
              .permission, .requestPermission, .sizeControl, .outputFlow:
             return true

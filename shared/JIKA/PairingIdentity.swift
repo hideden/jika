@@ -237,10 +237,27 @@ final class PairingIdentity {
         ConnectionPublicKeys.fingerprint(of: try decodePairingCode(code))
     }
 
+    func sealTerminalAlert(_ message: String, to fingerprint: String) throws -> String {
+        guard let peer = registry().peers.first(where: { $0.fingerprint == fingerprint }) else {
+            throw APNSGatewayError.unpaired
+        }
+        return try sealMessage(message, recipient: peer.encryptionKey, context: Self.terminalAlertContext)
+    }
+
+    private static let terminalAlertContext = Data("jika.terminal.alert.v1".utf8)
+
+    func openTerminalAlert(_ frame: String) throws -> String {
+        try openEnrollment(frame, context: Self.terminalAlertContext)
+    }
+
     // Initial enrollment uses the peer's public encryption key before it has a registry entry.
     // Both plaintexts are separately signed and verified against the invitation transcript.
     func sealEnrollment(_ message: String, to code: String, context: Data) throws -> String {
         let recipient = try Curve25519.KeyAgreement.PublicKey(rawRepresentation: Self.decodePairingCode(code).suffix(32))
+        return try sealMessage(message, recipient: recipient, context: context)
+    }
+
+    private func sealMessage(_ message: String, recipient: Curve25519.KeyAgreement.PublicKey, context: Data) throws -> String {
         var sender = try HPKE.Sender(recipientKey: recipient, ciphersuite: ConnectionSignaling.cipherSuite, info: context)
         let ciphertext = try sender.seal(Data(message.utf8))
         return APNSGateway.base64URL(sender.encapsulatedKey + ciphertext)
@@ -354,7 +371,14 @@ final class PairingIdentity {
             return previousID
         }
         if isolatesSelection { sessionSelection = peer.fingerprint }
-        if let replacedID { BrowserWebsiteStore.retire(replacedID, defaults: defaults) }
+        if let replacedID { retireRegistration(replacedID) }
+    }
+
+    private func retireRegistration(_ id: UUID) {
+        #if os(iOS)
+        TerminalPreviewKeyStore.retire(registration: id, defaults: defaults)
+        #endif
+        BrowserWebsiteStore.retire(id, defaults: defaults)
     }
 
     func forgetPeer() throws {
@@ -383,7 +407,7 @@ final class PairingIdentity {
         guard let removed else { return }
         if pending?.peer.registration == removed { pending = nil }
         BrowserBookmarks.forget(fingerprint, defaults: defaults)
-        BrowserWebsiteStore.retire(removed.id, defaults: defaults)
+        retireRegistration(removed.id)
     }
 
     func makeOffer(sdp: String, to fingerprint: String? = nil, replacing previous: UUID? = nil) throws -> (token: String, id: UUID, deadline: Date) {

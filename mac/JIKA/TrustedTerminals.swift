@@ -15,7 +15,6 @@ final class TrustedTerminals: ObservableObject {
         let id: UUID
         /// The terminal's jika-shell helper.
         let processID: pid_t
-        let approvedAt = Date()
         weak var terminal: LocalTerminalSession?
     }
 

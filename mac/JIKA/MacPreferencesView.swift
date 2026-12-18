@@ -185,7 +185,10 @@ struct MacPreferencesView: View {
             settingsForm { MacTerminalSettings() }
         case .general:
             settingsForm {
-                Section("appearance.app.title") { JIKAAppearancePicker() }
+                Section("appearance.app.title") {
+                    JIKAAppearancePicker()
+                    MacTabLayoutPicker()
+                }
                 Section("startup.title") { MacLoginItemSettings() }
                 Section {
                     Toggle("screen.lock.prevent", isOn: Binding(
@@ -295,6 +298,7 @@ struct MacPreferencesView: View {
                 }
                 ConnectionRouteSettings(model: model)
                 CloudDeviceDirectorySettings(model: model)
+                MacBrowserAuthoritySettings()
                 PairingResetSection(connections: connections)
                 if let error = model.error {
                     Text(error).font(.callout).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
@@ -344,6 +348,41 @@ private struct MacLoginItemSettings: View {
             error = nil
         } catch { self.error = error.localizedDescription }
         status = service.status
+    }
+}
+
+private struct MacTabLayoutPicker: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    title
+                    Spacer(minLength: 0)
+                    choices.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    title
+                    choices
+                }
+            }
+            Text("workspace.tabs.hint")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var title: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sidebar.left").foregroundStyle(.tint).accessibilityHidden(true)
+            Text("workspace.tabs.layout").fixedSize()
+        }
+    }
+
+    private var choices: some View {
+        MacTabLayoutSelector()
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .accessibilityIdentifier("mac.settings.tabLayout")
     }
 }
 

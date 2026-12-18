@@ -4,7 +4,7 @@
 
 The Mac app has two jobs. It shares this Mac with devices you allow: the terminal tabs open in JIKA, the screen, a shared folder and sites on `localhost`. It also connects to other Macs, the same way the iPhone app does. This folder holds the Mac-only code. Pairing, signaling and the WebRTC transport are shared with the iOS app in [../shared/JIKA/](../shared/JIKA/).
 
-This source is JIKA for macOS 1.1.1 (build 150). [Mac download page](https://jika.hideden.dev/en/#download).
+This source is JIKA for macOS 1.2.0 (build 155). [Mac download page](https://jika.hideden.dev/en/#download).
 
 Choose **Settings → Connections → Connection Test → Run Test** to check your network, even before pairing. **Also check the router** is off by default. When enabled, it checks for replies from the router without opening ports or changing settings.
 

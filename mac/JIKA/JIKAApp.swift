@@ -31,6 +31,7 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let peerPresenter = MacPeerPresenter()
     private var peerPresentationObservation: AnyCancellable?
     private var mcpListener: MCPListener?
+    private var openingTerminalNotice: Task<Void, Never>?
     private var statusItem: NSStatusItem?
     private var statusConnectionObservation: AnyCancellable?
     private var statusIcon: MenuBarStatusIcon?
@@ -93,6 +94,28 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .prepend(ConnectionRoute.apns.isEnabled(in: preferences))
             .removeDuplicates()
             .sink { [weak self] enabled in self?.configurePush(enabled) }
+        model.onLocalTerminalAlert = { [weak self] notice in
+            await MacTerminalNotifications.shared.post(notice, from: nil) { [weak self] in
+                guard let self else { return }
+                self.openingTerminalNotice?.cancel()
+                guard let tab = notice.tab else { self.openHomePage(); return }
+                let window = self.unifiedWindow()
+                if !window.workspace.revealLocalNotification(tab) {
+                    window.workspace.tabCreationError = L("terminal.alerts.closed")
+                    self.present(window)
+                }
+            }
+        }
+        connections.registered.onLiveTerminalAlert = { [weak self] link, notice in
+            let channel = link.model.liveAlertChannel
+            let peer = link.id, name = link.name
+            Task { @MainActor [weak self] in
+                guard self?.connections.registered.link(for: peer)?.model.liveAlertChannel == channel else { return }
+                await MacTerminalNotifications.shared.post(notice, from: name) { [weak self] in
+                    self?.openLiveTerminalNotice(notice, peer: peer, channel: channel)
+                }
+            }
+        }
         model.onIncomingPersonalPairing = { [weak self] in self?.presentPairingWindow() }
         model.onPrepareLocalTerminal = { [weak self] in self?.workspace().ensureLocalTerminalForPeer() }
         model.onCreateLocalTerminal = { [weak self] in self?.workspace().createLocalTerminalForPeer() }
@@ -119,6 +142,51 @@ final class JIKAAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         observeHotspotReception(model)
         model.enableAutomaticCloudListening()
         model.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
+    }
+
+    private func openLiveTerminalNotice(_ notice: TerminalNotice, peer: String, channel: UUID) {
+        openingTerminalNotice?.cancel()
+        openingTerminalNotice = Task { @MainActor [weak self] in
+            guard let self else { return }
+            let window = unifiedWindow()
+            if let link = connections.registered.link(for: peer), link.model.liveAlertChannel == channel,
+               link.model.canReceiveLiveNotice {
+                if let tab = notice.tab {
+                    if await window.workspace.revealLiveNotification(tab, from: link.model, channel: channel, name: link.name) {
+                        return
+                    }
+                } else if let action = notice.action {
+                    switch action {
+                    case .home:
+                        window.navigation.show(.device(peer))
+                        present(window)
+                        return
+                    case .screen, .files:
+                        if let tool = window.workspace.openTool(action == .screen ? .screen : .files,
+                                                                 for: .init(session: link.model, name: link.name)) {
+                            if window.workspace.selectedTabID == tool.id {
+                                window.navigation.page = .terminal
+                                present(window)
+                            }
+                            return
+                        }
+                    case .browser(let url):
+                        let request = PeerPresentationRequest(id: notice.id, content: .browser(url), model: link.model,
+                                                              reportsResult: false)
+                        if request.current {
+                            NSApp.activate(ignoringOtherApps: true)
+                            peerPresenter.present(request)
+                            return
+                        }
+                    }
+                }
+                guard !Task.isCancelled, link.model.liveAlertChannel == channel else { return }
+                window.navigation.show(.device(peer))
+            }
+            guard !Task.isCancelled else { return }
+            window.workspace.tabCreationError = L("terminal.alerts.unavailable")
+            present(window)
+        }
     }
 
     private func configurePush(_ enabled: Bool) {
@@ -611,12 +679,26 @@ extension JIKAAppDelegate: NSMenuDelegate {
 extension JIKAAppDelegate: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        await MainActor.run { presentationOptions(for: notification.request.content.userInfo) }
+        await MainActor.run {
+            let request = notification.request
+            if request.content.categoryIdentifier == MacTerminalNotifications.category {
+                return MacTerminalNotifications.shared.handles(request.identifier) ? [.banner, .list, .sound] : []
+            }
+            return presentationOptions(for: request.content.userInfo)
+        }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse) async {
-        guard let notice = MacConnectionNotice(info: response.notification.request.content.userInfo) else { return }
+        let request = response.notification.request
+        if request.content.categoryIdentifier == MacTerminalNotifications.category {
+            let id = request.identifier
+            if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+                await MacTerminalNotifications.shared.open(id)
+            }
+            return
+        }
+        guard let notice = MacConnectionNotice(info: request.content.userInfo) else { return }
         await handleConnectionAction(response.actionIdentifier, notice: notice)
     }
 
@@ -668,7 +750,7 @@ final class UnifiedWorkspaceWindow: NSWindow, TerminalGridWindow {
         }) else { return .desktop }
         if hit === self { return .source }
         guard let target = hit as? UnifiedWorkspaceWindow, target.delegate === delegate, target.attachedSheet == nil,
-              point.y >= target.frame.maxY - 32 else { return .unavailable }
+              point.y >= target.frame.maxY - 32 || target.workspace.sidebarContains(point) else { return .unavailable }
         return .insert(target, target.workspace.insertionIndex(at: point))
     }
 

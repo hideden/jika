@@ -11,7 +11,7 @@ JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです
 - 使い方：[ドキュメント](https://jika.hideden.dev/docs/)（[困ったときは](https://jika.hideden.dev/docs/#troubleshooting)）
 - 質問・不具合の報告：[GitHub Issues](https://github.com/hideden/jika/issues) または [Discord](https://discord.gg/way3w8HHer)
 
-このリポジトリには、macOS 版 1.1.1（ビルド 150）と iOS 版 1.1.1（ビルド 167）のソース、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+このリポジトリには、macOS 版 1.2.0（ビルド 155）と iOS 版 1.2.0（ビルド 171）のソース、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
 
 接続できないときは、各端末で **設定 → 接続設定 → 接続診断 → 診断を開始** を選びます。診断に使う STUN サーバーには公開 IP アドレスとポートが伝わります。[2台の診断コードを比較](https://jika.hideden.dev/docs/#connection-test)すると、どちらの回線で何を確認すればよいかがわかります。比較は端末内で行います。
 

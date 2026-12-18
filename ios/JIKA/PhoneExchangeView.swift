@@ -249,9 +249,44 @@ struct PhonePeerActions: View {
     let canControlScreen: Bool
     let showTerminal: () -> Void
     let showScreen: () -> Void
+    var notification: APNSGateway.TerminalAlert? = nil
+    var consumeNotification: ((UUID, Bool) -> Bool)? = nil
     @ScaledMetric(relativeTo: .body) private var toolWidth: CGFloat = 142
 
+    // Each service advertises its grant independently after authentication.
+    // Wait for that specific tile, not for terminal access or a tab catalog.
+    private var readyNotification: APNSGateway.TerminalAlert? {
+        guard let notification, let action = notification.action, !model.isGuestTerminal,
+              model.phase == .connected, model.isConnectingToPeer, model.supportsTerminalAlerts,
+              model.peerPublicKeys?.fingerprint == notification.sender else { return nil }
+        switch action {
+        case .home: return notification
+        case .screen: return screenAvailable ? notification : nil
+        case .files: return files.access == .off ? nil : notification
+        case .browser: return browser.allowed ? notification : nil
+        }
+    }
+
     var body: some View {
+        tiles.onChange(of: readyNotification, initial: true) { _, notice in
+            guard let notice, let action = notice.action, let consumeNotification else { return }
+            switch action {
+            case .home: _ = consumeNotification(notice.id, true)
+            case .screen:
+                if consumeNotification(notice.id, model.remoteScreenAvailable) { showScreen() }
+            case .files:
+                if consumeNotification(notice.id, files.access != .off) { showingFiles = true }
+            case .browser(let address):
+                let request = PeerPresentationRequest(id: notice.id, content: .browser(address), model: model,
+                                                      reportsResult: false)
+                if consumeNotification(notice.id, request.current) {
+                    NotificationCenter.default.post(name: PeerPresentationRequest.received, object: request)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var tiles: some View {
         let toolCount = [model.remoteTerminalAllowed, screenAvailable, files.access != .off, browser.allowed].filter { $0 }.count
         if toolCount > 0 {
             let columns: [GridItem] = toolCount > 1

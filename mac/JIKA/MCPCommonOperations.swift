@@ -27,7 +27,7 @@ final class MCPCommonOperations {
         case .pairingQR, .pairingCode, .joinPairing: return try await pairing(tool, code: args["code"] as? String)
         case .guestGet, .guestInput: return try await guestExchange(tool, args)
         case .powerGet, .powerSet: return try power(tool, args)
-        case .localCreate, .localList, .localRead, .localInput: return try await terminal(tool, args)
+        case .localCreate, .localList, .localRead, .localInput, .localNotifications: return try await terminal(tool, args)
         default: throw MCPFailure("Unknown local operation.")
         }
     }
@@ -39,10 +39,19 @@ final class MCPCommonOperations {
         }
         let shells = workspace.activeLocalTerminals
         if tool == .localList {
-            return try MacMCPService.json(shells.map { ["tab_id": $0.id.uuidString, "title": $0.title] })
+            return try MacMCPService.json(shells.map {
+                ["tab_id": $0.id.uuidString, "title": $0.title, "notifications_enabled": $0.notificationsEnabled] as [String: Any]
+            })
         }
         guard let raw = args["tab_id"] as? String, let id = UUID(uuidString: raw),
               let shell = shells.first(where: { $0.id == id }) else { throw MCPFailure("Unknown local shell.") }
+        if tool == .localNotifications {
+            guard shell.canNotify, let enabled = args["enabled"] as? Bool else {
+                throw MCPFailure("Invalid local terminal notification setting.")
+            }
+            shell.notificationsEnabled = enabled
+            return try MacMCPService.json(["tab_id": id.uuidString, "notifications_enabled": enabled] as [String: Any])
+        }
         if tool == .localRead {
             let bytes = try await shell.display.snapshot()
             guard workspace.activeLocalTerminals.contains(where: { $0 === shell }) else { throw MCPFailure("The local shell closed.") }

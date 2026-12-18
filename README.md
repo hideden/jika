@@ -11,7 +11,7 @@ JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the termi
 - How to use JIKA: [User guide](https://jika.hideden.dev/en/docs/), including [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting)
 - Questions and bug reports: [GitHub Issues](https://github.com/hideden/jika/issues) or [Discord](https://discord.gg/way3w8HHer)
 
-This repository holds the source of JIKA for macOS 1.1.1 (build 150) and iOS 1.1.1 (build 167), the Cloudflare Worker that relays push notifications, and the website.
+This repository holds the source of JIKA for macOS 1.2.0 (build 155) and iOS 1.2.0 (build 171), the Cloudflare Worker that relays push notifications, and the website.
 
 If you can’t connect, choose **Settings → Connections → Connection Test → Run Test** on each device. The STUN servers used for the test see your public IP address and port. [Compare the two test codes](https://jika.hideden.dev/en/docs/#connection-test) to see which network to check and what to try next. The comparison runs on your device.
 

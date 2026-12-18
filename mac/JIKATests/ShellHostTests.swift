@@ -225,6 +225,10 @@ final class ShellHostTests: XCTestCase {
         try await checkRemoteTerminal(initiatorRole: .phone)
     }
 
+    func testRichTabSubscriptionFollowsBackgroundShellAndStopsOnRevocation() async throws {
+        try await checkRemoteTerminal(initiatorRole: .phone, exerciseTabDetails: true)
+    }
+
     func testSplitPermissionsDecodeAcrossProtocolVersions() throws {
         enum Legacy: Codable, Equatable { case permission(Bool, allowsInput: Bool? = nil) }
         let old = Legacy.permission(true, allowsInput: false)
@@ -1440,6 +1444,7 @@ final class ShellHostTests: XCTestCase {
     private enum ViewOnlyBurst { case viewOnlyFromTheStart, inputRevokedWhileStalled }
 
     private func checkRemoteTerminal(initiatorRole: SessionModel.Role, exerciseOutputBurst: Bool = false, exerciseSplit: Bool = false,
+                                     exerciseTabDetails: Bool = false,
                                      viewOnlyBurst: ViewOnlyBurst? = nil) async throws {
         let macIdentity = try isolatedIdentity(), clientIdentity = try isolatedIdentity()
         let profiles = TerminalProfileStore(defaults: try isolatedPreferences())
@@ -1526,6 +1531,18 @@ final class ShellHostTests: XCTestCase {
         XCTAssertFalse(mac.allowRemoteTerminal)
         XCTAssertFalse(mac.remoteTerminalAttached)
         XCTAssertEqual(local.state, .active)
+        var hints: [UUID: TerminalTabDetails] = [:]
+        var snapshots = 0
+        if exerciseTabDetails {
+            let receive = client.transport.onEvent
+            client.transport.onEvent = { event in
+                receive?(event)
+                if case let .terminal(.tabDetails(id, details)) = event { hints[id] = details }
+                if case .terminal(.tabs) = event { snapshots += 1 }
+            }
+            // An unauthorized request must not survive a later grant.
+            try await client.transport.sendTerminal(.requestPermission(wantsTabDetails: true))
+        }
         client.openTerminal(columns: 80, rows: 24)
         try await waitFor {
             if case .closed = client.terminalState { return true }
@@ -1543,6 +1560,92 @@ final class ShellHostTests: XCTestCase {
         try await waitFor(timeout: 12) { client.terminalState == .active && mac.remoteTerminalAttached }
         XCTAssertEqual(client.selectedRemoteTerminalTabID, local.id)
         XCTAssertEqual(client.remoteTerminalAppearance, hostProfile)
+        if exerciseTabDetails {
+            mac.setReceiverTerminalInputAllowed(false, for: clientIdentity.fingerprint)
+            try await waitFor { client.remoteTerminalAllowed && !client.remoteTerminalInputAllowed }
+            let beforeAlert = snapshots
+            try await client.transport.sendTerminal(.requestAlertTabs)
+            try await waitFor { snapshots > beforeAlert }
+            XCTAssertTrue(hints.isEmpty)
+
+            try await client.transport.sendTerminal(.requestPermission(wantsTabDetails: true))
+            try await waitFor { hints[local.id] != nil && hints[other.id] != nil }
+            other.sendInput(Data("mkdir 'Tab Test' && cd 'Tab Test' && echo updated\n".utf8))
+            try await waitFor { hints[other.id]?.folderName == "Tab Test" }
+            other.display.append(Data("\u{1b}]2;Review search results\u{7}".utf8))
+            try await waitFor { hints[other.id]?.title == "Review search results" }
+            other.display.append(Data("\u{1b}]2;Review changes\u{7}".utf8))
+            try await waitFor { hints[other.id]?.title == "Review changes" }
+            XCTAssertEqual(client.remoteTerminalTabs.map(\.title), ["zsh", "zsh"])
+            XCTAssertEqual(client.selectedRemoteTerminalTabID, local.id)
+
+            let title = Data("通知設定".utf8).base64EncodedString()
+            other.display.append(Data("\u{1b}]7501;state=blocked:kind=permission:app=codex:title=\(title)\u{7}".utf8))
+            try await waitFor {
+                hints[other.id]?.title == "通知設定" && client.remoteTerminalTabs.last?.status == .permission
+            }
+            XCTAssertEqual(client.remoteTerminalTabs.last?.title, "zsh")
+            XCTAssertEqual(client.selectedRemoteTerminalTabID, local.id)
+            let waitingSince = try XCTUnwrap(other.statusStartedAt)
+            XCTAssertEqual(client.remoteTerminalTabs.last?.statusStartedAt, waitingSince)
+            let whileWaiting = snapshots
+            // Cross two second boundaries. Neither local time nor a progress
+            // update in the same state should trigger any more catalogs.
+            try await Task.sleep(for: .milliseconds(2100))
+            other.display.append(Data("\u{1b}]7501;state=blocked:kind=permission:app=codex:progress=65\u{7}".utf8))
+            try await waitFor { hints[other.id]?.title == "Review changes" }
+            XCTAssertEqual(other.statusStartedAt, waitingSince)
+            XCTAssertEqual(snapshots, whileWaiting)
+            try await client.transport.sendTerminal(.requestAlertTabs)
+            try await waitFor { snapshots > whileWaiting }
+            XCTAssertEqual(client.remoteTerminalTabs.last?.statusStartedAt, waitingSince)
+
+            other.display.append(Data("\u{1b}]7501;state=working:app=codex\u{7}".utf8))
+            try await waitFor { client.remoteTerminalTabs.last?.status == .working }
+            let workingSince = try XCTUnwrap(client.remoteTerminalTabs.last?.statusStartedAt)
+            XCTAssertEqual(workingSince, other.statusStartedAt)
+            XCTAssertGreaterThan(workingSince, waitingSince)
+            other.display.append(Data("\u{1b}]7501;state=done:app=codex\u{7}".utf8))
+            try await waitFor { client.remoteTerminalTabs.last?.status == .done }
+            let finished = try XCTUnwrap(client.remoteTerminalTabs.last)
+            let result = try XCTUnwrap(finished.completion)
+            let beforeViewing = snapshots
+            other.markCompletionViewed(startedAt: try XCTUnwrap(result.startedAt))
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertTrue(other.completionViewed)
+            XCTAssertFalse(client.viewedTerminalCompletions.contains(finished))
+            XCTAssertEqual(snapshots, beforeViewing)
+            client.viewedTerminalCompletions.markViewed(result)
+            try await client.transport.sendTerminal(.requestAlertTabs)
+            try await waitFor { snapshots > beforeViewing }
+            XCTAssertTrue(client.viewedTerminalCompletions.contains(try XCTUnwrap(client.remoteTerminalTabs.last)))
+            other.display.append(Data("\u{1b}]7501;state=clear\u{7}".utf8))
+            try await waitFor { hints[other.id]?.title == "Review changes" && client.remoteTerminalTabs.last?.status == nil }
+            XCTAssertNil(client.remoteTerminalTabs.last?.statusStartedAt)
+            XCTAssertFalse(client.viewedTerminalCompletions.contains(finished))
+
+            let beforeStop = snapshots
+            try await client.transport.sendTerminal(.requestPermission(wantsTabDetails: false))
+            try await client.transport.sendTerminal(.requestAlertTabs)
+            try await waitFor { snapshots > beforeStop }
+            other.display.append(Data("\u{1b}]2;After leaving\u{7}".utf8))
+            try await waitFor { other.sidebarTitle == "After leaving" }
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertEqual(hints[other.id]?.title, "Review changes")
+
+            try await client.transport.sendTerminal(.requestPermission(wantsTabDetails: true))
+            try await waitFor { hints[other.id]?.title == "After leaving" }
+            mac.setReceiverTerminalEnabled(false, for: clientIdentity.fingerprint)
+            try await waitFor { !client.remoteTerminalAllowed && client.remoteTerminalTabs.isEmpty }
+            hints.removeAll()
+            other.display.append(Data("\u{1b}]2;After revocation\u{7}".utf8))
+            try await waitFor { other.sidebarTitle == "After revocation" }
+            try await Task.sleep(for: .milliseconds(300))
+            XCTAssertTrue(hints.isEmpty)
+            await client.reset()
+            await mac.reset()
+            return
+        }
         if exerciseSplit {
             try await checkSplitDelivery(client: client, mac: mac, other: other, person: person)
             await client.reset()

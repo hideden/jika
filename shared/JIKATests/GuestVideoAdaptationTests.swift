@@ -61,7 +61,7 @@ final class GuestVideoAdaptationTests: XCTestCase {
         XCTAssertEqual(adaptation.profile, profile(.medium, 25))
         adaptation.setPreference(.init(minimumFPS: 5))
         XCTAssertEqual(adaptation.profile, profile(.medium, 5))
-        let recovered = (0...65).compactMap { adaptation.recordDelivery(.delivered, at: 10 + Double($0) / 5) }
+        let recovered = (0...25).compactMap { adaptation.recordDelivery(.delivered, at: 10 + Double($0) / 5) }
         XCTAssertEqual(recovered, [profile(.high, 5)])
         adaptation.setPreference(.init(minimumFPS: 20))
         XCTAssertEqual(adaptation.profile, profile(.high, 20))
@@ -69,6 +69,34 @@ final class GuestVideoAdaptationTests: XCTestCase {
         XCTAssertEqual(adaptation.profile, profile(.high, 25))
         adaptation.setPreference(.init(minimumFPS: 5))
         XCTAssertEqual(adaptation.profile, profile(.high, 20))
+    }
+
+    func testResolutionRecoversInThreeSecondStepsBeforeIncreasingFPS() {
+        var adaptation = GuestVideoAdaptation()
+        for index in 0..<6 { _ = applyPressure(&adaptation, at: Double(index) * 2) }
+        let changes = (0...95).compactMap { index -> Int? in
+            adaptation.recordDelivery(.delivered, at: 12 + Double(index) / 10) == nil ? nil : index
+        }
+        XCTAssertEqual(changes, [30, 61, 92])
+        XCTAssertEqual(adaptation.profile, profile(.high, 15))
+    }
+
+    func testFailedResolutionUpgradeWaitsForLongerStabilityBeforeRetry() {
+        var adaptation = GuestVideoAdaptation()
+        for index in 0..<5 { _ = applyPressure(&adaptation, at: Double(index) * 2) }
+        for index in 0..<30 {
+            XCTAssertNil(adaptation.recordDelivery(.delivered, at: 10 + Double(index) / 10))
+        }
+        XCTAssertNil(adaptation.recordDelivery(.delivered, at: 13, queuePressure: .overflow))
+        for index in 0..<30 {
+            XCTAssertNil(adaptation.recordDelivery(.delivered, at: 14 + Double(index) / 10))
+        }
+        XCTAssertEqual(adaptation.recordDelivery(.delivered, at: 17), profile(.high, 10))
+        XCTAssertEqual(applyPressure(&adaptation, at: 18), [profile(.medium, 10)])
+        for index in 0..<120 {
+            XCTAssertNil(adaptation.recordDelivery(.delivered, at: 19 + Double(index) / 10))
+        }
+        XCTAssertEqual(adaptation.recordDelivery(.delivered, at: 31), profile(.high, 10))
     }
 
     func testRecoveryRestoresResolutionBeforeCadenceOneLevelAtATime() {
@@ -179,16 +207,38 @@ final class GuestVideoAdaptationTests: XCTestCase {
         XCTAssertEqual(adaptation.profile, profile(.high, 30))
     }
 
+    func testFrameRateRecoversEveryThreeSecondsAndBacksOffAfterRelapse() {
+        var adaptation = GuestVideoAdaptation()
+        for index in 0..<4 { _ = applyPressure(&adaptation, at: Double(index) * 2) }
+        XCTAssertEqual(adaptation.profile, profile(.high, 10))
+        let changes = (0...127).compactMap { index -> Int? in
+            adaptation.recordDelivery(.delivered, at: 8 + Double(index) / 10) == nil ? nil : index
+        }
+        XCTAssertEqual(changes.count, 4)
+        var firstSample = 0
+        for change in changes {
+            // Decimal timestamps can fall just short of three seconds on the boundary.
+            XCTAssertTrue((30...31).contains(change - firstSample))
+            firstSample = change + 1
+        }
+        XCTAssertEqual(adaptation.profile, profile(.high, 60))
+        XCTAssertEqual(applyPressure(&adaptation, at: 22), [profile(.high, 30)])
+        for index in 0..<120 {
+            XCTAssertNil(adaptation.recordDelivery(.delivered, at: 23 + Double(index) / 10))
+        }
+        XCTAssertEqual(adaptation.recordDelivery(.delivered, at: 35), profile(.high, 60))
+    }
+
     func testCongestionRestartsTheRecoveryWindow() {
         var adaptation = GuestVideoAdaptation()
         _ = applyPressure(&adaptation, at: 0)
-        for index in 10..<130 {
+        for index in 10..<40 {
             XCTAssertNil(adaptation.recordDelivery(.delivered, at: Double(index) / 10))
         }
-        XCTAssertNil(adaptation.recordDelivery(.congested, at: 12.95))
-        for index in 130..<250 {
+        XCTAssertNil(adaptation.recordDelivery(.congested, at: 3.95))
+        for index in 40..<70 {
             XCTAssertNil(adaptation.recordDelivery(.delivered, at: Double(index) / 10))
         }
-        XCTAssertEqual(adaptation.recordDelivery(.delivered, at: 25), profile(.high, 60))
+        XCTAssertEqual(adaptation.recordDelivery(.delivered, at: 7), profile(.high, 60))
     }
 }

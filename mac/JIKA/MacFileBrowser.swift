@@ -88,6 +88,7 @@ struct MacFileBrowserHeader: View {
                         .padding(.horizontal, 2)
                 }
                 .controlSize(.small)
+                .fixedSize()
                 .disabled(busy)
                 .help(Text("files.upload.help"))
                 .accessibilityIdentifier("files.upload")

@@ -167,6 +167,10 @@ final class TerminalDisplay: ObservableObject {
     var onOutputPressureChange: ((Bool) -> Void)?
     var onOutputConsumed: ((Int) -> Void)?
     var onInput: ((Data) -> Void)?
+    #if os(macOS)
+    var onProgramReport: ((String?) -> Void)?
+    var onWindowTitle: ((String) -> Void)?
+    #endif
     var onResize: ((Int, Int) -> Void)?
     var onRemoteResize: ((Int, Int, Int, Int) -> Void)?
     fileprivate func reportViewport(columns: Int, rows: Int, stableColumns: Int, stableRows: Int,
@@ -199,7 +203,7 @@ final class TerminalDisplay: ObservableObject {
         storedSurface?.closePhoneKeyboard()
     }
     @Published fileprivate var menuRequests = 0
-    @Published fileprivate var keyboardControlsHeight: CGFloat = 57
+    @Published fileprivate(set) var keyboardControlsHeight: CGFloat = 57
     @Published fileprivate var closedRowLayout: TerminalClosedRowLayout?
     @Published fileprivate var pasteKeyFrame: CGRect?
     fileprivate func dismissShortcuts() {
@@ -753,6 +757,17 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
             #endif
             applyInputMode()
             drain()
+        #if os(macOS)
+        case "windowTitle":
+            guard isHost, ready, let title = message["value"] as? String, title.utf16.count <= 512 else { return }
+            display?.onWindowTitle?(title)
+        case "programStatus":
+            guard isHost, ready, let body = message["value"] as? String, body.utf8.count <= 4087 else { return }
+            display?.onProgramReport?(body)
+        case "programPrompt":
+            guard isHost, ready else { return }
+            display?.onProgramReport?(nil)
+        #endif
         case "input", "reply":
             #if os(iOS)
             if type == "input", display?.inputDraft != nil { return }
@@ -1263,6 +1278,53 @@ private final class TerminalSurface: NSObject, WKNavigationDelegate {
     }
 }
 
+/// Mount on the terminal pane, never on its tab or preview. A brief pass
+/// through a tab while switching, or an inactive window, doesn't count.
+@MainActor
+private struct TerminalCompletionReader: ViewModifier {
+    private let completion: TerminalCompletion?
+    private let markViewed: (TerminalCompletion) -> Void
+    #if os(macOS)
+    @Environment(\.appearsActive) private var active
+
+    init(terminal: LocalTerminalSession, selected: Bool) {
+        completion = selected && terminal.programStatus == .done && !terminal.completionViewed
+            ? TerminalCompletion(tabID: terminal.id, startedAt: terminal.statusStartedAt) : nil
+        markViewed = { result in
+            if let start = result.startedAt { terminal.markCompletionViewed(startedAt: start) }
+        }
+    }
+    #else
+    @Environment(\.scenePhase) private var scenePhase
+    private var active: Bool { scenePhase == .active }
+    #endif
+
+    init(model: SessionModel, visible: RemoteTerminalAttachment?) {
+        if let visible, visible.state == .active, visible.display.renderError == nil,
+           let tab = model.remoteTerminalTabs.first(where: { $0.id == visible.tabID }),
+           !model.viewedTerminalCompletions.contains(tab) {
+            completion = tab.completion
+        } else {
+            completion = nil
+        }
+        markViewed = { result in
+            guard visible?.state == .active, visible?.tabID == result.tabID,
+                  model.remoteTerminalTabs.contains(where: { $0.completion == result }) else { return }
+            model.viewedTerminalCompletions.markViewed(result)
+        }
+    }
+
+    func body(content: Content) -> some View {
+        let visible = active ? completion : nil
+        return content.task(id: visible) {
+            guard let visible else { return }
+            do { try await Task.sleep(for: .milliseconds(800)) } catch { return }
+            guard !Task.isCancelled else { return }
+            markViewed(visible)
+        }
+    }
+}
+
 #if os(macOS)
 @MainActor
 private struct TerminalWebView: NSViewRepresentable {
@@ -1324,6 +1386,7 @@ struct ShellTerminalPane: View {
                 .id(display.revision)
                 .modifier(TerminalImagePasteFeedback(display: display))
         }
+        .modifier(TerminalCompletionReader(terminal: terminal, selected: isSelected && display.renderError == nil))
     }
 }
 
@@ -1393,6 +1456,7 @@ struct RemoteTerminalPane: View {
                 }
             }
         }
+        .modifier(TerminalCompletionReader(model: model, visible: isSelected && fileLocation == nil ? attachment : nil))
         .sheet(item: $fileLocation) { RemoteFileBrowser(model: model, opening: $0) }
     }
 }
@@ -1573,8 +1637,16 @@ private struct RemoteTerminalHeader: View {
                 LazyHStack(spacing: 6) {
                     ForEach(model.remoteTerminalTabs) { tab in
                         let isSelected = tab.id == model.selectedRemoteTerminalTabID
+                        let viewed = model.viewedTerminalCompletions.contains(tab)
                         Button { model.selectRemoteTerminalTab(tab.id) } label: {
-                            Text("\(tab.number)  \(tab.title)")
+                            HStack(spacing: 5) {
+                                Text("\(tab.number)  \(tab.title)")
+                                if let status = tab.status {
+                                    TerminalStatusLine(status: status, startedAt: tab.statusStartedAt, viewed: viewed) {
+                                        $0.label()
+                                    }
+                                }
+                            }
                                 .font(.callout.weight(isSelected ? .semibold : .regular))
                                 .foregroundStyle(isSelected ? JIKAStyle.accent : JIKAStyle.muted)
                                 .lineLimit(1)
@@ -1586,7 +1658,9 @@ private struct RemoteTerminalHeader: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(L(.terminalTabNumberTitle(tab.number, tab.title)))
+                        .accessibilityLabel(Text(verbatim: [L(.terminalTabNumberTitle(tab.number, tab.title)),
+                                                            tab.status?.accessibleLabel(viewed: viewed)].compactMap { $0 }.joined(separator: ", ")))
+                        .accessibilityValue(tab.elapsedAccessibilityValue)
                         .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
                 }
@@ -1687,6 +1761,7 @@ struct PhoneTerminalPane: View {
     @ObservedObject var display: TerminalDisplay
     @ObservedObject var attachment: RemoteTerminalAttachment
     let paneFocused: Bool
+    private let tabOverviewVisible: Bool
     @ObservedObject private var files: FileTransferSession
     var peerName: String? = nil
     var onReturn: (() -> Void)? = nil
@@ -1707,7 +1782,8 @@ struct PhoneTerminalPane: View {
     @AppStorage("terminal.appearance.overrideFontSize") private var overrideFontSize =
         UserDefaults.standard.object(forKey: "terminal.appearance.fontSize") != nil
 
-    init(model: SessionModel, attachment: RemoteTerminalAttachment, paneFocused: Bool, peerName: String? = nil,
+    init(model: SessionModel, attachment: RemoteTerminalAttachment, paneFocused: Bool,
+         tabOverviewVisible: Bool = false, peerName: String? = nil,
          onReturn: (() -> Void)? = nil, onOpenURL: ((URL) -> Void)? = nil,
          sharedKeyboardMode: TerminalPhoneKeyboardMode? = nil, usesSharedKeyboard: Bool = false,
          onKeyboardModeChange: ((TerminalPhoneKeyboardMode) -> Void)? = nil) {
@@ -1715,6 +1791,7 @@ struct PhoneTerminalPane: View {
         self.attachment = attachment
         self.display = attachment.display
         self.paneFocused = paneFocused
+        self.tabOverviewVisible = tabOverviewVisible
         self.files = model.files
         self.peerName = peerName
         self.onReturn = onReturn
@@ -1722,6 +1799,10 @@ struct PhoneTerminalPane: View {
         self.sharedKeyboardMode = sharedKeyboardMode
         self.usesSharedKeyboard = usesSharedKeyboard
         self.onKeyboardModeChange = onKeyboardModeChange
+    }
+
+    private var canReadResult: Bool {
+        paneFocused && !tabOverviewVisible && !showsMenu && fileLocation == nil && display.inputDraft == nil
     }
 
     private var appearance: TerminalAppearance {
@@ -1773,6 +1854,7 @@ struct PhoneTerminalPane: View {
         .ignoresSafeArea(.keyboard, edges: .bottom)
         .environment(\.layoutDirection, .leftToRight)
         .background(Color(terminalHex: appearance.background).ignoresSafeArea())
+        .modifier(TerminalCompletionReader(model: model, visible: canReadResult ? attachment : nil))
         .fullScreenCover(item: $fileLocation) { RemoteFileBrowser(model: model, opening: $0) }
         .accessibilityHidden(display.inputDraft != nil)
         .overlay {
@@ -1884,6 +1966,12 @@ struct PhoneTerminalPane: View {
                     showsMenu = false
                 }
             case .settings:
+                if model.supportsTerminalAlerts {
+                    TerminalAlertToggle(model: model)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                    Divider()
+                }
                 CustomKeyboardSettings(scope: .terminal, session: model.terminalKeyboardLayout)
                 Divider()
                 ViewerMenuAction("keyboard.accessory.customize", icon: "keyboard", id: "terminal.settings.accessory") {

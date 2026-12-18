@@ -130,7 +130,13 @@ final class MCPClient {
             defer { calls["command"] = nil }
             do {
                 let request = try JSONDecoder().decode([String: String].self, from: data)
-                if mode == JikaSend, let file {
+                if mode == JikaNotification {
+                    send(["notification": try await service.notificationCommand(request, terminal: terminal)])
+                } else if mode == JikaNotify {
+                    send(["notified": try await service.notifyOnce(tab: request["tab"], message: request["message"],
+                                                                  open: request["open"],
+                                                                  target: request["target"], terminal: terminal)])
+                } else if mode == JikaSend, let file {
                     send(["saved": try await service.sendOnce(file: file, target: request["target"], folder: request["folder"],
                                                               terminal: terminal)])
                 } else if mode == JikaOpen, let file {

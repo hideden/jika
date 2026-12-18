@@ -58,9 +58,56 @@ final class OutgoingConnections: ObservableObject {
     }
 
     let setup: SessionModel
+    #if os(iOS)
+    // Keep only the sealed payload while the app is locked or starting up.
+    struct AlertTap: Equatable {
+        let kind: String
+        let signal: String
+
+        init?(_ info: [AnyHashable: Any]) {
+            guard let kind = info["kind"] as? String, kind.hasPrefix("terminal-"),
+                  let signal = info["s"] as? String, !signal.isEmpty, signal.utf8.count <= 3000 else { return nil }
+            self.kind = kind
+            self.signal = signal
+        }
+    }
+    // A tap is an event. Observing and clearing the same @Published value
+    // from SwiftUI's onChange can drop the next tap in the same frame.
+    // Keep the latest payload for cold launch and app unlock as well.
+    let terminalAlertTaps = PassthroughSubject<Void, Never>()
+    var pendingAlertTap: AlertTap? {
+        didSet { if pendingAlertTap != nil { terminalAlertTaps.send() } }
+    }
+
+    func followTerminalAlert(_ tap: AlertTap) -> APNSGateway.TerminalAlert? {
+        guard !clientAway else { return nil }
+        setup.reloadIdentityIfUnavailable()
+        guard let notice = setup.verifiedTerminalAlert(signal: tap.signal, kind: tap.kind),
+              let link = selectLink(to: notice.sender) else { return nil }
+        checkedColdStart = true
+        let previous = savedTool?.fingerprint == link.id ? savedTool?.connectionID : nil
+        forgetVisibleTool()
+        guard let tab = notice.tab else {
+            // The destination is scoped to this particular pairing. Reuse a live
+            // link, or open its dashboard once, without reviving a previous tool.
+            guard notice.action != nil, connect(to: link.id)?.model === link.model else { return nil }
+            return notice
+        }
+        if link.model.phase != .connected {
+            let target = ViewerResumeTarget(fingerprint: link.id, tool: .terminal, source: .now,
+                                            terminalTabID: tab, connectionID: previous)
+            restoringTool = target
+            beginToolRecovery(target, on: link)
+        } else if !link.model.terminalChannelReady, let source = link.model.connectedAt {
+            Task { await link.model.recoverTerminalChannel(tab: tab, source: source) }
+        }
+        return notice
+    }
+    #endif
     #if os(macOS)
     enum TerminalLinkEvent { case interrupted, ended }
     var onWorkspaceTerminalEvent: ((Link, TerminalLinkEvent) -> Void)?
+    var onLiveTerminalAlert: ((Link, TerminalNotice) -> Void)?
 
     func reconnectWorkspaceTerminal(on link: Link, replacing connectionID: UUID?, shell: UUID) {
         guard isCurrent(link) else { return }
@@ -590,6 +637,15 @@ final class OutgoingConnections: ObservableObject {
         if let existing = link(for: fingerprint) { return existing }
         guard let model = setup.makeOutgoingSession(for: fingerprint) else { return nil }
         let link = Link(id: target.id, fallbackName: target.name, model: model)
+        #if os(macOS)
+        if onLiveTerminalAlert != nil {
+            model.onLiveTerminalAlert = { [weak self, weak model] notice in
+                guard let self, let current = self.link(for: fingerprint), current.model === model,
+                      self.isCurrent(current) else { return }
+                self.onLiveTerminalAlert?(current, notice)
+            }
+        }
+        #endif
         model.onViewerToolDenied = { [weak self, weak model] tool in
             guard let self, let current = self.link(for: fingerprint), current.model === model else { return }
             #if os(macOS)

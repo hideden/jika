@@ -7,7 +7,7 @@ import Network
 enum BrowserTunnelFrame: Codable {
     static let maximumBytes = 20 * 1024
 
-    case permission(grant: UUID?, secureLoopback: Bool? = nil)
+    case permission(grant: UUID?, secureLoopback: Bool? = nil, authorities: [Data]? = nil)
     case open(id: UUID, grant: UUID, host: String, port: UInt16)
     case openSecureLoopback(id: UUID, grant: UUID, host: String, port: UInt16)
     case opened(id: UUID)
@@ -167,6 +167,7 @@ final class BrowserTunnelStream {
 
 @MainActor
 final class BrowserTunnelSession: ObservableObject {
+    @Published private(set) var offeredAuthorities: [BrowserAuthority] = []
     @Published private(set) var allowed = false
     private static let maximumStreams = 24
     private weak var session: SessionModel?
@@ -177,6 +178,7 @@ final class BrowserTunnelSession: ObservableObject {
     private var streams: [UUID: BrowserTunnelStream] = [:]
     private var opening: [UUID: Task<Void, Never>] = [:]
     #if os(macOS)
+    private var lastOfferedRoots: [Data] = []
     private var permissionObserver: AnyCancellable?
     private let dial: @MainActor (String, UInt16, BrowserTunnelStream, Bool) async throws -> Void
 
@@ -241,7 +243,9 @@ final class BrowserTunnelSession: ObservableObject {
         grant = nil
         supportsSecureLoopback = false
         allowed = false
+        offeredAuthorities = []
         #if os(macOS)
+        lastOfferedRoots = []
         permissionObserver = nil
         #endif
         stopStreams()
@@ -319,11 +323,12 @@ final class BrowserTunnelSession: ObservableObject {
     func receive(_ frame: BrowserTunnelFrame) {
         guard let channelID else { return }
         switch frame {
-        case .permission(let token, let secureLoopback):
+        case .permission(let token, let secureLoopback, let certificates):
             guard isViewer else { return }
             if token != grant { stopStreams() }
             grant = token
             supportsSecureLoopback = token != nil && secureLoopback == true
+            offeredAuthorities = token == nil ? [] : BrowserAuthority.offered(certificates ?? [])
             allowed = token != nil
         case let .open(id, token, host, port), let .openSecureLoopback(id, token, host, port):
             #if os(macOS)
@@ -375,13 +380,18 @@ final class BrowserTunnelSession: ObservableObject {
     func refreshPermission() {
         guard let channelID, let session, !session.isConnectingToPeer else { return }
         let available = session.registeredScreenPeer.map { session.browserAllowed(for: $0) } == true
-        if available && grant != nil { return }
-        stopStreams()
-        let token = available ? UUID() : nil
+        let roots = available ? MacBrowserAuthorities(defaults: session.cloudPreferences).items.map(\.der) : []
+        if available && grant != nil && roots == lastOfferedRoots { return }
+        lastOfferedRoots = roots
+        if !available || grant == nil { stopStreams() }
+        let token = available ? (grant ?? UUID()) : nil
         grant = token
         Task { [weak self] in
-            guard let self, self.channelID == channelID, grant == token else { return }
-            do { try await session.transport.sendBrowserFrame(.permission(grant: token, secureLoopback: true)) }
+            guard let self, self.channelID == channelID, grant == token, lastOfferedRoots == roots else { return }
+            do {
+                try await session.transport.sendBrowserFrame(.permission(grant: token, secureLoopback: true,
+                                                                         authorities: roots.isEmpty ? nil : roots))
+            }
             catch { if self.channelID == channelID { disconnected() } }
         }
     }

@@ -22,7 +22,7 @@ final class MacHomeTests: XCTestCase {
 
         let key = MacScreenSharingPreferences.blockScreenControlOfJIKAKey
         for expected in [false, true] {
-            // The audio switch starts opposite to the three toggles below, wherever the section places it.
+            // The audio switch starts opposite to the three controls under test.
             MacScreenSharingPreferences.setSharesAudio(!expected, in: defaults)
             let settings = MacPreferencesView(section: .constant(.screen), connections: connections)
             let controller = NSHostingController(rootView: settings.defaultAppStorage(defaults))
@@ -31,30 +31,28 @@ final class MacHomeTests: XCTestCase {
             window.setContentSize(size)
             window.makeKeyAndOrderFront(nil)
             window.contentView?.layoutSubtreeIfNeeded()
-            var audioIndex: Int?
             func visibleSwitches() -> [NSSwitch] {
-                var switches = views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }.sorted {
+                views(of: NSSwitch.self, in: window).filter { !$0.visibleRect.isEmpty }.sorted {
                     $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY
                 }
-                if let audioIndex, switches.indices.contains(audioIndex) { switches.remove(at: audioIndex) }
-                return switches
             }
-            try await waitUntil { visibleSwitches().count == 4 }
-            let audioPosition = try XCTUnwrap(visibleSwitches().firstIndex { $0.state == (expected ? .off : .on) })
-            let audio = visibleSwitches()[audioPosition]
+            // On macOS 14.2 and later JIKA also shows a microphone switch before the keyboard section.
+            let count = if #available(macOS 14.2, *) { 5 } else { 4 }
+            try await waitUntil { visibleSwitches().count == count }
+            let audio = visibleSwitches()[1]
+            XCTAssertEqual(audio.state, expected ? .off : .on)
             try click(audio.convert(NSPoint(x: audio.bounds.midX, y: audio.bounds.midY), to: nil), in: window)
             try await waitUntil { MacScreenSharingPreferences.sharesAudio(in: defaults) == expected }
-            audioIndex = audioPosition
             let toggle = try XCTUnwrap(visibleSwitches().first)
             XCTAssertEqual(toggle.state, expected ? .on : .off)
             XCTAssertEqual(defaults.bool(forKey: key), expected)
             try click(toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil), in: window)
             try await waitUntil { defaults.bool(forKey: key) == !expected }
-            let forwarding = visibleSwitches()[1]
+            let forwarding = visibleSwitches()[count - 2]
             XCTAssertEqual(forwarding.state, expected ? .on : .off)
             try click(forwarding.convert(NSPoint(x: forwarding.bounds.midX, y: forwarding.bounds.midY), to: nil), in: window)
             try await waitUntil { defaults.bool(forKey: MacScreenSharingPreferences.sendShortcutsKey) == !expected }
-            let swipes = visibleSwitches()[2]
+            let swipes = visibleSwitches()[count - 1]
             XCTAssertEqual(swipes.state, expected ? .on : .off)
             func checkGuidance(visible: Bool) throws {
                 let text = try visibleText(in: window, rect: NSRect(origin: .zero, size: size))
@@ -751,9 +749,21 @@ final class MacHomeTests: XCTestCase {
                 return frames.count == 4 && Set(frames.map { Int($0.midX.rounded()) }).count == columns
             }
             XCTAssertTrue(permissionFrames().allSatisfy(content.bounds.contains))
-            // Image paste and the Gatekeeper check, each on one line inside its card.
-            let switches = views(of: NSSwitch.self, in: window).map { $0.convert($0.bounds, to: content) }
-            XCTAssertEqual(switches.count, 2)
+            // Image paste, notification recipient, and Gatekeeper must fit at both widths.
+            let controls = views(of: NSSwitch.self, in: window)
+            let switches = controls.map { $0.convert($0.bounds, to: content) }
+            XCTAssertEqual(switches.count, 3)
+            if width > 400 {
+                let recipient = try XCTUnwrap(controls.first { $0.state == .off && $0.isEnabled })
+                recipient.performClick(nil)
+                try await waitUntil {
+                    model.terminalPerson(for: peer.fingerprint)?.devices.first?.receivesTerminalNotifications == true
+                }
+                XCTAssertTrue(model.receiverServices(for: peer.fingerprint).terminalImagePasteAllowed)
+                // Capture the recipient's actual state after the AppKit switch animation.
+                try await waitUntil { recipient.state == .on }
+                try await Task.sleep(for: .milliseconds(300))
+            }
             XCTAssertTrue(switches.allSatisfy(content.bounds.contains))
 
             content.displayIfNeeded()

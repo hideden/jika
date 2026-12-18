@@ -9,14 +9,24 @@ struct ContentView: View {
     @StateObject private var guests = OutgoingGuests()
     @StateObject private var presenter = PhonePeerPresenter()
     @State private var path: [Destination] = []
+    @State private var alertNavigationID: UUID?
+    @State private var requestedAlert: APNSGateway.TerminalAlert?
+    // nil while a previous presentation is closing. UIKit can finish an
+    // unanimated dismissal within a single SwiftUI update, so a Boolean
+    // can change twice without triggering onChange. Each completion needs
+    // a distinct value to recheck the latest tap, scene and lock.
+    @State private var alertPresentationReady: UUID? = UUID()
+    @State private var invalidAlert = false
 
     private enum Destination: Hashable {
         case settings
         case peer(String, PhonePeerTool?, previousConnection: Date? = nil)
+        case terminalAlert(String, UUID)
         case guest(UUID, PhonePeerTool?)
 
         var registeredPeer: String? {
             if case .peer(let id, _, _) = self { return id }
+            if case .terminalAlert(let id, _) = self { return id }
             return nil
         }
     }
@@ -33,6 +43,14 @@ struct ContentView: View {
                     switch destination {
                     case .settings:
                         PhoneSettings(connections: connections)
+                    case .terminalAlert(let id, let event):
+                        if let link = connections.link(for: id) {
+                            PhonePeerDetail(link: link, connections: connections, initialTool: nil,
+                                            previousConnection: nil, alert: alert(for: event),
+                                            openSettings: { path.append(.settings) })
+                        } else {
+                            ContentUnavailableView("terminal.alerts.unavailable", systemImage: "bell.slash")
+                        }
                     case .guest(let id, let tool):
                         if let guest = guests.sessions.first(where: { $0.id == id }) {
                             PhoneGuestPeerDetail(session: guest, initialTool: tool, openSettings: { path.append(.settings) })
@@ -58,7 +76,7 @@ struct ContentView: View {
             if appLock.isLocked {
                 JIKAStyle.canvas.ignoresSafeArea()
             } else {
-                navigation
+                navigation.id(alertNavigationID)
             }
         }
         .environmentObject(appLock)
@@ -92,13 +110,26 @@ struct ContentView: View {
             if shielded { presenter.dismiss() }
         }
         .onAppear { lifecycle.observeGuests(guests) }
+        .onReceive(connections.terminalAlertTaps) { _ in
+            followPendingAlert()
+        }
+        .onChange(of: alertPresentationReady) { _, ready in
+            if ready != nil { followPendingAlert() }
+        }
+        .alert("terminal.alerts.unavailable", isPresented: $invalidAlert) {
+            Button("OK", role: .cancel) {}
+        }
         .onChange(of: appLock.isLocked, initial: true) { _, locked in
             if locked {
                 path.removeAll()
+                requestedAlert = nil
                 connections.forgetVisibleTool()
             }
         }
         .onChange(of: path) { previous, current in
+            if let request = requestedAlert, !current.contains(.terminalAlert(request.sender, request.id)) {
+                requestedAlert = nil
+            }
             // Settings opened from a connected Mac sit above it: the Mac's page has not been left.
             if let id = previous.last?.registeredPeer, !current.contains(where: { $0.registeredPeer == id }) {
                 connections.forgetVisibleTool(for: id)
@@ -110,7 +141,9 @@ struct ContentView: View {
                 connections.setup.reloadIdentityIfUnavailable()
                 lifecycle.becameActive()
                 connections.setup.startPersonalDiscovery(deviceName: DeviceDisplayName.current)
-                if !appLock.isEnabled, path.isEmpty, let target = connections.restoreVisibleTool() {
+                if connections.pendingAlertTap != nil {
+                    followPendingAlert()
+                } else if !appLock.isEnabled, path.isEmpty, let target = connections.restoreVisibleTool() {
                     path.append(.peer(target.fingerprint, target.tool, previousConnection: target.source))
                 }
             }
@@ -128,6 +161,49 @@ struct ContentView: View {
         }
     }
 
+    // A dismissed cover may cause SwiftUI to rebuild its underlying detail.
+    // Consume the requested tab once in the root, and never replay a previous
+    // notification when a different alert replaces this navigation stack.
+    private func alert(for event: UUID) -> Binding<APNSGateway.TerminalAlert?> {
+        Binding(get: { scenePhase == .active && !appLock.isShielded && requestedAlert?.id == event ? requestedAlert : nil },
+                set: { if $0 == nil, requestedAlert?.id == event { requestedAlert = nil } })
+    }
+
+    private func followPendingAlert() {
+        guard let tap = connections.pendingAlertTap, scenePhase == .active, !appLock.isShielded,
+              alertPresentationReady != nil else { return }
+        lifecycle.becameActive()
+        if presenter.owningWindow?.rootViewController?.presentedViewController != nil,
+           let notice = connections.setup.verifiedTerminalAlert(signal: tap.signal, kind: tap.kind) {
+            if let tab = notice.tab, let link = connections.link(for: notice.sender),
+               presenter.handleTerminalAlert(tab, in: link.model) {
+                connections.pendingAlertTap = nil
+                if link.model.selectedRemoteTerminalTabID == tab {
+                    link.model.terminalAlertMessage = notice.message == nil ? nil : notice
+                }
+                connections.rememberVisibleTool(.terminal, for: notice.sender)
+            } else {
+                // UIKit cannot present our new terminal until the previous
+                // tool has finished dismissing. Recheck the lock on return.
+                alertPresentationReady = nil
+                presenter.dismissForTerminalAlert(keeping: connections.link(for: notice.sender)?.model) {
+                    alertPresentationReady = UUID()
+                }
+            }
+            return
+        }
+        connections.pendingAlertTap = nil
+        guard let notice = connections.followTerminalAlert(tap) else {
+            invalidAlert = true
+            return
+        }
+        presenter.dismiss()
+        // Rebuild the presentation stack even if a different tool covers this
+        // same Mac. Keep the transports and the app lock outside that stack.
+        alertNavigationID = notice.id
+        requestedAlert = notice
+        path = [.terminalAlert(notice.sender, notice.id)]
+    }
 }
 
 @MainActor
@@ -140,14 +216,18 @@ private struct PhonePeerDetail: View {
     @State private var tool: PhonePeerTool?
     @State private var displayedTerminalConnection: Date?
     @State private var displayedScreenConnection: Date?
+    @Binding private var terminalAlert: APNSGateway.TerminalAlert?
+    @State private var alertIssue: String?
     private var startingLocalRoute: LocalDirectRoute? { connections.startingLocalRoute(link.id) }
 
     init(link: OutgoingConnections.Link, connections: OutgoingConnections, initialTool: PhonePeerTool?, previousConnection: Date?,
+         alert: Binding<APNSGateway.TerminalAlert?> = .constant(nil),
          openSettings: @escaping () -> Void) {
         self.link = link
         self.connections = connections
         self.model = link.model
         self.openSettings = openSettings
+        _terminalAlert = alert
         // A cold launch shows connection progress until the new Mac session grants the requested tool.
         _tool = State(initialValue: previousConnection == nil ? initialTool : nil)
         let source = previousConnection ?? link.model.connectedAt
@@ -174,11 +254,23 @@ private struct PhonePeerDetail: View {
     }
 
     private func show(_ next: PhonePeerTool?) {
+        terminalAlert = nil
         displayedTerminalConnection = next == .terminal ? model.connectedAt : nil
         displayedScreenConnection = next == .screen ? model.connectedAt : nil
         tool = next
         if let next { connections.rememberVisibleTool(next, for: link.id) }
         else { connections.forgetVisibleTool(for: link.id) }
+    }
+
+    private func consumeNotification(_ id: UUID, _ permitted: Bool) -> Bool {
+        guard let notice = terminalAlert, id == notice.id else { return false }
+        terminalAlert = nil
+        guard permitted, link.id == notice.sender, connections.setup.hasCurrentSubscription(for: notice),
+              connections.link(for: link.id)?.model === model else {
+            alertIssue = L("terminal.alerts.unavailable")
+            return false
+        }
+        return true
     }
 
     private var presentedTool: Binding<PhonePeerTool?> {
@@ -195,7 +287,18 @@ private struct PhonePeerDetail: View {
                 PhonePeerActions(model: model, files: model.files, browser: model.browser, screenThumbnail: model.screenThumbnail, screenAvailable: model.remoteScreenAvailable,
                                  screenID: "peer.screen.open", canControlScreen: model.registeredScreen?.canSendRemoteControl == true,
                                  showTerminal: { show(.terminal) },
-                                 showScreen: { show(.screen) })
+                                 showScreen: { show(.screen) }, notification: terminalAlert,
+                                 consumeNotification: consumeNotification)
+                if model.supportsTerminalAlerts {
+                    TerminalAlertToggle(model: model)
+                        .padding(16)
+                        .phoneCard()
+                }
+                if let alertIssue {
+                    Label(alertIssue, systemImage: "bell.slash")
+                        .font(.callout)
+                        .accessibilityIdentifier("terminal.alerts.issue")
+                }
                 ConnectionStatusSections(model: model, peerName: displayName, isVisible: tool == nil)
             } else if let error = model.error, !waitingToReconnect {
                 VStack(spacing: 16) {
@@ -256,6 +359,29 @@ private struct PhonePeerDetail: View {
             }
         }
         .phoneSettingsToolbarButton(id: "peer.settings", action: openSettings)
+        .onChange(of: terminalAlert?.tab.map { model.alertTabState($0) }, initial: true) { _, state in
+            guard let notice = terminalAlert, let tab = notice.tab, let state else { return }
+            switch state {
+            case .connecting, .waitingForPermission: break
+            case .needsCatalog: model.requestAlertTabs()
+            case .ready:
+                if model.openAlertTab(tab) {
+                    model.terminalAlertMessage = notice.message == nil ? nil : notice
+                    show(.terminal)
+                }
+            case .missing, .denied:
+                terminalAlert = nil
+                alertIssue = L(state == .missing ? "terminal.alerts.closed" : "terminal.alerts.unavailable")
+            }
+        }
+        .task(id: model.phase == .connected ? terminalAlert?.id : nil) {
+            guard let pending = terminalAlert, model.phase == .connected else { return }
+            do { try await Task.sleep(for: .seconds(15)) } catch { return }
+            if terminalAlert?.id == pending.id {
+                terminalAlert = nil
+                alertIssue = L(pending.action == nil ? "terminal.remote.tab.list.failed" : "terminal.alerts.unavailable")
+            }
+        }
         .fullScreenCover(item: presentedTool) { selected in
             switch selected {
             case .terminal:
@@ -317,6 +443,7 @@ struct PhoneRegisteredTerminal: View {
                      onReturn: onReturn, onOpenURL: linkHandler,
                      presentation: presenter.terminalRequest.flatMap { $0.model === model ? $0 : nil },
                      closePresentation: presenter.closeTerminalRequest)
+            .id(presenter.terminalNavigationID)
             .background { PresentationWindowReader(presenter: presenter, terminal: model).frame(width: 0, height: 0) }
             .onDisappear {
                 if let request = presenter.terminalRequest, request.model === model {

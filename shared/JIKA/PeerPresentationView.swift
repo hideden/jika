@@ -246,8 +246,59 @@ final class PhonePeerPresenter: ObservableObject {
     weak var owningWindow: UIWindow?
     fileprivate weak var terminalAnchor: PresentationWindowReader.Reader?
     @Published private(set) var terminalRequest: PeerPresentationRequest?
+    @Published private(set) var terminalNavigationID: UUID?
     private weak var showing: UIViewController?
     private var requestID: UUID?
+
+    /// Switch inside the current terminal when it is already frontmost. A
+    /// browser, screen or settings sheet above it needs to be dismissed first.
+    func handleTerminalAlert(_ tab: UUID, in model: SessionModel) -> Bool {
+        guard let window = owningWindow, let anchor = terminalAnchor, anchor.window === window,
+              anchor.terminal === model, var front = window.rootViewController else { return false }
+        while let child = front.presentedViewController { front = child }
+        guard !front.isBeingDismissed, anchor.isDescendant(of: front.view) else { return false }
+        if model.alertTabState(tab) == .missing {
+            // A stale notification should not interrupt the current shell.
+            let alert = UIAlertController(title: L("terminal.alerts.closed"), message: nil, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: L("action.close"), style: .cancel))
+            front.present(alert, animated: true)
+            return true
+        }
+        guard model.openAlertTab(tab) else { return false }
+        dismiss()
+        // Reset any split, open menu or browser pane without replacing the
+        // containing full-screen presentation or its live transport.
+        terminalNavigationID = UUID()
+        return true
+    }
+
+    func dismissForTerminalAlert(keeping model: SessionModel?, completion: @escaping @MainActor () -> Void) {
+        terminalRequest = nil
+        requestID = nil
+        showing = nil
+        guard let root = owningWindow?.rootViewController, var top = root.presentedViewController else {
+            completion()
+            return
+        }
+        // When a sheet covers the requested terminal, dismiss just that
+        // sheet. Dismissing the underlying SwiftUI cover as well can make
+        // its old navigation state race a new full-screen presentation.
+        var parent = root
+        while let next = top.presentedViewController {
+            if let model, let anchor = terminalAnchor, anchor.terminal === model,
+               anchor.isDescendant(of: top.view) { parent = top }
+            top = next
+        }
+        let close = {
+            guard parent.presentedViewController != nil else { return completion() }
+            parent.dismiss(animated: false, completion: completion)
+        }
+        if let transition = top.transitionCoordinator,
+           transition.animate(alongsideTransition: nil, completion: { _ in
+               DispatchQueue.main.async { close() }
+           }) { return }
+        close()
+    }
 
     /// One request at a time fills the screen. A newer request replaces the one shown.
     func present(_ request: PeerPresentationRequest) {

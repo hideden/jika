@@ -9,6 +9,23 @@ Usage: jika mcp
        jika send FILE [--to DEVICE] [--folder NAME_OR_ID]
        jika open FILE [--to DEVICE]
        jika browser URL [--to DEVICE]
+       jika notify [MESSAGE] [--open home|terminal|screen|files|URL] [--to DEVICE]
+       jika notification [status|on|off|list]
+       jika notification device DEVICE [status|on|off]
+
+'notification on' sets this tab's bell. 'notification device' is a setting for
+that device across all tabs. Use 'jika list' to see both NOTIFY and DELIVERY.
+notify sends a one-time message even when the tab bell is off. MESSAGE is
+always text (one line, up to 320 UTF-8 bytes). --open controls the tap:
+  home       Connect to this Mac and show its available tools.
+  terminal   Return to this JIKA terminal tab (default inside a tab).
+  screen     Open screen sharing on the receiving device.
+  files      Open the shared folders on the receiving device.
+  URL        Open HTTP(S) in the JIKA browser via this Mac on tap.
+Outside JIKA the default is home and this Mac asks before sending.
+--to limits delivery to one enabled device by name or full ID. Without it,
+eligible devices receive the notification, plus this Mac for home and terminal.
+
 Use 'jika list' to see connections and full peer IDs. Omit --to with one available
 destination, or specify its name or full ID. On a work Mac, 'return' sends the file
 back over the existing connection. Choose where to save it on the controlling Mac.
@@ -81,6 +98,69 @@ func relay(_ source: Int32, to destination: Int32) {
     }
 }
 
+func runNotification(_ args: ArraySlice<String>) throws {
+    if args.count == 1, args.first == "list" {
+        print(terminalSafe(try commandReply(Int8(JikaList), expecting: "devices")))
+        return
+    }
+    if args.count == 1, args.first == "--help" || args.first == "-h" {
+        print(usage)
+        return
+    }
+    var request: [String: String] = [:]
+    let action: String
+    if args.first == "device" {
+        guard (2...3).contains(args.count), let peer = args.dropFirst().first, !peer.isEmpty else {
+            throw CommandError(usage)
+        }
+        request["target"] = peer
+        action = args.dropFirst(2).first ?? "status"
+    } else {
+        guard args.count <= 1 else { throw CommandError(usage) }
+        guard let tab = ProcessInfo.processInfo.environment["JIKA_TAB_ID"], UUID(uuidString: tab) != nil else {
+            throw CommandError("Run this command from a JIKA terminal tab.")
+        }
+        request["tab"] = tab
+        action = args.first ?? "status"
+    }
+    guard ["status", "on", "off"].contains(action) else { throw CommandError(usage) }
+    request["action"] = action
+    print(terminalSafe(try commandReply(Int8(JikaNotification), request: request, expecting: "notification")))
+}
+
+func runNotify(_ args: ArraySlice<String>) throws {
+    var target: String?, message: String?, open: String?
+    var options = args.makeIterator()
+    while let argument = options.next() {
+        if argument == "--to" {
+            guard target == nil, let name = options.next(), !name.isEmpty, !name.hasPrefix("--") else {
+                throw CommandError(usage)
+            }
+            target = name
+        } else if argument == "--open" {
+            guard open == nil, let value = options.next(), !value.isEmpty, !value.hasPrefix("-") else {
+                throw CommandError(usage)
+            }
+            open = value
+        } else if argument == "--help" || argument == "-h" {
+            print(usage)
+            return
+        } else if argument == "--" {
+            guard message == nil, let text = options.next(), !text.isEmpty, options.next() == nil else { throw CommandError(usage) }
+            message = text
+        } else {
+            guard message == nil, !argument.hasPrefix("-"), !argument.isEmpty else { throw CommandError(usage) }
+            message = argument
+        }
+    }
+    var request: [String: String] = [:]
+    request["tab"] = ProcessInfo.processInfo.environment["JIKA_TAB_ID"]
+    request["target"] = target
+    request["message"] = message
+    request["open"] = open
+    print(terminalSafe(try commandReply(Int8(JikaNotify), request: request, expecting: "notified")))
+}
+
 func runPeerCommand(_ command: String, args: ArraySlice<String>) throws {
     guard let value = args.first else { throw CommandError(usage) }
     let flags = command == "send" ? ["--to", "--folder"] : ["--to"]
@@ -144,6 +224,8 @@ do {
         DispatchQueue.global().async { relay(STDIN_FILENO, to: fd); shutdown(fd, SHUT_WR) }
         relay(fd, to: STDOUT_FILENO)
     case "list" where args.count == 1: print(terminalSafe(try commandReply(Int8(JikaList), expecting: "devices")))
+    case "notify": try runNotify(args.dropFirst())
+    case "notification": try runNotification(args.dropFirst())
     case let command? where ["send", "open", "browser"].contains(command): try runPeerCommand(command, args: args.dropFirst())
     default: throw CommandError(usage)
     }

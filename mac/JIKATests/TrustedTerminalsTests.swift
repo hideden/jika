@@ -122,25 +122,36 @@ final class TrustedTerminalsTests: XCTestCase {
         XCTAssertFalse(fromUnknown)
         XCTAssertEqual(asked, 2)
 
-        registry.remove(terminal.id)
+        XCTAssertTrue(terminal.automaticallyApprovesCommands)
+        terminal.revokeCommandApproval()
+        XCTAssertFalse(terminal.automaticallyApprovesCommands)
         let afterRevoking = try await service.approve(request, terminal: terminal.id)
         XCTAssertFalse(afterRevoking)
         XCTAssertEqual(asked, 3)
     }
 
-    func testApprovedSessionsListMCPClientsAndTerminalsTogether() async throws {
+    func testApprovedSessionsOnlyShowMCPClientsWhileThreeShellsStayTrusted() async throws {
         let settings = MCPSettings(defaults: try defaults())
-        let registry = TrustedTerminals()
-        let terminal = LocalTerminalSession(trusted: registry)
-        registry.add(terminal, processID: 4242)
+        settings.update { $0.enabled = true }
+        let registry = TrustedTerminals.shared
+        let shells = (0..<3).map { index in
+            let shell = LocalTerminalSession(trusted: registry)
+            registry.add(shell, processID: pid_t(4242 + index))
+            return shell
+        }
+        defer { for shell in shells { registry.remove(shell.id) } }
+        XCTAssertEqual(settings.approvedProcessCount, 0)
+        XCTAssertTrue(shells.allSatisfy(\.automaticallyApprovesCommands))
         let session = UUID()
-        settings.addSession(session, clientName: "codex-mcp-client", processID: 4343)
+        settings.addSession(session, clientName: "Codex · JIKA dev 通知テスト", processID: 4343)
+        XCTAssertEqual(settings.approvedProcessCount, 1)
+        XCTAssertEqual(settings.sessions.map(\.id), [session])
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 520), styleMask: [.titled],
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.close() }
         for language in ["ja", "en"] {
-            let form = Form { MCPSettingsView(settings: settings, terminals: registry) }
+            let form = Form { MCPSettingsView(settings: settings) }
                 .formStyle(.grouped)
                 .environment(\.locale, Locale(identifier: language))
             window.contentViewController = NSHostingController(rootView: form)
@@ -159,6 +170,13 @@ final class TrustedTerminalsTests: XCTestCase {
             add(screenshot)
             window.contentViewController = nil
         }
+        shells[1].revokeCommandApproval()
+        XCTAssertTrue(shells[0].automaticallyApprovesCommands)
+        XCTAssertFalse(shells[1].automaticallyApprovesCommands)
+        XCTAssertTrue(shells[2].automaticallyApprovesCommands)
+        XCTAssertEqual(settings.approvedProcessCount, 1)
         settings.removeSession(session)
+        XCTAssertEqual(settings.approvedProcessCount, 0)
+        XCTAssertTrue(shells[0].automaticallyApprovesCommands)
     }
 }

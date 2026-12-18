@@ -52,12 +52,14 @@ final class PeerPresentationRequest: ObservableObject {
     let content: PeerPresentation
     let model: SessionModel
     let connection: Date?
+    private let reportsResult: Bool
     var claimed = false
     @Published var cancelled = false
     var policy: PeerPresentationPolicy { .forRequest(content, in: model) }
     var current: Bool { !cancelled && model.connectedAt == connection && content.allowed(in: model) && policy != .deny }
 
-    init(id: UUID, content: PeerPresentation, model: SessionModel) {
+    init(id: UUID, content: PeerPresentation, model: SessionModel, reportsResult: Bool = true) {
+        self.reportsResult = reportsResult
         self.id = id
         self.content = content
         self.model = model
@@ -65,7 +67,8 @@ final class PeerPresentationRequest: ObservableObject {
     }
 
     func report(_ state: PeerPresentationState) {
-        guard model.phase == .connected, model.connectedAt == connection else { return }
+        // A notification tap has no pending file-channel request waiting for a reply.
+        guard reportsResult, model.phase == .connected, model.connectedAt == connection else { return }
         Task { [model, connection, id] in
             guard model.phase == .connected, model.connectedAt == connection else { return }
             try? await model.transport.sendFileFrame(.presentationResult(id: id, state: state))

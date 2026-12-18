@@ -180,7 +180,7 @@ struct RemoteBrowserView: View {
             case .bookmarks: BrowserBookmarkList(bookmarks: bookmarks, tab: tabs.selectedTab)
             case .tabs: BrowserTabPicker(tabs: tabs)
             #endif
-            case .settings: BrowserSettingsView(clearData: tabs.clearWebsiteData)
+            case .settings: BrowserSettingsView(authorities: tabs.authorities, peerName: session.peerName, clearData: tabs.clearWebsiteData)
             case .ports: BrowserPortSettingsView(tab: tabs.selectedTab)
             }
         }
@@ -430,7 +430,23 @@ private struct BrowserPortNotice: View {
 }
 
 #if os(iOS)
+private extension RemoteBrowserTab {
+    var pageColorScheme: ColorScheme? {
+        guard url != nil, let color = webView?.underPageBackgroundColor else { return nil }
+        return BrowserPageBackdrop.isDark(color) ? .dark : .light
+    }
+}
+
 private extension View {
+    @ViewBuilder
+    func browserStatusBar(_ scheme: ColorScheme?) -> some View {
+        if #available(iOS 27, *) {
+            toolbarColorScheme(scheme, for: .statusBar)
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder
     func browserViewportPlacement(inSplitPane: Bool, onActivate: (() -> Void)?) -> some View {
         if inSplitPane {
@@ -507,6 +523,7 @@ private struct BrowserCanvas: View {
                                 bottomInset: dockHeight + (inSplitPane ? 0 : safeArea.bottom),
                                 onActivate: onActivate)
                     .ignoresSafeArea(.container, edges: inSplitPane ? [] : .all)
+                    .browserStatusBar(inSplitPane ? nil : tab.pageColorScheme)
                     .opacity(tab.url == nil ? 0 : 1)
                     .allowsHitTesting(tab.url != nil)
                     .accessibilityHidden(tab.url == nil)
@@ -794,6 +811,7 @@ struct BrowserAddressEditingRow<Address: View>: View {
 
 @MainActor
 private struct BrowserAddressDock: View {
+    @Environment(\.colorScheme) private var colorScheme
     @ObservedObject var tabs: RemoteBrowserTabs
     @ObservedObject var tab: RemoteBrowserTab
     let hasInputFocus: Bool
@@ -828,6 +846,7 @@ private struct BrowserAddressDock: View {
             }
         }
         .buttonStyle(.plain)
+        .environment(\.colorScheme, tab.pageColorScheme ?? colorScheme)
         .onChange(of: focused) { wasFocused, isFocused in
             if wasFocused && !isFocused { editing = false }
         }

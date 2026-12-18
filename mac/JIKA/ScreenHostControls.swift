@@ -174,6 +174,8 @@ struct MacReceiverServices: View {
         switch layout {
         case .popover:
             VStack(spacing: 8) {
+                MacTerminalDeviceToggle(model: model, session: hosting ?? model, peer: fingerprint)
+                Divider()
                 LabeledContent("terminal.title") { terminal }
                 Divider()
                 LabeledContent("screen.sharing.title") { screen }

@@ -7,7 +7,7 @@
 
 // Only the first byte of a connection carries ancillary data. A send request
 // transfers the very descriptor opened by the CLI, never a path for the GUI to open.
-enum { JikaMCP = 'M', JikaSend = 'S', JikaList = 'L', JikaOpen = 'O', JikaBrowser = 'B' };
+enum { JikaMCP = 'M', JikaSend = 'S', JikaList = 'L', JikaOpen = 'O', JikaBrowser = 'B', JikaNotify = 'N', JikaNotification = 'A' };
 
 static inline int jika_send_mode(int socket, char mode, int file) {
     struct iovec iov = { &mode, 1 };
@@ -53,7 +53,7 @@ static inline int jika_receive_mode(int socket, int *file) {
             else *file = fd;
         }
     }
-    if (!invalid && (((mode == JikaMCP || mode == JikaList || mode == JikaBrowser) && *file < 0) ||
+    if (!invalid && (((mode == JikaMCP || mode == JikaList || mode == JikaBrowser || mode == JikaNotify || mode == JikaNotification) && *file < 0) ||
                      ((mode == JikaSend || mode == JikaOpen) && *file >= 0))) return mode;
     if (*file >= 0) { close(*file); *file = -1; }
     return -1;

@@ -71,6 +71,8 @@ enum APNSGateway {
     }
 
     enum SignaturePurpose: String {
+        case terminalAlert = "jika.terminal.alert.signature.v1."
+        case terminalPreview = "jika.terminal.preview.signature.v1."
         case exchangeTicket = "jika.push.exchange-ticket.v1."
         case exchangeMac = "jika.push.exchange-mac.v1."
         case exchangePhone = "jika.push.exchange-phone.v1."
@@ -85,7 +87,7 @@ enum APNSGateway {
         func signedBytes(_ body: String) -> Data { Data((rawValue + body).utf8) }
     }
 
-    struct Envelope: Codable {
+    struct Envelope: Codable, Equatable {
         let body: String
         let signature: String
     }
@@ -100,6 +102,9 @@ enum APNSGateway {
         var receiver: String?
         var macAlerts: Bool?
         var deliveryTopic: String?
+        var subscription: String?
+        var previewKey: String?
+        var notificationActions: Bool?
 
         var app: App? { App(topic: topic, environment: environment, deliveryTopic: deliveryTopic) }
         var destinationTopic: String { deliveryTopic ?? topic }
@@ -113,6 +118,7 @@ enum APNSGateway {
         var senderName: String?
         var kind: String?
         var session: String?
+        var preview: String?
     }
 
     private struct PhoneQR: Codable {
@@ -807,5 +813,106 @@ struct APNSRouteStore {
         try delete(account: fingerprint)
         try delete(account: fingerprint + "." + APNSRoute.Direction.outgoing.rawValue)
         try delete(account: fingerprint + "." + APNSRoute.Direction.incoming.rawValue)
+    }
+}
+
+// Only the registered iPhone can issue this separate, opt-in grant. A
+// connection-reply grant never authorizes a terminal banner or vice versa.
+extension APNSGateway {
+    struct TerminalAlert: Codable, Equatable, Identifiable {
+        let id: UUID
+        let sender: String
+        let subscription: UUID
+        let tab: UUID?
+        let status: TerminalProgramStatus
+        var message: String? = nil
+        var action: NotificationDestination? = nil
+
+        var kind: String { action != nil ? "terminal-notice" : "terminal-" + status.rawValue }
+    }
+
+    @MainActor static func terminalGrant(identity: PairingIdentity, mac: String, local: LocalRegistration,
+                                         subscription: UUID, topic: String = phoneTopic,
+                                         previewKey: Data? = nil, notificationActions: Bool = false) throws -> Envelope {
+        if let previewKey, previewKey.count != 32 { throw APNSGatewayError.invalidSignal }
+        guard let sender = identity.registeredPushSigningKey(for: mac),
+              App(topic: topic, environment: local.environment) == .phone else { throw APNSGatewayError.unpaired }
+        try validateRegistration(token: local.token, environment: local.environment)
+        let grant = Grant(owner: identity.apnsOwnerPublicKey, sender: sender, token: local.token,
+                          topic: App.phone.rawValue, environment: local.environment, purpose: "terminal-alert",
+                          deliveryTopic: App.phone.deliveryOverride(for: topic), subscription: subscription.uuidString.lowercased(),
+                          previewKey: previewKey.map(base64URL), notificationActions: notificationActions ? true : nil)
+        return try signed(grant, purpose: .grant, identity: identity)
+    }
+
+    @MainActor static func terminalSubscription(_ proof: Envelope, identity: PairingIdentity,
+                                                phone: String) throws -> UUID {
+        try checkedTerminalGrant(proof, identity: identity, phone: phone).subscription
+    }
+
+    @MainActor static func notificationCapabilities(_ proof: Envelope, identity: PairingIdentity, phone: String) throws
+        -> (preview: Bool, actions: Bool) {
+        let grant = try checkedTerminalGrant(proof, identity: identity, phone: phone).grant
+        return (grant.previewKey != nil, grant.notificationActions == true)
+    }
+
+    @MainActor private static func checkedTerminalGrant(_ proof: Envelope, identity: PairingIdentity,
+                                                        phone: String) throws -> (grant: Grant, subscription: UUID) {
+        guard let key = identity.registeredPushSigningKey(for: phone) else { throw APNSGatewayError.unpaired }
+        try verify(proof, purpose: .grant, with: Curve25519.Signing.PublicKey(rawRepresentation: decodeBase64URL(key)))
+        let grant = try JSONDecoder().decode(Grant.self, from: decodeBase64URL(proof.body))
+        guard grant.owner == key, grant.sender == identity.apnsOwnerPublicKey, grant.app == .phone,
+              grant.purpose == "terminal-alert", let token = grant.token,
+              let value = grant.subscription, let subscription = UUID(uuidString: value) else {
+            throw APNSGatewayError.wrongDevice
+        }
+        try validateRegistration(token: token, environment: grant.environment)
+        if let preview = grant.previewKey, try decodeBase64URL(preview).count != 32 {
+            throw APNSGatewayError.invalidSignal
+        }
+        return (grant, subscription)
+    }
+
+    @MainActor static func terminalAlertRequest(tab: UUID?, status: TerminalProgramStatus, phone: String,
+                                                grant proof: Envelope, identity: PairingIdentity,
+                                                message: String? = nil, action: NotificationDestination? = nil) throws -> URLRequest {
+        guard TerminalNotice.isValid(tab: tab, action: action, status: status, message: message) else {
+            throw APNSGatewayError.invalidSignal
+        }
+        let (grant, subscription) = try checkedTerminalGrant(proof, identity: identity, phone: phone)
+        guard action == nil || grant.notificationActions == true else { throw APNSGatewayError.wrongDevice }
+        let notice = TerminalAlert(id: UUID(), sender: identity.fingerprint, subscription: subscription,
+                                   tab: tab, status: status, message: message, action: action)
+        let signature = try signed(notice, purpose: .terminalAlert, identity: identity)
+        let signal = try identity.sealTerminalAlert(encodeEnvelope(signature), to: phone)
+        guard signal.utf8.count <= 3000 else { throw APNSGatewayError.invalidSignal }
+        var request = Request(grant: proof.signature, signal: signal, expires: Int(Date().timeIntervalSince1970) + 300,
+                              kind: notice.kind)
+        if let previewText = message ?? action?.defaultMessage, let key = grant.previewKey {
+            let preview = try TerminalNotificationPreview.seal(message: previewText, expires: request.expires, signal: signal,
+                                                               subscription: subscription, publicKey: decodeBase64URL(key),
+                                                               template: message == nil ? action?.template : nil) {
+                try identity.signPushBody($0, purpose: .terminalPreview)
+            }
+            // Leave room for the fixed APNs alert, including title, category, sound and flags.
+            guard preview.utf8.count <= 1400, preview.utf8.count + signal.utf8.count <= 3800 else {
+                throw APNSGatewayError.invalidSignal
+            }
+            request.preview = preview
+        }
+        let url = try endpointURL(serviceURL(for: grant.environment))
+        return try post(to: url, grant: proof, request: signed(request, purpose: .request, identity: identity))
+    }
+
+    @MainActor static func readTerminalAlert(signal: String, kind: String,
+                                             identity: PairingIdentity) throws -> TerminalAlert {
+        let (notice, signature) = try readEnrollment(identity.openTerminalAlert(signal), as: TerminalAlert.self)
+        guard let key = identity.registeredPushSigningKey(for: notice.sender),
+              notice.kind == kind, TerminalNotice.isValid(tab: notice.tab, action: notice.action,
+                                                          status: notice.status, message: notice.message) else {
+            throw APNSGatewayError.invalidSignal
+        }
+        try verify(signature, purpose: .terminalAlert, with: Curve25519.Signing.PublicKey(rawRepresentation: decodeBase64URL(key)))
+        return notice
     }
 }

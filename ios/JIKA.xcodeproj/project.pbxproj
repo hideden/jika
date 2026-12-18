@@ -6,6 +6,14 @@
 	objectVersion = 71;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		BF0000000000000000000001 /* JIKATerminalPreview.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = BF0000000000000000000010 /* JIKATerminalPreview.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		BF0000000000000000000002 /* NotificationService/NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0000000000000000000011 /* NotificationService/NotificationService.swift */; };
+		BF0000000000000000000003 /* ../shared/JIKA/TerminalNotificationPreview.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0000000000000000000012 /* ../shared/JIKA/TerminalNotificationPreview.swift */; };
+		BF0000000000000000000004 /* JIKA/TerminalPreviewKeyStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0000000000000000000013 /* JIKA/TerminalPreviewKeyStore.swift */; };
+		BF0000000000000000000005 /* NotificationService/NotificationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF0000000000000000000011 /* NotificationService/NotificationService.swift */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		A30000000000000000000031 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -14,7 +22,28 @@
 			remoteGlobalIDString = A30000000000000000000010;
 			remoteInfo = JIKA;
 		};
+		BF0000000000000000000030 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A30000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = BF0000000000000000000040;
+			remoteInfo = JIKATerminalPreview;
+		};
 /* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		BF0000000000000000000020 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				BF0000000000000000000001 /* JIKATerminalPreview.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		A30000000000000000000020 /* JIKA.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = JIKA.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -22,6 +51,13 @@
 		A30000000000000000000022 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 		A30000000000000000000023 /* Tests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Tests.xcconfig; sourceTree = "<group>"; };
 		A30000000000000000000024 /* iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = iOS.entitlements; sourceTree = "<group>"; };
+		BF0000000000000000000010 /* JIKATerminalPreview.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = JIKATerminalPreview.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF0000000000000000000011 /* NotificationService/NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService/NotificationService.swift; sourceTree = SOURCE_ROOT; };
+		BF0000000000000000000012 /* ../shared/JIKA/TerminalNotificationPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ../shared/JIKA/TerminalNotificationPreview.swift; sourceTree = SOURCE_ROOT; };
+		BF0000000000000000000013 /* JIKA/TerminalPreviewKeyStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JIKA/TerminalPreviewKeyStore.swift; sourceTree = SOURCE_ROOT; };
+		BF0000000000000000000014 /* NotificationService/Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = NotificationService/Info.plist; sourceTree = SOURCE_ROOT; };
+		BF0000000000000000000015 /* NotificationService.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = NotificationService.xcconfig; sourceTree = "<group>"; };
+		BF0000000000000000000016 /* Version.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Version.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -54,6 +90,7 @@
 				A30000000000000000000006 /* JIKA */,
 				A30000000000000000000008 /* Shared */,
 				A30000000000000000000007 /* JIKATests */,
+				BF0000000000000000000017 /* Notification Service */,
 				A30000000000000000000004 /* Configuration */,
 				A30000000000000000000003 /* Products */,
 			);
@@ -63,6 +100,7 @@
 			isa = PBXGroup;
 			children = (
 				A30000000000000000000020 /* JIKA.app */,
+				BF0000000000000000000010 /* JIKATerminalPreview.appex */,
 				A30000000000000000000021 /* JIKATests.xctest */,
 			);
 			name = Products;
@@ -72,10 +110,23 @@
 			isa = PBXGroup;
 			children = (
 				A30000000000000000000022 /* App.xcconfig */,
+				BF0000000000000000000015 /* NotificationService.xcconfig */,
+				BF0000000000000000000016 /* Version.xcconfig */,
 				A30000000000000000000023 /* Tests.xcconfig */,
 				A30000000000000000000024 /* iOS.entitlements */,
 			);
 			path = Configuration;
+			sourceTree = "<group>";
+		};
+		BF0000000000000000000017 /* Notification Service */ = {
+			isa = PBXGroup;
+			children = (
+				BF0000000000000000000011 /* NotificationService/NotificationService.swift */,
+				BF0000000000000000000012 /* ../shared/JIKA/TerminalNotificationPreview.swift */,
+				BF0000000000000000000013 /* JIKA/TerminalPreviewKeyStore.swift */,
+				BF0000000000000000000014 /* NotificationService/Info.plist */,
+			);
+			name = "Notification Service";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -88,10 +139,12 @@
 				A30000000000000000000041 /* Sources */,
 				A30000000000000000000042 /* Frameworks */,
 				A30000000000000000000043 /* Resources */,
+				BF0000000000000000000020 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				BF0000000000000000000031 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A30000000000000000000006 /* JIKA */,
@@ -122,6 +175,21 @@
 			productName = JIKATests;
 			productReference = A30000000000000000000021 /* JIKATests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
+		};
+		BF0000000000000000000040 /* JIKATerminalPreview */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BF0000000000000000000050 /* Build configuration list for PBXNativeTarget "JIKATerminalPreview" */;
+			buildPhases = (
+				BF0000000000000000000021 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = JIKATerminalPreview;
+			productName = JIKATerminalPreview;
+			productReference = BF0000000000000000000010 /* JIKATerminalPreview.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -168,6 +236,7 @@
 			targets = (
 				A30000000000000000000010 /* JIKA */,
 				A30000000000000000000011 /* JIKATests */,
+				BF0000000000000000000040 /* JIKATerminalPreview */,
 			);
 		};
 /* End PBXProject section */
@@ -201,6 +270,17 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				BF0000000000000000000005 /* NotificationService/NotificationService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BF0000000000000000000021 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BF0000000000000000000002 /* NotificationService/NotificationService.swift in Sources */,
+				BF0000000000000000000003 /* ../shared/JIKA/TerminalNotificationPreview.swift in Sources */,
+				BF0000000000000000000004 /* JIKA/TerminalPreviewKeyStore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -211,6 +291,11 @@
 			isa = PBXTargetDependency;
 			target = A30000000000000000000010 /* JIKA */;
 			targetProxy = A30000000000000000000031 /* PBXContainerItemProxy */;
+		};
+		BF0000000000000000000031 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = BF0000000000000000000040 /* JIKATerminalPreview */;
+			targetProxy = BF0000000000000000000030 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -340,6 +425,20 @@
 			};
 			name = Release;
 		};
+		BF0000000000000000000051 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BF0000000000000000000015 /* NotificationService.xcconfig */;
+			buildSettings = {
+			};
+			name = Debug;
+		};
+		BF0000000000000000000052 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = BF0000000000000000000015 /* NotificationService.xcconfig */;
+			buildSettings = {
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -366,6 +465,15 @@
 			buildConfigurations = (
 				A30000000000000000000064 /* Debug */,
 				A30000000000000000000065 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BF0000000000000000000050 /* Build configuration list for PBXNativeTarget "JIKATerminalPreview" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BF0000000000000000000051 /* Debug */,
+				BF0000000000000000000052 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

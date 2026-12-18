@@ -694,3 +694,135 @@ test("workerd relays an invitation with only APNs credentials and the native rat
     await runtime.dispose();
   }
 });
+
+test("terminal alerts require an explicit phone grant and relay only a localized category and sealed data", async () => {
+  const subscription = crypto.randomUUID();
+  const sealed = Buffer.alloc(416, 11).toString("base64url");
+  const {strings} = JSON.parse(await readFile(new URL("../../shared/JIKA/Localizable.xcstrings", import.meta.url), "utf8"));
+  for (const build of [debugBuild, releaseBuild]) {
+    for (const name of ["done", "permission", "question", "auth", "waiting", "error"]) {
+      const grantFields = {owner: await publicKey(phone), purpose: "terminal-alert", subscription, environment: build.environment};
+      if (build.ios === devIosTopic) grantFields.deliveryTopic = build.ios;
+      const kind = "terminal-" + name;
+      const wire = await envelope({sender: mac, issuer: phone, target: iosTopic, grantFields,
+        messageFields: {signal: sealed, kind, senderName: "never send this", session: "no session ID"}});
+      const key = "notification.terminal." + name;
+      for (const lang of ["ja", "en"]) assert.ok(strings[key]?.localizations[lang].stringUnit.value);
+      const response = await run(wire, async (url, init) => {
+        assert.equal(init.headers["apns-push-type"], "alert");
+        assert.equal(init.headers["apns-priority"], "10");
+        assert.equal(init.headers["apns-topic"], build.ios);
+        assert.deepEqual(JSON.parse(init.body), {
+          aps: {category: "JIKA_TERMINAL", alert: {"loc-key": key}, sound: "default"}, kind, s: sealed
+        });
+        return new Response(null, {status: 200});
+      }, {...env, APNS_ENVIRONMENT: build.environment});
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("X-JIKA-APNS-Presentation"), "alert-10");
+    }
+  }
+});
+
+test("terminal grant is not interchangeable with a reply or a Mac grant", async () => {
+  const grantFields = {owner: await publicKey(phone), purpose: "terminal-alert", subscription: crypto.randomUUID()};
+  const messageFields = {kind: "terminal-done", signal: Buffer.alloc(220, 12).toString("base64url"), session: crypto.randomUUID()};
+  const options = {sender: mac, issuer: phone, target: iosTopic, grantFields, messageFields};
+  await rejectBeforeAPNs(await envelope({...options, target: macTopic}), 403, "DestinationDenied");
+  await rejectBeforeAPNs(await envelope({...options, grantFields: {...grantFields, subscription: ""}}), 403, "DestinationDenied");
+  await rejectBeforeAPNs(await envelope({...options, grantFields: {...grantFields, purpose: "bilateral-answer"}}), 400, "InvalidSignal");
+  await rejectBeforeAPNs(await envelope({...options, requestKey: phone}), 403, "Unauthorized");
+  for (const kind of ["answer", "terminal-idle", "terminal-working", "terminal-other", "constructor"]) {
+    await rejectBeforeAPNs(await envelope({...options, messageFields: {...messageFields, kind}}), 400, "InvalidSignal");
+  }
+  for (const invalid of ["YWJj", "A".repeat(3004)]) {
+    await rejectBeforeAPNs(await envelope({...options, messageFields: {...messageFields, signal: invalid}}), 400, "InvalidSignal");
+  }
+  const denied = await run(await envelope(options), () => assert.fail("should not reach APNs"),
+    {...env, PUSH_DESTINATION_LIMIT: {limit: async () => ({success: false})}});
+  assert.equal(denied.status, 429);
+});
+
+test("authorized terminal previews relay only ciphertext, with a localized fallback for iOS", async () => {
+  const grantFields = {owner: await publicKey(phone), purpose: "terminal-alert", subscription: crypto.randomUUID(),
+    previewKey: Buffer.alloc(32, 7).toString("base64url")};
+  const signal = Buffer.alloc(672, 11).toString("base64url");
+  const preview = Buffer.alloc(312, 19).toString("base64url");
+  const kind = "terminal-done";
+  for (const build of [debugBuild, releaseBuild]) {
+    const grant = {...grantFields, environment: build.environment};
+    if (build.ios === devIosTopic) grant.deliveryTopic = build.ios;
+    for (const usePreview of [true, false]) {
+      const messageFields = {kind, signal, title: "ignored", body: "ignored", senderName: "ignored"};
+      if (usePreview) messageFields.preview = preview;
+      const wire = await envelope({sender: mac, issuer: phone, target: iosTopic, grantFields: grant, messageFields});
+      const response = await run(wire, async (url, init) => {
+        assert.equal(init.headers["apns-topic"], build.ios);
+        assert.equal(init.headers["apns-push-type"], "alert");
+        const expected = {aps: {category: "JIKA_TERMINAL", alert: {"loc-key": "notification.terminal.done"},
+          sound: "default"}, kind, s: signal};
+        if (usePreview) {
+          expected.aps["mutable-content"] = 1;
+          expected.aps.alert.title = "JIKA";
+          expected.p = preview;
+        }
+        assert.deepEqual(JSON.parse(init.body), expected);
+        assert.ok(Buffer.byteLength(init.body) <= 4096);
+        return new Response(null, {status: 200});
+      }, {...env, APNS_ENVIRONMENT: build.environment});
+      assert.equal(response.status, 200, await response.text());
+    }
+  }
+});
+
+test("preview capability, event type and wire limits are checked before sending to APNs", async () => {
+  const grantFields = {owner: await publicKey(phone), purpose: "terminal-alert", subscription: crypto.randomUUID()};
+  const messageFields = {kind: "terminal-done", signal: Buffer.alloc(310, 11).toString("base64url"),
+    preview: Buffer.alloc(275, 23).toString("base64url")};
+  const options = {sender: mac, issuer: phone, target: iosTopic, grantFields, messageFields};
+  await rejectBeforeAPNs(await envelope(options), 403, "DestinationDenied");
+  grantFields.previewKey = "AA";
+  await rejectBeforeAPNs(await envelope(options), 400, "MalformedEnvelope");
+  grantFields.previewKey = Buffer.alloc(32, 42).toString("base64url");
+  for (const preview of ["A".repeat(192), "A".repeat(1404), 1, null]) {
+    await rejectBeforeAPNs(await envelope({...options, messageFields: {...messageFields, preview}}), 400, "InvalidSignal");
+  }
+  await rejectBeforeAPNs(await envelope({...options, messageFields: {...messageFields, kind: "terminal-permission"}}),
+    400, "InvalidSignal");
+  await rejectBeforeAPNs(await envelope({...options, messageFields: {...messageFields, preview: "invalid!"}}),
+    400, "MalformedEnvelope");
+  await rejectBeforeAPNs(await envelope({...options, messageFields: {...messageFields,
+    preview: "A".repeat(1400), signal: "B".repeat(3000)}}), 413, "PayloadTooLarge");
+});
+
+test("non-terminal tap targets need a signed capability and the relay receives no display destination", async () => {
+  const setup = {sender: mac, issuer: phone, target: iosTopic};
+  const grant = {owner: await publicKey(phone), purpose: "terminal-alert", subscription: crypto.randomUUID(),
+    previewKey: Buffer.alloc(32, 21).toString("base64url")};
+  const signal = Buffer.alloc(880, 37).toString("base64url");
+  const preview = Buffer.alloc(381, 44).toString("base64url");
+  const kind = "terminal-notice";
+  const messageFields = {kind, signal, preview, open: "untrusted", url: "never forward", body: "never forward"};
+  for (const flag of [undefined, false, 1, "true"]) {
+    const grantFields = {...grant, notificationActions: flag};
+    await rejectBeforeAPNs(await envelope({...setup, grantFields, messageFields}), 403, "DestinationDenied");
+  }
+  const grantFields = {...grant, notificationActions: true};
+  for (const withPreview of [true, false]) {
+    const wire = await envelope({...setup, grantFields,
+      messageFields: {...messageFields, preview: withPreview ? preview : undefined}});
+    const response = await run(wire, async (url, init) => {
+      const payload = {aps: {category: "JIKA_TERMINAL", alert: {"loc-key": "notification.terminal.notice"},
+        sound: "default"}, kind, s: signal};
+      if (withPreview) {
+        payload.aps["mutable-content"] = 1;
+        payload.aps.alert.title = "JIKA";
+        payload.p = preview;
+      }
+      assert.deepEqual(JSON.parse(init.body), payload);
+      return new Response(null, {status: 200});
+    });
+    assert.equal(response.status, 200, await response.text());
+  }
+  const noKey = await envelope({...setup, grantFields: {...grantFields, previewKey: undefined}, messageFields});
+  await rejectBeforeAPNs(noKey, 403, "DestinationDenied");
+});

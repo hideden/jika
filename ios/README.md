@@ -4,7 +4,7 @@
 
 The iPhone and iPad app connects to your Macs and to Macs that invited you as a guest. It uses the Mac's terminal, screen, shared folder and `localhost`; it doesn't share the iPhone itself. This folder holds the iPhone and iPad screens, keyboards and dictation. Pairing, signaling, the WebRTC transport, the terminal view and the screen viewer are shared with the Mac app in [../shared/JIKA/](../shared/JIKA/).
 
-This source is JIKA for iOS 1.1.1 (build 167). [App Store listing](https://apps.apple.com/app/id6839673618).
+This source is JIKA for iOS 1.2.0 (build 171). [App Store listing](https://apps.apple.com/app/id6839673618).
 
 Choose **Settings → Connections → Connection Test → Run Test** to check your network, even before pairing. **Also check the router** is off by default. When enabled, it checks for replies from the router without opening ports or changing settings.
 

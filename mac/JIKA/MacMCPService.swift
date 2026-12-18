@@ -72,10 +72,38 @@ final class MacMCPService {
                 }
             }
             try check()
-            guard tool == .peers || local != nil else { throw MCPFailure("The local JIKA workspace is unavailable.") }
+            let targetsPeer = tool == .peerNotifications || tool == .notify
+            guard tool == .peers || targetsPeer || local != nil else {
+                throw MCPFailure("The local JIKA workspace is unavailable.")
+            }
+            let recipient = targetsPeer ? peers.first { $0.id == args["peer_id"] as? String } : nil
+            if targetsPeer && recipient == nil { throw MCPFailure("Unknown device.") }
+            let notice = tool == .notify ? try Self.manualNotice(message: args["message"] as? String,
+                                                                open: args["open"] as? String,
+                                                                tab: args["tab_id"] as? String) : nil
             try await authorize()
             try check()
             if tool == .peers { return try listPeers() }
+            if let recipient, let notice {
+                let setup = connections.setup
+                guard setup.mcpRegistration(for: recipient.id) == recipient.registration else {
+                    throw MCPFailure(L("command.revoked"))
+                }
+                let count = try await setup.notifyTerminalOnce(notice, target: recipient.id) { [settings] in
+                    guard settings.config.enabled, settings.config.common.contains(.notify),
+                          setup.mcpRegistration(for: recipient.id) == recipient.registration else {
+                        throw MCPFailure(L("command.revoked"))
+                    }
+                }
+                return try Self.json(["state":"queued", "peer_id":recipient.id, "count":count] as [String:Any])
+            }
+            if let recipient, let enabled = args["enabled"] as? Bool {
+                let preference = try updateNotificationRecipient(recipient, enabled: enabled)
+                return try Self.json(["peer_id":recipient.id, "notifications_enabled":preference.enabled,
+                                      "notification_delivery":preference.delivery.rawValue,
+                                      "notification_actions":preference.supportsActions,
+                                      "notification_preview_registered":preference.previewRegistered] as [String:Any])
+            }
             guard let local else { throw MCPFailure("The local JIKA workspace is unavailable.") }
             let result = try await local.perform(tool, args)
             try check()
@@ -126,12 +154,17 @@ final class MacMCPService {
             let connected = outgoing(peer.id) != nil
             let phase = connections.link(for: peer.id)?.model.phase
             let connecting = phase.map { ![.idle, .ended, .resetting, .connected].contains($0) } ?? false
+            let alerts = TerminalNotificationPreference(model: connections.setup, peer: peer.id)
             return ["paired_mac":destinations.contains(peer.id),
+                    "notifications_enabled":alerts.enabled, "notification_delivery":alerts.delivery.rawValue,
+                    "notification_preview_registered":alerts.previewRegistered, "notification_actions":alerts.supportsActions,
                     "state": connected || host != nil ? "connected" : connecting ? "connecting" : "disconnected",
                     "upload_roots":roots, "peer_id":peer.id, "name":peer.name, "incoming":host != nil,
                     "outgoing":connected, "viewer_presentation_supported":viewer,
                     "enabled_tools":MCPTool.allCases.filter { tool in
                         if tool == .connect { return destinations.contains(peer.id) && settings.config.common.contains(.connect) }
+                        if tool == .notify { return alerts.enabled && (alerts.delivery == .live || alerts.delivery == .push) && settings.config.common.contains(.notify) }
+                        if tool == .peerNotifications { return alerts.delivery != .unavailable && settings.config.common.contains(.peerNotifications) }
                         return tool.viewerRequest ? viewer && settings.config.permitsViewer(tool) : tool.permitted(grants)
                     }.map(\.rawValue)]
         }
@@ -281,34 +314,41 @@ final class MacMCPService {
         @MainActor var canSendNow: Bool { outgoing || viewer?.files.fileReturns.supported == true }
     }
 
-    private var sendDevices: [SendDevice] {
+    private var sendDevices: [SendDevice] { devicesForCLI(includeRecipients: false) }
+
+    private func devicesForCLI(includeRecipients: Bool) -> [SendDevice] {
         let paired = Set(connections.pairedMacs.map(\.id))
         return peers.compactMap { peer in
             let viewer = incoming(peer.id)
             let outgoing = outgoing(peer.id) != nil
             let canConnect = paired.contains(peer.id) && !connections.setup.hasIncomingOnlyRegistration(for: peer.id)
-            guard outgoing || viewer != nil || canConnect else { return nil }
+            let listed = includeRecipients && connections.setup.terminalPerson(for: peer.id)?.devices.contains {
+                $0.id == peer.id && $0.isListed == true
+            } == true
+            guard outgoing || viewer != nil || canConnect || listed else { return nil }
             return SendDevice(peer: peer, viewer: viewer, outgoing: outgoing, canConnect: canConnect)
         }
     }
 
     private func formatDevices(_ devices: [SendDevice]) -> String {
-        guard !devices.isEmpty else { return "No paired Macs available for sending." }
-        let rows = [["STATUS", "LINK", "SEND", "PEER ID", "NAME"]] + devices.map { device in
+        guard !devices.isEmpty else { return "No paired devices available." }
+        let rows = [["STATUS", "LINK", "SEND", "NOTIFY", "DELIVERY", "PEER ID", "NAME"]] + devices.map { device in
             let incoming = device.viewer != nil
             let link = device.outgoing ? (incoming ? "both" : "outgoing") : (incoming ? "incoming" : "-")
             let send = device.outgoing ? "upload" : device.canSendNow ? "return" : device.canConnect ? "--to" : "-"
-            return [device.outgoing || incoming ? "connected" : "disconnected", link, send, device.peer.id, CommandApprovalRequest.display(device.peer.name)]
+            let alerts = TerminalNotificationPreference(model: connections.setup, peer: device.peer.id)
+            return [device.outgoing || incoming ? "connected" : "disconnected", link, send, alerts.flag,
+                    alerts.delivery.rawValue, device.peer.id, CommandApprovalRequest.display(device.peer.name)]
         }
         // All aligned columns are ASCII. Device names can contain wide characters and go last.
-        let widths = (0..<4).map { index in rows.map { $0[index].count }.max() ?? 0 }
+        let widths = (0..<(rows[0].count - 1)).map { index in rows.map { $0[index].count }.max() ?? 0 }
         return rows.map { row in
-            (widths.indices.map { row[$0].padding(toLength: widths[$0], withPad: " ", startingAt: 0) } + [row[4]])
+            (widths.indices.map { row[$0].padding(toLength: widths[$0], withPad: " ", startingAt: 0) } + [row[widths.count]])
                 .joined(separator: "  ")
         }.joined(separator: "\n")
     }
 
-    func sendDeviceList() -> String { formatDevices(sendDevices) }
+    func sendDeviceList() -> String { formatDevices(devicesForCLI(includeRecipients: true)) }
 
     private func namedDevice(_ target: String, in devices: [SendDevice]) throws -> SendDevice {
         if let exact = devices.first(where: { $0.peer.id == target }) { return exact }
@@ -317,6 +357,57 @@ final class MacMCPService {
             throw MCPFailure("Choose one device by exact name or full peer ID.\n" + formatDevices(devices))
         }
         return match
+    }
+
+    /// A positional value is always the message, including "screen" and "files".
+    /// The tap destination is parsed in exactly one place for both entry points.
+    private static func manualNotice(message: String?, open: String?, tab: String?) throws -> TerminalNotice {
+        let notice: TerminalNotice
+        if let tab {
+            guard open == nil || open == "terminal", let id = UUID(uuidString: tab) else {
+                throw MCPFailure("Use a valid tab_id only with a terminal notification.")
+            }
+            notice = TerminalNotice(tab: id, status: .done, message: message)
+        } else {
+            guard let action = NotificationDestination(argument: open ?? "home") else {
+                throw MCPFailure("Choose home, screen, files, an HTTP(S) URL, or terminal with an existing JIKA tab.")
+            }
+            notice = TerminalNotice(action: action, message: message)
+        }
+        guard notice.isValid else { throw MCPFailure("Use a nonempty, single-line message of at most 320 UTF-8 bytes.") }
+        return notice
+    }
+
+    func notifyOnce(tab: String?, message: String?, open: String? = nil, target: String?, terminal: UUID?) async throws -> String {
+        // A stale or forged environment must not turn into an outside-JIKA request.
+        let source = (tab != nil || terminal != nil) ? try commandTerminal(tab: tab, terminal: terminal).id : nil
+        let notice = try Self.manualNotice(message: message, open: open,
+                                           tab: (open == nil || open == "terminal") ? source?.uuidString : nil)
+        let recipient = try target.map { try notificationPeer(named: $0) }
+        let setup = connections.setup
+        if source == nil, let action = notice.action {
+            let label = recipient?.label ?? L(action == .home ? "command.notify.all" : "command.notify.remote")
+            let destination: String
+            if case .browser(let url) = action { destination = url }
+            else { destination = action.defaultMessage }
+            let rows: [CommandApprovalRequest.Row] = [
+                Self.destination(CommandApprovalRequest.display(label)),
+                .init(label: L("command.field.message"), value: CommandApprovalRequest.display(message ?? action.defaultMessage)),
+                .init(label: L("command.field.open"), value: CommandApprovalRequest.display(destination)),
+                Self.requester("jika notify")
+            ]
+            guard try await approve(.init(title: L("command.notify"), rows: rows), terminal: nil) else {
+                throw MCPFailure(L("command.declined"))
+            }
+        }
+        try Task.checkCancellation()
+        let count = try await setup.notifyTerminalOnce(notice, target: recipient?.id) { [terminals] in
+            if let source, !terminals.isTrusted(source) { throw MCPFailure(L("command.revoked")) }
+            if let recipient, setup.mcpRegistration(for: recipient.id) != recipient.registration {
+                throw MCPFailure(L("command.revoked"))
+            }
+        }
+        return "Queued \(count) notification\(count == 1 ? "" : "s")."
     }
 
     private func sendDestination(_ target: String?) throws -> SendDevice {
@@ -479,12 +570,12 @@ final class MacMCPService {
     }
 
     // The destination is always the first row of a one-time request.
-    private static func destination(_ value: String) -> CommandApprovalRequest.Row {
+    static func destination(_ value: String) -> CommandApprovalRequest.Row {
         .init(label: L("command.field.destination"), value: value)
     }
 
     /// `command` is the `jika` subcommand that asked for the approval.
-    private static func requester(_ command: String) -> CommandApprovalRequest.Row {
+    static func requester(_ command: String) -> CommandApprovalRequest.Row {
         .init(label: L("command.field.requester"), value: String(format: L("command.requester.cli"), command))
     }
 

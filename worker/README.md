@@ -48,7 +48,15 @@ npx wrangler secret list --env development
 
 ## 送信と応答
 
-Worker は署名済みの招待または許可証から APNs トークン、アプリ ID、環境、送信者公開鍵を検証します。すべての通知に `content-available: 1` を付け、受信したアプリは利用者がバナーを開く前から要求を処理できます。iOS 宛ては常にバックグラウンド通知・優先度5です。[Apple の通知仕様](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns) · [バックグラウンド通知の配信](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)
+Worker は署名済みの招待または許可証から APNs トークン、アプリ ID、環境、送信者公開鍵を検証します。端末の登録・接続通知には `content-available: 1` を付けます。これらの iOS 宛ての通知にはバックグラウンド通知・優先度5を使います。[Apple の通知仕様](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns) · [バックグラウンド通知の配信](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)
+
+ターミナル通知は iPhone で明示的に有効にした場合に限り、`POST /push` から `alert`・優先度10で届けます。登録済みの iPhone は、宛先のトークン、送信を許す Mac の公開鍵、購読 ID、用途 `terminal-alert` を含む許可証に署名し、認証済みのターミナル接続で Mac に渡します。接続の返信用許可証とは別に検証します。
+
+Mac は要求に署名し、Worker は固定の `loc-key`、サウンド、種別、暗号文を APNs に渡します。ターミナルの6種類の状態に加え、タブを指定しない通知には `terminal-notice` を使います。iPhone の署名付き許可証に `notificationActions: true` がある場合だけ受け付けます。操作選択画面・画面共有・ファイル共有・ブラウザの区別や URL は暗号文の中にあります。タブ ID、購読 ID、送信元、イベント ID と状態を含むデータは Mac が署名し、iPhone の公開鍵で暗号化します。ターミナル出力、OSC の `msg` や `title` は送りません。iPhone はタップ後に署名と購読を確認し、通常の接続手順で Mac の権限を確認します。タブを開くときだけ最新のタブ一覧を取得します。
+
+手動の `jika notify` で本文を指定すると、タブを開く暗号文にも本文を含めます。署名済みの許可証に表示専用の公開鍵 `previewKey` がある場合、Mac は本文、有効期限、タブを開く暗号文のダイジェストに署名し、表示専用の鍵で別途暗号化します。`terminal-done` または `terminal-notice` の要求でこの暗号文 `preview` を受け取ると、Worker は APNs の `p` に入れ、固定タイトル、`mutable-content` と定型文を指定します。Worker は本文、URL、タブ ID を復号できません。許可証の購読 ID と端末の公開鍵、通知の宛先・種別、有効期限、暗号文のサイズは中継に必要な情報として扱います。
+
+iPhone の通知拡張は表示専用の秘密鍵と発信元の署名検証鍵だけを読み取ります。初回ロック解除前や期限切れ、署名またはダイジェストが一致しない場合は定型文を維持します。通知のタップ先はアプリ本体が独立して検証します。既存の購読にはアプリ更新後の初回接続で表示専用の公開鍵を追加します。
 
 開発・本番とも、Mac 宛てのバナーは `alert`・優先度10で送ります。種類は署名を確認した操作から決まります。
 

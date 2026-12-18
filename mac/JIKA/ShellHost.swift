@@ -24,6 +24,25 @@ final class ShellHost {
     private var process: Process?
     /// The jika-shell helper. The login shell is its only child.
     var processID: pid_t? { process.map(\.processIdentifier) }
+
+    /// Read only our login shell's cwd. A command's own chdir (e.g. a build
+    /// tool descending into a temporary folder) shouldn't rename this tab.
+    var shellDirectory: String? {
+        guard let process, process.isRunning else { return nil }
+        let helper = process.processIdentifier
+        var shell: pid_t = 0
+        guard proc_listchildpids(helper, &shell, Int32(MemoryLayout<pid_t>.size)) > 0, shell > 1 else { return nil }
+        var info = proc_vnodepathinfo()
+        let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)
+        guard proc_pidinfo(shell, PROC_PIDVNODEPATHINFO, 0, &info, size) == size,
+              TrustedTerminals.parent(of: shell) == helper else { return nil }
+        return withUnsafeBytes(of: &info.pvi_cdir.vip_path) { bytes in
+            let path = bytes.prefix { $0 != 0 }
+            guard path.first == UInt8(ascii: "/") else { return nil }
+            return String(bytes: path, encoding: .utf8)
+        }
+    }
+
     private var input: DispatchIO?
     private var output: DispatchIO?
     private var pendingInput = Data()
@@ -54,7 +73,7 @@ final class ShellHost {
 
     func launch(in directory: URL = FileManager.default.homeDirectoryForCurrentUser,
                 environment: [String: String]? = nil, enableSixel: Bool = false,
-                preferences: UserDefaults = .standard) throws {
+                preferences: UserDefaults = .standard, tabID: UUID? = nil) throws {
         guard process == nil else { throw ShellHostError("terminal.already.running") }
         guard let executable = Bundle.main.executableURL?.deletingLastPathComponent()
             .appendingPathComponent("jika-shell"),
@@ -72,6 +91,8 @@ final class ShellHost {
         child.executableURL = executable
         child.currentDirectoryURL = directory
         var variables = environment ?? ProcessInfo.processInfo.environment
+        // The tab ID is a routing hint, never authorization. Don't inherit another shell's ID.
+        variables["JIKA_TAB_ID"] = tabID?.uuidString
         if environment == nil, let language = Self.defaultLanguage(for: variables) { variables["LANG"] = language }
         let addCommandToPath = preferences.object(forKey: MacLaunchPreferences.addCommandToPathKey) as? Bool
             ?? MacLaunchPreferences.addCommandToPathByDefault

@@ -12,7 +12,7 @@ enum MCPAccess: String, Codable, CaseIterable, Identifiable {
 
 enum MCPCommonAccess: String, CaseIterable, Codable {
     case peers, connect, pairingQR, pairingCode, joinPairing, guestGet, guestInput
-    case localCreate, localRead, localInput, power
+    case localCreate, localRead, localInput, localNotifications, peerNotifications, notify, power
 
     var title: String { String(localized: String.LocalizationValue("mcp.common." + rawValue.lowercased())) }
 }
@@ -187,27 +187,13 @@ enum MCPRegistrationClient: String, CaseIterable {
     }
 }
 
-/// The terminal's tab label, kept current as its foreground command changes.
-private struct ApprovedTerminalName: View {
-    @ObservedObject var terminal: LocalTerminalSession
-
-    var body: some View { Text(verbatim: "\(terminal.number)  \(terminal.title)") }
-}
-
 @MainActor
 struct MCPSettingsView: View {
     @ObservedObject var settings: MCPSettings
-    @ObservedObject var terminals: TrustedTerminals
     @State private var error: String?
 
-    init(settings: MCPSettings? = nil, terminals: TrustedTerminals? = nil) {
+    init(settings: MCPSettings? = nil) {
         _settings = ObservedObject(wrappedValue: settings ?? .shared)
-        _terminals = ObservedObject(wrappedValue: terminals ?? .shared)
-    }
-
-    /// What kind of session a row is, and when it was approved.
-    private static func detail(_ kind: String, since date: Date) -> Text {
-        Text(verbatim: kind + " · " + date.formatted(.dateTime.hour().minute().second()))
     }
 
     var body: some View {
@@ -218,34 +204,22 @@ struct MCPSettingsView: View {
             Text("mcp.device.location").font(.callout).foregroundStyle(.secondary)
         }
         Section("mcp.sessions") {
-            // Each approved terminal is one shell process.
-            let mcp = settings.approvedProcessCount
-            let terminalRows = terminals.terminals
+            let count = settings.approvedProcessCount
             LabeledContent {
-                Text((mcp ?? settings.sessions.count) + terminalRows.count, format: .number).monospacedDigit()
+                Text(count ?? settings.sessions.count, format: .number).monospacedDigit()
             } label: {
-                Text(mcp == nil ? LocalizedStringKey("mcp.sessions.approved") : "mcp.sessions.processes")
+                Text(count == nil ? LocalizedStringKey("mcp.sessions.approved") : "mcp.sessions.processes")
             }
             .accessibilityIdentifier("mcp.approved.process.count")
             ForEach(settings.sessions) { session in
                 LabeledContent {
                     Button("mcp.sessions.revoke") { settings.revokeSession(session.id) }
+                        .accessibilityIdentifier("mcp.session.revoke.\(session.id.uuidString)")
                 } label: {
                     Text(verbatim: session.clientName)
-                    Self.detail(L("mcp.sessions.kind.mcp"), since: session.approvedAt)
+                    Text(session.approvedAt, format: .dateTime.hour().minute().second())
                 }
             }
-            ForEach(terminalRows) { entry in
-                if let terminal = entry.terminal {
-                    LabeledContent {
-                        Button("mcp.sessions.revoke") { terminals.remove(entry.id) }
-                    } label: {
-                        ApprovedTerminalName(terminal: terminal)
-                        Self.detail(L("mcp.sessions.kind.terminal"), since: entry.approvedAt)
-                    }
-                }
-            }
-            Text("mcp.sessions.terminal.note").font(.callout).foregroundStyle(.secondary)
         }
         Section("mcp.common.permissions") {
             ForEach(MCPCommonAccess.allCases, id: \.self) { access in

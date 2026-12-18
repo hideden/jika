@@ -99,7 +99,9 @@ struct RemoteFileBrowser: View {
     var body: some View {
         presentation
         #if os(macOS)
-        .frame(minWidth: 440, idealWidth: 720, minHeight: 320, idealHeight: 460)
+        // A mounted workspace already supplies its own size. Enforcing the
+        // standalone window minimum here would draw over the tab sidebar.
+        .frame(minWidth: inWorkspace ? 0 : 440, idealWidth: 720, minHeight: inWorkspace ? 0 : 320, idealHeight: 460)
         .contentShape(Rectangle())
         .dropDestination(for: URL.self) { urls, _ in
             guard canAcceptDrop, let target = current, !urls.isEmpty, urls.allSatisfy(\.isFileURL) else { return false }

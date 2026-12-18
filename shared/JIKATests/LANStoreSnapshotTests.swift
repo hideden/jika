@@ -16,14 +16,14 @@ final class LANStoreSnapshotTests: XCTestCase {
     private func airPort(_ name: String) -> String { "State:/Network/Interface/\(name)/AirPort" }
     private func service(_ id: String, _ family: String) -> String { "State:/Network/Service/\(id)/\(family)" }
 
-    private func homeAirPort(ssid: String = "Test Network A", bssid: [UInt8] = [0x02, 0, 0, 0, 0, 1],
+    private func homeAirPort(ssid: String = "home-5G", bssid: [UInt8] = [0x0c, 0x83, 0xcc, 0, 0, 1],
                              power: Bool = true) -> [String: Any] {
         ["AWDLRealTimeMode": false, "AirPlay": false, "BSSID": Data(bssid), "BluetoothAudioInUse": false,
          "Busy": false, "BusyUI": false, "CHANNEL": 36, "Power Status": power, "SSID": Data(ssid.utf8),
          "SSID_STR": ssid, "SmartCCADesenseUSBPresence": false]
     }
 
-    private func homeIPv4(router: String = "192.168.1.1", routerMAC: String = "02:00:00:00:00:02") -> [String: Any] {
+    private func homeIPv4(router: String = "192.168.1.1", routerMAC: String = "0c:83:cc:00:00:02") -> [String: Any] {
         ["InterfaceName": "en0", "ConfirmedInterfaceName": "en0", "Addresses": ["192.168.1.20"],
          "SubnetMasks": ["255.255.255.0"], "Router": router, "ARPResolvedIPAddress": router,
          "ARPResolvedHardwareAddress": routerMAC,
@@ -38,8 +38,8 @@ final class LANStoreSnapshotTests: XCTestCase {
             link("en1"): ["Active": false],
             link("awdl0"): ["Active": true],
             service("WIFI", "IPv4"): homeIPv4(),
-            service("WIFI", "IPv6"): ["InterfaceName": "en0", "Addresses": ["fe80::1c", "2001:db8:1::1c"],
-                                      "Router": "fe80::1"],
+            service("WIFI", "IPv6"): ["InterfaceName": "en0", "Addresses": ["fe80::1c", "240d:f:c7d:9b00::1c"],
+                                      "Router": "fe80::e83:ccff:fe66:6b30"],
         ]
         for unit in 0..<7 {
             store[service("SYSTEM-\(unit)", "IPv6")] = ["InterfaceName": "utun\(unit)", "Addresses": ["fe80::\(unit + 1)"],
@@ -56,8 +56,8 @@ final class LANStoreSnapshotTests: XCTestCase {
         var store = home
         for cycle in 0..<3 {
             let tunnel = "TUNNEL-\(cycle)"
-            store[service(tunnel, "IPv6")] = ["InterfaceName": "utun7", "Addresses": ["fd00:\(cycle)::2"],
-                                              "PrefixLength": [64], "Router": "fd00:\(cycle)::"]
+            store[service(tunnel, "IPv6")] = ["InterfaceName": "utun7", "Addresses": ["fd16:83ae:b4c\(cycle)::2"],
+                                              "PrefixLength": [64], "Router": "fd16:83ae:b4c\(cycle)::"]
             XCTAssertEqual(snapshot(store), base, "cycle \(cycle) connected")
             store[service(tunnel, "IPv6")] = nil
             store[link("utun7")] = ["Detaching": true]
@@ -87,9 +87,9 @@ final class LANStoreSnapshotTests: XCTestCase {
             edit(&store)
             XCTAssertNotEqual(snapshot(store), base, change)
         }
-        assertDiscards("Wi-Fi joined another network") { $0[self.airPort("en0")] = self.homeAirPort(ssid: "Test Network B") }
+        assertDiscards("Wi-Fi joined another network") { $0[self.airPort("en0")] = self.homeAirPort(ssid: "cafe") }
         assertDiscards("Wi-Fi moved to another access point") {
-            $0[self.airPort("en0")] = self.homeAirPort(bssid: [0x02, 0, 0, 0, 0, 9])
+            $0[self.airPort("en0")] = self.homeAirPort(bssid: [0x0c, 0x83, 0xcc, 0, 0, 9])
         }
         assertDiscards("Wi-Fi turned off") { $0[self.airPort("en0")] = self.homeAirPort(power: false) }
         assertDiscards("Wi-Fi link went down") { $0[self.link("en0")] = ["Active": false] }
@@ -98,7 +98,7 @@ final class LANStoreSnapshotTests: XCTestCase {
             $0[self.airPort("en0")] = nil
         }
         assertDiscards("another router took the same address") {
-            $0[self.service("WIFI", "IPv4")] = self.homeIPv4(routerMAC: "02:00:00:00:00:99")
+            $0[self.service("WIFI", "IPv4")] = self.homeIPv4(routerMAC: "0c:83:cc:00:00:99")
         }
         assertDiscards("DHCP moved to another router") {
             $0[self.service("WIFI", "IPv4")] = self.homeIPv4(router: "192.168.11.1")

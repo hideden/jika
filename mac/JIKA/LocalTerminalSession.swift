@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 
@@ -10,6 +11,84 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     let directory: URL
     let display = TerminalDisplay(isHost: true)
     @Published private(set) var title: String
+    @Published private(set) var programStatus: TerminalProgramStatus? {
+        didSet {
+            // Track the effective state of this tab, independent of OSC progress,
+            // title changes and which (if any) viewers are currently connected.
+            guard oldValue != programStatus else { return }
+            statusStartedAt = programStatus?.showsElapsedTime == true || programStatus == .done
+                ? Date.now.timeIntervalSince1970 : nil
+            completionViewed = false
+        }
+    }
+    private(set) var statusStartedAt: TimeInterval?
+    private(set) var completionViewed = false
+
+    func markCompletionViewed(startedAt: TimeInterval) {
+        guard programStatus == .done, statusStartedAt == startedAt, !completionViewed else { return }
+        objectWillChange.send()
+        completionViewed = true
+    }
+
+    // Belongs to the live PTY, so it follows a tab across windows and resets on close.
+    @Published var notificationsEnabled = false {
+        didSet {
+            if !notificationsEnabled { onNotificationsDisabled?() }
+        }
+    }
+    var onNotificationsDisabled: (() -> Void)?
+    var canNotify: Bool { trusted != nil && state == .active }
+    var automaticallyApprovesCommands: Bool { trusted?.isTrusted(id) == true }
+
+    func revokeCommandApproval() {
+        guard automaticallyApprovesCommands else { return }
+        trusted?.remove(id)
+        objectWillChange.send()
+    }
+    private var reports = TerminalProgramReports()
+    var tabTitle: String { reports.tabTitle(process: title) }
+
+    // The sidebar and opted-in terminal viewers can use single-line display
+    // hints. Keep them out of tabTitle, close confirmations, the catalog and alerts.
+    @Published private(set) var sidebarTitle: String?
+    private var windowTitle: String?
+    let shellActivity = PassthroughSubject<Void, Never>()
+    var shellDirectory: String { host.shellDirectory ?? directory.path }
+
+    static func displayTitle(_ value: String?) -> String? {
+        TerminalTabDetails.displayText(value)
+    }
+
+    static func displayDirectory(_ directory: String) -> String {
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        return directory == home ? "~" : directory.hasPrefix(home + "/") ? "~" + directory.dropFirst(home.count) : directory
+    }
+
+    /// Query the login shell only while someone is watching. A directory
+    /// change need not change the process name or the OSC progress state.
+    var directoryChanges: AnyPublisher<String, Never> {
+        shellActivity
+            .throttle(for: .milliseconds(500), scheduler: DispatchQueue.main, latest: true)
+            .compactMap { [weak self] in self?.shellDirectory }
+            .prepend(shellDirectory)
+            .removeDuplicates()
+            .eraseToAnyPublisher()
+    }
+
+    var tabDetailChanges: AnyPublisher<TerminalTabDetails, Never> {
+        $sidebarTitle.combineLatest(directoryChanges)
+            .map { title, path in TerminalTabDetails(title: title, directory: Self.displayDirectory(path)) }
+            .removeDuplicates()
+            .throttle(for: .milliseconds(200), scheduler: DispatchQueue.main, latest: true)
+            .eraseToAnyPublisher()
+    }
+
+    private func refreshSidebarTitle() {
+        let next = Self.displayTitle(reports.title) ?? windowTitle
+        if next != sidebarTitle { sidebarTitle = next }
+    }
+
+    var onProgramEvent: ((TerminalProgramStatus) -> Void)?
     @Published private(set) var state = TerminalState.idle {
         didSet {
             guard oldValue != state else { return }
@@ -94,6 +173,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             guard let self else { return }
             self.display.append(bytes)
             self.relay(.output(bytes), byteCount: bytes.count)
+            self.shellActivity.send()
         }
         host.onTitle = { [weak self] title in
             guard let self, self.state == .active else { return }
@@ -103,6 +183,12 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
             self?.finish(reason: reason, shellExited: cause == .shellExit)
         }
         display.onInput = { [weak self] bytes in self?.sendInput(bytes) }
+        display.onProgramReport = { [weak self] in self?.receiveProgramReport($0) }
+        display.onWindowTitle = { [weak self] title in
+            guard let self, self.state == .active else { return }
+            self.windowTitle = Self.displayTitle(title)
+            self.refreshSidebarTitle()
+        }
         display.onResize = { [weak self] columns, rows in self?.resize(columns: columns, rows: rows) }
         display.onOutputPressureChange = { [weak self] _ in self?.refreshOutputPause() }
         display.onFailure = { [weak self] in self?.finish(reason: "terminal.display.failed") }
@@ -110,12 +196,16 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
 
     func start(environment: [String: String]? = nil) {
         guard state != .active else { return }
+        reports = TerminalProgramReports()
+        programStatus = nil
+        windowTitle = nil
+        refreshSidebarTitle()
         updateTitle(ShellHost.defaultTitle(environment: environment))
         shellTitle = title
         display.reset()
         do {
             try host.launch(in: directory, environment: environment,
-                            enableSixel: TerminalProfileStore.shared.inlineImagesEnabled)
+                            enableSixel: TerminalProfileStore.shared.inlineImagesEnabled, tabID: trusted == nil ? nil : id)
             let grid = Grid(columns: localGrid.columns, rows: localGrid.rows)
             let pixels = pixelSize(for: grid)
             try host.open(columns: grid.columns, rows: grid.rows, pixels: pixels)
@@ -129,8 +219,32 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
 
     func sendInput(_ bytes: Data) {
         guard state == .active else { return }
+        // Retain completed tasks across a shell prompt, until the next real
+        // keystroke. Automated terminal replies begin with ESC.
+        if programStatus == .done || programStatus == .error, let first = bytes.first, first != 0x1b {
+            reports.acknowledge()
+            publishProgramStatus()
+        }
         do { try host.write(bytes) }
         catch { finish(reason: (error as? ShellHostError)?.key ?? error.localizedDescription) }
+    }
+
+    private func receiveProgramReport(_ body: String?) {
+        guard state == .active else { return }
+        let previousTitle = tabTitle
+        var event: TerminalProgramStatus?
+        if let body { event = reports.receive(body) }
+        else { reports.prompt(); windowTitle = nil }
+        publishProgramStatus(titleChanged: previousTitle != tabTitle)
+        if let event { onProgramEvent?(event) }
+    }
+
+    private func publishProgramStatus(titleChanged: Bool = false) {
+        refreshSidebarTitle()
+        let next = reports.status
+        guard programStatus != next || titleChanged else { return }
+        programStatus = next
+        onTitleChange?()
     }
 
     func resize(columns: Int, rows: Int) {
@@ -382,6 +496,7 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
     }
 
     private func finish(reason: String, shellExited: Bool = false) {
+        notificationsEnabled = false
         trusted?.remove(id)
         host.stop()
         let attachments = remoteAttachments.values
@@ -390,6 +505,8 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         resizeOwner = nil
         let wasLocked = remoteGridLocked
         remoteGridLocked = false
+        reports.prompt()
+        programStatus = reports.status
         state = .closed(reason)
         if wasLocked { display.releaseGrid() }
         for attachment in attachments { attachment.receive(.failed(reason)) }
@@ -400,6 +517,11 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         let title = TerminalTabInfo(id: id, number: number, title: name).title
         guard self.title != title else { return }
         self.title = title
+        if title == shellTitle {
+            windowTitle = nil
+            reports.prompt()
+            publishProgramStatus()
+        }
         onTitleChange?()
     }
 }
