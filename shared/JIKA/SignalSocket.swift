@@ -82,6 +82,7 @@ final class SignalSocket {
     private var requestedTrickle = false
     private var closed = false
     private var remoteCode: Int?
+    private var pendingPing: Ping?
     var httpStatus: Int? { (socket.response as? HTTPURLResponse)?.statusCode }
     var closeCode: Int { remoteCode ?? socket.closeCode.rawValue }
 
@@ -301,18 +302,37 @@ final class SignalSocket {
         }
     }
 
-    func ping() async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            socket.sendPing { error in
-                if let error { continuation.resume(throwing: error) }
-                else { continuation.resume() }
-            }
+    // A disconnect can call the same pong handler twice or leave it silent.
+    // Each ping owns a separate stream. Only its first finish takes effect.
+    struct Ping: Sendable {
+        private let events: AsyncThrowingStream<Never, Error>
+        private let result: AsyncThrowingStream<Never, Error>.Continuation
+
+        init() { (events, result) = AsyncThrowingStream.makeStream() }
+
+        func finish(_ error: Error?) { result.finish(throwing: error) }
+
+        func wait() async throws {
+            var iterator = events.makeAsyncIterator()
+            _ = try await iterator.next()
+            try Task.checkCancellation()
         }
+    }
+
+    func ping() async throws {
+        try Task.checkCancellation()
+        guard !closed, pendingPing == nil else { throw CancellationError() }
+        let ping = Ping()
+        pendingPing = ping
+        defer { pendingPing = nil }
+        socket.sendPing { error in ping.finish(error) }
+        try await ping.wait()
     }
 
     func close() {
         guard !closed else { return }
         closed = true
+        pendingPing?.finish(CancellationError())
         remoteCode = socket.closeCode.rawValue
         socket.cancel(with: .normalClosure, reason: nil)
         session.invalidateAndCancel()

@@ -4,7 +4,9 @@
 
 The Mac app has two jobs. It shares this Mac with devices you allow: the terminal tabs open in JIKA, the screen, a shared folder and sites on `localhost`. It also connects to other Macs, the same way the iPhone app does. This folder holds the Mac-only code. Pairing, signaling and the WebRTC transport are shared with the iOS app in [../shared/JIKA/](../shared/JIKA/).
 
-This source is JIKA for macOS 1.3.0 (build 156). [Mac download page](https://jika.hideden.dev/en/#download).
+This source is JIKA for macOS 1.3.1 (build 157). [Mac download page](https://jika.hideden.dev/en/#download).
+
+JIKA 1.3.1 for Mac fixes a crash that could occur if the exchange server connection closed and the same ping completed twice. See the [regression tests](../shared/JIKATests/SignalPingTests.swift).
 
 Create an invitation on the sharing Mac, then compare the verification codes before approving on both devices. Check the Mac’s listener in Settings → Connections after pairing. [Exchange server guide](https://jika.hideden.dev/en/docs/#exchange-server)
 

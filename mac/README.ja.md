@@ -4,7 +4,9 @@
 
 Mac 版には2つの役割があります。1つは、許可した端末にこの Mac を使わせることです。JIKA で開いているターミナルのタブ、画面、共有フォルダ、`localhost` のサイトを提供します。もう1つは、iPhone 版と同じように別の Mac に接続することです。このフォルダには Mac 専用のコードがあります。端末の登録、接続情報の交換、WebRTC の通信は iOS 版と共通で、[../shared/JIKA/](../shared/JIKA/) にあります。
 
-このソースは macOS 版 1.3.0（ビルド 156）です。[Mac 版のダウンロードページ](https://jika.hideden.dev/#download)
+このソースは macOS 版 1.3.1（ビルド 157）です。[Mac 版のダウンロードページ](https://jika.hideden.dev/#download)
+
+Mac 版 1.3.1 では、交換サーバーとの接続が切れたときに Ping の待機処理が二重に完了し、アプリが終了することがある問題を修正しました。 [回帰テスト](../shared/JIKATests/SignalPingTests.swift)
 
 「このMacを共有 → 新しい端末を追加」で招待を発行し、両方で照合コードを確かめてから承認します。登録後は「設定 → 接続設定 → このMacの待ち受け」で交換サーバーの状態を確認できます。 [交換サーバーの使い方](https://jika.hideden.dev/docs/#exchange-server)
 

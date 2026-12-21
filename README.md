@@ -11,7 +11,9 @@ JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the termi
 - How to use JIKA: [User guide](https://jika.hideden.dev/en/docs/), including [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting)
 - Questions and bug reports: [GitHub Issues](https://github.com/hideden/jika/issues) or [Discord](https://discord.gg/way3w8HHer)
 
-This repository holds the source of JIKA for macOS 1.3.0 (build 156) and iOS 1.3.0 (build 172), the [exchange server](jika-signaling/), the Cloudflare Worker that relays push notifications, and the website.
+This repository holds the source of JIKA for macOS 1.3.1 (build 157) and iOS 1.3.0 (build 172), the [exchange server](jika-signaling/), the Cloudflare Worker that relays push notifications, and the website.
+
+JIKA 1.3.1 for Mac fixes a crash that could occur if the exchange server connection closed and the same ping completed twice. For the exact source used to build iOS 1.3.0 (172), see the [1.3.0 tag](https://github.com/hideden/jika/tree/1.3.0).
 
 With the exchange server enabled in Settings → Connections on both devices, you can pair by QR code or invitation code without iCloud or push notifications. Check that every group of the verification code matches on both devices. The server delivers encrypted pairing and connection details. Terminal and screen sessions still need a direct WebRTC connection. [Exchange server guide](https://jika.hideden.dev/en/docs/#exchange-server) · [Privacy policy](https://jika.hideden.dev/en/privacy/#signal)
 

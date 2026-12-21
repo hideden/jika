@@ -11,7 +11,9 @@ JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです
 - 使い方：[ドキュメント](https://jika.hideden.dev/docs/)（[困ったときは](https://jika.hideden.dev/docs/#troubleshooting)）
 - 質問・不具合の報告：[GitHub Issues](https://github.com/hideden/jika/issues) または [Discord](https://discord.gg/way3w8HHer)
 
-このリポジトリには、macOS 版 1.3.0（ビルド 156）と iOS 版 1.3.0（ビルド 172）のソース、[交換サーバー](jika-signaling/)、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+このリポジトリには、macOS 版 1.3.1（ビルド 157）と iOS 版 1.3.0（ビルド 172）のソース、[交換サーバー](jika-signaling/)、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+
+Mac 版 1.3.1 では、交換サーバーとの接続が切れたときに Ping の待機処理が二重に完了し、アプリが終了することがある問題を修正しました。 iOS 版 1.3.0（172）の配布時のソースは [1.3.0 タグ](https://github.com/hideden/jika/tree/1.3.0) にあります。
 
 両方の端末で「設定 → 接続設定 → 交換サーバー」をオンにすると、iCloud やプッシュ通知を使わずに QR コードや招待コードで登録できます。照合コードがすべて一致することを両方で確認してください。交換サーバーは登録や接続のための暗号化した情報を届けます。ターミナルや画面などの通信には WebRTC の直結が必要です。 [交換サーバーの使い方](https://jika.hideden.dev/docs/#exchange-server) · [プライバシーポリシー](https://jika.hideden.dev/privacy/#signal)
 
