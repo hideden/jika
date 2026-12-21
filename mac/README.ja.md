@@ -4,7 +4,9 @@
 
 Mac 版には2つの役割があります。1つは、許可した端末にこの Mac を使わせることです。JIKA で開いているターミナルのタブ、画面、共有フォルダ、`localhost` のサイトを提供します。もう1つは、iPhone 版と同じように別の Mac に接続することです。このフォルダには Mac 専用のコードがあります。端末の登録、接続情報の交換、WebRTC の通信は iOS 版と共通で、[../shared/JIKA/](../shared/JIKA/) にあります。
 
-このソースは macOS 版 1.2.0（ビルド 155）です。[Mac 版のダウンロードページ](https://jika.hideden.dev/#download)
+このソースは macOS 版 1.3.0（ビルド 156）です。[Mac 版のダウンロードページ](https://jika.hideden.dev/#download)
+
+「このMacを共有 → 新しい端末を追加」で招待を発行し、両方で照合コードを確かめてから承認します。登録後は「設定 → 接続設定 → このMacの待ち受け」で交換サーバーの状態を確認できます。 [交換サーバーの使い方](https://jika.hideden.dev/docs/#exchange-server)
 
 **設定 → 接続設定 → 接続診断** で「診断を開始」を選ぶと、端末を登録する前でも回線を調べられます。「ルーターの機能も確認」は初期設定でオフです。オンにするとルーターの応答を確認します。ポートの開放や設定変更は行いません。
 
@@ -50,6 +52,7 @@ xcodebuild -project mac/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | --- | --- |
 | アプリ、ウインドウ、メニューバー、設定 | `JIKAApp.swift`（起動、通知、プッシュで届く Offer）、`ContentView.swift`、`MacDashboard.swift`、`MacHomeSidebar.swift`、`MenuBarIcon.swift`、`MacApplicationMenu.swift`、`MacPreferencesView.swift` |
 | この Mac を使う端末：登録、接続要求、アクセス許可 | `MacReceiveTab.swift`、`MacConnections.swift`、`MacConnectionNotification.swift`、`MacDeviceRegistrationSheet.swift`、`MacGuestReception.swift`、`ManualGuestHostSteps.swift` |
+| 交換サーバーの待ち受け | `MacSignalListener.swift`, `MacSignalingService.swift`, `SignalHostSettings.swift` |
 | ターミナルの共有 | `ShellHost.swift`、`LocalTerminalSession.swift`、`TerminalWorkspace.swift`、`TerminalGridWindowGeometry.swift`、`MacTerminalFindBar.swift` |
 | 画面の共有 | `ScreenHostControls.swift`、`GuestScreenInput.swift`、`MacScreenAudioPreference.swift`、`MacScreenClipboard.swift`、`GuestDisplayWake.swift`、`MacDisplayAwakeController.swift` |
 | ファイルとブラウザの共有 | `MacFileTransferHost.swift`、`MacSharedFolderControls.swift`、`MacFileReturns.swift`、`MacGatekeeper.swift`、`MacBrowserPermissions.swift` |

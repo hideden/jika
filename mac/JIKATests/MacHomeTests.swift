@@ -502,13 +502,15 @@ final class MacHomeTests: XCTestCase {
                 $0.convert($0.bounds, to: nil).midY > $1.convert($1.bounds, to: nil).midY
             }
         }
-        try await waitUntil { switches().count == 5 }
-        for (index, route) in [ConnectionRoute.icloud, .apns, .guest, .hotspot].enumerated() {
+        try await waitUntil { switches().count == 6 }
+        for (index, route) in [ConnectionRoute.icloud, .apns, .signaling, .guest, .hotspot].enumerated() {
             let toggle = switches()[index]
             XCTAssertEqual(toggle.state, .on)
             try click(toggle.convert(NSPoint(x: toggle.bounds.midX, y: toggle.bounds.midY), to: nil), in: window)
             try await waitUntil { !route.isEnabled(in: defaults) }
         }
+        XCTAssertEqual(model.signalStatus, .off)
+        XCTAssertNil(model.signalBook.host)
     }
 
     func testUnpairedConnectionSettingsShowTheCompleteLocalFingerprint() throws {

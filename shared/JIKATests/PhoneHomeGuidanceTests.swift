@@ -29,6 +29,7 @@ final class PhoneHomeGuidanceTests: XCTestCase {
         XCTAssertNil(PhoneRegistrationBlocker.current(for: setup))
 
         ConnectionRoute.apns.setEnabled(false, in: defaults)
+        ConnectionRoute.signaling.setEnabled(false, in: defaults)
         setup.connectionRoutesDidChange()
         XCTAssertFalse(setup.canSetUpPush)
         XCTAssertEqual(PhoneRegistrationBlocker.current(for: setup), .pushRouteOff)

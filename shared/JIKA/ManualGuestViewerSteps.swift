@@ -38,6 +38,7 @@ struct ManualGuestViewerSteps: View {
                             .disabled(pastedAnswer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityIdentifier("answer.accept")
                     }
+                    .clickableHeader()
                 }
                 ExchangeStep(number: 3, title: L("exchange.codes.compare")) { EmptyView() }
             case .viewerApproval:
@@ -64,6 +65,7 @@ struct ManualGuestViewerSteps: View {
                     Text(verbatim: error).font(.callout).textSelection(.enabled)
                         .accessibilityIdentifier("guest.error")
                 }
+                .clickableHeader()
                 .foregroundStyle(JIKAStyle.danger)
             }
             if model.exchangeDeadline != nil, model.phase != .viewerApproval {

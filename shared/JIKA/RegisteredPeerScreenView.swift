@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 @MainActor
 struct RegisteredPeerScreenContent: View {
@@ -10,6 +13,11 @@ struct RegisteredPeerScreenContent: View {
     @State private var screen: GuestConnectionModel?
     @State private var failure: String?
     @State private var request = UUID()
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var suspendedScreen: GuestConnectionModel.ScreenCheckpoint?
+    @State private var reloadIfStalled: GuestConnectionModel.ScreenCheckpoint?
+    #endif
 
     var body: some View {
         Group {
@@ -47,6 +55,15 @@ struct RegisteredPeerScreenContent: View {
                 didRequestScreen = false
                 return
             }
+            #if os(iOS)
+            if let checkpoint = reloadIfStalled {
+                reloadIfStalled = nil
+                guard let screen, canReload(screen, checkpoint) else { return }
+                GuestDiagnostics.record("viewer.screen.foreground-reload")
+                model.closeRegisteredScreen(screen)
+                self.screen = nil
+            }
+            #endif
             didRequestScreen = true
             do {
                 let opened = try await model.openRegisteredScreen()
@@ -59,10 +76,40 @@ struct RegisteredPeerScreenContent: View {
                 if !Task.isCancelled { failure = error.localizedDescription }
             }
         }
+        #if os(iOS)
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .background else { return }
+            suspendedScreen = isVisible && model.remoteScreenAvailable ? screen?.screenCheckpoint : nil
+        }
+        .task(id: scenePhase) {
+            guard scenePhase == .active, let checkpoint = suspendedScreen else { return }
+            suspendedScreen = nil
+            // Let the normal unpause and keyframe requests win. A route change
+            // has its own recovery period during which a new subscription cannot open.
+            let deadline = ContinuousClock.now + .seconds(40)
+            repeat {
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                guard !Task.isCancelled, let screen, screen.screenCheckpoint == checkpoint else { return }
+                if model.transport.isRecoveringRoute { continue }
+                guard canReload(screen, checkpoint) else { return }
+                reloadIfStalled = checkpoint
+                request = UUID()
+                return
+            } while .now < deadline
+        }
+        #endif
         .onDisappear {
             if !keepOnDisappear(), let active = screen ?? model.registeredScreen { model.closeRegisteredScreen(active) }
         }
     }
+
+    #if os(iOS)
+    private func canReload(_ original: GuestConnectionModel, _ checkpoint: GuestConnectionModel.ScreenCheckpoint) -> Bool {
+        isVisible && scenePhase == .active && UIApplication.shared.applicationState == .active &&
+            model.registeredScreen === original && model.remoteScreenAvailable && !model.transport.isRecoveringRoute &&
+            original.receivedImage == nil && original.screenCheckpoint == checkpoint
+    }
+    #endif
 
     @ViewBuilder private var viewer: some View {
         if let screen {
@@ -75,6 +122,10 @@ struct RegisteredPeerScreenContent: View {
     }
 
     private func openAgain() {
+        #if os(iOS)
+        suspendedScreen = nil
+        reloadIfStalled = nil
+        #endif
         if let screen { model.closeRegisteredScreen(screen) }
         screen = nil
         failure = nil

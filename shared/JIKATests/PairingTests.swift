@@ -449,6 +449,45 @@ final class PairingTests: XCTestCase {
         XCTAssertThrowsError(try second.readAnswer(duplicate, for: secondOffer.id)) {
             XCTAssertEqual($0 as? PairingIdentity.ConnectionRejectionReason, .alreadyConnected)
         }
+        let resume = try first.makeOffer(sdp: "return", replacing: firstOffer.id)
+        let handoff = try receiver.readOffer(resume.token)
+        XCTAssertTrue(handoff.supportsHostStop)
+        XCTAssertEqual(handoff.replacing, firstOffer.id)
+        let ended = try receiver.makeConnectionRejection(id: handoff.id, deadline: handoff.deadline, reason: .endedByHost)
+        XCTAssertThrowsError(try first.readAnswer(ended, for: resume.id)) {
+            XCTAssertEqual($0 as? PairingIdentity.ConnectionRejectionReason, .endedByHost)
+        }
+    }
+
+    @MainActor
+    func testIncrementalCandidatesBindDirectionPairingOfferAndSequence() throws {
+        let caller = try identity(), mac = try identity()
+        try caller.pair(with: mac.pairingCode)
+        try mac.pair(with: caller.pairingCode)
+        let offer = try caller.makeOffer(sdp: "v=0")
+        _ = try mac.readOffer(offer.token)
+        let answer = try mac.makeAnswer(sdp: "v=0", for: offer.id)
+        _ = try caller.readAnswer(answer, for: offer.id)
+        let reader = try mac.candidateExchange(session: offer.id, peer: caller.fingerprint)
+        let writer = try caller.candidateExchange(session: offer.id, peer: mac.fingerprint)
+        let another = try mac.candidateExchange(session: UUID(), peer: caller.fingerprint)
+        let first = try writer.seal("candidate-one"), second = try writer.seal("candidate-two")
+        XCTAssertTrue(first.hasPrefix("PLI1."))
+        XCTAssertFalse(first.contains("candidate-one"))
+        XCTAssertThrowsError(try writer.open(first))
+        XCTAssertThrowsError(try another.open(first))
+        XCTAssertThrowsError(try reader.open(second))
+        XCTAssertThrowsError(try reader.open(offer.token))
+        XCTAssertEqual(try reader.open(first), "candidate-one")
+        XCTAssertThrowsError(try reader.open(first))
+        XCTAssertEqual(try reader.open(second), "candidate-two")
+        XCTAssertEqual(try writer.open(reader.seal("return")), "return")
+        XCTAssertThrowsError(try writer.seal(String(repeating: "a", count: 6001)))
+        let late = try writer.seal("late")
+        try mac.forgetPeer(caller.fingerprint, announceToAccount: false)
+        try mac.pair(with: caller.pairingCode)
+        XCTAssertThrowsError(try reader.open(late))
+        XCTAssertThrowsError(try reader.seal("forgotten"))
     }
 
     @MainActor

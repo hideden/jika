@@ -8,30 +8,69 @@ enum JIKAProtocolSDP {
     private static let offerAttribute = "a=x-jika-supported-protocol-versions"
     private static let answerAttribute = "a=x-jika-protocol-version"
     private static let replacesAttribute = "a=x-jika-replaces"
+    private static let hostStopAttribute = "a=x-jika-supports-host-stop"
 
     /// Kept inside the signed Offer. Earlier hosts ignore this optional SDP attribute.
     static func registeredOffer(_ sdp: String, supported: [Int], replacing previous: UUID?) throws -> String {
         guard let previous else { return try offer(sdp, supported: supported) }
         let field = replacesAttribute + ":" + previous.uuidString
         // Older hosts count unknown attributes towards the normal WebRTC SDP limit.
+        // Never let an automatic return lose its ID and look like a new manual connection.
         guard sdp.utf8.count + field.utf8.count + 2 <= maximumSDPBytes else {
-            return try offer(sdp, supported: supported)
+            throw JIKAProtocolVersion.Failure.invalidNegotiation
         }
-        return try offer(adding(field, to: sdp), supported: supported)
+        var description = try adding(field, to: sdp)
+        // A legacy viewer only understands the original two refusal codes. Advertise
+        // the new code only on handoffs, inside the authenticated session description.
+        if description.utf8.count + hostStopAttribute.utf8.count + 2 <= maximumSDPBytes {
+            description = try adding(hostStopAttribute, to: description)
+        }
+        return try offer(description, supported: supported)
     }
 
-    static func readRegisteredOffer(_ sdp: String) throws -> (sdp: String, supported: [Int]?, replacing: UUID?) {
+    static func readRegisteredOffer(_ sdp: String) throws
+        -> (sdp: String, supported: [Int]?, replacing: UUID?, supportsHostStop: Bool) {
         let decoded = try readOffer(sdp)
         let (mediaStart, field) = try inspect(decoded.sdp, matching: [replacesAttribute])
-        guard let field else { return (decoded.sdp, decoded.supported, nil) }
+        guard let field else { return (decoded.sdp, decoded.supported, nil, false) }
         let prefix = replacesAttribute + ":"
         guard field.line.hasPrefix(prefix), mediaStart.map({ field.range.location < $0 }) ?? true,
               let previous = UUID(uuidString: String(field.line.dropFirst(prefix.count))) else {
             throw JIKAProtocolVersion.Failure.invalidNegotiation
         }
-        let description = (decoded.sdp as NSString).replacingCharacters(in: field.range, with: "")
+        var description = (decoded.sdp as NSString).replacingCharacters(in: field.range, with: "")
+        let (media, capability) = try inspect(description, matching: [hostStopAttribute])
+        if let capability {
+            guard capability.line == hostStopAttribute, media.map({ capability.range.location < $0 }) ?? true else {
+                throw JIKAProtocolVersion.Failure.invalidNegotiation
+            }
+            description = (description as NSString).replacingCharacters(in: capability.range, with: "")
+        }
         guard !description.isEmpty else { throw JIKAProtocolVersion.Failure.invalidNegotiation }
-        return (description, decoded.supported, previous)
+        return (description, decoded.supported, previous, capability != nil)
+    }
+
+    private static let resume = "a=x-jika-resume"
+
+    enum ResumePath: String, CaseIterable {
+        case host, srflx
+    }
+
+    /// Optional, authenticated capability for APNs and iCloud only. A receiver
+    /// that has not advertised support is never asked to replace a pending call.
+    static func advertisingResume(_ sdp: String, path: ResumePath?) throws -> String {
+        try adding(resume + ":1" + (path.map { " " + $0.rawValue } ?? ""), to: sdp)
+    }
+
+    static func readResume(_ sdp: String) throws -> (sdp: String, supported: Bool, path: ResumePath?) {
+        let (media, field) = try inspect(sdp, matching: [resume])
+        guard let field else { return (sdp, false, nil) }
+        let prefix = resume + ":1"
+        let path = ResumePath.allCases.first { field.line == prefix + " " + $0.rawValue }
+        guard let media, field.range.location < media, field.line == prefix || path != nil else {
+            throw JIKAProtocolVersion.Failure.invalidNegotiation
+        }
+        return ((sdp as NSString).replacingCharacters(in: field.range, with: ""), true, path)
     }
 
     static func offer(_ sdp: String, supported: [Int]) throws -> String {

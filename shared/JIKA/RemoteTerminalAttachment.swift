@@ -16,6 +16,9 @@ final class RemoteTerminalAttachment: ObservableObject {
     @Published private(set) var appearance: TerminalAppearance?
     @Published private var sizeControl: SizeControl?
     private(set) var id: UUID?
+    private(set) var displayTimeoutID: UUID?
+    private(set) var outputSuspended = false
+    private var resumingDisplayID: UUID?
     private var usesOutputFlow = false
     private var grid = (columns: 80, rows: 24)
     private var stableGrid: (columns: Int, rows: Int)?
@@ -39,16 +42,53 @@ final class RemoteTerminalAttachment: ObservableObject {
     func open(_ tabID: UUID) {
         guard self.tabID != tabID || id == nil else { return }
         detach()
-        display.reset()
         self.tabID = tabID
+        beginDisplay(for: tabID)
+    }
+
+    // A suspended display keeps its shell and grid. The old ID remains valid for
+    // close/revocation, but input is disabled until the Mac confirms the new ID.
+    func suspendOutput() {
+        guard usesOutputFlow, state == .active, let id, session?.supportsDisplayResume == true else { return }
+        pendingResize?.cancel()
+        display.cancelImagePaste()
+        display.onOutputConsumed = nil
+        outputSuspended = true
+        state = .opening
+        GuestDiagnostics.record("viewer.terminal.suspend-request")
+        send(.suspendOutput(id: id))
+    }
+
+    func resumeOutput() {
+        guard outputSuspended, let id, let tabID else { return }
+        outputSuspended = false
+        usesOutputFlow = false
+        resumingDisplayID = id
+        beginDisplay(for: tabID, resuming: id)
+    }
+
+    private func beginDisplay(for tabID: UUID, resuming previous: UUID? = nil) {
         let id = UUID()
         self.id = id
         state = .opening
-        display.setGrid(columns: grid.columns, rows: grid.rows)
-        send(.openTab(id: id, tabID: tabID, columns: grid.columns, rows: grid.rows,
-                      supportsSharedSize: true, supportsOutputFlow: true))
+        if let previous {
+            GuestDiagnostics.record("viewer.terminal.resume-request")
+            send(.resumeOutput(id: previous, newID: id))
+        } else {
+            display.reset()
+            display.setGrid(columns: grid.columns, rows: grid.rows)
+            send(.openTab(id: id, tabID: tabID, columns: grid.columns, rows: grid.rows,
+                          supportsSharedSize: true, supportsOutputFlow: true))
+        }
         openTimeout = Task { [weak self] in
-            do { try await Task.sleep(for: .seconds(12)) } catch { return }
+            do {
+                try await Task.sleep(for: .seconds(12))
+                // WebKit may report route loss just after we sent resumeOutput.
+                // Its ordered queue gets one ICE recovery window plus the final probe.
+                if previous != nil, self?.session?.transport.isRecoveringRoute == true {
+                    try await Task.sleep(for: .seconds(35))
+                }
+            } catch { return }
             guard let self, self.id == id, state == .opening else { return }
             detach()
             state = .closed(L("terminal.mac.response.timeout"))
@@ -60,6 +100,9 @@ final class RemoteTerminalAttachment: ObservableObject {
         openTimeout = nil
         if let id, sendClose { send(.close(id: id)) }
         id = nil
+        displayTimeoutID = nil
+        outputSuspended = false
+        resumingDisplayID = nil
         if appearance != nil { appearance = nil }
         usesOutputFlow = false
         display.onOutputConsumed = nil
@@ -82,13 +125,25 @@ final class RemoteTerminalAttachment: ObservableObject {
     func receive(_ frame: TerminalFrame) -> Bool {
         guard let id else { return false }
         switch frame {
-        case .opened(id) where state == .opening:
+        case .opened(id) where state == .opening && !outputSuspended && resumingDisplayID == nil:
             GuestDiagnostics.record("viewer.terminal.opened")
             openTimeout?.cancel()
             state = .active
         case let .appearance(candidate, profile) where candidate == id && session?.remoteTerminalAllowed == true:
             if appearance != profile { appearance = profile }
-        case .outputFlow(id) where state == .opening && !usesOutputFlow:
+        case .outputFlow(id, let preservesDisplay) where state == .opening && !usesOutputFlow:
+            if resumingDisplayID != nil {
+                resumingDisplayID = nil
+                // The host sends the current grid before the snapshot. An idle
+                // terminal can keep its entire scrollback and scroll position.
+                if preservesDisplay == true {
+                    GuestDiagnostics.record("viewer.terminal.display-reused")
+                } else {
+                    GuestDiagnostics.record("viewer.terminal.display-refresh")
+                    display.reset()
+                    renderGrid()
+                }
+            }
             usesOutputFlow = true
             display.onOutputConsumed = { [weak self] count in
                 guard let self, self.id == id, usesOutputFlow else { return }
@@ -108,8 +163,14 @@ final class RemoteTerminalAttachment: ObservableObject {
                 lastSharedViewport = canResize && shared ? display.measuredStableGrid ?? stableGrid : nil
                 renderGrid()
             }
-        case let .ended(candidate, reason) where candidate == id:
+        // The original display can time out before a late suspend request reaches
+        // the host. Accept its queued end only until the replacement is confirmed.
+        case let .ended(candidate, reason) where candidate == id || candidate == resumingDisplayID:
             detach(sendClose: false)
+            if reason == TerminalFrame.displayTimeout {
+                GuestDiagnostics.record("viewer.terminal.display-timeout")
+                displayTimeoutID = candidate
+            }
             state = .closed(TerminalFrame.localizedEndReason(reason))
         default:
             return false
@@ -162,7 +223,7 @@ final class RemoteTerminalAttachment: ObservableObject {
     }
 
     private func renderGrid() {
-        guard let grid = acknowledgedGrid else { return }
+        guard resumingDisplayID == nil, let grid = acknowledgedGrid else { return }
         let shared = sizeControl.map { $0.shared || !$0.canResize } ?? false
         display.setGrid(columns: grid.columns, rows: grid.rows, sharedViewport: shared)
     }

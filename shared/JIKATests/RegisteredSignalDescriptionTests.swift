@@ -105,6 +105,7 @@ final class RegisteredSignalDescriptionTests: XCTestCase {
         let wire = try JIKAProtocolSDP.registeredOffer(sdp, supported: [1], replacing: previous)
         let current = try JIKAProtocolSDP.readRegisteredOffer(wire)
         XCTAssertEqual(current.replacing, previous)
+        XCTAssertTrue(current.supportsHostStop)
         XCTAssertEqual(current.sdp, sdp)
         XCTAssertEqual(current.supported, [1])
         // The v1 reader strips only version negotiation and leaves other SDP attributes for WebRTC.
@@ -112,6 +113,22 @@ final class RegisteredSignalDescriptionTests: XCTestCase {
         XCTAssertTrue(legacy.sdp.contains("a=x-jika-replaces:" + previous.uuidString))
         XCTAssertEqual(legacy.supported, [1])
         let field = "a=x-jika-replaces:" + previous.uuidString + "\r\n"
+        let old = try JIKAProtocolSDP.readRegisteredOffer(field + sdp)
+        XCTAssertFalse(old.supportsHostStop)
+        XCTAssertEqual(old.replacing, previous)
+        let support = "a=x-jika-supports-host-stop\r\n"
+        XCTAssertThrowsError(try JIKAProtocolSDP.readRegisteredOffer(field + support + support + sdp))
+        XCTAssertThrowsError(try JIKAProtocolSDP.readRegisteredOffer(field + sdp + support))
+        XCTAssertFalse(try JIKAProtocolSDP.readRegisteredOffer(JIKAProtocolSDP.registeredOffer(
+            sdp, supported: [1], replacing: nil)).supportsHostStop)
+        let full = String(repeating: "a", count: JIKAProtocolSDP.maximumSDPBytes - field.utf8.count)
+        let limited = try JIKAProtocolSDP.readRegisteredOffer(
+            JIKAProtocolSDP.registeredOffer(full, supported: [1], replacing: previous))
+        XCTAssertEqual(limited.replacing, previous)
+        XCTAssertFalse(limited.supportsHostStop, "The handoff ID takes precedence over the optional reason code")
+        XCTAssertEqual(limited.sdp, full)
+        XCTAssertThrowsError(try JIKAProtocolSDP.registeredOffer(full + "a", supported: [1], replacing: previous))
+        XCTAssertNoThrow(try JIKAProtocolSDP.registeredOffer(full + "a", supported: [1], replacing: nil))
         XCTAssertThrowsError(try JIKAProtocolSDP.readRegisteredOffer(field + field + sdp))
         XCTAssertThrowsError(try JIKAProtocolSDP.readRegisteredOffer(sdp + field))
         XCTAssertThrowsError(try JIKAProtocolSDP.readRegisteredOffer("a=x-jika-replaces:other\r\n" + sdp))

@@ -109,7 +109,10 @@ struct ContentView: View {
         .onChange(of: appLock.isShielded || scenePhase == .background) { _, shielded in
             if shielded { presenter.dismiss() }
         }
-        .onAppear { lifecycle.observeGuests(guests) }
+        .onAppear {
+            lifecycle.appLock = appLock
+            lifecycle.observeGuests(guests)
+        }
         .onReceive(connections.terminalAlertTaps) { _ in
             followPendingAlert()
         }
@@ -239,11 +242,12 @@ private struct PhonePeerDetail: View {
 
     private var waitingToReconnect: Bool {
         connections.retryingVisibleToolFor == link.id &&
-            (model.phase == .idle || model.connectionRejectionReason == .alreadyConnected)
+            (model.phase == .idle || model.connectionRejectionReason == .alreadyConnected ||
+             (model.phase == .ended && model.transport.connectionWasInterrupted))
     }
 
     private var progressStatus: String {
-        if model.usesLocalSignaling { return model.statusText }
+        if model.usesLocalSignaling || model.usesServerSignaling { return model.statusText }
         return (model.usesPushSignaling ? model.pushStatus : model.cloudStatus) ?? model.statusText
     }
 
@@ -614,6 +618,7 @@ struct PhoneRegisteredDeviceSettings: View {
 
     var body: some View {
         Form {
+            PeerConnectionRoutes(connections: connections, fingerprint: fingerprint)
             if let registration = connections.setup.mcpRegistration(for: fingerprint) {
                 Section {
                     PeerPresentationPreferences(registration: registration, defaults: connections.setup.cloudPreferences)

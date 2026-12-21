@@ -8,6 +8,7 @@ final class PhoneConnectionLifecycle {
     typealias BeginActivity = @MainActor (@escaping Expiration) -> UIBackgroundTaskIdentifier
 
     private let connections: OutgoingConnections
+    weak var appLock: PhoneAppLock?
     private let inactiveHandoffDuration: Duration
     private let beginActivity: BeginActivity
     private let endActivity: @MainActor (UIBackgroundTaskIdentifier) -> Void
@@ -82,13 +83,17 @@ final class PhoneConnectionLifecycle {
 
     // Scene activation can precede the matching UIApplication notification on a background launch.
     func becameActive() {
+        // Always return UIKit's assertion promptly. If Face ID is still covering
+        // the scene, ContentView calls us again after successful authentication.
+        defer {
+            if appLock?.isShielded != true { connections.clientDidBecomeActive() }
+        }
         guard leavingForeground else { return }
         leavingForeground = false
         requestedThisTransition = false
         releasedWhileInactive = false
         releaseActivity()
         inBackground = false
-        connections.clientDidBecomeActive()
     }
 
     // Model publishers fire before the write. Coalesce notifications until their values are current.
@@ -117,6 +122,7 @@ final class PhoneConnectionLifecycle {
         let attempt = generation
         activityID = beginActivity { [weak self] in
             guard let self, self.generation == attempt else { return }
+            GuestDiagnostics.record("viewer.background-task.expired")
             self.releaseActivity()
         }
         guard activityID != .invalid else { return }

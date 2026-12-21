@@ -330,6 +330,52 @@ final class APNSGatewayTests: XCTestCase {
         }
     }
 
+    func testLivePushSetupRequiresTheSameRegisteredSessionPeerAndDirection() throws {
+        let host = try device(), caller = try device(), unrelated = try device()
+        let revision = UUID()
+        try host.pairByInvitation(with: caller.pairingCode, revision: revision, direction: .incoming)
+        try caller.pairByInvitation(with: host.pairingCode, revision: revision, direction: .outgoing)
+        let offer = try caller.makeOffer(sdp: "offer")
+        _ = try host.readOffer(offer.token)
+        let response = try host.makeAnswer(sdp: "answer", for: offer.id)
+        _ = try caller.readAnswer(response, for: offer.id)
+        let keys = try XCTUnwrap(host.verifiedSignalingKeys)
+        let registration = try XCTUnwrap(host.browserDataStoreIdentifier(for: caller.fingerprint))
+        let code = try host.connectedPeerCode(keys, registration: registration, outgoing: false)
+        XCTAssertEqual(code, caller.pairingCode)
+        XCTAssertThrowsError(try host.connectedPeerCode(keys, registration: registration, outgoing: true))
+        XCTAssertThrowsError(try host.connectedPeerCode(keys, registration: UUID(), outgoing: false))
+        typealias Setup = APNSGateway.ConnectedSetup
+        let current = Setup(offer: offer.id, challenge: UUID(), request: UUID())
+        let viewer: KeyExchangeBridge.Registration = (phoneToken, "sandbox", APNSGateway.phoneTopic)
+        let receiver: KeyExchangeBridge.Registration = (macToken, "production", APNSGateway.App.mac.rawValue)
+        let request = try current.seal(by: caller, to: host.pairingCode, local: viewer, repliesOnly: true)
+        XCTAssertFalse(request.contains(phoneToken))
+        let incoming = try current.open(request, by: host, from: code, local: receiver, hosting: true)
+        XCTAssertEqual(try incoming.direction, .incoming)
+        XCTAssertEqual(incoming.gatewayURL, try APNSGateway.endpointURL(APNSGateway.serviceURL(for: "sandbox")))
+        let reply = try current.seal(by: host, to: code, local: receiver, repliesOnly: false)
+        let outgoing = try current.open(reply, by: caller, from: host.pairingCode, local: viewer, hosting: false)
+        XCTAssertEqual(try outgoing.direction, .outgoing)
+        XCTAssertEqual(outgoing.gatewayURL, try APNSGateway.endpointURL(APNSGateway.serviceURL(for: "production")))
+        XCTAssertTrue(outgoing.matchesLocal(token: phoneToken, environment: "sandbox"))
+        for old in [Setup(offer: UUID(), challenge: current.challenge, request: current.request),
+                    Setup(offer: offer.id, challenge: UUID(), request: current.request),
+                    Setup(offer: offer.id, challenge: current.challenge, request: UUID())] {
+            XCTAssertThrowsError(try old.open(request, by: host, from: code, local: receiver, hosting: true))
+            XCTAssertThrowsError(try old.open(reply, by: caller, from: host.pairingCode, local: viewer, hosting: false))
+        }
+        XCTAssertThrowsError(try current.open(reply, by: caller, from: unrelated.pairingCode, local: viewer, hosting: false))
+        XCTAssertThrowsError(try current.open(request, by: host, from: code, local: receiver, hosting: false))
+        XCTAssertThrowsError(try current.open(request + "X", by: host, from: code, local: receiver, hosting: true))
+        XCTAssertThrowsError(try current.seal(by: caller, to: host.pairingCode, local: viewer, repliesOnly: false))
+        try host.forgetPeer(caller.fingerprint, announceToAccount: true)
+        XCTAssertThrowsError(try host.connectedPeerCode(keys, registration: registration, outgoing: false))
+        XCTAssertThrowsError(try host.pairByInvitation(with: code, revision: revision, direction: .incoming))
+        try host.pairByInvitation(with: code, revision: UUID(), direction: .incoming)
+        XCTAssertThrowsError(try host.connectedPeerCode(keys, registration: registration, outgoing: false))
+    }
+
     func testEnrollmentGrantMustMatchTheInvitingHostAndRoundTripsThroughStorage() throws {
         let host = try device(), client = try device(), another = try device()
         let invite = try KeyExchangeBridge.makeInvite(identity: host, token: macToken, environment: "production",
@@ -419,12 +465,24 @@ final class APNSGatewayTests: XCTestCase {
     }
 
     func testBilateralQRRegistersBothPeersByPushAndIgnoresSpoofedOrLateReplies() async throws {
+        try await exerciseBilateralQR(exchangeEnabled: true)
+    }
+
+    func testBilateralQRWorksWithExchangeServerAndICloudDisabled() async throws {
+        try await exerciseBilateralQR(exchangeEnabled: false)
+    }
+
+    private func exerciseBilateralQR(exchangeEnabled: Bool) async throws {
         let macEnvironment = APNSGateway.macTopic == APNSGateway.App.mac.rawValue ? "production" : "sandbox"
         let inviteURL = try APNSGateway.serviceURL(for: macEnvironment) + "/exchange/notify"
         let macKey = try device(), phoneKey = try device()
         let service = "jika.tests.bilateral." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: service))
         defer { defaults.removePersistentDomain(forName: service) }
+        if !exchangeEnabled {
+            ConnectionRoute.signaling.setEnabled(false, in: defaults)
+            ConnectionRoute.icloud.setEnabled(false, in: defaults)
+        }
         let macRoutes = TestPushRoutes(), phoneRoutes = TestPushRoutes()
         weak var recipient: SessionModel?
         var replyPayload: [String: Any] = [:]
@@ -474,6 +532,10 @@ final class APNSGatewayTests: XCTestCase {
             await mac.receiveRegistrationNotice(delivered)
             if !mac.registrationComplete { throw APNSGatewayError.invalidResponse }
         })
+        if !exchangeEnabled {
+            XCTAssertFalse(mac.canRegisterByHandshake)
+            XCTAssertFalse(phone.canRegisterByHandshake)
+        }
         recipient = phone
         mac.updatePushDeviceToken(Data(repeating: 0xb7, count: 32), environment: macEnvironment)
         phone.updatePushDeviceToken(Data(repeating: 0x4a, count: 32), environment: "sandbox")

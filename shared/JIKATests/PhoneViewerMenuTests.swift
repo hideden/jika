@@ -33,10 +33,10 @@ final class PhoneViewerMenuTests: XCTestCase {
 
         let methods = Form { ConnectionRouteSettings(model: model) }.defaultAppStorage(defaults)
         let methodRows = try await renderedRows(methods, height: 600, named: "Connection methods")
-        for phrase in ["pushnotifications", "guestconnection", "appleaccount"] {
+        for phrase in ["pushnotifications", "exchangeserver", "guestconnection", "appleaccount"] {
             XCTAssertTrue(letters(methodRows).contains(phrase), methodRows.description)
         }
-        XCTAssertFalse(letters(methodRows).contains("apns"), methodRows.description)
+        XCTAssertTrue(letters(methodRows).contains("apns"), methodRows.description)
 
         let direct = Form { LANConnectionSettings { EmptyView() } }
         let directRows = try await renderedRows(direct, height: 420, named: "Direct connection on Wi-Fi")
@@ -47,6 +47,227 @@ final class PhoneViewerMenuTests: XCTestCase {
         if !LANConnectionMonitor.shared.rules.isEnabled {
             XCTAssertFalse(letters(directRows).contains("ssid"), directRows.description)
         }
+    }
+
+    func testConnectButtonsKeepOneTrailingEdgeAcrossDifferentRoutes() async throws {
+        let suite = "JIKA.PhoneRouteAlignment." + UUID().uuidString
+        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { prefs.removePersistentDomain(forName: suite) }
+        for route in ConnectionRoute.allCases { route.setEnabled(route == .lan || route == .apns, in: prefs) }
+        func device(_ byte: UInt8) throws -> PairingIdentity {
+            try PairingIdentity(keyMaterial: Data(repeating: byte, count: 64), defaults: prefs, now: Date.init)
+        }
+        let phone = try device(2), pushMac = try device(3), lanMac = try device(4)
+        for (mac, name) in [(pushMac, "Home MacBook"), (lanMac, "Studio Mac Pro")] {
+            try phone.pair(with: mac.pairingCode, handshakeDirection: .outgoing)
+            prefs.set(name, forKey: "cloudConnection.v1.phone.deviceName." + mac.fingerprint)
+        }
+        let routes = TestPushRoutes()
+        let model = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: prefs, pushRouteStore: routes)
+        model.updatePushDeviceToken(Data(repeating: 5, count: 32))
+        let setup = APNSGateway.ConnectedSetup(offer: UUID(), challenge: UUID(), request: UUID())
+        let sealed = try setup.seal(by: pushMac, to: phone.pairingCode,
+                                    local: (String(repeating: "06", count: 32), "sandbox", APNSGateway.macTopic),
+                                    repliesOnly: false)
+        try routes.save(setup.open(sealed, by: phone, from: pushMac.pairingCode,
+                                   local: XCTUnwrap(model.registrationPushDestination), hosting: false))
+        let connections = OutgoingConnections(setup: model, localDiscovery: .init(availableRoutes: { [] },
+            connect: { _, _ in XCTFail("No network request while displaying the rows"); return false }))
+        XCTAssertEqual(model.routeState(.apns, for: pushMac.fingerprint), .configured)
+        XCTAssertEqual(model.routeState(.apns, for: lanMac.fingerprint), .notSetUp)
+        let home = PhoneDeviceHome(connections: connections, guests: OutgoingGuests(preferences: prefs),
+                                   addMac: { _ in }, openGuestExchange: { _ in }, showPeer: { _, _ in }, showGuest: { _, _ in })
+            .defaultAppStorage(prefs)
+        let language = Bundle.main.preferredLocalizations.first ?? "en"
+        for (width, size) in [(320, DynamicTypeSize.large), (375, .large), (384, .large),
+                              (430, .large), (384, .accessibility1)] {
+            let title = "Mixed routes \(width)" + (size.isAccessibilitySize ? " large text" : "")
+            let shot = try await capture(home, height: size.isAccessibilitySize ? 920 : 520, named: title,
+                                         language: language, width: CGFloat(width), typeSize: size)
+            let buttons = try primaryButtonFrames(shot)
+            XCTAssertEqual(buttons.count, 2, "\(title): \(buttons)")
+            if buttons.count == 2 {
+                XCTAssertEqual(buttons[0].maxX, buttons[1].maxX, accuracy: 1, title)
+                XCTAssertGreaterThan(buttons[0].maxX, CGFloat(width) - 100, title)
+                if width >= 375 && !size.isAccessibilitySize {
+                    XCTAssertLessThan(buttons[1].midY - buttons[0].midY, 100, title)
+                }
+            }
+        }
+    }
+
+    func testRegistrationCodePanelsUseTheSameLayout() async throws {
+        let deadline = Date().addingTimeInterval(290)
+        let endpoint = try XCTUnwrap(URL(string: "wss://example.org/exchange"))
+        func sheet(exchange: Bool, approved: Bool = false) -> some View {
+            PhoneQRExchangeSheet(title: L("device.add.mac"), onClose: {}) {
+                RegistrationFingerprintPanel(code: "4826 3597 6842 7236 4985 2476",
+                    localFingerprint: String(repeating: "1A", count: 16),
+                    peerFingerprint: String(repeating: "2B", count: 16),
+                    hosting: false, deadline: deadline, approved: approved,
+                    exchange: exchange ? .init(endpoint: endpoint, setsUpPush: true) : nil,
+                    confirm: { XCTFail("Unexpected approval") }, cancel: {})
+                    .foregroundStyle(JIKAStyle.ink)
+            }
+            .padding(.top, 12)
+            .background(JIKAStyle.canvas)
+            .tint(JIKAStyle.accent)
+        }
+        let language = Bundle.main.preferredLocalizations.first ?? "en"
+        let legacy = try await capture(sheet(exchange: false), height: 750, named: "Legacy registration",
+                                       language: language, width: 384)
+        let server = try await capture(sheet(exchange: true), height: 750, named: "Exchange registration",
+                                       language: language, width: 384)
+        let actions = try primaryButtonFrames(server)
+        XCTAssertEqual(actions.count, 1)
+        XCTAssertEqual(actions, try primaryButtonFrames(legacy))
+        XCTAssertGreaterThan(try XCTUnwrap(actions.first).width, 320)
+        let waiting = try await capture(sheet(exchange: true, approved: true), height: 750, named: "Exchange waiting",
+                                        language: language, width: 384)
+        XCTAssertTrue(try primaryButtonFrames(waiting).isEmpty)
+    }
+
+    // Read solid accent-filled buttons at point resolution, ignoring text, dots and small icons.
+    private func primaryButtonFrames(_ image: UIImage) throws -> [CGRect] {
+        let cg = try XCTUnwrap(image.cgImage)
+        let (width, height) = (Int(image.size.width), Int(image.size.height))
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        try pixels.withUnsafeMutableBytes { data in
+            let context = try XCTUnwrap(CGContext(data: data.baseAddress, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.draw(cg, in: CGRect(x: 0, y: 0, width: width, height: height))
+        }
+        var frames = [CGRect](), frame = CGRect.null
+        for y in 0..<height {
+            var count = 0, first = width, last = 0
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                if pixels[i + 1] > 185 && pixels[i] < 160 && pixels[i + 2] < 170 {
+                    count += 1
+                    first = min(first, x)
+                    last = x
+                }
+            }
+            if count > 16 {
+                frame = frame.union(CGRect(x: first, y: y, width: last - first + 1, height: 1))
+            } else if !frame.isNull {
+                if frame.height > 20 { frames.append(frame) }
+                frame = .null
+            }
+        }
+        return frames
+    }
+
+    func testRegisteredMacKeepsItsConnectButtonAndExplainsUnconfiguredPush() async throws {
+        let name = "JIKA.PhonePairedRoutes." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        for route in ConnectionRoute.allCases { route.setEnabled(route == .apns || route == .lan, in: defaults) }
+        var rules = LANConnectionRules.load(from: defaults)
+        XCTAssertTrue(rules.addSSID("Example"))
+        rules.save(in: defaults)
+        let phone = try PairingIdentity(keyMaterial: Data(repeating: 5, count: 64), defaults: defaults, now: Date.init)
+        let host = try PairingIdentity(keyMaterial: Data(repeating: 6, count: 64), defaults: defaults, now: Date.init)
+        try phone.pair(with: host.pairingCode, handshakeDirection: .outgoing)
+        defaults.set("Studio Mac", forKey: "cloudConnection.v1.phone.deviceName." + host.fingerprint)
+        let model = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: defaults, pushRouteStore: TestPushRoutes())
+        let discovery = OutgoingConnections.LocalDiscovery(availableRoutes: { [] }, connect: { _, _ in
+            XCTFail("Rendering the list must not browse the network")
+            return false
+        })
+        let connections = OutgoingConnections(setup: model, localDiscovery: discovery)
+        let home = NavigationStack {
+            PhoneDeviceHome(connections: connections, guests: OutgoingGuests(preferences: defaults),
+                            addMac: { _ in }, openGuestExchange: { _ in }, showPeer: { _, _ in }, showGuest: { _, _ in })
+        }.defaultAppStorage(defaults)
+        let rows = try await renderedRows(home, height: 580, named: "Paired phone LAN recheck")
+        XCTAssertTrue(rows.joined().lowercased().filter(\.isLetter).contains("studiomac"), rows.description)
+        XCTAssertTrue(rows.contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == "connect" }, rows.description)
+        XCTAssertFalse(rows.joined().lowercased().contains("offline"))
+        XCTAssertTrue(connections.canConnect(to: host.fingerprint))
+        let details = NavigationStack {
+            PhoneRegisteredDeviceSettings(connections: connections, name: "Studio Mac", fingerprint: host.fingerprint)
+        }.defaultAppStorage(defaults)
+        let settings = try await renderedRows(details, height: 780, named: "Paired phone connection methods")
+        let words = settings.joined().lowercased().filter(\.isLetter)
+        for expected in ["exchangeserver", "pushnotifications", "icloud", "localnetwork"] {
+            XCTAssertTrue(words.contains(expected), settings.description)
+        }
+        XCTAssertTrue(words.contains("automatically"), settings.description)
+
+        ConnectionRoute.apns.setEnabled(false, in: defaults)
+        ConnectionRoute.lan.setEnabled(false, in: defaults)
+        let disabled = try await renderedRows(home, height: 580, named: "Paired phone all methods off")
+        XCTAssertTrue(disabled.joined().lowercased().filter(\.isLetter).contains("studiomac"), disabled.description)
+        XCTAssertFalse(disabled.joined().lowercased().contains("offline"))
+        XCTAssertFalse(disabled.contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == "connect" }, disabled.description)
+        XCTAssertEqual(connections.targets.filter(\.registered).map(\.id), [host.fingerprint])
+        XCTAssertFalse(connections.canConnect(to: host.fingerprint))
+        ConnectionRoute.lan.setEnabled(true, in: defaults)
+        XCTAssertTrue(connections.canConnect(to: host.fingerprint))
+    }
+
+    func testUnpairedPhoneCanSelectAHandshakeServerWithAppleRoutesOff() async throws {
+        let name = "JIKA.PhoneHandshakeSettings." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        for route in ConnectionRoute.allCases { route.setEnabled(route == .signaling, in: defaults) }
+        let phone = try PairingIdentity(keyMaterial: Data(repeating: 3, count: 64), defaults: defaults, now: Date.init)
+        let model = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: defaults, pushRouteStore: TestPushRoutes())
+        try model.selectExchangeServer(.custom)
+        XCTAssertTrue(model.canRegisterByHandshake)
+        XCTAssertFalse(model.canSetUpPush)
+        let view = Form { SignalingSettings(model: model) }.defaultAppStorage(defaults)
+        let rows = try await renderedRows(view, height: 600, named: "First pairing on phone")
+        let labels = rows.joined().lowercased().filter(\.isLetter)
+        XCTAssertTrue(labels.contains("jikaexchangeserver"), rows.description)
+        XCTAssertTrue(labels.contains("customexchangeserver"), rows.description)
+        XCTAssertTrue(labels.contains("serverurl"), rows.description)
+        XCTAssertTrue(labels.contains("saveurl"), rows.description)
+        XCTAssertTrue(labels.contains("invitation"), rows.description)
+        try model.saveCustomExchangeServer(SignalingServer.endpoint("home.example.org"))
+        let configured = try await renderedRows(view, height: 600, named: "Saved custom URL on phone")
+        XCTAssertTrue(configured.joined().lowercased().filter(\.isLetter).contains("homeexampleorg"), configured.description)
+        let sheet = HandshakeSheet(model: model, hosting: false).defaultAppStorage(defaults)
+        let join = try await renderedRows(sheet, height: 620, named: "Join private Mac on phone")
+        let text = join.joined().lowercased().filter(\.isLetter)
+        XCTAssertTrue(text.contains("homeexampleorg"), join.description)
+        XCTAssertTrue(text.contains("scan"), join.description)
+        XCTAssertTrue(phone.registeredPeerFingerprints.isEmpty)
+        XCTAssertNil(model.handshakeRegistration)
+    }
+
+    func testSignalingSettingsShowSavedServerAndAddAction() async throws {
+        let name = "JIKA.PhoneServerSettings." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        XCTAssertTrue(ConnectionRoute.signaling.isEnabled(in: defaults))
+        let phone = try PairingIdentity(keyMaterial: Data(repeating: 1, count: 64), defaults: defaults, now: Date.init)
+        let mac = try PairingIdentity(keyMaterial: Data(repeating: 2, count: 64), defaults: defaults, now: Date.init)
+        try phone.pair(with: mac.pairingCode)
+        let model = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: defaults, pushRouteStore: TestPushRoutes())
+        XCTAssertTrue(model.signalBook.usesOfficial)
+        let privacy = Form { SignalingSettings(model: model, showsPrivacy: true) }.defaultAppStorage(defaults)
+        let details = try await renderedRows(privacy, height: 710, named: "Exchange privacy on phone")
+        let text = details.joined().lowercased().filter(\.isLetter)
+        XCTAssertTrue(text.contains("jikaexchangeserver"), details.description)
+        XCTAssertTrue(text.contains("cloudflare"), details.description)
+        XCTAssertTrue(text.contains("privacypolicy"), details.description)
+        let card = try SignalingCard(identity: mac, endpoint: SignalingServer.endpoint("signal.example.org"), key: .init())
+        try model.saveCustomExchangeServer(card.endpoint)
+        try model.saveSignalDestination(code: card.encode(by: mac))
+        model.personalDevices = [PersonalDevice(id: mac.fingerprint, name: "Studio Mac", kind: .mac)]
+        let saved = Form { SignalingSettings(model: model) }.defaultAppStorage(defaults)
+        let rows = try await renderedRows(saved, height: 820, named: "Exchange server on phone")
+        let labels = rows.joined().lowercased().filter(\.isLetter)
+        XCTAssertTrue(labels.contains("studiomac"), rows.description)
+        XCTAssertTrue(labels.contains("exampleorg"), rows.description)
+        XCTAssertTrue(labels.contains("addamac"), rows.description)
     }
 
     func testDirectStatusNamesTheWiFiThatQualifies() {
@@ -262,21 +483,22 @@ extension XCTestCase {
             .compactMap { $0.topCandidates(1).first?.string }
     }
 
-    private func capture(_ menu: some View, height: CGFloat, named name: String, language: String,
-                         inspect: (@MainActor (UIView) throws -> Void)? = nil) async throws -> UIImage {
+    fileprivate func capture(_ menu: some View, height: CGFloat, named name: String, language: String,
+                             width: CGFloat = 320, typeSize: DynamicTypeSize = .large,
+                             inspect: (@MainActor (UIView) throws -> Void)? = nil) async throws -> UIImage {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let container = UIViewController()
         window.rootViewController = container
         window.isHidden = false
         defer { window.isHidden = true }
-        let size = CGSize(width: 320, height: height)
+        let size = CGSize(width: width, height: height)
         let host = UIHostingController(rootView: menu
             .frame(width: size.width, height: size.height)
             .background(Color.black)
             .environment(\.locale, Locale(identifier: language))
             .environment(\.colorScheme, .dark)
-            .dynamicTypeSize(.large)
+            .dynamicTypeSize(typeSize)
             .ignoresSafeArea())
         container.addChild(host)
         container.view.layoutIfNeeded()

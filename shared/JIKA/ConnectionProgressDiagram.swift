@@ -43,7 +43,8 @@ struct ConnectionProgressDiagram: View {
                     service(L("connection.service.stun.short"), icon: "scope", active: progress.stage == .gathering)
                         .position(map.stun)
                 }
-                service(progress.serviceShortName, icon: "cloud", active: progress.stage.usesExchange)
+                service(progress.serviceShortName, icon: progress.method == .signaling ? "server.rack" : "cloud",
+                        active: progress.stage.usesExchange)
                     .position(map.service)
                 endpoint(DeviceConnectionDiagram.localDeviceLabel, symbol: DeviceConnectionDiagram.localDeviceSymbol,
                          at: map.local, nameWidth: map.nameWidth)
@@ -116,6 +117,7 @@ struct ConnectionProgressDiagram: View {
 
 extension ConnectionProgress {
     var fallbackCaption: String? {
+        if afterMissingServerReceipt { return L(.connectionDirectFallback(L("signal.settings.title"), serviceName)) }
         guard let fallbackFrom else { return nil }
         return L(.connectionDirectFallback(fallbackFrom.title, serviceName))
     }
@@ -125,6 +127,7 @@ extension ConnectionProgress {
         case .local(let route): route.title
         // Also used inside sentences, so not the capitalised menu label.
         case .push: L("connection.method.push.sentence")
+        case .signaling: L("signal.settings.title")
         case .cloud: "iCloud"
         }
     }
@@ -133,6 +136,7 @@ extension ConnectionProgress {
     var serviceShortName: String {
         switch method {
         case .push: L("connection.service.push.short")
+        case .signaling: L("signal.server.short")
         default: serviceName
         }
     }
@@ -148,7 +152,7 @@ extension ConnectionProgress {
             switch method {
             case .local: L("connection.hotspot.sending")
             case .push: L("connection.progress.sending.push.hint")
-            case .cloud: L(.connectionProgressSendingCandidatesHint(serviceName))
+            case .cloud, .signaling: L(.connectionProgressSendingCandidatesHint(serviceName))
             }
         case .waitingForAnswer:
             switch method {
@@ -156,7 +160,9 @@ extension ConnectionProgress {
             case .local(.sameNetwork): L("connection.lan.waiting")
             case .push: L("connection.progress.push.accepted.hint")
             case .cloud: L("connection.progress.cloud.saved.hint")
+            case .signaling: L("signal.progress.waiting")
             }
+        case .acknowledged: L("signal.progress.received")
         case .receivedAnswer: L("connection.progress.candidates.received.hint")
         case .connecting: L("connection.progress.encryption.hint")
         case .connected: L("connection.progress.encrypted.hint")
@@ -165,7 +171,7 @@ extension ConnectionProgress {
 }
 
 private extension ConnectionProgress.Stage {
-    var usesExchange: Bool { self == .sendingOffer || self == .waitingForAnswer || self == .receivedAnswer }
+    var usesExchange: Bool { self == .sendingOffer || self == .waitingForAnswer || self == .acknowledged || self == .receivedAnswer }
     var usesDirectLink: Bool { self == .connecting || self == .connected }
 
     var title: String {
@@ -175,6 +181,7 @@ private extension ConnectionProgress.Stage {
         case .gathering: L("connection.stage.gathering")
         case .sendingOffer: L("connection.stage.sending.offer")
         case .waitingForAnswer: L("exchange.peer.response.waiting")
+        case .acknowledged: L("signal.progress.ack")
         case .receivedAnswer: L("connection.stage.answer.received")
         case .connecting: L("connection.stage.connecting")
         case .connected: L("connection.stage.connected")
@@ -187,6 +194,7 @@ private extension ConnectionProgress.Stage {
         case .preparing, .gathering: "scope"
         case .sendingOffer: "doc.text"
         case .waitingForAnswer: "ellipsis"
+        case .acknowledged: "checkmark.circle"
         case .receivedAnswer: "arrowshape.turn.up.left"
         case .connecting: "lock"
         case .connected: "checkmark"
@@ -197,7 +205,7 @@ private extension ConnectionProgress.Stage {
         switch self {
         case .discovering, .preparing, .gathering: 0
         case .sendingOffer: 1
-        case .waitingForAnswer: 2
+        case .waitingForAnswer, .acknowledged: 2
         case .receivedAnswer: 3
         case .connecting, .connected: 4
         }
@@ -294,7 +302,7 @@ private struct SignalWires: View {
         case .discovering, .preparing: return nil
         case .gathering: return progress.usesSTUN ? (.localSTUN, leg.isMultiple(of: 2) ? fraction : 1 - fraction, false) : nil
         case .sendingOffer: return (.localService, fraction, true)
-        case .waitingForAnswer:
+        case .waitingForAnswer, .acknowledged:
             // An illustrative loop, never an acknowledgment of remote delivery or gathering.
             if progress.usesSTUN {
                 switch leg % 4 {

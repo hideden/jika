@@ -99,43 +99,82 @@ struct RegistrationFingerprintConfirmation: View {
 
     var body: some View {
         if let check = model.registrationFingerprintCheck {
-            VStack(alignment: .leading, spacing: 16) {
-                if let deadline = model.registrationDeadline {
-                    GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
-                                           identifier: "registration.fingerprint.remaining")
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                let isHost = check.ownerFingerprint == model.ownFingerprint
-                PairingCodePanel(code: check.comparisonCode, peerName: isHost ? L("device.remote.title") : L("device.remote.mac"),
-                                 peerSymbol: isHost ? "rectangle.connected.to.line.below" : "desktopcomputer",
-                                 identifier: "registration.fingerprint.comparison", registers: true, confirmed: check.approved)
-                DisclosureGroup("pairing.fingerprints.show") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Fingerprint(label: L("pairing.fingerprint.local"), value: model.ownFingerprint)
-                        Fingerprint(label: L("pairing.fingerprint.remote"), value: isHost ? check.requesterFingerprint : check.ownerFingerprint)
-                    }
-                }
-                if check.approved {
-                    BusyRow(text: L("pairing.peer.confirmation.waiting"))
-                    Button("pairing.cancel", role: .cancel, action: cancel)
-                        .buttonStyle(JIKASecondaryButtonStyle())
-                        .accessibilityIdentifier("registration.fingerprint.cancel")
-                } else {
-                    PairingDecisionButtons(title: L("pairing.codes.match.register"),
-                                           confirmIdentifier: "registration.fingerprint.confirm",
-                                           cancelIdentifier: "registration.fingerprint.cancel",
-                                           confirm: { model.confirmRegistrationFingerprint(check.id) },
-                                           cancel: cancel)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            let hosting = check.ownerFingerprint == model.ownFingerprint
+            RegistrationFingerprintPanel(code: check.comparisonCode, localFingerprint: model.ownFingerprint,
+                                         peerFingerprint: hosting ? check.requesterFingerprint : check.ownerFingerprint,
+                                         hosting: hosting, deadline: model.registrationDeadline, approved: check.approved,
+                                         confirm: { model.confirmRegistrationFingerprint(check.id) }, cancel: cancel)
         }
     }
+
     private func cancel() {
         model.cancelKeyRegistration()
         onCancel()
     }
+}
 
+/// Keep the verification and decision UI identical across invitation transports.
+/// Each transport supplies its own verified fingerprints and approval actions.
+struct RegistrationFingerprintPanel: View {
+    struct Exchange {
+        let endpoint: URL
+        let setsUpPush: Bool
+    }
+
+    let code: String
+    let localFingerprint: String
+    let peerFingerprint: String
+    let hosting: Bool
+    let deadline: Date?
+    let approved: Bool
+    var exchange: Exchange?
+    let confirm: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        let identifier = exchange == nil ? "registration.fingerprint" : "handshake"
+        VStack(alignment: .leading, spacing: 16) {
+            if let deadline {
+                GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
+                                       identifier: identifier + ".remaining")
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            PairingCodePanel(code: code, peerName: hosting ? L("device.remote.title") : L("device.remote.mac"),
+                             peerSymbol: hosting ? "rectangle.connected.to.line.below" : "desktopcomputer",
+                             identifier: exchange == nil ? "registration.fingerprint.comparison" : "handshake.compare",
+                             registers: true, confirmed: approved)
+            DisclosureGroup("pairing.fingerprints.show") {
+                VStack(alignment: .leading, spacing: 8) {
+                    Fingerprint(label: L("pairing.fingerprint.local"), value: localFingerprint)
+                    Fingerprint(label: L("pairing.fingerprint.remote"), value: peerFingerprint)
+                    if let exchange {
+                        Divider()
+                        Text("handshake.server").font(.caption).foregroundStyle(JIKAStyle.muted)
+                        Text(verbatim: exchange.endpoint.absoluteString)
+                            .font(.footnote.monospaced()).textSelection(.enabled)
+                        Text(exchange.setsUpPush ? "registration.apns.approval" : "registration.exchange.only")
+                            .font(.footnote).foregroundStyle(JIKAStyle.muted)
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .clickableHeader()
+            if approved {
+                BusyRow(text: L("pairing.peer.confirmation.waiting"))
+                Button("pairing.cancel", role: .cancel, action: cancel)
+                    .buttonStyle(JIKASecondaryButtonStyle())
+                    .accessibilityIdentifier(identifier + ".cancel")
+            } else {
+                PairingDecisionButtons(title: L("pairing.codes.match.register"),
+                                       confirmIdentifier: identifier + ".confirm",
+                                       cancelIdentifier: identifier + ".cancel",
+                                       confirm: confirm, cancel: cancel)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 }
 
 struct DeviceConnectionDiagram: View {
@@ -283,6 +322,7 @@ struct PairingCodePanel: View {
                 tileRows(columns: 1)
             }
             .accessibilityElement(children: .ignore)
+            .privacySensitive()
             .accessibilityLabel("pairing.verification.code")
             .accessibilityValue(groups.joined(separator: " "))
             .accessibilityIdentifier(identifier)

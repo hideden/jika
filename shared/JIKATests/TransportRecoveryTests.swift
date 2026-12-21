@@ -88,6 +88,132 @@ final class TransportRecoveryTests: XCTestCase {
                                                   arguments: ["html": html], in: nil, contentWorld: .page)
     }
 
+    private func exerciseTrickle(_ scenario: String) async throws {
+        try await exercise("""
+            const nl = String.fromCharCode(13, 10), added = [], listeners = new Map();
+            const head = ["v=0", "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+                          "a=fingerprint:sha-256 test", "a=ice-ufrag:local", ""].join(nl);
+            const marker = "a=x-jika-trickle:1" + nl;
+            const answer = head.replace("local", "remote").replace("m=", marker + "m=");
+            const host = "candidate:1 1 udp 100 192.0.2.2 45101 typ host";
+            const external = "candidate:2 1 udp 99 198.51.100.1 45105 typ srflx";
+            const candidates = "a=" + external + nl + "a=" + host + nl;
+            Object.assign(Peer.prototype, {
+                createOffer() { return {type:"offer", sdp:head}; },
+                setLocalDescription(desc) {
+                    this.localDescription = desc; this.iceGatheringState = "gathering";
+                    this.signalingState = "have-local-offer";
+                },
+                setRemoteDescription(desc) { this.remoteDescription = desc; this.signalingState = "stable"; },
+                addIceCandidate(candidate) { added.push(candidate); },
+                addEventListener(name, cb) { listeners.set(name, cb); },
+                removeEventListener(name) { listeners.delete(name); }
+            });
+            const reject = async (fn, reason) => {
+                try { await fn(); } catch { return; }
+                throw Error(reason);
+            };
+            const batch = (items, done = false, ufrag = "remote") =>
+                api.addCandidates(token, {json:JSON.stringify({ufrag, candidates:items, done})});
+            await api.createOffer(++token, {signalOffer:"1"});
+            const offer = () => api.completeSignalOffer(token, {trickle:"1", preferred:"host"});
+            """ + "\n" + scenario)
+    }
+
+    func testTrickleStartsEmptyThenChecksCandidateOrderGenerationAndCompletion() async throws {
+        try await exerciseTrickle("""
+            const initial = await offer();
+            check(initial.includes(marker) && !initial.includes("candidate:"), "no empty Offer");
+            await reject(() => batch([host]), "accepted before Answer");
+            for (const sdp of [head, answer + marker, head + marker, answer + "a=end-of-candidates" + nl,
+                              answer.replace("m=", "a=x-jika-gateway-mapping:1" + nl + "m=")]) {
+                await reject(() => api.acceptAnswer(token, {sdp}), "accepted invalid incremental Answer");
+            }
+            await api.acceptAnswer(token, {sdp:answer});
+            check(!pc.remoteDescription.sdp.includes(marker), "passed private marker to WebKit");
+            pc.localDescription.sdp += candidates;
+            const delta = JSON.parse(await api.nextCandidates(token));
+            check(!delta.done && delta.ufrag === "local" && delta.candidates.join() === [host, external].join(),
+                  "failed to prioritize previous path after empty offer");
+            pc.iceGatheringState = "complete";
+            const last = JSON.parse(await api.nextCandidates(token));
+            check(last.done && last.candidates.length === 0, "missing or repeated last delta");
+            await reject(() => api.nextCandidates(token), "sent after end");
+            await reject(() => batch([host], false, "old"), "accepted previous ICE generation");
+            for (const invalid of [host, external.replace("udp", "tcp"), external.replace("srflx", "relay"),
+                                   external + " ufrag stale", external + nl + "a=ice-pwd:x"]) {
+                await reject(() => batch([host, invalid]), "accepted invalid candidate");
+            }
+            check(added.length === 0, "partially applied invalid batch");
+            check(await batch([host]) === "more", "expected another batch");
+            await reject(() => batch([host]), "applied duplicate candidate");
+            check(await batch([external], true) === "done", "did not close exchange");
+            check(added.map(c => c.candidate).join() === [host, external, ""].join() &&
+                  added.every(c => c.sdpMLineIndex === 0 && c.usernameFragment === "remote"), "wrong remote generation");
+            await reject(() => batch([], true), "reopened finished exchange");
+            """)
+    }
+
+    func testTricklePrioritizesPreviousPairAndFinishesWhenDirectRouteWorks() async throws {
+        try await exerciseTrickle("""
+            pc.localDescription.sdp += candidates;
+            const initial = await offer();
+            check(initial.includes(host) && !initial.includes(external), "did not narrow initial Offer");
+            await api.acceptAnswer(token, {sdp:answer});
+            const next = JSON.parse(await api.nextCandidates(token));
+            check(!next.done && next.candidates.join() === external, "lost alternate path");
+            let last;
+            const waiting = api.nextCandidates(token).then(value => { last = JSON.parse(value); });
+            await settle();
+            check(listeners.has("icecandidate") && !last, "not waiting for STUN");
+            const text = channels.get("peerlink.text.v1");
+            text.readyState = "open"; text.onopen();
+            await settle(); await settle(); await settle();
+            check(seen("connected").length === 1 && last?.done, "kept waiting after verified route");
+            await waiting;
+            check(last.candidates.length === 0 && listeners.size === 0, "stale candidate or listener");
+            """)
+    }
+
+    func testLegacyAnswerStillRequiresCandidatesAfterTrickleDowngrade() async throws {
+        try await exerciseTrickle("""
+            await offer();
+            pc.localDescription.sdp += candidates;
+            pc.iceGatheringState = "complete";
+            const full = await api.completeSignalOffer(token, {trickle:"0"});
+            check(!full.includes(marker) && full.includes(host) && full.includes(external), "incomplete fallback");
+            await reject(() => api.acceptAnswer(token, {sdp:head}), "accepted empty legacy Answer");
+            await reject(() => api.acceptAnswer(token, {sdp:answer + candidates}), "accepted partial legacy Answer");
+            await api.acceptAnswer(token, {sdp:head + candidates});
+            await reject(() => batch([host]), "legacy session accepted deltas");
+            """)
+    }
+
+    func testRecentExternalRouteSendsOnlyFreshSTUNCandidatesWithoutWaitingForOtherInterfaces() async throws {
+        try await exerciseTrickle("""
+            const config = {stunURL:"stun:127.0.0.1:3478", reducedPath:"srflx"};
+            const candidate = "candidate:3 1 udp 150 198.51.100.7 45250 typ srflx";
+            const result = "a=" + candidate + nl;
+            let ready;
+            const pending = api.createOffer(++token, config).then(sdp => { ready = sdp; });
+            await settle(); await settle();
+            pc.localDescription.sdp += "a=" + host + nl;
+            listeners.get("icecandidate")();
+            await settle();
+            check(!ready, "assumed a host-only path");
+            pc.localDescription.sdp += result;
+            listeners.get("icecandidate")();
+            await settle(); await settle(); await settle();
+            check(ready && ready.includes(result) && !ready.includes(host) && !ready.includes(marker),
+                  "did not use the first fresh srflx candidate");
+            await pending;
+            check(pc.iceGatheringState === "gathering" && listeners.size === 0, "waited for unrelated interfaces");
+            await reject(() => api.createOffer(++token, {reducedPath:"srflx"}), "created stale external address");
+            await reject(() => api.createOffer(++token, {reducedPath:"relay"}), "accepted relay");
+            await reject(() => api.createOffer(++token, {...config, mode:"guestScreen"}), "narrowed guest offer");
+            """)
+    }
+
     func testLocalOfferUsesTheFirstVerifiedInterfaceBeforeGatheringCompletes() async throws {
         try await exercise("""
             const listeners = new Map();
@@ -556,6 +682,102 @@ final class TransportRecoveryTests: XCTestCase {
             advance(6000); await settleGateway();
             check(operations() === "prepare,open", "peer hint or absent local observation delayed local fallback");
             api.close(token);
+            """)
+    }
+
+    func testForegroundReplacesSuspendedStatsRequestAndBoundsTheFreshLookup() async throws {
+        try await exercise("""
+            await start();
+            let releaseOld;
+            report = () => new Promise(resolve => { releaseOld = resolve; });
+            const old = monitor();
+            advance(150000);
+            report = direct;
+            api.refreshRegisteredRoute(token);
+            await settle();
+            releaseOld(new Map()); await old;
+            advance(3000);
+            check(!seen("routePaused").length && !pc.closed, "late stale stats paused the fresh route");
+
+            let releaseStuck;
+            report = () => new Promise(resolve => { releaseStuck = resolve; });
+            api.refreshRegisteredRoute(token);
+            advance(2001);
+            check(seen("routePaused").length === 1 && !pc.closed, "hang did not enter normal route recovery");
+            report = direct;
+            await monitor();
+            releaseStuck(new Map()); await settle();
+            advance(35000);
+            check(seen("connected").length === 2 && !seen("failed").length && !pc.closed, "route did not recover");
+            return true;
+            """)
+    }
+
+    func testOnlyDisplayLifecycleSurvivesRouteInterruption() async throws {
+        try await exercise("""
+            await start();
+            const terminal = channels.get("peerlink.terminal.v1");
+            const send = kind => api.sendTerminal(token, {text:frame(kind,{id:"old",newID:"new"})});
+            state("disconnected");
+            await send("suspendOutput");
+            await send("input");
+            await send("resumeOutput");
+            await send("requestAlertTabs");
+            await send("openTab");
+            await send("closeTab");
+            check(!terminal.sent.length, "sent on an interrupted route");
+            state("connected"); await settle();
+            const sent = terminal.sent.map(text => Object.keys(JSON.parse(text))[0]);
+            check(sent.join(",") === "suspendOutput,resumeOutput,requestAlertTabs", "incorrect replay " + sent);
+            return true;
+            """)
+    }
+
+    func testRegisteredScreenWaitsForChannelResetAndRechecksPermission() async throws {
+        try await exercise("""
+            const makeID = n => [String(n).padStart(8, "0"), "abcd", "4abc", "8abc", "f".repeat(12)].join("-");
+            const grant = makeID(1), firstID = makeID(2), nextID = makeID(3), newestID = makeID(4);
+            const label = id => "jika-screen/" + grant + "/" + id;
+            const sendGrant = value => channels.get("peerlink.text.v1").onmessage({
+                data: new TextEncoder().encode("screen-grant:" + value).buffer
+            });
+            const open = id => Promise.resolve(api.openRegisteredScreen(token, {id, grant})).then(() => true, () => false);
+            for (const scenario of ["normal", "cancel", "withdraw", "differentGrant", "route", "timeout", "newer", "regrant", "recovered", "replace"]) {
+                await start();
+                sendGrant(grant);
+                check(await open(firstID), "initial open");
+                const previous = channels.get(label(firstID));
+                previous.readyState = "open"; previous.onopen();
+                const listeners = new Set();
+                previous.addEventListener = (name, cb) => { if (name === "close") listeners.add(cb); };
+                previous.removeEventListener = (name, cb) => listeners.delete(cb);
+                previous.close = () => { previous.readyState = "closing"; };
+                const notify = () => {
+                    previous.readyState = "closed";
+                    previous.onclose();
+                    for (const callback of [...listeners]) callback();
+                };
+                api.closeRegisteredScreen(token, {id: firstID});
+                const pending = open(nextID);
+                check(!channels.has(label(nextID)), "created a stream during the reset");
+                let later;
+                if (scenario === "cancel") api.closeRegisteredScreen(token, {id: nextID});
+                if (scenario === "withdraw") sendGrant("");
+                if (scenario === "differentGrant") sendGrant(makeID(5));
+                if (scenario === "route") state("disconnected");
+                if (scenario === "regrant") { sendGrant(""); sendGrant(grant); }
+                if (scenario === "recovered") { state("disconnected"); state("connected"); await settle(); }
+                if (scenario === "replace") await start();
+                if (scenario === "newer") later = open(newestID);
+                if (scenario === "timeout") { advance(1501); await settle(); }
+                notify();
+                check(!listeners.size, "close listener leaked");
+                const expected = scenario === "normal";
+                check((await pending) === expected, "unexpected promise result " + scenario);
+                check(channels.has(label(nextID)) === expected, "unexpected stream " + scenario);
+                if (later) check(await later && channels.has(label(newestID)), "newest open lost");
+            }
+            return true;
             """)
     }
 

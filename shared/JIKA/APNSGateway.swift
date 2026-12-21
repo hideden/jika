@@ -32,18 +32,30 @@ enum APNSGatewayError: LocalizedError {
 }
 
 /// Each device stores only its outgoing grant and a hash of its own registration at pairing time.
-struct APNSRoute: Codable {
+struct APNSRoute: Codable, Equatable {
     enum Direction: String { case outgoing, incoming }
     let peerFingerprint: String
     let gatewayURL: URL
     fileprivate let grant: APNSGateway.Envelope
     fileprivate let localRegistration: String?
     fileprivate var bilateral: Bool?
+    // Old Mac registrations infer direction from explicit pairing grants.
+    // A grant added in a live session must not change that inference.
+    var learnedOnConnection: Bool?
     var usesBilateralPush: Bool { bilateral == true }
 
     /// Use the signed grant's destination, including legacy two-QR grants that bound both local tokens.
     var direction: Direction {
         get throws { try APNSGateway.direction(of: grant) }
+    }
+
+    /// Re-signing the same grant can produce a different signature. Keep an existing
+    /// *valid* grant without rewriting the Keychain on every reconnect.
+    @MainActor func matchesAuthorization(_ other: Self, from peerCode: String) -> Bool {
+        guard peerFingerprint == other.peerFingerprint, gatewayURL == other.gatewayURL,
+              localRegistration == other.localRegistration, bilateral == other.bilateral,
+              grant.body == other.grant.body, let owner = try? PairingIdentity.pushVerifier(for: peerCode) else { return false }
+        return (try? APNSGateway.verify(grant, purpose: .grant, with: owner)) != nil
     }
 
     func matchesLocal(token: String, environment: String) -> Bool {
@@ -327,7 +339,7 @@ enum APNSGateway {
         return Envelope(body: body, signature: base64URL(signature))
     }
 
-    private static func verify(_ envelope: Envelope, purpose: SignaturePurpose,
+    fileprivate static func verify(_ envelope: Envelope, purpose: SignaturePurpose,
                                with verifier: Curve25519.Signing.PublicKey) throws {
         let signature = try decodeBase64URL(envelope.signature)
         guard signature.count == 64, verifier.isValidSignature(signature, for: purpose.signedBytes(envelope.body)) else {
@@ -441,6 +453,99 @@ enum APNSGateway {
 
     typealias LocalRegistration = (token: String, environment: String)
 
+    /// A persistent, single-sender permission is separate from the short-lived
+    /// invitation. A caller can authorize answers only, even when it is a Mac.
+    @MainActor static func registrationGrant(identity: PairingIdentity, peerCode: String,
+                                              local: KeyExchangeBridge.Registration, repliesOnly: Bool) throws -> Envelope {
+        guard peerCode != identity.pairingCode, let target = App(topic: local.topic, environment: local.environment),
+              repliesOnly || target == .mac else { throw APNSGatewayError.wrongDevice }
+        try validateRegistration(token: local.token, environment: local.environment)
+        let sender = try PairingIdentity.pushVerifier(for: peerCode)
+        let grant = Grant(owner: identity.apnsOwnerPublicKey, sender: base64URL(sender.rawRepresentation),
+                          token: local.token, topic: target.rawValue, environment: local.environment,
+                          purpose: repliesOnly ? "bilateral-answer" : nil,
+                          macAlerts: repliesOnly && target == .mac ? true : nil,
+                          deliveryTopic: target.deliveryOverride(for: local.topic))
+        return try signed(grant, purpose: .grant, identity: identity)
+    }
+
+    /// Additional setup on the authenticated, reliable WebRTC channel. Only ciphertext
+    /// crosses the WebKit bridge. Each direction is bound to this offer and this token exchange.
+    struct ConnectedSetup {
+        let offer: UUID
+        let challenge: UUID
+        let request: UUID
+
+        private func context(repliesOnly: Bool) -> Data {
+            let kind = repliesOnly ? "answer" : "offer"
+            return Data("jika.push.connected.v1.\(offer).\(challenge).\(request).\(kind)".utf8)
+        }
+
+        @MainActor func seal(by identity: PairingIdentity, to peer: String, local: KeyExchangeBridge.Registration,
+                             repliesOnly: Bool) throws -> String {
+            let grant = try registrationGrant(identity: identity, peerCode: peer, local: local, repliesOnly: repliesOnly)
+            return try identity.sealEnrollment(encodeEnvelope(grant), to: peer, context: context(repliesOnly: repliesOnly))
+        }
+
+        @MainActor func open(_ ciphertext: String, by identity: PairingIdentity, from peer: String,
+                             local: KeyExchangeBridge.Registration, hosting: Bool) throws -> APNSRoute {
+            guard peer != identity.pairingCode, let app = App(topic: local.topic, environment: local.environment),
+                  !hosting || app == .mac else { throw APNSGatewayError.wrongDevice }
+            try validateRegistration(token: local.token, environment: local.environment)
+            let text = try identity.openEnrollment(ciphertext, context: context(repliesOnly: hosting))
+            let grant = try JSONDecoder().decode(Envelope.self, from: Data(text.utf8))
+            guard grant.body.utf8.count <= 1536, grant.signature.utf8.count == 86 else { throw APNSGatewayError.invalidQR }
+            let signer = try PairingIdentity.pushVerifier(for: peer)
+            let destination: Grant
+            if hosting {
+                destination = try validateReturnGrant(grant, sender: identity.apnsOwnerPublicKey, owner: signer)
+            } else {
+                destination = try validateHostGrant(grant, sender: identity.apnsOwnerPublicKey, owner: signer)
+            }
+            // The peer cannot supply a gateway URL. Follow the signed destination environment.
+            return try APNSRoute(peerFingerprint: PairingIdentity.fingerprint(forPairingCode: peer),
+                                 gatewayURL: endpointURL(serviceURL(for: destination.environment)), grant: grant,
+                                 localRegistration: registrationHash(token: local.token, environment: local.environment),
+                                 bilateral: true)
+        }
+    }
+
+    private static func validateHostGrant(_ envelope: Envelope, sender: String, owner: Curve25519.Signing.PublicKey) throws -> Grant {
+        try verify(envelope, purpose: .grant, with: owner)
+        let grant = try JSONDecoder().decode(Grant.self, from: decodeBase64URL(envelope.body))
+        guard grant.owner == base64URL(owner.rawRepresentation), grant.sender == sender, grant.app == .mac,
+              grant.purpose == nil, let token = grant.token else { throw APNSGatewayError.wrongDevice }
+        try validateRegistration(token: token, environment: grant.environment)
+        return grant
+    }
+
+    /// The outer handshake signs each grant together with the approved attempt.
+    /// Independently verify the inner signature, purpose, peer and destination.
+    @MainActor static func handshakeRoute(grant: Envelope, identity: PairingIdentity, peerCode: String,
+                                          invitation: KeyExchangeInvite, local: KeyExchangeBridge.Registration,
+                                          hosting: Bool) throws -> APNSRoute {
+        guard peerCode != identity.pairingCode, invitation.mode == .registration, invitation.expires > .now,
+              invitation.ownerCode == (hosting ? identity.pairingCode : peerCode),
+              grant.body.utf8.count <= 1536, grant.signature.utf8.count == 86 else { throw APNSGatewayError.invalidQR }
+        try validateRegistration(token: local.token, environment: local.environment)
+        let signer = try PairingIdentity.pushVerifier(for: peerCode)
+        if hosting {
+            guard invitation.matchesRegistration((local.token, local.environment)), invitation.topic == local.topic else {
+                throw APNSGatewayError.wrongDevice
+            }
+            _ = try validateReturnGrant(grant, sender: identity.apnsOwnerPublicKey, owner: signer)
+        } else {
+            let destination = try validateHostGrant(grant, sender: identity.apnsOwnerPublicKey, owner: signer)
+            guard destination.destinationTopic == invitation.topic,
+                  let token = destination.token, invitation.matchesRegistration((token, destination.environment)) else {
+                throw APNSGatewayError.wrongDevice
+            }
+        }
+        return try APNSRoute(peerFingerprint: PairingIdentity.fingerprint(forPairingCode: peerCode),
+                             gatewayURL: invitation.gatewayURL, grant: grant,
+                             localRegistration: registrationHash(token: local.token, environment: local.environment), bilateral: true)
+    }
+
     @MainActor static func enrollmentHello(identity: PairingIdentity, invite: KeyExchangeInvite,
                                            attempt: UUID, local: LocalRegistration? = nil, topic: String = phoneTopic) throws -> String {
         guard invite.mode == .registration, invite.expires > .now, identity.pairingCode != invite.ownerCode else {
@@ -449,14 +554,9 @@ enum APNSGateway {
         var hello = EnrollmentHello(invitation: invite.id, attempt: attempt, owner: invite.ownerCode,
                                     phone: identity.pairingCode, supportedProtocolVersions: JIKAProtocolVersion.supported)
         if let local {
-            guard invite.supportsDirectChannel || invite.supportsBilateralPush,
-                  let target = App(topic: topic, environment: local.environment) else { throw APNSGatewayError.invalidQR }
-            try validateRegistration(token: local.token, environment: local.environment)
-            let macKey = try PairingIdentity.pushVerifier(for: invite.ownerCode)
-            let grant = Grant(owner: identity.apnsOwnerPublicKey, sender: base64URL(macKey.rawRepresentation),
-                              token: local.token, topic: target.rawValue, environment: local.environment, purpose: "bilateral-answer",
-                              macAlerts: target == .mac ? true : nil, deliveryTopic: target.deliveryOverride(for: topic))
-            hello.returnGrant = try signed(grant, purpose: .grant, identity: identity)
+            guard invite.supportsDirectChannel || invite.supportsBilateralPush else { throw APNSGatewayError.invalidQR }
+            hello.returnGrant = try registrationGrant(identity: identity, peerCode: invite.ownerCode,
+                local: (local.token, local.environment, topic), repliesOnly: true)
             hello.name = DeviceDisplayName.current
         }
         return try encodeEnvelope(signed(hello, purpose: .enrollmentHello, identity: identity))
@@ -488,11 +588,10 @@ enum APNSGateway {
         try validateRegistration(token: macToken, environment: environment)
         guard invite.environment == environment else { throw APNSGatewayError.wrongDevice }
         let phoneSigningKey = base64URL(phoneSigner.rawRepresentation)
-        let destination = Grant(owner: identity.apnsOwnerPublicKey, sender: phoneSigningKey,
-                                token: macToken, topic: App.mac.rawValue, environment: environment,
-                                deliveryTopic: App.mac.deliveryOverride(for: invite.topic))
+        let destination = try registrationGrant(identity: identity, peerCode: requester,
+            local: (macToken, environment, invite.topic), repliesOnly: false)
         let reply = EnrollmentReply(invitation: invite.id, attempt: attempt, owner: identity.pairingCode, phone: requester,
-                                    grant: try signed(destination, purpose: .grant, identity: identity),
+                                    grant: destination,
                                     bilateral: bilateral ? true : nil, name: bilateral ? DeviceDisplayName.current : nil,
                                     protocolVersion: version)
         let responseOnly: Envelope

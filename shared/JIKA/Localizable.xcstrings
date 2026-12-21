@@ -1,6 +1,2335 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "handshake.server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exchange server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバー"
+          }
+        }
+      }
+    },
+    "handshake.unset": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not set"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未設定"
+          }
+        }
+      }
+    },
+    "handshake.join": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan or paste an invitation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待を読み取る"
+          }
+        }
+      }
+    },
+    "handshake.configure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up a server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーを設定"
+          }
+        }
+      }
+    },
+    "handshake.add.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair a Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macを登録"
+          }
+        }
+      }
+    },
+    "handshake.server.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scan a QR code or paste an invitation code, then review the exchange server URL in the invitation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QRまたは招待コードを読み取り、招待に記載された交換サーバーのURLを確認します。"
+          }
+        }
+      }
+    },
+    "handshake.invite": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite a new device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい端末を招待"
+          }
+        }
+      }
+    },
+    "handshake.invitation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exchange server invitation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバーの招待"
+          }
+        }
+      }
+    },
+    "handshake.issue.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This invitation pairs one device and expires in five minutes."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この招待は1台限り、最長5分間有効です。"
+          }
+        }
+      }
+    },
+    "handshake.listen.first": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select an exchange server. If you choose a custom server, save its URL."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバーを選び、独自交換サーバーの場合はURLを保存してください。"
+          }
+        }
+      }
+    },
+    "handshake.request": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request pairing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録をリクエスト"
+          }
+        }
+      }
+    },
+    "handshake.connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to the exchange server…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバーに接続中…"
+          }
+        }
+      }
+    },
+    "handshake.compare.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check that all groups of the code match on both devices. Cancel any request you don’t recognize."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "両方の端末で照合コードがすべて一致することを確認してください。見覚えのないリクエストは中止してください。"
+          }
+        }
+      }
+    },
+    "handshake.confirm": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codes match, pair devices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致しているので登録する"
+          }
+        }
+      }
+    },
+    "handshake.mismatch": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codes differ, cancel"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致しないので中止"
+          }
+        }
+      }
+    },
+    "handshake.approved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for confirmation on the other device…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手の端末での確認を待っています…"
+          }
+        }
+      }
+    },
+    "handshake.complete.caller": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select the paired Mac on the home screen to connect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録したMacをホームから選んで接続できます。"
+          }
+        }
+      }
+    },
+    "handshake.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "やり直す"
+          }
+        }
+      }
+    },
+    "handshake.error.invalid": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t verify the invitation or the device’s signature. Create a new invitation on the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待または相手の署名を確認できません。Macで招待を発行し直してください。"
+          }
+        }
+      }
+    },
+    "handshake.error.expired": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This invitation expired. Create a new invitation on the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待の有効期限が切れました。Macで招待を発行し直してください。"
+          }
+        }
+      }
+    },
+    "handshake.error.existing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This device is already paired. Use the paired Mac’s setup code to change servers."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末は登録済みです。交換先の変更には登録済みのMacの設定コードを使ってください。"
+          }
+        }
+      }
+    },
+    "handshake.error.server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server URL differs from the one you reviewed. Read the invitation again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認したURLと招待の交換先が一致しません。招待をもう一度読み取ってください。"
+          }
+        }
+      }
+    },
+    "handshake.error.disabled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check your exchange server and listening settings in Connection Settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続設定で交換サーバーと待ち受けの設定を確認してください。"
+          }
+        }
+      }
+    },
+    "handshake.error.busy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another pairing is in progress with this invitation. Create a new invitation on the Mac to pair a different device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この招待はすでに照合中です。別の端末を登録するには、Macで新しい招待を発行してください。"
+          }
+        }
+      }
+    },
+    "handshake.error.cancelled": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing cancelled."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録を中止しました。"
+          }
+        }
+      }
+    },
+    "signal.official.name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA Exchange Server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA交換サーバー"
+          }
+        }
+      }
+    },
+    "signal.official.summary": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Forwards encrypted pairing and connection details. If both devices use push notifications, encrypted destinations and permissions also pass through after approval. JIKA stores no contents or connection history."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録と接続に使う情報を暗号化したまま転送します。両端でプッシュ通知も使う場合は、承認後に通知先と送信許可も通ります。交換内容や接続履歴は保存しません。"
+          }
+        }
+      }
+    },
+    "signal.custom.only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "You can also enter a hostname. JIKA Exchange Server is used only for Macs where you explicitly confirm it in the invitation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ホスト名だけでも設定できます。JIKA交換サーバーは、招待ごとに確認して選んだ場合だけ使います。"
+          }
+        }
+      }
+    },
+    "signal.privacy.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What the server sees"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA交換サーバーを通るデータ"
+          }
+        }
+      }
+    },
+    "signal.privacy.payload": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The devices encrypt pairing keys, approvals, candidate IP addresses and ports. When push is available on both devices, they also exchange encrypted destinations and permissions after both approve. Screens, audio, terminal data and files travel directly."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録用の公開鍵、承認情報、接続候補のIPアドレスやポートを端末間で暗号化します。両端でプッシュ通知が使える場合、双方の承認後に通知先と送信許可も暗号化して交換します。画面・音声・ターミナル・ファイルは直接送ります。"
+          }
+        }
+      }
+    },
+    "signal.privacy.metadata": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The operator sees source IPs, times, traffic volume, routing keys, signatures and receipts. It cannot read encrypted push destinations. Device names and private keys are not sent."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "運営側には送信元IP、接続時刻、通信量、交換専用の公開鍵・署名や受領確認が見えます。暗号化した通知先は読めません。端末名や秘密鍵は送りません。"
+          }
+        }
+      }
+    },
+    "signal.privacy.retention": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA keeps no messages or connection history. Routing and rate limits are temporary. Offline requests aren’t queued. Cloudflare processes metadata for delivery and protection."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA交換サーバーは交換内容や接続履歴を保存しません。宛先、期限や回数制限に必要な情報を一時的に扱い、未着分は預かりません。Cloudflareも通信の配信や保護のために接続情報を処理します。"
+          }
+        }
+      }
+    },
+    "signal.privacy.policy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Privacy policy"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プライバシーポリシーを開く"
+          }
+        }
+      }
+    },
+    "signal.remove.default": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKA will use the JIKA Exchange Server for this Mac next time."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次回からこのMacにはJIKA交換サーバーを使います。"
+          }
+        }
+      }
+    },
+    "signal.listen.auto": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each invitation pairs one device. Paired devices can reconnect without an invitation. The Mac must be awake and JIKA must be running."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待は1台につき1回だけ使えます。登録後の接続には不要です。Macがスリープ中、またはJIKAが終了中は応答できません。"
+          }
+        }
+      }
+    },
+    "signal.status.partial": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening for some paired devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一部の端末からの接続を待ち受けています。"
+          }
+        }
+      }
+    },
+    "signal.other.methods": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloud and push notifications"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iCloudとプッシュ通知"
+          }
+        }
+      }
+    },
+    "signal.other.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When both methods are available, JIKA prefers this one if you don’t use an exchange server or a paired Mac doesn’t acknowledge a request through it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバーを使わない場合や、登録済みのMacから受領確認が届かない場合に、両方が使えればここで選んだ方法を優先します。"
+          }
+        }
+      }
+    },
+    "signal.settings.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exchange server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバー"
+          }
+        }
+      }
+    },
+    "signal.settings.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exchanges JIKA connection details. You can use it in place of iCloud or push notifications (APNs)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "JIKAの接続情報を交換するサーバーです。iCloudやプッシュ通知（APNs）の代わりに使えます。"
+          }
+        }
+      }
+    },
+    "signal.server.short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exchange server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバー"
+          }
+        }
+      }
+    },
+    "signal.server.label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an exchange server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバーの選択"
+          }
+        }
+      }
+    },
+    "signal.server.custom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom exchange server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独自交換サーバー"
+          }
+        }
+      }
+    },
+    "signal.previous.settings": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your earlier server settings are still active. Select a server to use it for listening, pairing, and connecting."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "以前の設定を使用中です。どちらかを選ぶと、待ち受けと登録、接続に同じ交換サーバーを使います。"
+          }
+        }
+      }
+    },
+    "signal.server.save": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save URL"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "URLを保存"
+          }
+        }
+      }
+    },
+    "signal.server.saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存済み"
+          }
+        }
+      }
+    },
+    "signal.server.inactive": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved for a different server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の交換サーバー用の設定"
+          }
+        }
+      }
+    },
+    "handshake.approve": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codes match, approve"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一致しているので承認"
+          }
+        }
+      }
+    },
+    "handshake.error.declined": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac didn’t approve pairing. Ask for a new invitation if needed."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macで登録が承認されませんでした。必要な場合は新しい招待を受け取ってください。"
+          }
+        }
+      }
+    },
+    "signal.host.pass": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listener access pass (optional)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待ち受け用の利用パス（任意）"
+          }
+        }
+      }
+    },
+    "handshake.complete.host": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This invitation has been used. Choose what the device can do in Access Permissions."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この招待は使用済みです。「アクセス許可」で、この端末に許可する操作を選べます。"
+          }
+        }
+      }
+    },
+    "handshake.next": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Invite another device"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次の端末を招待"
+          }
+        }
+      }
+    },
+    "handshake.reissue": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a new invitation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい招待を発行"
+          }
+        }
+      }
+    },
+    "handshake.error.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The invitation may have been used or the Mac may be offline. Create a new invitation on the Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待が使用済みか、Macが待ち受けていません。Macで新しい招待を発行してください。"
+          }
+        }
+      }
+    },
+    "signal.fallback.cloud.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If a paired Mac doesn’t acknowledge a request, JIKA retries over iCloud when both devices use the same Apple Account and iCloud is available."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済みのMacから受領確認が届かないときは、同じApple Accountで利用できる場合に限り、iCloudで再試行します。"
+          }
+        }
+      }
+    },
+    "signal.fallback.push.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If a paired Mac doesn’t acknowledge a request, JIKA retries with push notifications when they’re set up for that Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済みのMacから受領確認が届かないときは、そのMacにプッシュ通知を送れる場合に限り、プッシュ通知で再試行します。"
+          }
+        }
+      }
+    },
+    "registration.new.push.only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a new push-only invitation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プッシュ通知だけで招待を発行し直す"
+          }
+        }
+      }
+    },
+    "registration.both.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the other device has the exchange server off, it can pair by push. Share this invite only with that device. It includes this Mac’s push destination."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手が交換サーバーをオフにしていても、通知で登録できます。この招待にはMacの通知先が含まれます。登録する相手にだけ渡してください。"
+          }
+        }
+      }
+    },
+    "registration.exchange.only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pair using the exchange server. To add push later, turn it on on both devices and connect once."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバーで登録します。後から両方でプッシュ通知をオンにして一度接続すると、通知も自動で設定されます。"
+          }
+        }
+      }
+    },
+    "registration.push.only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairs using push notifications (APNs)."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プッシュ通知（APNs）で登録します。"
+          }
+        }
+      }
+    },
+    "registration.apns.approval": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After both devices approve, they also exchange encrypted push destinations and permissions. This lets JIKA retry via push if a connection request goes unacknowledged."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双方が承認すると、通知先と送信許可も端末間で暗号化して交換します。接続時に受領確認が届かなければ、プッシュ通知でも再試行できます。"
+          }
+        }
+      }
+    },
+    "registration.no.common.route": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No shared method is available for this invitation. Enable the exchange server or push notifications on both devices and issue a new invitation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この招待で使える方法がありません。両端末で交換サーバーかプッシュ通知をオンにして、新しい招待を発行してください。"
+          }
+        }
+      }
+    },
+    "registration.use.invited.server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server differs from your setting. Requesting pairing uses the URL above for this Mac only."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定と異なる交換サーバーです。登録をリクエストすると、このMacに限り上のURLを使います。"
+          }
+        }
+      }
+    },
+    "signal.server.per.mac": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server confirmed for this Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMac専用の交換先"
+          }
+        }
+      }
+    },
+    "registration.reissue.with.push": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a new invitation with push"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知先を含めて招待を再発行"
+          }
+        }
+      }
+    },
+    "registration.refresh.push": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac is already paired. Confirming on both devices updates push destinations and sending permissions. Access permissions and the exchange server stay the same."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済みのMacです。両端で照合すると通知先と送信許可を更新します。アクセス許可と交換先はそのままです。"
+          }
+        }
+      }
+    },
+    "peer.routes.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection methods"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続経路"
+          }
+        }
+      }
+    },
+    "peer.routes.in.use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used to connect"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今回の接続に使用"
+          }
+        }
+      }
+    },
+    "peer.routes.configured": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定済み"
+          }
+        }
+      }
+    },
+    "peer.routes.off": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Off"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オフ"
+          }
+        }
+      }
+    },
+    "peer.routes.on": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "オン"
+          }
+        }
+      }
+    },
+    "peer.routes.not.set": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not set up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未設定"
+          }
+        }
+      }
+    },
+    "peer.routes.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for APNs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知先を取得中"
+          }
+        }
+      }
+    },
+    "peer.routes.update": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Needs update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新が必要"
+          }
+        }
+      }
+    },
+    "peer.routes.unlisted": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not listed in iCloud"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末一覧に未表示"
+          }
+        }
+      }
+    },
+    "peer.routes.checking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認中"
+          }
+        }
+      }
+    },
+    "peer.routes.check.on.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check on connect"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続時に確認"
+          }
+        }
+      }
+    },
+    "peer.routes.allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "利用可能"
+          }
+        }
+      }
+    },
+    "peer.routes.not.detected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not detected"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未検出"
+          }
+        }
+      }
+    },
+    "peer.routes.network.required": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No allowed networks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可先が未設定"
+          }
+        }
+      }
+    },
+    "peer.routes.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "現在利用できません"
+          }
+        }
+      }
+    },
+    "peer.routes.local.only": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These settings are for this device. JIKA checks whether the other device is reachable when you connect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この端末の設定状況です。相手が接続を受けられるかは、接続時に確認します。"
+          }
+        }
+      }
+    },
+    "peer.routes.none": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paired · No connection method"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済み・接続経路なし"
+          }
+        }
+      }
+    },
+    "peer.routes.push.not.set": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paired · Push not set up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済み・プッシュ未設定"
+          }
+        }
+      }
+    },
+    "peer.routes.push.stale": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paired · Push needs update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済み・プッシュ要更新"
+          }
+        }
+      }
+    },
+    "peer.routes.push.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paired · Waiting for APNs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済み・通知先を取得中"
+          }
+        }
+      }
+    },
+    "peer.routes.push.connect": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on push notifications on both devices and connect once via the exchange server, local network, or another method. JIKA sets up push automatically."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "両方の端末でプッシュ通知をオンにして、交換サーバーやLAN直結などで一度接続すると、自動で設定されます。"
+          }
+        }
+      }
+    },
+    "peer.routes.push.enable.server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on push notifications and the exchange server on both devices, then connect once. A connection via iCloud or the local network also sets up push automatically."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "両方の端末でプッシュ通知と交換サーバーをオンにして、一度接続してください。iCloudやLAN直結で接続しても自動で設定されます。"
+          }
+        }
+      }
+    },
+    "peer.routes.push.connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turn on push notifications on both devices for automatic setup during this connection. If setup doesn’t finish, update JIKA on both devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "両方の端末でプッシュ通知をオンにすると、接続中に自動で設定されます。設定されない場合は両方のJIKAを更新してください。"
+          }
+        }
+      }
+    },
+    "connection.lan.check": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check local network"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LAN直結を確認"
+          }
+        }
+      }
+    },
+    "connection.lan.not.allowed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No allowed network was detected. Join the same allowed network on both devices or turn on another connection method."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直結を許可したネットワークに接続していません。両方の端末を同じ許可済みネットワークに接続するか、別の接続経路をオンにしてください。"
+          }
+        }
+      }
+    },
+    "connection.lan.needs.network": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To connect locally, add an allowed network in Connection Settings."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "LAN直結を使うには、接続設定で直結を許可するネットワークを追加してください。"
+          }
+        }
+      }
+    },
+    "signal.server.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server URL"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーURL"
+          }
+        }
+      }
+    },
+    "signal.peer": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Destination Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先のMac"
+          }
+        }
+      }
+    },
+    "signal.destinations": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macs using a custom exchange server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "独自交換サーバーを使うMac"
+          }
+        }
+      }
+    },
+    "signal.destinations.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A server confirmed in an invitation applies only to that Mac. You can also add a setup code for an existing Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "招待で個別に確認した交換先は、そのMacにだけ使います。登録済みのMacの交換先は設定コードでも追加できます。"
+          }
+        }
+      }
+    },
+    "signal.connect.action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connect via exchange server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバーで接続"
+          }
+        }
+      }
+    },
+    "signal.pair.first": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Register the Mac in JIKA first."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に接続先のMacをJIKAに登録してください。"
+          }
+        }
+      }
+    },
+    "signal.add": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add a Mac’s server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macの交換先を追加"
+          }
+        }
+      }
+    },
+    "signal.remove.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove the exchange server setting for this Mac?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacの交換先を解除しますか？"
+          }
+        }
+      }
+    },
+    "signal.review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先を確認"
+          }
+        }
+      }
+    },
+    "signal.change.code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use another code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別のコードを使う"
+          }
+        }
+      }
+    },
+    "signal.use.code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste a code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コードを貼り付ける"
+          }
+        }
+      }
+    },
+    "signal.pass": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access pass (optional)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "利用パス（任意）"
+          }
+        }
+      }
+    },
+    "signal.code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server setup code"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先の設定コード"
+          }
+        }
+      }
+    },
+    "signal.confirm.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The registered Mac’s signature is valid. Save only if you trust the server shown here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済みのMacの署名を確認しました。表示された交換先を信頼できる場合だけ保存してください。"
+          }
+        }
+      }
+    },
+    "signal.replace.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saving replaces the previous server and access pass for this Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存すると、このMacの以前の交換先と利用パスを置き換えます。"
+          }
+        }
+      }
+    },
+    "signal.import.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save the same custom exchange server URL on the Mac. Open its QR code and setup code for paired devices."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続先のMacで同じ独自交換サーバーのURLを保存し、「登録済み端末用のQRと設定コード」を開いてください。"
+          }
+        }
+      }
+    },
+    "signal.listen.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listen on this Mac"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このMacの待ち受け"
+          }
+        }
+      }
+    },
+    "signal.listen.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a new invitation for each device. Use a setup code to change the exchange server for an already paired device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい端末ごとに招待を発行します。登録済みの端末の交換先を変えるときは設定コードを使います。"
+          }
+        }
+      }
+    },
+    "signal.start": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Start listening"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待ち受けを開始"
+          }
+        }
+      }
+    },
+    "signal.stop": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop listening"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待ち受けを停止"
+          }
+        }
+      }
+    },
+    "signal.show.code": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "QR and setup codes for paired devices"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済み端末用のQRと設定コード"
+          }
+        }
+      }
+    },
+    "signal.share.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On the paired device, save the same custom exchange server URL and choose Add a Mac’s Server. The code doesn’t include an access pass."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済みの端末でも同じ独自交換サーバーのURLを保存し、「Macの交換先を追加」を開きます。利用パスはコードに含まれません。"
+          }
+        }
+      }
+    },
+    "signal.edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先を変更"
+          }
+        }
+      }
+    },
+    "signal.retry": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnect"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再接続"
+          }
+        }
+      }
+    },
+    "signal.copy.room": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy public key"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "公開鍵をコピー"
+          }
+        }
+      }
+    },
+    "signal.generate.room": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show public key for this server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサーバー用の公開鍵を表示"
+          }
+        }
+      }
+    },
+    "signal.custom.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "If the server uses an allowlist, add this Mac’s public key. Only enter a pass if the operator issued one."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "許可リストを使う場合は、このMacの公開鍵をサーバーに登録します。利用パスは発行された場合だけ入力してください。"
+          }
+        }
+      }
+    },
+    "signal.status.starting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting to server…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先に接続中…"
+          }
+        }
+      }
+    },
+    "signal.status.listening": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listening for connection requests"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続要求を待ち受け中"
+          }
+        }
+      }
+    },
+    "signal.status.empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready to invite a new device."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい端末を招待できます。"
+          }
+        }
+      }
+    },
+    "signal.status.retrying": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection lost. Retrying…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続が切れました。再接続を試みています…"
+          }
+        }
+      }
+    },
+    "signal.progress.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Request sent. Waiting for the Mac to acknowledge it."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続要求を送信しました。Macからの受領確認を待っています。"
+          }
+        }
+      }
+    },
+    "signal.progress.ack": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac received the request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macが要求を受領"
+          }
+        }
+      }
+    },
+    "signal.progress.received": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac verified the connection details. Waiting for its reply."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macが接続情報を確認しました。応答を待っています。"
+          }
+        }
+      }
+    },
+    "signal.error.address": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the server name or wss:// URL. The path must be /v1/signal."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先のホスト名または wss:// で始まるURLを確認してください。パスは /v1/signal です。"
+          }
+        }
+      }
+    },
+    "signal.error.environment": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Development and release servers are separate. Check that both devices use the same build type."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開発版と配布版の交換先は別です。両端末のJIKAの種類を確認してください。"
+          }
+        }
+      }
+    },
+    "signal.error.card": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t verify the server setup code. Show it again on the registered Mac."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先の設定コードを確認できません。登録済みのMacで表示し直してください。"
+          }
+        }
+      }
+    },
+    "signal.error.pass": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The access pass is invalid or has expired."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "利用パスが無効か、期限が切れています。"
+          }
+        }
+      }
+    },
+    "signal.error.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t reach the exchange server. Check its URL and your network."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換サーバーに接続できません。URLとネットワークを確認してください。"
+          }
+        }
+      }
+    },
+    "signal.error.access": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server refused access. Check its allowlist or your access pass."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先が接続を拒否しました。許可リストや利用パスを確認してください。"
+          }
+        }
+      }
+    },
+    "signal.error.offline": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac isn’t listening or this device isn’t allowed to connect."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Macが待ち受けていないか、この端末からの接続が許可されていません。"
+          }
+        }
+      }
+    },
+    "signal.error.timeout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The exchange timed out. Check that the Mac is awake and running JIKA."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "接続情報の交換がタイムアウトしました。Macが起動しているか確認してください。"
+          }
+        }
+      }
+    },
+    "signal.error.limit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server’s request limit was reached. Wait about a minute."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先の接続回数が上限に達しました。1分ほど待ってください。"
+          }
+        }
+      }
+    },
+    "signal.error.replaced": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another connection took over this listener."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "別の接続が待ち受けを引き継ぎました。"
+          }
+        }
+      }
+    },
+    "signal.error.reply": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t verify the server’s response."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交換先からの応答を確認できませんでした。"
+          }
+        }
+      }
+    },
     "mcp.common.notify": {
       "extractionState": "manual",
       "localizations": {
@@ -6726,6 +9055,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "この端末からの前の接続がMacにまだ残っています。少し待ってからやり直すか、Mac側でその接続を切断してください。"
+          }
+        }
+      }
+    },
+    "connection.mac.ended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The connection was ended on the Mac. To start a new connection, try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mac側で接続が切断されました。接続し直す場合は「もう一度試す」を押してください。"
           }
         }
       }
@@ -15610,13 +17956,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Update JIKA on both devices, then register again using a new registration QR or invitation code from the Mac."
+            "value": "Update JIKA and enable push on both devices, then connect once using another method. If none is available, use a new pairing QR or invitation code."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "両方の端末でJIKAを更新し、Macの新しい登録QRまたは招待コードでもう一度登録してください。"
+            "value": "両方でJIKAを更新し、プッシュ通知をオンにして別の経路で一度接続してください。接続手段がない場合は、新しい登録QRか招待コードを使ってください。"
           }
         }
       }
@@ -16460,13 +18806,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The destination device’s push token is invalid. Open JIKA on both devices, then scan the Mac’s registration QR again."
+            "value": "The other device’s push destination is invalid. Turn on push on both devices and connect once using the exchange server or another method."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "宛先端末の通知トークンが無効です。両方の端末でJIKAを開き、Macの登録QRをもう一度読み取ってください。"
+            "value": "相手の通知先が無効です。両方でプッシュ通知をオンにし、交換サーバーなど別の経路で一度接続してください。"
           }
         }
       }
@@ -16477,13 +18823,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This device’s push token changed. Scan the Mac’s registration QR again."
+            "value": "This device’s push destination changed. Turn on push on both devices and connect another way to update it automatically."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "この端末の通知トークンが変わりました。Macの登録QRをもう一度読み取ってください。"
+            "value": "この端末の通知先が変わりました。両方でプッシュ通知をオンにし、別の経路で接続すると自動更新されます。"
           }
         }
       }
@@ -16528,13 +18874,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This Mac’s notification token changed. Scan a new pairing QR code on the connecting device."
+            "value": "This Mac’s push destination changed. Turn on push on both devices and connect another way to update it automatically."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "このMacの通知トークンが変わりました。接続する端末で新しい登録QRを読み取ってください。"
+            "value": "このMacの通知先が変わりました。両方でプッシュ通知をオンにし、別の経路で接続すると自動更新されます。"
           }
         }
       }
@@ -16545,13 +18891,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The Mac’s notification token is invalid. Show a new pairing QR code on that Mac and scan it on the connecting device."
+            "value": "The Mac’s push destination is invalid. Turn on push on both devices and connect once using the exchange server or another method."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Macの通知トークンが無効です。接続先のMacで新しい登録QRを表示し、接続する端末で読み取ってください。"
+            "value": "Macの通知先が無効です。両方でプッシュ通知をオンにし、交換サーバーなど別の経路で一度接続してください。"
           }
         }
       }
@@ -21503,6 +23849,23 @@
         }
       }
     },
+    "terminal.remote.tab.ended": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The previous tab has closed. Select another tab to continue."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のタブは閉じられました。続けるには別のタブを選んでください。"
+          }
+        }
+      }
+    },
     "terminal.remote.tab.list.failed": {
       "extractionState": "manual",
       "localizations": {
@@ -24076,13 +26439,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Just scan the QR code shown in JIKA on your Mac."
+            "value": "Choose the same pairing method on your Mac and this device."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Mac版JIKAに表示したQRコードを読み取るだけです。"
+            "value": "Macとこの端末で同じ登録方法を選んでください。"
           }
         }
       }
@@ -24127,13 +26490,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Push connections are turned off in Settings."
+            "value": "Turn on the exchange server or push notifications to use a QR or invitation code."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "設定でプッシュ通知による接続がオフです。"
+            "value": "QRや招待コードを使うには交換サーバーかプッシュ通知をオンにしてください。"
           }
         }
       }
@@ -24671,13 +27034,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Push is turned off, so you can’t pair with a QR code or an invitation code."
+            "value": "Turn on the exchange server or push notifications to use a QR or invitation code."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "「プッシュ通知」がオフのため、QRコードや招待コードで登録できません。"
+            "value": "QRや招待コードを使うには交換サーバーかプッシュ通知をオンにしてください。"
           }
         }
       }
@@ -25419,13 +27782,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Reaches Macs you paired with a QR code or invitation code, wherever you are."
+            "value": "Reach a Mac remotely. When enabled on both devices, JIKA automatically exchanges push destinations and permissions at pairing or while connected."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "QRコード・招待コードで登録したMacを、離れた場所から呼び出します。"
+            "value": "離れた場所からMacを呼び出します。両方でオンにすると、登録時や接続中に通知先と送信許可を自動で交換します。"
           }
         }
       }
@@ -25436,13 +27799,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connects this Mac and devices paired with a QR code or invitation code, even when they’re far apart."
+            "value": "Connect remotely. When enabled on both devices, JIKA automatically exchanges push destinations and permissions at pairing or while connected."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "QRコード・招待コードで登録した端末とこのMacを、離れた場所から接続します。"
+            "value": "離れた端末と接続します。両方でオンにすると、登録時や接続中に通知先と送信許可を自動で交換します。"
           }
         }
       }

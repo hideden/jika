@@ -6,6 +6,67 @@ import XCTest
 
 @MainActor
 final class OutgoingConnectionsTests: XCTestCase {
+    func testPairedMacCanRetryLANWithAllOtherRoutesOffAndNoCachedInterfaces() async throws {
+        let (phone, prefs) = try device(), (mac, _) = try device()
+        try phone.pair(with: mac.pairingCode, handshakeDirection: .outgoing)
+        for route in ConnectionRoute.allCases { route.setEnabled(route == .lan, in: prefs) }
+        let store = TestCloudMailbox()
+        store.check = { XCTFail("A LAN check must not contact iCloud") }
+        let setup = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: store,
+                                 cloudPreferences: prefs, pushRouteStore: TestPushRoutes())
+        var checks = 0, attempts = 0, allowed = false
+        let discovery = OutgoingConnections.LocalDiscovery(availableRoutes: { allowed ? [.sameNetwork] : [] },
+            connect: { link, route in
+                XCTAssertTrue(allowed)
+                XCTAssertEqual(route, .sameNetwork)
+                XCTAssertEqual(link.id, mac.fingerprint)
+                attempts += 1
+                throw URLError(.cannotFindHost)
+            }, refreshLAN: {
+                checks += 1
+                // A permitted network becomes available only on the third, user-initiated check.
+                allowed = checks == 3
+            })
+        let home = OutgoingConnections(setup: setup, localDiscovery: discovery)
+        func check(_ expectedError: String) async throws {
+            XCTAssertTrue(home.canCheckLAN)
+            XCTAssertTrue(home.canConnect(to: mac.fingerprint))
+            XCTAssertEqual(home.visibleTargets.filter(\.registered).map(\.id), [mac.fingerprint])
+            let link = try XCTUnwrap(home.connect(to: mac.fingerprint))
+            let until = ContinuousClock.now + .seconds(3)
+            while home.isStartingConnection(to: mac.fingerprint), ContinuousClock.now < until {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(home.isStartingConnection(to: mac.fingerprint))
+            XCTAssertEqual(link.model.error, expectedError)
+            XCTAssertEqual(link.model.phase, .ended)
+            XCTAssertEqual(setup.registeredPeerFingerprints, [mac.fingerprint])
+        }
+        XCTAssertEqual(setup.routeState(.lan, for: mac.fingerprint), .needsNetwork)
+        try await check(L("connection.lan.needs.network"))
+        XCTAssertEqual(attempts, 0)
+        var rules = LANConnectionRules.load(from: prefs)
+        XCTAssertTrue(rules.addSSID("test-network"))
+        rules.save(in: prefs)
+        XCTAssertEqual(setup.routeState(.lan, for: mac.fingerprint), .checkOnConnect)
+        try await check(L("connection.lan.not.allowed"))
+        XCTAssertEqual(attempts, 0)
+        try await check(URLError(.cannotFindHost).localizedDescription)
+        XCTAssertEqual(checks, 3)
+        XCTAssertEqual(attempts, 1)
+        XCTAssertEqual(setup.routeState(.lan, for: mac.fingerprint, localRoutes: home.availableLocalRoutes), .allowed)
+        ConnectionRoute.lan.setEnabled(false, in: prefs)
+        XCTAssertFalse(home.canCheckLAN)
+        XCTAssertFalse(home.canConnect(to: mac.fingerprint))
+        XCTAssertNil(home.connect(to: mac.fingerprint))
+        XCTAssertEqual(setup.routeState(.lan, for: mac.fingerprint), .off)
+        XCTAssertEqual(setup.inactiveRouteLabel(for: mac.fingerprint), L("peer.routes.none"))
+        ConnectionRoute.apns.setEnabled(true, in: prefs)
+        XCTAssertEqual(setup.inactiveRouteLabel(for: mac.fingerprint), L("peer.routes.push.not.set"))
+        XCTAssertEqual(setup.routeState(.apns, for: mac.fingerprint), .notSetUp)
+        await home.disconnect(mac.fingerprint)
+    }
+
     func testLeavingRestoredPeerBeforeRouteAppearsCancelsReconnect() async throws {
         let (phone, preferences) = try device()
         ConnectionRoute.lan.setEnabled(true, in: preferences)
@@ -258,6 +319,7 @@ final class OutgoingConnectionsTests: XCTestCase {
     private func device() throws -> (PairingIdentity, UserDefaults) {
         let suite = "JIKA.phone.links.tests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        ConnectionRoute.signaling.setEnabled(false, in: defaults)
         addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let material = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
         return (try PairingIdentity(keyMaterial: material, defaults: defaults, now: Date.init), defaults)

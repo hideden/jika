@@ -4101,16 +4101,24 @@ final class TerminalRendererTests: XCTestCase {
             let start = tabs.firstIndex { $0.id == navigation.firstID }
             return "First index \(start ?? -1), width \(strip.bounds.width) vs \(narrowWidth), x \(strip.contentOffset.x) of \(strip.contentSize.width), mounted \(strip.window != nil)"
         }
+        // The shortcut disappearing also changes the viewport. Let the leading
+        // tab settle across the strip's 100 ms alignment delay before reversing
+        // the scroll, or SwiftUI can cancel the second UIKit animation.
+        var alignedSince: ContinuousClock.Instant?
         try await waitForWebKit(diagnostic: scrollDiagnostic()) {
-            navigation.firstID == tabs[3].id && strip.bounds.width > narrowWidth
+            guard navigation.firstID == tabs[3].id, strip.bounds.width > narrowWidth,
+                  abs(strip.contentOffset.x - (strip.contentSize.width - strip.bounds.width)) < 1 else {
+                alignedSince = nil
+                return false
+            }
+            if let alignedSince { return .now - alignedSince >= .milliseconds(150) }
+            alignedSince = .now
+            return false
         }
         XCTAssertEqual(model.selectedRemoteTerminalTabID, first)
-        try await waitForWebKit(diagnostic: scrollDiagnostic()) {
-            abs(strip.contentOffset.x - (strip.contentSize.width - strip.bounds.width)) < 1
-        }
         strip.setContentOffset(.zero, animated: true)
         try await waitForWebKit(diagnostic: scrollDiagnostic()) {
-            navigation.firstID == first && strip.bounds.width == narrowWidth
+            navigation.firstID == first && strip.bounds.width == narrowWidth && abs(strip.contentOffset.x) < 1
         }
         let sent = try await model.transport.webView.evaluateJavaScript("window.terminalTestInputs?.length ?? 0")
         XCTAssertEqual(sent as? Int, 0)

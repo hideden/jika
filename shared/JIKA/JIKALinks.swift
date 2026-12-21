@@ -10,6 +10,8 @@ enum JIKALinks {
 
     static func privacy(for locale: Locale = .current) -> URL { page("privacy/", for: locale) }
 
+    static func signalPrivacy(for locale: Locale = .current) -> URL { page("privacy/#signal", for: locale) }
+
     private static func page(_ path: String, for locale: Locale) -> URL {
         let prefix = locale.language.languageCode == .japanese ? "" : "en/"
         return URL(string: "https://jika.hideden.dev/" + prefix + path)!

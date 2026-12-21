@@ -11,8 +11,8 @@ enum MacRegistrationBlocker: Equatable {
 
     @MainActor
     init?(_ model: SessionModel) {
-        guard !model.canSetUpPush else { return nil }
-        self = model.isConnectionRouteEnabled(.apns) ? .busy : .pushOff
+        guard !model.canUseRegistrationInvite else { return nil }
+        self = model.isConnectionRouteEnabled(.apns) || model.isConnectionRouteEnabled(.signaling) ? .busy : .pushOff
     }
 
     var message: String {
@@ -193,7 +193,7 @@ struct MacHomeSidebar: View {
             Button(action: perform) {
                 HStack(spacing: 7) {
                     Image(systemName: icon).frame(width: 16).foregroundStyle(selected ? JIKAStyle.accentText : JIKAStyle.muted)
-                    Text(verbatim: title).lineLimit(1).truncationMode(.middle)
+                    Text(verbatim: title).lineLimit(1).minimumScaleFactor(indent == 2 ? 0.85 : 1).truncationMode(.middle)
                     Spacer(minLength: 0)
                     if let count {
                         Text(verbatim: String(count)).font(.caption.monospacedDigit()).foregroundStyle(JIKAStyle.muted)

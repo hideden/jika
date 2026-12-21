@@ -130,12 +130,14 @@ final class GuestVideoSession {
             await previous?.value
             // WebKit may still be resuming when UIKit first reports the foreground.
             // A keyframe request alone cannot restart a host whose viewer is paused.
-            let delays: [Duration] = paused ? [.zero] : [.zero, .milliseconds(400), .seconds(1), .seconds(2)]
-            for delay in delays {
+            let initial: [Duration] = paused ? [.zero] : [.zero, .milliseconds(400), .seconds(1), .seconds(2)]
+            let retries: [Duration] = !paused && self?.screenID != nil ? [.seconds(1), .seconds(2), .seconds(4)] : []
+            for (attempt, delay) in (initial + retries).enumerated() {
                 if delay > .zero {
                     do { try await Task.sleep(for: delay) } catch { return }
                 }
                 guard let self, self.active, !Task.isCancelled, self.decoderSuspended == paused else { return }
+                if attempt >= initial.count && !self.viewerCanReceiveScreen() { return }
                 if (try? await self.transport.setGuestVideoViewerPaused(paused, screenID: self.screenID)) != nil { return }
             }
         }

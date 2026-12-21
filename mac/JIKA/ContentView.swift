@@ -265,7 +265,7 @@ struct MacUnifiedView: View {
                                incomingGuests: guestReception.connected,
                                outgoingGuests: connectedGuests,
                                guestMethods: GuestExchangeMethod.allCases.filter { $0.isEnabled(in: model.cloudPreferences) },
-                               canRegister: model.canSetUpPush, registrationBlocker: MacRegistrationBlocker(model),
+                               canRegister: model.canUseRegistrationInvite, registrationBlocker: MacRegistrationBlocker(model),
                                openConnectionSettings: openConnectionSettings,
                                destination: Binding(get: { destination }, set: { route in
                                    if case .device = route { deviceList = .pairedMacs }
@@ -310,7 +310,8 @@ struct MacUnifiedView: View {
             invitation(method: method).id(method)
         case .macConnections:
             MacOutgoingDeviceList(connections: connections, open: { deviceList = .macConnections; destination = $0 },
-                                  addMac: { registration = .connect(nil) }, openConnectionSettings: openConnectionSettings)
+                                  addMac: { registration = .connect(nil) },
+                                  openConnectionSettings: openConnectionSettings)
         case .pairedMacs:
             MacPairedDeviceList(connections: connections.registered) { id in
                 deviceList = .pairedMacs
@@ -335,7 +336,7 @@ struct MacUnifiedView: View {
                     if let link = connections.registered.link(for: id),
                        connections.registered.isStartingConnection(to: id) ||
                        (link.model.phase != .ended && (link.model.phase != .idle || link.model.cloudBusy || link.model.pushBusy || link.model.error != nil)) {
-                        MacRegisteredDetail(link: link, model: link.model, mcpControls: controls, workspace: terminalWorkspace,
+                        MacRegisteredDetail(link: link, model: link.model, connections: connections.registered, mcpControls: controls, workspace: terminalWorkspace,
                                             showWorkspace: { navigation.page = .terminal }, startingLocalRoute: connections.registered.startingLocalRoute(id),
                                             openTerminal: openTerminal,
                                             disconnect: { await connections.registered.disconnect(id) },
@@ -355,7 +356,8 @@ struct MacUnifiedView: View {
     private func permissions(focusedID: String? = nil) -> some View {
         MacReceiveTab(model: model, connections: connections, guests: guestReception,
                       focusedID: focusedID, openDevice: { destination = .permissionDevice($0) },
-                      addDevice: { registration = .share($0) }, openConnectionSettings: openConnectionSettings,
+                      addDevice: { registration = .share($0) },
+                      openConnectionSettings: openConnectionSettings,
                       expanded: $expanded)
     }
 
@@ -400,7 +402,18 @@ struct MacUnifiedView: View {
                 .disabled(!canConnect)
                 .accessibilityIdentifier("peer.connect")
 
-                if target.canConnectUsingCloud && hasPush {
+                if let server = model.signalEndpoint(for: target.id)?.host {
+                    Label(server, systemImage: "server.rack")
+                        .font(.caption).foregroundStyle(JIKAStyle.muted).textSelection(.enabled)
+                    Button("signal.connect.action") { connections.registered.connectUsingServer(to: target.id) }
+                        .accessibilityIdentifier("peer.connect.signaling")
+                    if target.canConnectUsingCloud {
+                        Button("cloud.connect.action") { connections.registered.connectUsingCloud(to: target.id) }
+                    }
+                    if hasPush {
+                        Button("connection.push.connect") { connections.registered.connectUsingPush(to: target.id) }
+                    }
+                } else if target.canConnectUsingCloud && hasPush {
                     if model.preferredOutgoingSignaling(for: target.id) == .push {
                         Button("cloud.connect.action") { connections.registered.connectUsingCloud(to: target.id) }
                     } else {
@@ -424,6 +437,7 @@ struct MacUnifiedView: View {
             }
         } content: {
             mcpControls
+            if target.registered { PeerConnectionRoutes(connections: connections.registered, fingerprint: target.id) }
         }
     }
 }

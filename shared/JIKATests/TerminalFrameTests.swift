@@ -241,12 +241,41 @@ final class TerminalFrameTests: XCTestCase {
         XCTAssertNil(TerminalFrame.decode(#"{"sizeControl":{"id":"\#(id)","canResize":true}}"#))
     }
 
+    func testPushSetupIsOptInAndOlderPermissionsDoNotAnnounceIt() throws {
+        enum Older: Codable, Equatable { case permission(Bool, allowsInput: Bool?, supportsDisplayResume: Bool?) }
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        let old = Older.permission(false, allowsInput: false, supportsDisplayResume: nil)
+        let challenge = UUID()
+        let next = TerminalFrame.permission(false, allowsInput: false, pushChallenge: challenge)
+        XCTAssertEqual(try decoder.decode(Older.self, from: encoder.encode(next)), old)
+        XCTAssertEqual(try decoder.decode(TerminalFrame.self, from: encoder.encode(old)), .permission(false, allowsInput: false))
+        XCTAssertEqual(try decoder.decode(TerminalFrame.self, from: encoder.encode(next)), next)
+        for size in [0, 512, 4096, 4097] {
+            let frame = TerminalFrame.pushSetup(challenge: challenge, request: UUID(), sealedGrant: String(repeating: "a", count: size))
+            let decoded = TerminalFrame.decode(String(decoding: try encoder.encode(frame), as: UTF8.self))
+            XCTAssertEqual(decoded, (1...4096).contains(size) ? frame : nil)
+        }
+    }
+
     func testOutputFlowFramesAreScopedAndValidateConsumedBytes() throws {
         let id = UUID()
         func decode(_ frame: TerminalFrame) throws -> TerminalFrame? {
             TerminalFrame.decode(String(decoding: try JSONEncoder().encode(frame), as: UTF8.self))
         }
         XCTAssertEqual(try decode(.outputFlow(id: id)), .outputFlow(id: id))
+        enum OlderFlow: Codable, Equatable { case outputFlow(id: UUID) }
+        let flow = TerminalFrame.outputFlow(id: id, preservesDisplay: true)
+        enum OlderPermission: Codable, Equatable { case permission(Bool, allowsInput: Bool?) }
+        let permission = TerminalFrame.permission(true, allowsInput: false, supportsDisplayResume: true)
+        XCTAssertEqual(try JSONDecoder().decode(OlderPermission.self, from: JSONEncoder().encode(permission)),
+                       .permission(true, allowsInput: false))
+        XCTAssertEqual(try decode(permission), permission)
+        XCTAssertEqual(try JSONDecoder().decode(OlderFlow.self, from: JSONEncoder().encode(flow)), .outputFlow(id: id))
+        XCTAssertEqual(try decode(flow), flow)
+        let resume = TerminalFrame.resumeOutput(id: id, newID: UUID())
+        XCTAssertEqual(try decode(.suspendOutput(id: id)), .suspendOutput(id: id))
+        XCTAssertEqual(try decode(resume), resume)
+        XCTAssertNil(try decode(.resumeOutput(id: id, newID: id)))
         for count in [1, TerminalFrame.outputWindow] {
             let frame = TerminalFrame.outputConsumed(id: id, bytes: count)
             XCTAssertEqual(try decode(frame), frame)

@@ -4,7 +4,9 @@
 
 The iPhone and iPad app connects to your Macs and to Macs that invited you as a guest. It uses the Mac's terminal, screen, shared folder and `localhost`; it doesn't share the iPhone itself. This folder holds the iPhone and iPad screens, keyboards and dictation. Pairing, signaling, the WebRTC transport, the terminal view and the screen viewer are shared with the Mac app in [../shared/JIKA/](../shared/JIKA/).
 
-This source is JIKA for iOS 1.2.0 (build 171). [App Store listing](https://apps.apple.com/app/id6839673618).
+This source is JIKA for iOS 1.3.0 (build 172). [App Store listing](https://apps.apple.com/app/id6839673618).
+
+Scan the invitation to add a Mac. Check the server address and compare the verification codes on both devices. Once paired, touch and hold the Mac to connect via the exchange server. [Exchange server guide](https://jika.hideden.dev/en/docs/#exchange-server)
 
 Choose **Settings → Connections → Connection Test → Run Test** to check your network, even before pairing. **Also check the router** is off by default. When enabled, it checks for replies from the router without opening ports or changing settings.
 
@@ -43,6 +45,7 @@ The app also registers for remote notifications ([JIKA/JIKAApp.swift](JIKA/JIKAA
 | --- | --- |
 | App, home screen, settings | `JIKAApp.swift`, `ContentView.swift`, `PhoneDeviceHome.swift`, `PhoneHomeHeader.swift`, `PhoneAboutSettings.swift` (Support, Debug Log, version) |
 | Pairing and guest invitations | `PhonePushRegistration.swift`, `PhoneExchangeView.swift` |
+| Pairing via the exchange server and reconnecting | [HandshakeRegistration.swift](../shared/JIKA/HandshakeRegistration.swift), [RecentConnectionRoutes.swift](../shared/JIKA/RecentConnectionRoutes.swift) |
 | Leaving the foreground and reconnecting | `PhoneConnectionLifecycle.swift` |
 | Terminal | `TerminalPage.swift`, `PhoneTerminalTabStrip.swift`, `TerminalKeyboardInsets.swift`, `TerminalKeyboardPreferences.swift`, `DockedKeyboardAvoidance.swift` |
 | Keyboards and layouts | `SplitKeyboard.swift`, `SplitAccessoryBar.swift`, `KeyboardLayoutLibrary.swift`, `KeyboardLayoutLibraryView.swift`, `KeyboardLayoutSession.swift`, `KeyboardLayoutDisplay.swift`, `KeyboardDefinitionValidator.swift`, `KeyboardImportFailure.swift`. The keys themselves are web pages in [../shared/JIKA/TerminalAssets.bundle/](../shared/JIKA/TerminalAssets.bundle/) |

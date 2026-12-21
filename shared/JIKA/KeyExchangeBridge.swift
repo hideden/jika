@@ -7,7 +7,7 @@ enum KeyExchangeMode: String, Codable {
     var qrPrefix: String { self == .registration ? "JKXR1." : "JKXG1." }
 }
 
-enum KeyRegistrationMethod {
+enum KeyRegistrationMethod: String, Codable {
     case qr, code
 
     func prefix(for mode: KeyExchangeMode) -> String {
@@ -27,7 +27,7 @@ struct RegistrationFingerprintCheck: Identifiable {
     private let transcript: String
 
     @MainActor init(invite: KeyExchangeInvite, attempt: UUID, requesterCode: String) throws {
-        guard invite.mode == .registration, invite.method == .code, invite.ownerCode != requesterCode else {
+        guard invite.mode == .registration, invite.method == .code || invite.isCombined, invite.ownerCode != requesterCode else {
             throw APNSGatewayError.invalidQR
         }
         ownerFingerprint = try PairingIdentity.fingerprint(forPairingCode: invite.ownerCode)
@@ -120,6 +120,7 @@ struct KeyExchangeInvite: Identifiable {
     let id: UUID
     let mode: KeyExchangeMode
     let method: KeyRegistrationMethod
+    fileprivate(set) var isCombined = false
     let qr: String
     let ownerCode: String
     let guestCode: String?
@@ -133,6 +134,12 @@ struct KeyExchangeInvite: Identifiable {
     fileprivate let destinationID: String?
     fileprivate let seed: Data
     fileprivate let ticket: APNSGateway.Envelope
+
+    func matchesRegistration(_ local: APNSGateway.LocalRegistration) -> Bool {
+        guard let payload = try? APNSGateway.decodeBase64URL(ticket.body),
+              let fields = try? JSONDecoder().decode(ExchangeTicket.self, from: payload) else { return false }
+        return fields.token == local.token && fields.environment == local.environment
+    }
 
     func validateReplyVersion(_ value: Int?) throws {
         let selected = try JIKAProtocolVersion.validateSelection(value, offered: JIKAProtocolVersion.supported)
@@ -186,6 +193,76 @@ enum KeyExchangeBridge {
         return APNSGateway.base64URL(Data(SHA256.hash(data: Data(fields.joined(separator: "\u{0}").utf8))))
     }
 
+    /// Only the variable fields of a v1 registration ticket travel in a joint
+    /// invitation. The gateway is pinned by the APNs environment. The owner,
+    /// expiration and versions are already signed by the outer invitation.
+    struct PushInvitation: Codable {
+        let id: UUID
+        let environment: String
+        let deliveryTopic: String?
+        let token: String
+        let seed: Data
+        let method: KeyRegistrationMethod
+        let signature: String
+    }
+
+    static func makePushInvitation(identity: PairingIdentity, local: Registration, method: KeyRegistrationMethod,
+                                   expires: Int) throws -> PushInvitation {
+        try APNSGateway.validateRegistration(token: local.token, environment: local.environment)
+        guard APNSGateway.App(topic: local.topic, environment: local.environment) == .mac else {
+            throw APNSGatewayError.invalidToken
+        }
+        let seed = Curve25519.Signing.PrivateKey()
+        let id = UUID()
+        let gateway = try APNSGateway.endpointURL(APNSGateway.serviceURL(for: local.environment))
+        let body = try ticketBody(owner: identity.pairingCode, id: id, mode: .registration, token: local.token,
+                                  environment: local.environment, expires: expires, seed: seed, gateway: gateway,
+                                  guestCode: nil, method: method, bilateral: true, topic: local.topic,
+                                  versions: JIKAProtocolVersion.supported)
+        return try PushInvitation(id: id, environment: local.environment,
+                                  deliveryTopic: APNSGateway.App.mac.deliveryOverride(for: local.topic),
+                                  token: local.token, seed: seed.rawRepresentation, method: method,
+                                  signature: APNSGateway.base64URL(identity.signPushBody(body, purpose: .exchangeTicket)))
+    }
+
+    static func readPushInvitation(_ push: PushInvitation, owner: String, expires: Int,
+                                   versions: [Int], now: Date) throws -> KeyExchangeInvite {
+        let gateway = try APNSGateway.endpointURL(APNSGateway.serviceURL(for: push.environment))
+        guard push.seed.count == 32, push.signature.utf8.count == 86,
+              APNSGateway.App(topic: APNSGateway.App.mac.rawValue, environment: push.environment,
+                              deliveryTopic: push.deliveryTopic) == .mac else { throw APNSGatewayError.invalidQR }
+        let seed = try Curve25519.Signing.PrivateKey(rawRepresentation: push.seed)
+        let body = try ticketBody(owner: owner, id: push.id, mode: .registration, token: push.token,
+                                  environment: push.environment, expires: expires, seed: seed, gateway: gateway,
+                                  guestCode: nil, method: push.method, bilateral: true,
+                                  topic: push.deliveryTopic ?? APNSGateway.App.mac.rawValue, versions: versions)
+        let qr = QR(ownerCode: owner, gateway: gateway.absoluteString, guestCode: nil,
+                    seed: APNSGateway.base64URL(push.seed), ticket: .init(body: body, signature: push.signature))
+        var invite = try readInvite(push.method.prefix(for: .registration) + encode(qr),
+                                    mode: .registration, method: push.method, now: now)
+        invite.isCombined = true
+        return invite
+    }
+
+    private static func ticketBody(owner: String, id: UUID, mode: KeyExchangeMode, token: String,
+                                   environment: String, expires: Int, seed: Curve25519.Signing.PrivateKey,
+                                   gateway: URL, guestCode: String?, method: KeyRegistrationMethod,
+                                   bilateral: Bool, topic: String, versions: [Int]) throws -> String {
+        let key = try PairingIdentity.pushVerifier(for: owner)
+        let ticket = ExchangeTicket(owner: APNSGateway.base64URL(key.rawRepresentation), id: id.uuidString.lowercased(),
+                                    mode: mode, topic: APNSGateway.App.mac.rawValue, token: token,
+                                    environment: environment, expires: expires,
+                                    inviter: APNSGateway.base64URL(seed.publicKey.rawRepresentation),
+                                    context: context(gateway: gateway, ownerCode: owner, guestCode: guestCode, mode: mode, method: method),
+                                    transport: bilateral && mode == .registration && method == .qr ? "push-v1" : "channel-v1",
+                                    macAlerts: true, supportedProtocolVersions: versions,
+                                    deliveryTopic: APNSGateway.App.mac.deliveryOverride(for: topic))
+        // The receiving client reconstructs these exact signed bytes.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return try APNSGateway.base64URL(encoder.encode(ticket))
+    }
+
     static func makeInvite(identity: PairingIdentity, token: String, environment: String, gatewayURL: String,
                            mode: KeyExchangeMode, guestCode: String? = nil, method: KeyRegistrationMethod = .qr,
                            bilateral: Bool = true, topic: String = APNSGateway.macTopic) throws -> KeyExchangeInvite {
@@ -195,15 +272,10 @@ enum KeyExchangeBridge {
         let seed = Curve25519.Signing.PrivateKey()
         let id = UUID()
         let expires = Int(Date.now.timeIntervalSince1970) + 300
-        let ticket = ExchangeTicket(owner: identity.apnsOwnerPublicKey, id: id.uuidString.lowercased(),
-                                    mode: mode, topic: APNSGateway.App.mac.rawValue, token: token,
-                                    environment: environment, expires: expires,
-                                    inviter: APNSGateway.base64URL(seed.publicKey.rawRepresentation),
-                                    context: context(gateway: gateway, ownerCode: identity.pairingCode, guestCode: guestCode, mode: mode, method: method),
-                                    transport: bilateral && mode == .registration && method == .qr ? "push-v1" : "channel-v1",
-                                    macAlerts: true, supportedProtocolVersions: JIKAProtocolVersion.supported,
-                                    deliveryTopic: APNSGateway.App.mac.deliveryOverride(for: topic))
-        let body = try encode(ticket)
+        let body = try ticketBody(owner: identity.pairingCode, id: id, mode: mode, token: token,
+                                  environment: environment, expires: expires, seed: seed, gateway: gateway,
+                                  guestCode: guestCode, method: method, bilateral: bilateral, topic: topic,
+                                  versions: JIKAProtocolVersion.supported)
         let signature = try identity.signPushBody(body, purpose: .exchangeTicket)
         let envelope = APNSGateway.Envelope(body: body, signature: APNSGateway.base64URL(signature))
         let qr = QR(ownerCode: identity.pairingCode, gateway: gateway.absoluteString, guestCode: guestCode,

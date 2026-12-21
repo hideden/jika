@@ -234,6 +234,7 @@
 
     function dispose(session) {
         if (!session || active !== session) return;
+        session.pendingScreenOpen = null;
         clearTimeout(session.gateway?.timer);
         clearTimeout(session.gateway?.openTimer);
         clearTimeout(session.gateway?.expiry);
@@ -312,6 +313,8 @@
         guestDiagnostic(session, "peer.route-paused");
         session.routeGeneration++;
         session.route = "";
+        session.pendingScreenOpen = null;
+        if (session.mode === "registered" && session.role === "offer") emit(session, "routePaused");
         closeClipboard(session);
         closeScreenAudio(session, true);
         closeScreenMicrophone(session);
@@ -407,6 +410,9 @@
                 dispose(session);
             } else if (pc.connectionState === "connected" && session.recovery) {
                 updateRoute(session, session.recovery.probing === true);
+            } else if (session.mode === "registered" && pc.connectionState === "connected" &&
+                       !session.route && session.channel?.readyState === "open") {
+                updateRoute(session, true);
             }
         };
         pc.ondatachannel = ({ channel }) => {
@@ -523,8 +529,9 @@
         return session;
     }
 
-    // Exchange just one completed, data-only SDP. WebKit may also gather ICE-TCP.
-    function directSDP(sdp, isLocal) {
+    // The authenticated incremental exchange may start before any UDP candidate exists.
+    // All other transports still require a data-only SDP with at least one usable address.
+    function directSDP(sdp, isLocal, allowEmpty = false) {
         if (typeof sdp !== "string" || sdp.length > 65536 || sdp.includes("\0")) throw Error("transport.sdp.format.invalid");
         const lines = sdp.trimEnd().split(/\r?\n/);
         const media = lines.filter(line => line.startsWith("m="));
@@ -547,11 +554,177 @@
             }
             kept.push(line);
         }
-        if (!candidates) throw Error("transport.udp.candidates.unavailable");
+        if (!allowEmpty && !candidates) throw Error("transport.udp.candidates.unavailable");
         return kept.join("\r\n") + "\r\n";
     }
 
-    function gather(session, waitForAllCandidates) {
+    // This attribute is inside the signed, encrypted description. A relay
+    // capability alone must never relax the one-shot UDP-only SDP checks.
+    const incrementalAttribute = "a=x-jika-trickle:1";
+
+    function candidateLines(sdp) {
+        return sdp.split("\r\n").filter(l => l.startsWith("a=candidate:"));
+    }
+
+    function startIncremental(session, preferred) {
+        session.incremental = {
+            sent: new Set(), received: new Set(), expires: Date.now() + 8000,
+            preferred: ["host", "srflx"].includes(preferred) ? preferred : "",
+            localDone: false, remoteDone: false, batches: 0
+        };
+    }
+
+    function initialDescription(session) {
+        const exchange = session.incremental;
+        const local = directSDP(session.pc.localDescription.sdp, true, true);
+        if (!iceUsername(local)) throw Error("transport.sdp.format.invalid");
+        const lines = candidateLines(local);
+        // Prefer the previously working type only if it is already present.
+        // The first incremental batch carries the rest even if no checks fail.
+        const preferred = exchange.preferred && lines.some(line => line.split(/\s+/)[7] === exchange.preferred);
+        const result = local.split("\r\n").filter(line => {
+            if (line === "a=end-of-candidates") return false;
+            if (!line.startsWith("a=candidate:")) return true;
+            if (preferred && line.split(/\s+/)[7] !== exchange.preferred) return false;
+            if (exchange.sent.has(line)) return false;
+            exchange.sent.add(line);
+            return true;
+        }).join("\r\n").replace(/^m=/m, incrementalAttribute + "\r\nm=");
+        session.localCandidates = readSignaledCandidates(result);
+        iceDescriptionDiagnostic(session, "ice." + session.role + ".local", result);
+        deadline(session, 30000, "transport.exchange.timeout");
+        return result;
+    }
+
+    function receivedDescription(session, sdp) {
+        const exchange = session.incremental;
+        const checked = directSDP(sdp, false, !!exchange);
+        const fields = checked.split("\r\n").filter(line => line.startsWith("a=x-jika-trickle"));
+        if (!exchange) {
+            if (fields.length) throw Error("transport.sdp.format.invalid");
+            return checked;
+        }
+        if (fields.length !== 1 || fields[0] !== incrementalAttribute || !iceUsername(checked) ||
+            checked.indexOf(incrementalAttribute) > checked.search(/^m=/m) ||
+            /^a=(?:end-of-candidates\r?$|x-jika-(?:gateway-mapping|gateway-ports|stun-port-varies):)/m.test(checked)) {
+            throw Error("transport.sdp.format.invalid");
+        }
+        const lines = candidateLines(checked);
+        exchange.received = new Set(lines);
+        if (exchange.received.size !== lines.length ||
+            readSignaledCandidates(checked)?.candidates.length !== lines.length) throw Error("transport.sdp.format.invalid");
+        return checked.replace(incrementalAttribute + "\r\n", "");
+    }
+
+    // Pull deltas from WebKit, including candidates gathered during signaling.
+    // Coalesce bursts, stop at completion and never run a periodic keepalive.
+    async function nextCandidates(session) {
+        const e = session.incremental, pc = session.pc;
+        if (!e || e.localDone || e.waiting || ++e.batches > 16) throw Error("transport.connection.inactive");
+        const ready = () => pc.iceGatheringState === "complete" || Date.now() >= e.expires ||
+            candidateLines(directSDP(pc.localDescription.sdp, true, true)).some(line => !e.sent.has(line));
+        while (!ready()) {
+            await new Promise((resolve, reject) => {
+                let timer;
+                function stop(error) {
+                    clearTimeout(timer);
+                    pc.removeEventListener("icecandidate", wake);
+                    pc.removeEventListener("icegatheringstatechange", wake);
+                    e.waiting = false;
+                    e.finishEarly = null;
+                    session.cancelGather = null;
+                    if (error) reject(error); else resolve();
+                }
+                function wake() {
+                    clearTimeout(timer);
+                    timer = setTimeout(stop, pc.iceGatheringState === "complete" ? 0 : 10);
+                }
+                e.waiting = true;
+                e.finishEarly = () => stop();
+                session.cancelGather = () => stop(Error("transport.connection.ended"));
+                pc.addEventListener("icecandidate", wake);
+                pc.addEventListener("icegatheringstatechange", wake);
+                timer = setTimeout(stop, Math.max(0, e.expires - Date.now()));
+            });
+            if (active !== session) throw Error("transport.connection.ended");
+        }
+        const local = directSDP(pc.localDescription.sdp, true, true);
+        const ufrag = iceUsername(local), candidates = [];
+        if (!ufrag || ufrag !== session.localCandidates.username) throw Error("transport.connection.changed");
+        let used = 0, more = false;
+        // The first SDP can be empty. Prefer the previous candidate type also
+        // in later batches, without delaying or suppressing other candidates.
+        const lines = candidateLines(local);
+        if (e.preferred) {
+            const rank = line => line.split(/\s+/)[7] === e.preferred ? 0 : 1;
+            lines.sort((a, b) => rank(a) - rank(b));
+        }
+        for (const line of lines) {
+            if (e.sent.has(line)) continue;
+            if (line.length > 1024 || e.sent.size >= 64) throw Error("transport.ice.candidates.limit");
+            if (used + line.length > 4800) { more = true; break; }
+            used += line.length;
+            candidates.push(line.slice(2));
+            e.sent.add(line);
+        }
+        e.localDone = !more && (pc.iceGatheringState === "complete" || Date.now() >= e.expires);
+        session.localCandidates = readSignaledCandidates(local);
+        return JSON.stringify({ufrag, candidates, done:e.localDone});
+    }
+
+    async function addCandidates(session, json) {
+        const e = session.incremental, remote = session.remoteCandidates;
+        if (!e || e.remoteDone || !remote || !session.pc.remoteDescription || typeof json !== "string" ||
+            json.length > 6000) throw Error("transport.connection.inactive");
+        const {ufrag, candidates, done} = JSON.parse(json);
+        if (!ufrag || ufrag !== remote.username || ufrag !== iceUsername(session.pc.remoteDescription.sdp) ||
+            typeof done !== "boolean" || !Array.isArray(candidates) || (!done && !candidates.length) ||
+            e.received.size + candidates.length > 64) throw Error("transport.sdp.format.invalid");
+        const records = [];
+        const seen = new Set(e.received);
+        for (const candidate of candidates) {
+            if (typeof candidate !== "string" || !/^candidate:[\x20-\x7e]{1,1012}$/.test(candidate) ||
+                /[\r\n]/.test(candidate) || seen.has("a=" + candidate)) throw Error("transport.sdp.format.invalid");
+            const parsed = readSignaledCandidates("a=ice-ufrag:" + ufrag + "\r\na=" + candidate + "\r\n");
+            if (parsed?.candidates.length !== 1) throw Error("transport.udp.candidate.unsupported");
+            seen.add("a=" + candidate);
+            records.push(parsed.candidates[0]);
+        }
+        for (let i = 0; i < candidates.length; i++) {
+            if (active !== session) throw Error("transport.connection.ended");
+            await session.pc.addIceCandidate({ candidate:candidates[i], sdpMLineIndex:0, usernameFragment:ufrag });
+            remote.candidates.push(records[i]);
+        }
+        e.received = seen;
+        if (done) {
+            if (active !== session) throw Error("transport.connection.ended");
+            e.remoteDone = true;
+            await session.pc.addIceCandidate({candidate:"", sdpMLineIndex:0, usernameFragment:ufrag});
+        }
+        return done ? "done" : "more";
+    }
+
+    async function completeSignalOffer(session, {trickle, preferred}) {
+        if (!session.preparedSignal || session.pc.signalingState !== "have-local-offer") {
+            throw Error("transport.connection.inactive");
+        }
+        if (trickle === "1") {
+            startIncremental(session, preferred);
+            return initialDescription(session);
+        }
+        // A legacy challenge may arrive after setting the local description.
+        // Complete that very same ICE generation, including gateway negotiation.
+        session.incremental = null;
+        session.preparedSignal = false;
+        await gather(session, false);
+        if (active !== session) throw Error("transport.connection.ended");
+        const result = await advertiseGateway(session, directSDP(session.pc.localDescription.sdp, true));
+        session.localCandidates = readSignaledCandidates(result);
+        iceDescriptionDiagnostic(session, "ice.offer.local", result);
+        return result;
+    }
+
+    function gather(session, waitForAllCandidates, reducedPath) {
         const pc = session.pc;
         return new Promise((resolve, reject) => {
             let settle;
@@ -574,6 +747,14 @@
                 // contribute their UDP candidates until ICE completes or the cap below.
                 if (waitForAllCandidates) return;
                 const sdp = pc.localDescription?.sdp || "";
+                // Only a recently verified symmetric pair opts into this path.
+                // The current ICE generation must yield its own fresh candidate.
+                // Host candidates arrive in a burst across different local
+                // interfaces. Without STUN, let WebKit finish that short burst.
+                if (reducedPath === "srflx" && readSignaledCandidates(sdp)?.candidates.some(c => c.type === "srflx")) {
+                    finish();
+                    return;
+                }
                 const types = session.usesSTUN ? "srflx" : "(?:host|srflx)";
                 if (new RegExp("^a=candidate:.*? 1 udp .*? typ " + types + "\\b", "im").test(sdp)) {
                     clearTimeout(settle);
@@ -1256,6 +1437,12 @@
             if (session.route !== route) {
                 const recovered = Boolean(session.recovery);
                 session.route = route;
+                // A verified direct data channel no longer needs to keep the
+                // signaling socket waiting for an unreachable STUN server.
+                if (session.incremental && !session.incremental.localDone) {
+                    session.incremental.expires = Date.now();
+                    session.incremental.finishEarly?.();
+                }
                 finishRouteRecovery(session);
                 clearTimeout(session.expiry);
                 guestDiagnostic(session, "peer.connected");
@@ -1340,7 +1527,8 @@
         flushHeldTerminal(session);
     }
 
-    const terminalLifecycle = ["requestPermission", "requestTabs", "resize", "outputConsumed", "close"];
+    const terminalLifecycle = ["requestPermission", "requestTabs", "requestAlertTabs", "resize", "outputConsumed",
+        "suspendOutput", "resumeOutput", "close"];
 
     function discardHeldTerminal(queue, discard) {
         queue.frames = queue.frames.filter(frame => {
@@ -1826,6 +2014,18 @@
             deadline(session, 12000, "transport.udp.route.unverified");
             session.monitor = setInterval(() => updateRoute(session), 1000);
             updateRoute(session);
+            // WebKit can open SCTP before getStats exposes the selected pair.
+            // Limit extra checks to the initial registered channel startup.
+            if (session.mode === "registered") {
+                for (const ms of [12, 32, 64, 100, 160, 320, 640]) {
+                    setTimeout(() => {
+                        const settling = ms === 160 && session.route?.includes("prflx");
+                        if (active === session && (!session.route || settling) && !session.recovery && channel.readyState === "open") {
+                            updateRoute(session);
+                        }
+                    }, ms);
+                }
+            }
         };
         channel.onopen = opened;
         channel.onclose = () => {
@@ -1903,6 +2103,7 @@
                 const frame = new TextDecoder().decode(event.data);
                 const grant = frame.slice(screenGrantPrefix.length);
                 if (frame.startsWith(screenGrantPrefix) && (!grant || validGuestGrant(grant))) {
+                    if (grant !== session.remoteScreenGrant) session.pendingScreenOpen = null;
                     session.remoteScreenGrant = grant;
                     if (grant !== session.subscriptionGrant) {
                         closeClipboard(session);
@@ -1918,7 +2119,10 @@
                 return;
             }
             if (session.route) { if (session.takeMessageCredit()) emit(session, "message", event.data); }
-            else if (session.pending.length < 8) session.pending.push(event.data);
+            else if (session.pending.length < 8) {
+                session.pending.push(event.data);
+                if (session.mode === "registered" && !session.recovery && session.pending.length === 1) updateRoute(session);
+            }
             else fail(session, "transport.message.unverified.limit");
         };
     }
@@ -2494,12 +2698,16 @@
             publishVideoViewport(session);
             publishCursorMode(session);
         };
-        channel.onclose = () => closeRegisteredScreen(session, id);
+        channel.onclose = () => {
+            if (session.closingScreen === channel) session.closingScreen = null;
+            closeRegisteredScreen(session, id);
+        };
         channel.onerror = () => closeRegisteredScreen(session, id);
         announceRegisteredScreen(session);
     }
 
     function closeRegisteredScreen(session, id) {
+        if (active === session && session.pendingScreenOpen?.id === id) session.pendingScreenOpen = null;
         if (active !== session || session.registeredScreenID !== id) return;
         closeScreenMicrophone(session);
         closeClipboard(session);
@@ -2519,11 +2727,30 @@
         session.subscriptionGrant = "";
         session.guestControlGrant = "";
         session.guestControlAvailable = false;
+        // Opening a new SCTP stream immediately can race the previous stream's reset.
+        // Old hosts reject an otherwise valid request until the first screen is closed.
+        if (session.role === "offer" && video && video.readyState !== "closed") {
+            session.closingScreen = video;
+        }
         video?.close();
         control?.close();
         activity?.close();
         viewport?.close();
         emit(session, "registeredScreenClosed", id);
+    }
+
+    function waitForClosedScreen(channel) {
+        return new Promise(resolve => {
+            const finish = closed => {
+                clearTimeout(timer);
+                channel.removeEventListener("close", onClose);
+                resolve(closed);
+            };
+            const onClose = () => finish(true);
+            const timer = setTimeout(() => finish(channel.readyState === "closed"), 1500);
+            channel.addEventListener("close", onClose, { once: true });
+            if (channel.readyState === "closed") finish(true);
+        });
     }
 
     function validGuestGrant(grant) {
@@ -2852,15 +3079,21 @@
     }
 
     async function describe(token, { sdp, stunURL, mode = "registered", quality = "high", codec = "h264", waitForAllCandidates = false,
-                                     deferRemoteCandidates = "0", hotspotPeer }, role) {
+                                     deferRemoteCandidates = "0", hotspotPeer, signalOffer, trickle, preferred, reducedPath }, role) {
         if (!["registered", "guestScreen", "keyExchange"].includes(mode)) throw Error("transport.connection.method.invalid");
         if (mode === "guestScreen" && !validVideoQuality(quality)) throw Error("transport.screen.quality.invalid");
         if (mode === "guestScreen" && !validVideoCodec(codec)) throw Error("transport.screen.codec.invalid");
         if (hotspotPeer !== undefined && (mode !== "registered" || stunURL || !unicastAddress(hotspotPeer))) {
             throw Error("transport.address.lookup.invalid");
         }
+        if (reducedPath && (mode !== "registered" || hotspotPeer || signalOffer || trickle ||
+            (reducedPath === "host" ? !!stunURL : reducedPath !== "srflx" || !stunURL))) {
+            throw Error("transport.connection.method.invalid");
+        }
         const session = openSession(token, stunURL, mode, role);
         session.hotspotPeer = hotspotPeer;
+        if ((signalOffer || trickle) && (mode !== "registered" || hotspotPeer)) throw Error("transport.connection.method.invalid");
+        if (trickle === "1" && role === "answer") startIncremental(session, preferred);
         const pc = session.pc;
         let operation = "createDataChannels";
         try {
@@ -2880,7 +3113,7 @@
                 operation = "setRemoteOffer";
                 const deferred = mode === "guestScreen" && deferRemoteCandidates === "1";
                 iceDescriptionDiagnostic(session, "ice.offer.remote", sdp, deferred);
-                const offer = directSDP(sdp, false);
+                const offer = receivedDescription(session, sdp);
                 let remote = remoteGatewayDescription(session, offer);
                 if (deferred) {
                     // Generate an Answer without starting outbound checks while the user copies it.
@@ -2900,15 +3133,27 @@
             await pc.setLocalDescription(local);
             observeDTLS(session);
             operation = "gather";
+            if (role === "offer" && signalOffer === "1") {
+                session.preparedSignal = true;
+                deadline(session, 30000, "transport.exchange.timeout");
+                return "";
+            }
+            if (session.incremental) return initialDescription(session);
             let result;
             if (hotspotPeer) {
                 result = await gatherScopedDescription(session);
             } else {
-                await gather(session, waitForAllCandidates);
+                await gather(session, waitForAllCandidates, reducedPath);
                 result = directSDP(pc.localDescription.sdp, true);
+                if (reducedPath && candidateLines(result).some(line => line.split(/\s+/)[7] === reducedPath)) {
+                    result = result.split("\r\n").filter(line =>
+                        !line.startsWith("a=candidate:") || line.split(/\s+/)[7] === reducedPath
+                    ).join("\r\n");
+                }
             }
             if (active !== session) throw Error("transport.connection.ended");
-            result = await advertiseGateway(session, result);
+            // The full retry negotiates optional gateway mapping if needed.
+            if (!reducedPath) result = await advertiseGateway(session, result);
             if (active !== session) throw Error("transport.connection.ended");
             session.localCandidates = readSignaledCandidates(result);
             iceDescriptionDiagnostic(session, "ice." + role + ".local", result);
@@ -2933,6 +3178,21 @@
     }
 
     window.jika = {
+        refreshRegisteredRoute(token) {
+            const session = current(token);
+            if (session.mode !== "registered" || session.role !== "offer" || !session.route ||
+                session.channel?.readyState !== "open") return;
+            // A pre-suspension getStats may never settle. Start a new check, and
+            // use the normal ICE recovery window if even the fresh lookup hangs.
+            const lookup = updateRoute(session, true);
+            const check = session.checking;
+            const timer = setTimeout(() => {
+                if (active !== session || !check || session.checking !== check || !session.route) return;
+                session.checking = null;
+                pauseRoute(session);
+            }, finalRouteProbeMilliseconds);
+            lookup.finally(() => clearTimeout(timer));
+        },
         connectionStatistics,
         requestLANAddresses(token) {
             const session = current(token), now = Date.now();
@@ -3041,9 +3301,21 @@
                 throw Error("transport.screen.open.failed");
             }
             if (session.registeredScreenID) closeRegisteredScreen(session, session.registeredScreenID);
-            attachRegisteredScreen(session, session.pc.createDataChannel(registeredScreenPrefix + grant + "/" + id,
-                { ordered: true, protocol: videoQualityPrefix + quality }), id, grant, codec);
-            session.screenOpenTimeout = setTimeout(() => closeRegisteredScreen(session, id), 15000);
+            const request = { id };
+            session.pendingScreenOpen = request;
+            const start = closed => {
+                if (session.pendingScreenOpen !== request) throw Error("transport.screen.ended");
+                session.pendingScreenOpen = null;
+                if (!closed || active !== session || !session.route || session.recovery ||
+                    session.registeredScreenID || session.remoteScreenGrant !== grant) {
+                    throw Error("transport.screen.open.failed");
+                }
+                attachRegisteredScreen(session, session.pc.createDataChannel(registeredScreenPrefix + grant + "/" + id,
+                    { ordered: true, protocol: videoQualityPrefix + quality }), id, grant, codec);
+                session.screenOpenTimeout = setTimeout(() => closeRegisteredScreen(session, id), 15000);
+            };
+            if (session.closingScreen) return waitForClosedScreen(session.closingScreen).then(start);
+            start(true);
         },
         acceptRegisteredScreen(token, { id, grant }) {
             const session = current(token);
@@ -3225,6 +3497,9 @@
             publishCursorPosition(session);
             return "accepted";
         },
+        completeSignalOffer: (token, options) => completeSignalOffer(current(token), options),
+        nextCandidates: token => nextCandidates(current(token)),
+        addCandidates: (token, {json}) => addCandidates(current(token), json),
         createOffer: (token, options) => describe(token, options, "offer"),
         createAnswer: (token, options) => describe(token, options, "answer"),
         async releaseManualGuestCandidates(token) {
@@ -3252,7 +3527,7 @@
             iceDescriptionDiagnostic(session, "ice.answer.remote", sdp);
             try {
                 if (session.pc.signalingState !== "have-local-offer") throw Error("transport.answer.unexpected");
-                const received = directSDP(sdp, false);
+                const received = receivedDescription(session, sdp);
                 const answer = remoteGatewayDescription(session, received);
                 if (answer !== received) iceDiagnostic(session, "ice.answer.applied", [], answer);
                 session.remoteCandidates = readSignaledCandidates(answer);

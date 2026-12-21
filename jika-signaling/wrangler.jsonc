@@ -1,0 +1,21 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "jika-exchange-server",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "SignalRoom" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SignalRoom"] }],
+  "ratelimits": [
+    { "name": "UPGRADES", "namespace_id": "761401", "simple": { "limit": 30, "period": 60 } }
+  ],
+  "vars": {
+    "SIGNAL_URL": "wss://jika-exchange-server.example.workers.dev/v1/signal",
+    "JIKA_ROOMS": "",
+    "JIKA_ISSUER": ""
+  }
+}

@@ -51,11 +51,9 @@ struct MacOutgoingDeviceList: View {
                     .help(refreshBlocked ?? L("device.refresh"))
                     .accessibilityLabel("device.refresh")
                     .accessibilityIdentifier("pair.personal.refresh")
-                    Button(action: addMac) {
-                        Label("pairing.add.mac", systemImage: "plus")
-                    }
-                    .disabled(addBlocked != nil)
-                    .accessibilityIdentifier("mac.connect.device.add")
+                    Button(action: addMac) { Label("pairing.add.mac", systemImage: "plus") }
+                        .disabled(addBlocked != nil)
+                        .accessibilityIdentifier("mac.connect.device.add")
                 }
                 .buttonStyle(MacDashboardToolbarButton())
                 if let addBlocked {
@@ -176,6 +174,7 @@ private extension OutgoingDeviceState {
 
 @MainActor
 struct MacPairedDeviceList: View {
+    private let actionWidth: CGFloat = 104
     @ObservedObject var connections: OutgoingConnections
     @ObservedObject var settings = MCPSettings.shared
     let open: (String) -> Void
@@ -196,7 +195,7 @@ struct MacPairedDeviceList: View {
                             Text("device.title").frame(maxWidth: .infinity, alignment: .leading)
                             if inline {
                                 Text("mcp.list.expose").frame(width: 115)
-                                Text("connection.connect").frame(width: 86)
+                                Text("connection.connect").frame(width: actionWidth)
                             }
                         }
                     } rows: {
@@ -261,13 +260,14 @@ struct MacPairedDeviceList: View {
                             open(peer.id)
                         } label: {
                             Label("connection.connect", systemImage: "link")
+                                .lineLimit(1)
                         }
                         .buttonStyle(JIKAPrimaryButtonStyle(toolbar: true))
                         .disabled(!connections.canConnect(to: peer.id))
                         .accessibilityIdentifier("paired.device.connect")
                     }
                 }
-                .frame(width: inline ? 86 : nil)
+                .frame(width: inline ? actionWidth : nil)
             }
         }
         .padding(.vertical, 11)

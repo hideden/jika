@@ -204,6 +204,7 @@ struct GuestConnectionView: View {
                             .font(.footnote.monospaced()).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    .clickableHeader()
                     GuestExchangeCountdown(deadline: invite.expires, accessibilityName: "invitation.code.expires.in",
                                            identifier: "guest.code.host.remaining")
                 } else {
@@ -275,6 +276,7 @@ struct GuestConnectionView: View {
                     .disabled(guestCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("guest.code.submit")
             }
+            .clickableHeader()
         }
         .disabled(submittingCode)
     }
@@ -298,6 +300,7 @@ struct GuestConnectionView: View {
                 Text(verbatim: message).font(.callout).textSelection(.enabled)
                     .accessibilityIdentifier("guest.error")
             }
+            .clickableHeader()
         }
         .foregroundStyle(JIKAStyle.danger)
     }
@@ -318,6 +321,7 @@ struct GuestConnectionView: View {
                 comparisonDetails(code, decides: decides)
             } else {
                 DisclosureGroup("pairing.verification.code.show") { comparisonDetails(code, decides: decides).padding(.top, 6) }
+                    .clickableHeader()
             }
         }
     }

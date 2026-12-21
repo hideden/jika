@@ -102,6 +102,21 @@ final class GuestConnectionModel: ObservableObject {
     private var audioPlayer: ScreenSystemAudioPlayer?
     private var audioRequest: Task<Void, Never>?
     var receivedVideoCounters: GuestVideoSession.ReceiveCounters? { video?.receiveCounters }
+    #if os(iOS)
+    struct ScreenCheckpoint: Equatable {
+        let id: UUID
+        let frames: UInt64
+        let displayRevision: Int
+    }
+
+    // A picture followed by a reset, or a sleep/wake cycle, also ends the
+    // foreground wait, even if there is currently no picture on the screen.
+    var screenCheckpoint: ScreenCheckpoint? {
+        guard !isHost, let id = registeredScreenID, phase == .connected, !isRemoteDisplayAsleep,
+              let frames = receivedVideoCounters?.presentedFrames else { return nil }
+        return ScreenCheckpoint(id: id, frames: frames, displayRevision: inputDisplayRevision)
+    }
+    #endif
     private let qualityPreferences: UserDefaults
     private var routeSettings: AnyCancellable?
     private var viewerPreference = ScreenVideoPreference()

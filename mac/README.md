@@ -4,7 +4,9 @@
 
 The Mac app has two jobs. It shares this Mac with devices you allow: the terminal tabs open in JIKA, the screen, a shared folder and sites on `localhost`. It also connects to other Macs, the same way the iPhone app does. This folder holds the Mac-only code. Pairing, signaling and the WebRTC transport are shared with the iOS app in [../shared/JIKA/](../shared/JIKA/).
 
-This source is JIKA for macOS 1.2.0 (build 155). [Mac download page](https://jika.hideden.dev/en/#download).
+This source is JIKA for macOS 1.3.0 (build 156). [Mac download page](https://jika.hideden.dev/en/#download).
+
+Create an invitation on the sharing Mac, then compare the verification codes before approving on both devices. Check the Mac’s listener in Settings → Connections after pairing. [Exchange server guide](https://jika.hideden.dev/en/docs/#exchange-server)
 
 Choose **Settings → Connections → Connection Test → Run Test** to check your network, even before pairing. **Also check the router** is off by default. When enabled, it checks for replies from the router without opening ports or changing settings.
 
@@ -50,6 +52,7 @@ Every newly paired device and every guest starts with all features off. The Mac 
 | --- | --- |
 | App, windows, menu bar, settings | `JIKAApp.swift` (launch, notifications, incoming push offers), `ContentView.swift`, `MacDashboard.swift`, `MacHomeSidebar.swift`, `MenuBarIcon.swift`, `MacApplicationMenu.swift`, `MacPreferencesView.swift` |
 | Devices that use this Mac: pairing, requests, permissions | `MacReceiveTab.swift`, `MacConnections.swift`, `MacConnectionNotification.swift`, `MacDeviceRegistrationSheet.swift`, `MacGuestReception.swift`, `ManualGuestHostSteps.swift` |
+| Exchange server listener | `MacSignalListener.swift`, `MacSignalingService.swift`, `SignalHostSettings.swift` |
 | Sharing terminals | `ShellHost.swift`, `LocalTerminalSession.swift`, `TerminalWorkspace.swift`, `TerminalGridWindowGeometry.swift`, `MacTerminalFindBar.swift` |
 | Sharing the screen | `ScreenHostControls.swift`, `GuestScreenInput.swift`, `MacScreenAudioPreference.swift`, `MacScreenClipboard.swift`, `GuestDisplayWake.swift`, `MacDisplayAwakeController.swift` |
 | Sharing files and the browser | `MacFileTransferHost.swift`, `MacSharedFolderControls.swift`, `MacFileReturns.swift`, `MacGatekeeper.swift`, `MacBrowserPermissions.swift` |

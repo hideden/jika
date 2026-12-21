@@ -4,7 +4,7 @@ import Foundation
 /// Optical framing for a sealed signaling token. The recipient authenticates the reassembled token.
 enum SignalQR {
     enum Kind: String {
-        case offer, answer, guestInvitation, guestOffer, guestAnswer, pushPhone, pushMac, keyRegistration, keyGuest
+        case offer, answer, guestInvitation, guestOffer, guestAnswer, pushPhone, pushMac, keyRegistration, keyGuest, signalServer, handshake
 
         var title: String {
             switch self {
@@ -17,6 +17,8 @@ enum SignalQR {
             case .pushMac: L("pairing.mac.title")
             case .keyRegistration: L("pairing.mac.title")
             case .keyGuest: L("guest.invitation.title")
+            case .signalServer: L("signal.settings.title")
+            case .handshake: L("handshake.invitation")
             }
         }
 
@@ -30,6 +32,8 @@ enum SignalQR {
             case .pushMac: "JIPA1M."
             case .keyRegistration: "JKXR1."
             case .keyGuest: "JKXG1."
+            case .signalServer: "JKS1."
+            case .handshake: "JKH1."
             }
         }
 
@@ -39,7 +43,7 @@ enum SignalQR {
         var usesURLAlphabet: Bool { self != .offer && self != .answer }
     }
 
-    private static let rawKinds: [Kind] = [.guestInvitation, .guestOffer, .guestAnswer, .pushPhone, .pushMac, .keyRegistration, .keyGuest]
+    private static let rawKinds: [Kind] = [.guestInvitation, .guestOffer, .guestAnswer, .pushPhone, .pushMac, .keyRegistration, .keyGuest, .signalServer, .handshake]
     private static let maximumPayloadSize = 192 * 1024 - 5
 
     private static func version(for kind: Kind) -> String {
@@ -49,10 +53,10 @@ enum SignalQR {
     }
     private static func partSize(for kind: Kind) -> Int {
         // A development build adds its delivery topic to a guest invitation; 1700 still keeps that in one code.
-        if kind.isKeyExchange { return 1700 }
+        if kind.isKeyExchange || kind == .handshake { return 1700 }
         return kind.usesURLAlphabet ? 704 : 448
     }
-    private static func payloadLimit(for kind: Kind) -> Int { kind.isPush || kind.isKeyExchange ? 4096 : maximumPayloadSize }
+    private static func payloadLimit(for kind: Kind) -> Int { kind.isPush || kind.isKeyExchange || kind == .signalServer || kind == .handshake ? 4096 : maximumPayloadSize }
 
     private enum FrameError: LocalizedError {
         case invalid, wrongKind(Kind), differentTransfer, corrupt
@@ -126,6 +130,19 @@ enum SignalQR {
         var receivedCount: Int { parts.count }
 
         init(kind: Kind) { self.kind = kind }
+
+        /// Only the add-Mac scanner accepts both kinds of signed invitation.
+        /// Once a multipart scan starts, never mix parts from the two kinds.
+        mutating func addRegistration(_ frame: String) throws -> String? {
+            guard kind == .keyRegistration || kind == .handshake else { throw FrameError.invalid }
+            if receivedCount == 0 {
+                let kind = Kind.handshake
+                let combined = frame.hasPrefix(kind.prefix) ||
+                    frame.hasPrefix("\(SignalQR.version(for: kind)):\(kind.rawValue):")
+                self = Assembler(kind: combined ? .handshake : .keyRegistration)
+            }
+            return try add(frame)
+        }
 
         mutating func add(_ frame: String) throws -> String? {
             let partSize = SignalQR.partSize(for: kind)

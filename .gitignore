@@ -31,3 +31,7 @@ node_modules/
 .dev.vars*
 .env*
 **/*.xcodeproj/project.xcworkspace/
+
+# Operator-specific exchange server configurations
+jika-signaling/wrangler.local*.jsonc
+jika-signaling/wrangler.jika.jsonc

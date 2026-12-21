@@ -293,6 +293,17 @@ final class LocalTerminalSession: ObservableObject, Identifiable {
         updateAfterDetach()
     }
 
+    /// Refresh only this viewer. Keeping the attachment avoids resizing a running
+    /// full-screen program or taking size control away from another viewer.
+    func refreshRemote(id: UUID) -> Bool {
+        guard state == .active, remoteAttachments[id]?.ready == true else { return false }
+        remoteAttachments[id]?.ready = false
+        remoteAttachments[id]?.reportedOwnership = nil
+        publishOwnership()
+        beginBootstrapIfNeeded()
+        return true
+    }
+
     func setRemoteOutputPaused(_ paused: Bool, for id: UUID) {
         guard let attachment = remoteAttachments[id], attachment.outputPaused != paused else { return }
         remoteAttachments[id]?.outputPaused = paused

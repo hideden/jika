@@ -72,18 +72,12 @@ final class JIKAAppDelegate: UIResponder, UIApplicationDelegate {
         guard ConnectionRoute.apns.isEnabled() else { return }
         KeyExchangeBridge.localRegistration = (APNSGateway.hexToken(deviceToken), PushEnvironment.current, APNSGateway.phoneTopic)
         connections.setup.updatePushDeviceToken(deviceToken, environment: PushEnvironment.current)
-        for link in connections.links {
-            link.model.usePushRegistration(from: connections.setup)
-        }
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         guard ConnectionRoute.apns.isEnabled() else { return }
         KeyExchangeBridge.localRegistration = nil
         connections.setup.reportPushRegistrationFailure(error)
-        for link in connections.links {
-            link.model.usePushRegistration(from: connections.setup)
-        }
     }
 
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any],

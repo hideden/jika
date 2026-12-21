@@ -5,7 +5,7 @@ extension Notification.Name {
 }
 
 enum ConnectionRoute: CaseIterable {
-    case icloud, apns, guest, hotspot, lan
+    case icloud, apns, signaling, guest, hotspot, lan
 
     static var disabledMessage: String { L("connection.route.disabled") }
 
@@ -13,6 +13,7 @@ enum ConnectionRoute: CaseIterable {
         switch self {
         case .icloud: "connection.iCloud"
         case .apns: "connection.apns"
+        case .signaling: "connection.signaling"
         case .guest: "connection.guest"
         case .hotspot: "connection.hotspotDirect"
         case .lan: LANConnectionRules.key
@@ -42,6 +43,11 @@ enum ConnectionRoute: CaseIterable {
     }
 }
 
+enum PeerRouteState: Equatable {
+    case off, enabled, configured, notSetUp, waitingForToken, needsUpdate, notListed
+    case checking, checkOnConnect, allowed, notDetected, needsNetwork, unavailable
+}
+
 extension LocalDirectRoute {
     var connectionRoute: ConnectionRoute { self == .hotspot ? .hotspot : .lan }
 }
@@ -51,6 +57,7 @@ extension SessionModel.OutgoingSignalingMethod {
         switch self {
         case .cloud: .icloud
         case .push: .apns
+        case .signaling: .signaling
         case .local(let route): route.connectionRoute
         }
     }

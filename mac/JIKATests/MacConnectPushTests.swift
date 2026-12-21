@@ -613,6 +613,7 @@ final class MacConnectPushTests: XCTestCase {
     private func preferences() throws -> UserDefaults {
         let suite = "JIKA.MacConnectPush." + UUID().uuidString
         let preferences = try XCTUnwrap(UserDefaults(suiteName: suite))
+        ConnectionRoute.signaling.setEnabled(false, in: preferences)
         addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         return preferences
     }

@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+.env*
+.dev.vars*
+!.dev.vars.example
+.DS_Store
+*.pem
+*.key
+*.p8
+*.log
+*.zip
+wrangler.local.*

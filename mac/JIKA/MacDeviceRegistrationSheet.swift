@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -7,6 +8,10 @@ struct MacDeviceRegistrationSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var method: KeyRegistrationMethod?
     @State private var needsInvitation = false
+    @State private var exchange: HandshakeRegistration?
+    @State private var exchangeState: HandshakeRegistration.State?
+    @State private var issueError: String?
+    @State private var editingServer = false
     private let openPermissions: ((String) -> Void)?
     private let unregister: ((String) -> Void)?
     // The model only reports that a registration finished, so compare with the devices known when the invitation was issued.
@@ -31,9 +36,39 @@ struct MacDeviceRegistrationSheet: View {
         return selected
     }
 
+    private var canUseServer: Bool {
+        model.canRegisterByHandshake && model.signalBook.receiver != nil
+    }
+
     private var canIssue: Bool {
-        method != nil && needsInvitation && model.canSetUpPush &&
-            model.pushDeviceTokenAvailable && model.identityError == nil
+        method != nil && needsInvitation && model.identityError == nil &&
+            (canUseServer || (model.canSetUpPush && model.pushDeviceTokenAvailable))
+    }
+
+    private func issue(_ method: KeyRegistrationMethod, pushOnly: Bool = false) {
+        exchange?.cancel()
+        exchange = nil
+        exchangeState = nil
+        issueError = nil
+        needsInvitation = false
+        knownDevices = Set(model.registeredPeerFingerprints)
+        if !pushOnly && canUseServer {
+            do { exchange = try model.issueHandshake(method: method) }
+            catch { issueError = error.localizedDescription }
+        } else if model.canSetUpPush {
+            switch method {
+            case .qr: model.issueMacRegistrationQR()
+            case .code: model.issueMacRegistrationCode()
+            }
+        }
+    }
+
+    private func reset() {
+        exchange?.cancel()
+        exchange = nil
+        exchangeState = nil
+        issueError = nil
+        model.cancelKeyRegistration()
     }
 
     private var qrSide: CGFloat {
@@ -47,7 +82,7 @@ struct MacDeviceRegistrationSheet: View {
 
     private var sheetWidth: CGFloat {
         guard let method else { return 400 }
-        if method == .qr, model.pushPairingQR != nil, !model.registrationComplete,
+        if method == .qr, (model.pushPairingQR != nil || exchangeState == .inviting), !model.registrationComplete,
            model.registrationFingerprintCheck == nil, !model.registrationBusy, model.registrationError == nil {
             return qrSide + 260
         }
@@ -61,7 +96,7 @@ struct MacDeviceRegistrationSheet: View {
                     Button {
                         method = nil
                         needsInvitation = false
-                        model.cancelKeyRegistration()
+                        reset()
                     } label: {
                         Image(systemName: "chevron.backward")
                     }
@@ -95,13 +130,13 @@ struct MacDeviceRegistrationSheet: View {
         .background(JIKAStyle.canvas)
         .onChange(of: canIssue, initial: true) { _, ready in
             guard ready, let method else { return }
-            needsInvitation = false
-            knownDevices = Set(model.registeredPeerFingerprints)
-            switch method {
-            case .qr: model.issueMacRegistrationQR()
-            case .code: model.issueMacRegistrationCode()
-            }
+            issue(method)
         }
+        .onReceive(exchange?.$state.eraseToAnyPublisher() ?? Empty().eraseToAnyPublisher()) { value in
+            exchangeState = value
+            if value == .handedToPush { exchange = nil }
+        }
+        .onDisappear { reset() }
         // Keep the answer from the moment of completion: the selected peer can change afterwards.
         .onChange(of: model.registrationComplete) { _, complete in
             registered = complete ? newlyRegistered : nil
@@ -120,6 +155,29 @@ struct MacDeviceRegistrationSheet: View {
                 Label("pairing.device.registered", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(JIKAStyle.accentText)
             }
+            if model.canUseRegistrationInvite && model.registeredPeerFingerprints.count < PairingIdentity.maximumPeers {
+                Button("handshake.next") { reset(); needsInvitation = true }
+                    .accessibilityIdentifier("handshake.next")
+            }
+        } else if let exchange, exchangeState != .handedToPush {
+            if exchangeState == .inviting {
+                let invite = exchange.invitation
+                invitationContent(method, token: invite.code, kind: .handshake, deadline: invite.expires,
+                                  endpoint: invite.card.endpoint, includesPush: invite.push != nil)
+                if invite.push == nil, model.registrationPushDestination != nil {
+                    Button("registration.reissue.with.push") { issue(method) }
+                        .accessibilityIdentifier("registration.reissue.with.push")
+                }
+            } else {
+                HandshakeProgress(registration: exchange, restart: { reset(); needsInvitation = true }, done: { dismiss() },
+                    usePushOnly: model.registrationPushDestination == nil ? nil : { issue(method, pushOnly: true) })
+            }
+        } else if let issueError {
+            Text(verbatim: issueError).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
+            reissue(method)
+            if model.registrationPushDestination != nil {
+                Button("registration.new.push.only") { issue(method, pushOnly: true) }
+            }
         } else if model.registrationFingerprintCheck != nil {
             RegistrationFingerprintConfirmation(model: model) {
                 self.method = nil
@@ -133,52 +191,89 @@ struct MacDeviceRegistrationSheet: View {
         } else if let error = model.identityError {
             Text(error).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
             Button("pairing.device.keys.reload") { model.loadIdentity() }
-        } else if !model.pushDeviceTokenAvailable {
+        } else if model.canRegisterByHandshake && model.signalBook.receiver == nil && !model.canSetUpPush {
+            Text("handshake.listen.first")
+            Button("handshake.configure") { editingServer = true }
+                .sheet(isPresented: $editingServer) { HandshakeServerEditor(model: model) }
+            if model.signalBook.configuredReceiver != nil {
+                Button("signal.start") {
+                    do { try model.setExchangeListening(true) }
+                    catch { issueError = error.localizedDescription }
+                }
+            }
+        } else if !canUseServer && model.canSetUpPush && !model.pushDeviceTokenAvailable {
             if let reason = model.pushStatus {
                 Text(reason).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)
                 Button("push.registration.retry") { MacConnectionNotice.registerForPush(from: .retry) }
             } else {
                 ProgressView("push.mac.registering")
             }
-        } else if method == .qr, let qr = model.pushPairingQR {
-            HStack(alignment: .center, spacing: 20) {
-                SignalQRDisplay(token: qr, kind: .keyRegistration)
-                    .frame(width: qrSide, height: qrSide)
-                VStack(alignment: .leading, spacing: 11) {
-                    guide(1, L("device.add.open.app.hint"))
-                    guide(2, L("pairing.scan.add.mac.hint"))
-                    guide(3, L("pairing.qr.result.hint"))
-                    if let deadline = model.registrationDeadline {
-                        GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
-                                               identifier: "registration.remaining")
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            Label("qr.scan.waiting", systemImage: "clock").foregroundStyle(JIKAStyle.muted)
-        } else if method == .code, let code = model.registrationCode {
-            ScrollView {
-                Text(verbatim: code).font(.footnote.monospaced()).textSelection(.enabled)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .frame(height: 68)
-            CopyButton(title: L("invitation.code.copy"), value: code)
-            Text("connection.code.fingerprint.deadline")
-                .font(.callout).foregroundStyle(JIKAStyle.muted)
-            if let deadline = model.registrationDeadline {
-                GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
-                                       identifier: "registration.remaining")
-            }
+        } else if let token = method == .qr ? model.pushPairingQR : model.registrationCode {
+            invitationContent(method, token: token, kind: .keyRegistration, deadline: model.registrationDeadline,
+                              endpoint: nil, includesPush: true)
         } else if model.personalPairing != nil {
             Text("pairing.device.in.progress")
         } else if model.phase != .idle && model.phase != .ended {
             Text("invitation.disconnect.first")
-        } else if !model.canSetUpPush || needsInvitation {
+        } else if !model.canUseRegistrationInvite || needsInvitation {
             ProgressView("invitation.preparing")
         } else {
             reissue(method)
         }
+    }
+
+    @ViewBuilder private func invitationContent(_ method: KeyRegistrationMethod, token: String, kind: SignalQR.Kind,
+                                                 deadline: Date?, endpoint: URL?, includesPush: Bool) -> some View {
+        if method == .qr {
+            HStack(alignment: .center, spacing: 20) {
+                SignalQRDisplay(token: token, kind: kind)
+                    .frame(width: qrSide, height: qrSide).privacySensitive()
+                VStack(alignment: .leading, spacing: 11) {
+                    guide(1, L("device.add.open.app.hint"))
+                    guide(2, L("pairing.scan.add.mac.hint"))
+                    guide(3, endpoint == nil ? L("pairing.qr.result.hint") : L("handshake.compare.hint"))
+                    routeDescription(endpoint, includesPush: includesPush)
+                    if let deadline {
+                        GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
+                                               identifier: "registration.remaining")
+                    }
+                    if endpoint != nil {
+                        CopyButton(title: L("invitation.code.copy"), value: token).accessibilityIdentifier("handshake.copy")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Label(endpoint == nil ? L("qr.scan.waiting") : L("handshake.issue.hint"), systemImage: "clock")
+                .foregroundStyle(JIKAStyle.muted)
+        } else {
+            ScrollView {
+                Text(verbatim: token).font(.footnote.monospaced()).textSelection(.enabled).privacySensitive()
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 68)
+            CopyButton(title: L("invitation.code.copy"), value: token).accessibilityIdentifier("handshake.copy")
+            routeDescription(endpoint, includesPush: includesPush)
+            Text(endpoint == nil ? L("connection.code.fingerprint.deadline") : L("handshake.issue.hint"))
+                .font(.callout).foregroundStyle(JIKAStyle.muted)
+            if let deadline {
+                GuestExchangeCountdown(deadline: deadline, accessibilityName: "pairing.time.remaining",
+                                       identifier: "registration.remaining")
+            }
+        }
+    }
+
+    @ViewBuilder private func routeDescription(_ endpoint: URL?, includesPush: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let endpoint {
+                Text(verbatim: endpoint.absoluteString).font(.caption.monospaced()).textSelection(.enabled)
+                Text(includesPush ? "registration.both.hint" : "registration.exchange.only")
+            } else {
+                Text("registration.push.only")
+            }
+        }
+        .font(.callout).multilineTextAlignment(.leading).foregroundStyle(JIKAStyle.muted)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Names the device and leads to its permissions, which a new registration leaves all off.
@@ -245,6 +340,6 @@ struct MacDeviceRegistrationSheet: View {
         Button(method == .qr ? L("qr.code.renew") : L("invitation.code.create")) {
             needsInvitation = true
         }
-        .disabled(!model.canSetUpPush || !model.pushDeviceTokenAvailable)
+        .disabled(!canUseServer && !(model.canSetUpPush && model.pushDeviceTokenAvailable))
     }
 }

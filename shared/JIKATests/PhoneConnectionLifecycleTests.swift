@@ -88,6 +88,48 @@ final class PhoneConnectionLifecycleTests: XCTestCase {
         await model.reset()
     }
 
+    func testActivationWhileLockedEndsTheAssertionButDefersRestoration() async throws {
+        let suite = "JIKA.lifecycle.lock." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        func identity() throws -> PairingIdentity {
+            let keys = Curve25519.Signing.PrivateKey().rawRepresentation + Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+            return try PairingIdentity(keyMaterial: keys, defaults: defaults, now: Date.init)
+        }
+        let phone = try identity(), mac = try identity()
+        try phone.pair(with: mac.pairingCode)
+        let target = ViewerResumeTarget(fingerprint: mac.fingerprint, tool: .terminal, source: Date(),
+                                        terminalTabID: UUID(), connectionID: UUID())
+        defaults.set(try JSONEncoder().encode(target), forKey: "viewer.visibleRegisteredTool.v1")
+        defaults.set(true, forKey: "phone.appLock.enabled")
+        var unlock: PhoneAppLock.Reply?
+        let lock = PhoneAppLock(defaults: defaults, evaluate: { _, _, reply in unlock = reply })
+        let setup = SessionModel(role: .phone, identityProvider: { phone }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: defaults, pushRouteStore: TestPushRoutes())
+        let home = OutgoingConnections(setup: setup, localDiscovery: nil, resumePreferences: defaults)
+        let notifications = NotificationCenter(), activities = Activities()
+        let lifecycle = PhoneConnectionLifecycle(connections: home, notifications: notifications,
+                                                  beginActivity: activities.begin, endActivity: { activities.ended.append($0) })
+        lifecycle.appLock = lock
+        let guests = OutgoingGuests()
+        lifecycle.observeGuests(guests)
+        let guest = try guests.open(.manual) { nil }
+        try await prepareViewer(guest)
+        defer { guest.model.stop() }
+        notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        lock.scenePhaseChanged(.active)
+        notifications.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(activities.ended.map(\.rawValue), [1])
+        XCTAssertTrue(lock.isShielded)
+        XCTAssertNil(home.restoreVisibleTool(), "The app notification alone must not activate recovery")
+        XCTAssertTrue(home.links.isEmpty)
+        try XCTUnwrap(unlock)(.success(()))
+        lifecycle.becameActive()
+        XCTAssertEqual(home.restoreVisibleTool(), target)
+        home.forgetVisibleTool()
+        await home.disconnect(mac.fingerprint)
+    }
+
     func testSharedAssertionEndsOnForegroundOrLastSessionEnding() async throws {
         let notifications = NotificationCenter()
         let activities = Activities()

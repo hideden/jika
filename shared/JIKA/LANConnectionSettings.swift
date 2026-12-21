@@ -122,6 +122,135 @@ struct ConnectionRouteLabel: View {
     }
 }
 
+private extension PeerRouteState {
+    var label: LocalizedStringKey {
+        switch self {
+        case .off: "peer.routes.off"
+        case .enabled: "peer.routes.on"
+        case .configured: "peer.routes.configured"
+        case .notSetUp: "peer.routes.not.set"
+        case .waitingForToken: "peer.routes.waiting"
+        case .needsUpdate: "peer.routes.update"
+        case .notListed: "peer.routes.unlisted"
+        case .checking: "peer.routes.checking"
+        case .checkOnConnect: "peer.routes.check.on.connect"
+        case .allowed: "peer.routes.allowed"
+        case .notDetected: "peer.routes.not.detected"
+        case .needsNetwork: "peer.routes.network.required"
+        case .unavailable: "peer.routes.unavailable"
+        }
+    }
+}
+
+/// Route settings are per registered peer. A local setting cannot prove remote availability.
+@MainActor
+struct PeerConnectionRoutes: View {
+    @ObservedObject var connections: OutgoingConnections
+    let fingerprint: String
+    var incoming = false
+
+    private var active: ConnectionRoute? {
+        let session: SessionModel?
+        #if os(macOS)
+        session = incoming ? connections.setup.incomingRegisteredSession(for: fingerprint) : connections.link(for: fingerprint)?.model
+        #else
+        session = connections.link(for: fingerprint)?.model
+        #endif
+        return session?.phase == .connected ? session?.registeredConnectionRoute : nil
+    }
+
+    var body: some View {
+        let local = connections.availableLocalRoutes
+        let model = connections.setup
+        let push = model.routeState(.apns, for: fingerprint, incoming: incoming)
+        let server = model.routeState(.signaling, for: fingerprint, incoming: incoming)
+        let cloud = model.routeState(.icloud, for: fingerprint, incoming: incoming)
+        let lan = model.routeState(.lan, for: fingerprint, incoming: incoming, localRoutes: local)
+        let current = active
+        let rows = Group {
+            row(Text("signal.settings.title"), "server.rack", server, selected: current == .signaling)
+            row(Text("connection.method.push"), "bell", push, selected: current == .apns)
+            row(Text(verbatim: "iCloud"), "icloud", cloud, selected: current == .icloud)
+            row(Text("connection.lan.title"), "network", lan, selected: current == .lan)
+            if incoming || model.role == .phone {
+                row(Text("connection.hotspot.title"), "personalhotspot",
+                    model.routeState(.hotspot, for: fingerprint, incoming: incoming, localRoutes: local), selected: current == .hotspot)
+            }
+        }
+        let hint = VStack(alignment: .leading, spacing: 6) {
+            if push == .notSetUp || push == .needsUpdate {
+                if current != nil {
+                    Text("peer.routes.push.connected")
+                } else if server == .off {
+                    Text("peer.routes.push.enable.server")
+                } else {
+                    Text("peer.routes.push.connect")
+                }
+            }
+            if lan == .needsNetwork { Text("connection.lan.needs.network") }
+            Text("peer.routes.local.only")
+        }
+        .font(.footnote)
+        .foregroundStyle(JIKAStyle.muted)
+        .fixedSize(horizontal: false, vertical: true)
+
+        #if os(iOS)
+        Section {
+            rows
+        } header: {
+            Text("peer.routes.title")
+        } footer: {
+            hint
+        }
+        .listRowBackground(JIKAStyle.surface)
+        #else
+        let methods = [
+            server == .configured ? L("signal.server.short") : nil,
+            push == .configured ? L("connection.push.title") : nil,
+            cloud == .configured ? "iCloud" : nil,
+            lan == .allowed ? L("connection.lan.title") : (lan == .checkOnConnect ? L("connection.lan.check") : nil),
+            incoming && model.isConnectionRouteEnabled(.hotspot) ? L("connection.hotspot.title") : nil
+        ].compactMap { $0 }
+        DisclosureGroup {
+            VStack(alignment: .leading, spacing: 10) {
+                Divider()
+                rows
+                hint
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 11)
+        } label: {
+            HStack(spacing: 10) {
+                Text("peer.routes.title").font(.headline).fixedSize()
+                Spacer(minLength: 0)
+                Text(verbatim: methods.isEmpty ? model.inactiveRouteLabel(for: fingerprint) : methods.joined(separator: " · "))
+                    .foregroundStyle(JIKAStyle.muted).multilineTextAlignment(.trailing)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .clickableHeader(insets: EdgeInsets(top: 11, leading: 14, bottom: 11, trailing: 14))
+        .accessibilityIdentifier("peer.routes")
+        .foregroundStyle(JIKAStyle.ink)
+        .dashboardSurface()
+        #endif
+    }
+
+    private func row(_ title: Text, _ symbol: String, _ state: PeerRouteState, selected: Bool) -> some View {
+        LabeledContent {
+            let highlight = selected || state == .configured || state == .allowed
+            Text(selected ? "peer.routes.in.use" : state.label)
+                .fontWeight(selected ? .semibold : .regular)
+                .foregroundStyle(highlight ? JIKAStyle.accentText : JIKAStyle.muted)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        } label: {
+            Label { title } icon: { Image(systemName: symbol) }
+                .foregroundStyle(JIKAStyle.ink)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// The connection methods with what each is for, then the choice between iCloud and push.
 @MainActor
 struct ConnectionRouteSettings: View {
@@ -141,6 +270,10 @@ struct ConnectionRouteSettings: View {
                 ConnectionRouteLabel(title: Text("connection.method.push"), hint: ConnectionRouteText.push)
             }
             .accessibilityIdentifier("settings.connection.apns")
+            Toggle(isOn: enabled(.signaling)) {
+                ConnectionRouteLabel(title: Text("signal.settings.title"), hint: "signal.settings.hint")
+            }
+            .accessibilityIdentifier("settings.connection.signaling")
             Toggle(isOn: enabled(.guest)) {
                 ConnectionRouteLabel(title: Text("guest.connection.title"), hint: ConnectionRouteText.guest)
             }
@@ -149,6 +282,9 @@ struct ConnectionRouteSettings: View {
                 ConnectionRouteLabel(title: Text("connection.hotspot.enabled"), hint: ConnectionRouteText.hotspot)
             }
             .accessibilityIdentifier("settings.connection.hotspotDirect")
+        }
+        if enabled(.signaling).wrappedValue {
+            SignalingSettings(model: model)
         }
         if enabled(.icloud).wrappedValue && enabled(.apns).wrappedValue {
             Section {
@@ -159,9 +295,9 @@ struct ConnectionRouteSettings: View {
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("settings.connection.preferredSignaling")
             } header: {
-                Text("connection.paired.macs.title")
+                Text(enabled(.signaling).wrappedValue ? "signal.other.methods" : "connection.paired.macs.title")
             } footer: {
-                Text("connection.method.fallback.hint")
+                Text(enabled(.signaling).wrappedValue ? "signal.other.hint" : "connection.method.fallback.hint")
             }
         }
         Section {
@@ -359,6 +495,7 @@ struct LANConnectionSettings<OtherRoutes: View>: View {
             }
             if addingSSID { ssidField } else if monitor.rules.gatewayAccessGranted { gatewayFields }
         }
+        .clickableHeader()
         .accessibilityIdentifier("settings.connection.lanManual")
         #else
         Button { enteringManually.toggle() } label: { Label("lan.ssid.add", systemImage: "plus") }

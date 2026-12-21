@@ -58,7 +58,7 @@ struct HotspotPeerDiagram: View {
         case .discovering: ("magnifyingglass", 0.5)
         case .preparing, .gathering: ("network", 0.5)
         case .sendingOffer: ("doc.text", fraction)
-        case .waitingForAnswer: ("ellipsis", 0.5)
+        case .waitingForAnswer, .acknowledged: ("ellipsis", 0.5)
         case .receivedAnswer: ("doc.text", 1 - fraction)
         case .connecting: ("lock", Int(cycle).isMultiple(of: 2) ? fraction : 1 - fraction)
         case .connected: ("lock.fill", 0.5)

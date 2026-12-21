@@ -160,6 +160,48 @@ struct JIKABrandBadge: View {
     }
 }
 
+extension DisclosureGroup {
+    /// On macOS the standard disclosure only reacts to clicks on the chevron.
+    func clickableHeader(insets: EdgeInsets = EdgeInsets()) -> some View {
+        #if os(macOS)
+        disclosureGroupStyle(MacDisclosureStyle(insets: insets))
+        #else
+        self
+        #endif
+    }
+}
+
+#if os(macOS)
+private struct MacDisclosureStyle: DisclosureGroupStyle {
+    let insets: EdgeInsets
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button {
+                configuration.isExpanded.toggle()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.forward")
+                        .font(.caption.weight(.bold))
+                        .frame(width: 8)
+                        .accessibilityHidden(true)
+                    configuration.label.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 24)
+                .padding(insets)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(configuration.isExpanded ? L("disclosure.expanded") : L("disclosure.collapsed.state"))
+
+            if configuration.isExpanded {
+                VStack(alignment: .leading, spacing: 8) { configuration.content }
+                    .padding(.leading, 12)
+            }
+        }
+    }
+}
+#endif
+
 struct JIKAPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     #if os(macOS)

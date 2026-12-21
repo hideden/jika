@@ -88,6 +88,7 @@ struct MacGuestDetail: View {
 struct MacRegisteredDetail: View {
     let link: OutgoingConnections.Link
     @ObservedObject var model: SessionModel
+    let connections: OutgoingConnections
     let mcpControls: MCPDeviceControls?
     let workspace: TerminalWorkspace
     let showWorkspace: () -> Void
@@ -107,7 +108,7 @@ struct MacRegisteredDetail: View {
 
     var body: some View {
         if model.phase == .connected {
-            MacPeerTools(name: model.peerDisplayName ?? link.name, model: model, files: model.files, browser: model.browser, guest: nil, mcpControls: mcpControls, workspace: workspace, showWorkspace: showWorkspace,
+            MacPeerTools(name: model.peerDisplayName ?? link.name, model: model, files: model.files, browser: model.browser, guest: nil, mcpControls: mcpControls, connections: connections, workspace: workspace, showWorkspace: showWorkspace,
                          openTerminal: openTerminal,
                          disconnect: disconnect)
         } else {
@@ -136,9 +137,11 @@ struct MacRegisteredDetail: View {
                         .frame(maxWidth: 620).frame(maxWidth: .infinity)
                         .accessibilityIdentifier("peer.connection.progress")
                 } else {
-                    ProgressView(model.usesPushSignaling ? (model.pushStatus ?? model.statusText) : (model.cloudStatus ?? model.statusText))
+                    ProgressView(model.usesServerSignaling ? model.statusText :
+                        (model.usesPushSignaling ? (model.pushStatus ?? model.statusText) : (model.cloudStatus ?? model.statusText)))
                 }
             } content: {
+                PeerConnectionRoutes(connections: connections, fingerprint: link.id)
                 mcpControls
             }
         }
@@ -153,6 +156,7 @@ private struct MacPeerTools: View {
     @ObservedObject var browser: BrowserTunnelSession
     let guest: GuestConnectionModel?
     var mcpControls: MCPDeviceControls? = nil
+    var connections: OutgoingConnections? = nil
     @ObservedObject var workspace: TerminalWorkspace
     let showWorkspace: () -> Void
     let openTerminal: (SessionModel, String) -> Void
@@ -201,6 +205,9 @@ private struct MacPeerTools: View {
                 Label("connection.mac.permission.pending", systemImage: "clock").foregroundStyle(JIKAStyle.muted)
             }
             mcpControls
+            if let connections, let peer = model.peerFingerprint {
+                PeerConnectionRoutes(connections: connections, fingerprint: peer)
+            }
             if let guest {
                 ConnectionStatusSections(guest: guest, peerName: name, showsDetailsLink: false)
             } else {

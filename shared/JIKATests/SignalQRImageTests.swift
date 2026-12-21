@@ -61,6 +61,91 @@ final class SignalQRImageTests: XCTestCase {
     }
 
     @MainActor
+    func testCombinedInvitationFitsOneQRCodeAndPreservesBothSignatures() throws {
+        let owner = try identity()
+        let token = APNSGateway.hexToken(Curve25519.Signing.PrivateKey().publicKey.rawRepresentation)
+        for url in [SignalingServer.official, try SignalingServer.endpoint("home.example.org:8443")] {
+            let card = try SignalingCard(identity: owner, endpoint: url, key: .init())
+            let old = try HandshakeInvite.issue(identity: owner, card: card)
+            for method in [KeyRegistrationMethod.qr, .code] {
+                let invitation = try HandshakeInvite.issue(identity: owner, card: card,
+                    push: (token, "sandbox", APNSGateway.App.mac.developmentTopic), method: method)
+                let frames = try SignalQR.frames(for: invitation.code, kind: .handshake)
+                let fallback = try XCTUnwrap(invitation.push)
+                XCTAssertGreaterThan(invitation.code.utf8.count, old.code.utf8.count)
+                XCTAssertLessThan(invitation.code.utf8.count, fallback.qr.utf8.count)
+                var registration = SignalQR.Assembler(kind: .keyRegistration)
+                XCTAssertEqual(try registration.addRegistration(XCTUnwrap(frames.first)), invitation.code)
+                XCTAssertEqual(frames.count, 1)
+                let read = try scan(invitation.code, kind: .handshake, screenPixels: 864, cameraPixels: 512)
+                let parsed = try HandshakeInvite(code: read)
+                XCTAssertEqual(parsed.card, card)
+                let push = try XCTUnwrap(parsed.push)
+                XCTAssertEqual(push.expires, parsed.expires)
+                XCTAssertEqual(push.ownerCode, parsed.owner)
+                XCTAssertEqual(push.method, method)
+                XCTAssertEqual(try KeyExchangeBridge.readInvite(push.qr, mode: .registration, method: method).id, fallback.id)
+                XCTAssertEqual(push.supportsBilateralPush, method == .qr)
+                XCTAssertEqual(push.supportsDirectChannel, method == .code)
+                XCTAssertEqual(push.gatewayURL.absoluteString, "https://jika-apns-dev.hideden.dev/push")
+                XCTAssertThrowsError(try HandshakeInvite(code: read, now: parsed.expires))
+            }
+        }
+    }
+
+    @MainActor
+    func testRegistrationScannerAcceptsEitherFormatButNeverMixesInvitations() throws {
+        let owner = try identity()
+        let card = try SignalingCard(identity: owner, endpoint: SignalingServer.official, key: .init())
+        let invitation = try HandshakeInvite.issue(identity: owner, card: card,
+            push: (String(repeating: "ab", count: 256), "sandbox", APNSGateway.App.mac.developmentTopic))
+        let combined = try SignalQR.frames(for: invitation.code, kind: .handshake)
+        let old = try XCTUnwrap(invitation.push).qr
+        let legacy = try SignalQR.frames(for: old, kind: .keyRegistration)
+        XCTAssertGreaterThan(combined.count, 1)
+        XCTAssertGreaterThan(legacy.count, 1)
+        var scanner = SignalQR.Assembler(kind: .keyRegistration)
+        let guest = SignalQR.Kind.keyGuest.prefix + "AAAA"
+        XCTAssertThrowsError(try scanner.addRegistration(guest))
+        XCTAssertNil(try scanner.addRegistration(XCTUnwrap(combined.first)))
+        XCTAssertThrowsError(try scanner.addRegistration(XCTUnwrap(legacy.first)))
+        XCTAssertEqual(try combined.dropFirst().compactMap { try scanner.addRegistration($0) }, [invitation.code])
+        var second = SignalQR.Assembler(kind: .keyRegistration)
+        XCTAssertEqual(try legacy.compactMap { try second.addRegistration($0) }, [old])
+    }
+
+    @MainActor
+    func testHandshakeInvitationAtMacDisplayScale() throws {
+        let owner = try identity()
+        for url in [SignalingServer.official, try SignalingServer.endpoint("home.example.org:8443")] {
+            let card = try SignalingCard(identity: owner, endpoint: url, key: .init())
+            let invitation = try HandshakeInvite.issue(identity: owner, card: card)
+            XCTAssertEqual(try SignalQR.frames(for: invitation.code, kind: .handshake).count, 1)
+            let read = try scan(invitation.code, kind: .handshake, screenPixels: 532, cameraPixels: 420)
+            XCTAssertEqual(try HandshakeInvite(code: read).card, card)
+            var server = SignalQR.Assembler(kind: .signalServer)
+            XCTAssertThrowsError(try server.add(read))
+            var push = SignalQR.Assembler(kind: .keyRegistration)
+            XCTAssertThrowsError(try push.add(read))
+        }
+    }
+
+    @MainActor
+    func testSignalingSettingsScanAsOneSignedQRForBothKindsOfServer() throws {
+        let owner = try identity(), caller = try identity()
+        try caller.pair(with: owner.pairingCode)
+        for url in [SignalingServer.official, try SignalingServer.endpoint("my-signal.example.org:8443")] {
+            let card = try SignalingCard(identity: owner, endpoint: url, key: .init())
+            let token = try card.encode(by: owner)
+            XCTAssertEqual(try SignalQR.frames(for: token, kind: .signalServer).count, 1)
+            let code = try scan(token, kind: .signalServer, screenPixels: 608, cameraPixels: 420)
+            XCTAssertEqual(try SignalingCard.read(code, identity: caller).card, card)
+            var registration = SignalQR.Assembler(kind: .keyRegistration)
+            XCTAssertThrowsError(try registration.add(code))
+        }
+    }
+
+    @MainActor
     func testPushPairingQRsSurviveCameraDecodingInBothDirections() throws {
         try allowTestGateways("https://jika-apns.example.workers.dev")
         let phone = try identity()

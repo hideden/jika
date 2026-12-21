@@ -189,6 +189,8 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     private var deviceNameChanges: AnyCancellable?
     private var connectionWasEstablished = false
     private(set) var connectionWasInterrupted = false
+    private(set) var isRecoveringRoute = false
+    var onRegisteredRouteRecovery: ((Bool) -> Void)?
     private var generation = 0 {
         didSet {
             gatewayMapping.stop()
@@ -202,6 +204,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             definitionInputGrant = nil
             connectionWasEstablished = false
             connectionWasInterrupted = false
+            isRecoveringRoute = false
             guestVideoViewerPaused = false
             requestedVideoCodec = .h264
             requestedVideoViewport = nil
@@ -356,14 +359,22 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             }
         case "guestDiagnostic": GuestDiagnostics.record(value)
         case "connecting": onEvent?(.connecting)
+        case "routePaused":
+            guard connectionWasEstablished, !isRecoveringRoute else { return }
+            isRecoveringRoute = true
+            onRegisteredRouteRecovery?(true)
         case "connected":
             gatewayMapping.didConnect()
             connectionWasEstablished = true
             connectionWasInterrupted = false
+            let recovered = isRecoveringRoute
+            isRecoveringRoute = false
             onEvent?(.connected(route: value))
+            if recovered { onRegisteredRouteRecovery?(false) }
         case "disconnected":
             invalidateVideo()
             gatewayMapping.stop()
+            isRecoveringRoute = false
             connectionWasEstablished = false
             connectionWasInterrupted = false
             deviceNameChanges = nil
@@ -471,6 +482,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         case "failed":
             invalidateVideo()
             gatewayMapping.stop()
+            isRecoveringRoute = false
             connectionWasInterrupted = connectionWasEstablished && payload["networkInterrupted"] as? Bool == true
             connectionWasEstablished = false
             deviceNameChanges = nil
@@ -479,8 +491,64 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    func createOffer(stunURL: String?, hotspotAddresses: HotspotICEAddresses? = nil) async throws -> String {
-        try await registeredDescription(answering: nil, stunURL: stunURL, hotspotAddresses: hotspotAddresses)
+    func createOffer(stunURL: String?, hotspotAddresses: HotspotICEAddresses? = nil,
+                     reducedPath: JIKAProtocolSDP.ResumePath? = nil) async throws -> String {
+        try await registeredDescription(answering: nil, stunURL: stunURL, hotspotAddresses: hotspotAddresses,
+                                        reducedPath: reducedPath)
+    }
+
+    /// Start gathering on the same peer connection used for either format.
+    /// A legacy server or peer can still take the full one-shot description.
+    func prepareSignalOffer(stunURL: String?) async throws {
+        generation += 1
+        configureGatewayMapping(stunURL: stunURL)
+        _ = try await call("createOffer", ["signalOffer":"1", "stunURL":stunURL ?? ""])
+    }
+
+    func signalOffer(trickle: Bool, preferred: String?) async throws -> String {
+        try await call("completeSignalOffer", ["trickle":trickle ? "1" : "0", "preferred":preferred ?? ""])
+    }
+
+    func incrementalAnswer(sdp: String, stunURL: String?, preferred: String?) async throws -> String {
+        generation += 1
+        configureGatewayMapping(stunURL: stunURL)
+        return try await call("createAnswer", ["trickle":"1", "stunURL":stunURL ?? "", "sdp":sdp,
+                                                "preferred":preferred ?? ""])
+    }
+
+    private struct CandidateBatch: Decodable { let done: Bool }
+
+    /// One writer and one reader, in order, scoped to this WebKit generation.
+    /// Signaling is over as soon as both endpoints report completion.
+    func exchangeCandidates(_ stream: SignalSocket.ICE, keys: PairingIdentity.CandidateExchange) async throws {
+        let token = generation
+        let sender = Task { @MainActor in
+            do {
+                while true {
+                    guard token == self.generation else { throw CancellationError() }
+                    let json = try await self.call("nextCandidates", [:])
+                    try Task.checkCancellation()
+                    let batch = try JSONDecoder().decode(CandidateBatch.self, from: Data(json.utf8))
+                    try await stream.send(keys.seal(json))
+                    if batch.done { return }
+                }
+            } catch {
+                stream.finish(error)
+                throw error
+            }
+        }
+        defer { sender.cancel() }
+        for try await item in stream.incoming {
+            try Task.checkCancellation()
+            guard generation == token else { throw CancellationError() }
+            let json = try keys.open(item)
+            let result = try await call("addCandidates", ["json":json])
+            if result == "done" {
+                try await sender.value
+                return
+            }
+        }
+        throw SignalSocket.Failure.expired
     }
 
     func exchangeDescription(answering offer: String?, stunURL: String?) async throws -> String {
@@ -495,12 +563,15 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         _ = try await call("sendExchange", ["text": frame])
     }
 
-    func createAnswer(sdp: String, stunURL: String?, hotspotAddresses: HotspotICEAddresses? = nil) async throws -> String {
-        try await registeredDescription(answering: sdp, stunURL: stunURL, hotspotAddresses: hotspotAddresses)
+    func createAnswer(sdp: String, stunURL: String?, hotspotAddresses: HotspotICEAddresses? = nil,
+                      reducedPath: JIKAProtocolSDP.ResumePath? = nil) async throws -> String {
+        try await registeredDescription(answering: sdp, stunURL: stunURL, hotspotAddresses: hotspotAddresses,
+                                        reducedPath: reducedPath)
     }
 
     private func registeredDescription(answering offer: String?, stunURL: String?,
-                                       hotspotAddresses: HotspotICEAddresses?) async throws -> String {
+                                       hotspotAddresses: HotspotICEAddresses?,
+                                       reducedPath: JIKAProtocolSDP.ResumePath?) async throws -> String {
         generation += 1
         let token = generation
         self.hotspotAddresses = hotspotAddresses
@@ -510,6 +581,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             options["hotspotPeer"] = hotspotAddresses.peer
         } else {
             options["stunURL"] = stunURL ?? ""
+            options["reducedPath"] = reducedPath?.rawValue
         }
         if let offer { options["sdp"] = try remoteDescription(offer, kind: "offer") }
         let sdp = try await call(offer == nil ? "createOffer" : "createAnswer", options)
@@ -1074,6 +1146,11 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
 
     func reopenTerminalChannel() async -> Bool {
         (try? await call("reopenTerminalChannel", [:])) == "requested"
+    }
+
+    func refreshRegisteredRoute() async {
+        guard connectionWasEstablished, !isRecoveringRoute else { return }
+        _ = try? await call("refreshRegisteredRoute", [:])
     }
 
     func closeTerminalChannel(allowRecovery: Bool = false) async {

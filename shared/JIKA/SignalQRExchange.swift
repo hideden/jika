@@ -5,6 +5,7 @@ struct SignalQRReader: View {
     @State private var assembler: SignalQR.Assembler
     @State private var message: String?
     @State private var submitted = false
+    let registrationScanner: Bool
     let cameraHeight: CGFloat?
     let instruction: String
     let onReceive: (String, SignalQR.Kind) -> Void
@@ -12,6 +13,7 @@ struct SignalQRReader: View {
     init(kind: SignalQR.Kind, cameraHeight: CGFloat? = nil,
          instruction: String = L("qr.scan.full.code.hint"),
          onReceive: @escaping (String, SignalQR.Kind) -> Void) {
+        registrationScanner = kind == .keyRegistration
         _assembler = State(initialValue: SignalQR.Assembler(kind: kind))
         self.cameraHeight = cameraHeight
         self.instruction = instruction
@@ -22,7 +24,7 @@ struct SignalQRReader: View {
         QRScanner { frame in
             guard !submitted else { return }
             do {
-                let token = try assembler.add(frame)
+                let token = try registrationScanner ? assembler.addRegistration(frame) : assembler.add(frame)
                 message = nil
                 if let token {
                     submitted = true

@@ -11,7 +11,7 @@ extension ViewerResumeTarget.Tool: Identifiable {
 enum PhoneRegistrationBlocker: Equatable {
     case pushRouteOff, cloudDevices, busy
 
-    /// Follows `SessionModel.canSetUpPush`. The cause the user can fix comes first.
+    /// The cause the user can fix comes first.
     static func current(canSetUpPush: Bool, pushRouteEnabled: Bool, cloudExchangeActive: Bool) -> Self? {
         if canSetUpPush { return nil }
         if !pushRouteEnabled { return .pushRouteOff }
@@ -20,7 +20,8 @@ enum PhoneRegistrationBlocker: Equatable {
 
     @MainActor
     static func current(for setup: SessionModel) -> Self? {
-        current(canSetUpPush: setup.canSetUpPush, pushRouteEnabled: setup.isConnectionRouteEnabled(.apns),
+        current(canSetUpPush: setup.canUseRegistrationInvite,
+                pushRouteEnabled: setup.isConnectionRouteEnabled(.apns) || setup.isConnectionRouteEnabled(.signaling),
                 cloudExchangeActive: setup.personalDiscoveryBusy || setup.personalPairing != nil)
     }
 
@@ -63,7 +64,9 @@ struct PhoneDeviceHome: View {
                        state: connections.startingLocalRoute(target.id) != nil ? .working :
                            OutgoingDeviceState(model: connections.link(for: target.id)?.model, registered: target.registered),
                        localRoute: target.registered ? localRoute : nil,
-                       hasPush: target.registered && setup.canConnectUsingPush(to: target.id))
+                       canCheckLAN: target.registered && connections.canCheckLAN,
+                       hasServer: target.registered && setup.canConnectUsingServer(to: target.id),
+                       hasPush: target.registered && setup.routeState(.apns, for: target.id) == .configured)
         }.sorted { $0.priority < $1.priority }
         return ScrollView {
             homeContent(targets: targets)
@@ -299,7 +302,7 @@ struct PhoneDeviceHome: View {
     }
 
     private var registrationDisclosure: some View {
-        let canRegister = connections.setup.canSetUpPush
+        let canRegister = connections.setup.canUseRegistrationInvite
         return DisclosureGroup {
             VStack(spacing: 0) {
                 registrationRow("qr.code.scan", icon: "qrcode.viewfinder", method: .qr)
@@ -335,18 +338,20 @@ struct PhoneDeviceHome: View {
         let target: OutgoingConnections.Target
         let state: OutgoingDeviceState
         let localRoute: LocalDirectRoute?
+        let canCheckLAN: Bool
+        let hasServer: Bool
         let hasPush: Bool
         var id: String { target.id }
-        var offline: Bool { state == .ready && localRoute == nil && !target.canConnectUsingCloud && !hasPush }
-        var priority: Int { offline ? OutgoingDeviceState.unregistered.rawValue + 1 : state.rawValue }
+        var needsRoute: Bool { state == .ready && localRoute == nil && !canCheckLAN && !target.canConnectUsingCloud && !hasPush && !hasServer }
+        var priority: Int { state.rawValue }
     }
 
     private func deviceRow(_ item: HomeTarget) -> some View {
         HStack(spacing: 0) {
-            if !item.offline { deviceButton(item) }
+            if !item.needsRoute { deviceButton(item) }
             if item.target.registered {
                 PhoneDeviceDetailsLink(connections: connections, name: item.target.name, fingerprint: item.id,
-                                       showsOfflineRow: item.offline)
+                                       inactiveReason: item.needsRoute ? connections.setup.inactiveRouteLabel(for: item.id) : nil)
                     .buttonStyle(.plain)
                     .foregroundStyle(JIKAStyle.accentText)
                     .padding(.trailing, 6)
@@ -360,11 +365,14 @@ struct PhoneDeviceHome: View {
         let state = item.state
         let source: String? = switch state {
         case .connected where connections.link(for: target.id)?.model.usesLocalSignaling == true: connections.link(for: target.id)?.model.localDirectRoute?.title
+        case .connected where connections.link(for: target.id)?.model.usesServerSignaling == true: L("signal.server.short")
         case .connected: connections.link(for: target.id)?.model.usesPushSignaling == true ? L("connection.push.title") : "iCloud"
         case .ready where item.localRoute != nil: item.localRoute?.title
+        case .ready where item.hasServer: L("signal.server.short")
         case .ready where target.canConnectUsingCloud:
             item.hasPush && connections.setup.preferredOutgoingSignaling(for: target.id) == .push ? L("connection.push.title") : "iCloud"
         case .ready where item.hasPush: L("connection.push.title")
+        case .ready where item.canCheckLAN: L("connection.lan.check")
         default: nil
         }
         let rowLabel = PhoneDeviceRow(name: target.name, state: state, source: source,
@@ -384,14 +392,23 @@ struct PhoneDeviceHome: View {
         .accessibilityLabel(Text(verbatim: target.name))
         .accessibilityValue(Text(verbatim: [rowLabel.status, source].compactMap { $0 }.formatted(.list(type: .and, width: .standard))))
         .accessibilityIdentifier("phone.device.row")
-        if state == .ready && target.canConnectUsingCloud && item.hasPush {
-            row.contextMenu {
-                Button("cloud.connect.action") { open(connections.connectUsingCloud(to: target.id)) }
-                Button("connection.push.connect") { open(connections.connectUsingPush(to: target.id)) }
-            }
-            .accessibilityAction(named: "cloud.connect.action") { open(connections.connectUsingCloud(to: target.id)) }
-            .accessibilityAction(named: "connection.push.connect") { open(connections.connectUsingPush(to: target.id)) }
+        if state == .ready && (item.hasServer || (target.canConnectUsingCloud && item.hasPush)) {
+            row.contextMenu { routeActions(item) }
+                .accessibilityActions { routeActions(item) }
         } else { row }
+    }
+
+    @ViewBuilder private func routeActions(_ item: HomeTarget) -> some View {
+        let target = item.target
+        if item.hasServer {
+            Button("signal.connect.action") { open(connections.connectUsingServer(to: target.id)) }
+        }
+        if target.canConnectUsingCloud {
+            Button("cloud.connect.action") { open(connections.connectUsingCloud(to: target.id)) }
+        }
+        if item.hasPush {
+            Button("connection.push.connect") { open(connections.connectUsingPush(to: target.id)) }
+        }
     }
 
     private func open(_ link: OutgoingConnections.Link?) {
@@ -410,15 +427,15 @@ struct PhoneDeviceDetailsLink: View {
     let name: String
     let fingerprint: String
 
-    var showsOfflineRow = false
+    var inactiveReason: String? = nil
 
     var body: some View {
         NavigationLink {
             PhoneRegisteredDeviceSettings(connections: connections, name: name, fingerprint: fingerprint)
         } label: {
             HStack(spacing: 0) {
-                if showsOfflineRow {
-                    PhoneDeviceRow(name: name, state: .ready, source: nil, offline: true)
+                if let inactiveReason {
+                    PhoneDeviceRow(name: name, state: .ready, source: nil, inactiveReason: inactiveReason)
                 }
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
@@ -427,7 +444,7 @@ struct PhoneDeviceDetailsLink: View {
             .contentShape(Rectangle())
         }
         .accessibilityLabel(Text(.deviceDetailsNamed(name)))
-        .accessibilityValue(showsOfflineRow ? Text("connection.offline") : Text(verbatim: ""))
+        .accessibilityValue(Text(verbatim: inactiveReason ?? ""))
         .accessibilityIdentifier("phone.device.details")
     }
 }
@@ -436,36 +453,60 @@ private struct PhoneDeviceRow: View {
     let name: String
     let state: OutgoingDeviceState
     let source: String?
-    var offline = false
+    var inactiveReason: String? = nil
     var symbol: String? = nil
     var transport: Transport? = nil
     @Environment(\.dynamicTypeSize) private var typeSize
+    @ScaledMetric(relativeTo: .body) private var preferredTextWidth: CGFloat = 130
+    @ScaledMetric(relativeTo: .body) private var minimumTextWidth: CGFloat = 108
 
     var body: some View {
-        let hasAction = state == .unregistered || (state == .ready && !offline)
-        let layout = typeSize.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
-            : AnyLayout(HStackLayout(spacing: 12))
-        layout {
-            details(showsChevron: !hasAction && !offline)
+        let hasAction = state == .unregistered || (state == .ready && inactiveReason == nil)
+        Group {
             if hasAction {
-                Text(verbatim: state == .ready ? L("connection.connect") : L("pairing.action"))
-                    .font(.subheadline.bold())
-                    .fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(JIKAStyle.primaryButtonInk)
-                    .padding(.horizontal, 16).frame(minHeight: 32)
-                    .background(JIKAStyle.primaryButtonFill, in: Capsule())
-                    .overlay { Capsule().strokeBorder(JIKAStyle.accentLine).allowsHitTesting(false) }
+                ViewThatFits(in: .horizontal) {
+                    if !typeSize.isAccessibilitySize {
+                        // Fit a common icon and text column. The name and route can wrap
+                        // without changing the button placement from one Mac to the next.
+                        actionRow(iconSize: 44, gap: 12, textWidth: preferredTextWidth)
+                        actionRow(iconSize: 36, gap: 8, textWidth: minimumTextWidth)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        details(showsChevron: false)
+                        actionLabel.frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                }
+            } else {
+                details(showsChevron: inactiveReason == nil)
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 13)
+        .padding(.leading, 16).padding(.trailing, hasAction && state == .ready ? 6 : 16)
+        .padding(.vertical, 13)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }
 
-    private func details(showsChevron: Bool) -> some View {
-        HStack(spacing: 12) {
-            ConnectionGlyph(systemName: symbol ?? phoneMacSymbol(for: name), connected: state == .connected, size: 44)
+    private func actionRow(iconSize: CGFloat, gap: CGFloat, textWidth: CGFloat) -> some View {
+        HStack(spacing: 8) {
+            details(showsChevron: false, iconSize: iconSize, gap: gap)
+                .frame(idealWidth: iconSize + gap + textWidth, maxWidth: .infinity, alignment: .leading)
+            actionLabel
+        }
+    }
+
+    private var actionLabel: some View {
+        Text(state == .ready ? "connection.connect" : "pairing.action")
+            .font(.subheadline.bold())
+            .fixedSize(horizontal: !typeSize.isAccessibilitySize, vertical: true)
+            .foregroundStyle(JIKAStyle.primaryButtonInk)
+            .padding(.horizontal, 12).frame(minHeight: 32)
+            .background(JIKAStyle.primaryButtonFill, in: Capsule())
+            .overlay { Capsule().strokeBorder(JIKAStyle.accentLine).allowsHitTesting(false) }
+    }
+
+    private func details(showsChevron: Bool, iconSize: CGFloat = 44, gap: CGFloat = 12) -> some View {
+        HStack(spacing: gap) {
+            ConnectionGlyph(systemName: symbol ?? phoneMacSymbol(for: name), connected: state == .connected, size: iconSize)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: name)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
@@ -477,9 +518,19 @@ private struct PhoneDeviceRow: View {
                         .background {
                             if state == .connected { Circle().fill(JIKAStyle.accentSoft).padding(-3) }
                         }
-                    Text(verbatim: [status, source].compactMap { $0 }.joined(separator: " · "))
-                        .font(.footnote)
-                        .foregroundStyle(JIKAStyle.muted)
+                    Group {
+                        if state == .ready, let source {
+                            ViewThatFits(in: .horizontal) {
+                                Text(verbatim: status + " · " + source).fixedSize()
+                                Text(verbatim: status + "\n" + source)
+                            }
+                        } else {
+                            Text(verbatim: [status, source].compactMap { $0 }.joined(separator: " · "))
+                        }
+                    }
+                    .font(.footnote)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(JIKAStyle.muted)
                     if let transport {
                         Text(verbatim: "·").font(.footnote).foregroundStyle(JIKAStyle.muted)
                         ConnectionLatencyLabel(transport: transport)
@@ -501,7 +552,7 @@ private struct PhoneDeviceRow: View {
     var status: String {
         switch state {
         case .connected: L("connection.state.connected")
-        case .ready: offline ? L("connection.offline") : L("connection.state.disconnected")
+        case .ready: inactiveReason ?? L("connection.state.disconnected")
         case .working: L("connection.state.connecting")
         case .unregistered: L("connection.state.unregistered")
         }

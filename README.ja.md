@@ -11,7 +11,9 @@ JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです
 - 使い方：[ドキュメント](https://jika.hideden.dev/docs/)（[困ったときは](https://jika.hideden.dev/docs/#troubleshooting)）
 - 質問・不具合の報告：[GitHub Issues](https://github.com/hideden/jika/issues) または [Discord](https://discord.gg/way3w8HHer)
 
-このリポジトリには、macOS 版 1.2.0（ビルド 155）と iOS 版 1.2.0（ビルド 171）のソース、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+このリポジトリには、macOS 版 1.3.0（ビルド 156）と iOS 版 1.3.0（ビルド 172）のソース、[交換サーバー](jika-signaling/)、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+
+両方の端末で「設定 → 接続設定 → 交換サーバー」をオンにすると、iCloud やプッシュ通知を使わずに QR コードや招待コードで登録できます。照合コードがすべて一致することを両方で確認してください。交換サーバーは登録や接続のための暗号化した情報を届けます。ターミナルや画面などの通信には WebRTC の直結が必要です。 [交換サーバーの使い方](https://jika.hideden.dev/docs/#exchange-server) · [プライバシーポリシー](https://jika.hideden.dev/privacy/#signal)
 
 接続できないときは、各端末で **設定 → 接続設定 → 接続診断 → 診断を開始** を選びます。診断に使う STUN サーバーには公開 IP アドレスとポートが伝わります。[2台の診断コードを比較](https://jika.hideden.dev/docs/#connection-test)すると、どちらの回線で何を確認すればよいかがわかります。比較は端末内で行います。
 
@@ -39,12 +41,13 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 2. Xcode で `mac/JIKA.xcodeproj` または `ios/JIKA.xcodeproj` を開き、**Signing & Capabilities** で自分のチームを選びます。
 3. スキーム `JIKA` と、Mac またはつないだ iPhone・iPad を選び、**Product → Run** を実行します。
 
-自分で署名したビルドは、App Store 版・公式サイト版とは別のアプリになります。QR コードや招待コードでの登録とプッシュ通知での接続は通知ゲートウェイを通り、ゲートウェイは公式の Bundle ID にしか届けません。使うには [worker/](worker/) から自分のゲートウェイをデプロイし、[APNSGateway.swift](shared/JIKA/APNSGateway.swift) と [worker/src/index.js](worker/src/index.js) のゲートウェイ URL とトピックを変えてください。MacBook のふたを閉じてもスリープさせないヘルパーは、公式の署名チームのアプリだけを受け付けます（[MacLidPowerClient.swift](mac/JIKA/MacLidPowerClient.swift)）。
+自分で署名したアプリでも[独自の交換サーバー](jika-signaling/)を使って登録・接続できます。公式の通知ゲートウェイの配信先は公式の Bundle ID に限られます。プッシュ通知を使う場合は [worker/](worker/) から自分のゲートウェイをデプロイし、[APNSGateway.swift](shared/JIKA/APNSGateway.swift) と [worker/src/index.js](worker/src/index.js) のゲートウェイ URL とトピックを変えてください。MacBook のふたを閉じてもスリープさせないヘルパーは、公式の署名チームのアプリだけを受け付けます（[MacLidPowerClient.swift](mac/JIKA/MacLidPowerClient.swift)）。
 
 ### テストを実行する
 
 - アプリ：各プロジェクトを Xcode で開き、スキーム `JIKA` で **Product → Test** を実行します（iOS は iPhone シミュレータを選びます）。共通のテストは [shared/JIKATests/](shared/JIKATests/)、Mac 専用のテストは [mac/JIKATests/](mac/JIKATests/) にあります。
 - シェルヘルパー（上の Release ビルドのあと）：`python3 mac/ShellHelperTests/test_helper.py ./DerivedData/mac/Build/Products/Release/JIKA.app/Contents/MacOS/jika-shell`
+- 交換サーバー（Node.js 24 以降）で `cd jika-signaling && npm ci && npm test && npm run check` を実行します。
 - 通知ゲートウェイ（Node.js 22.12 以降）：`cd worker && npm ci && npm test && npm run check`
 
 ## リポジトリの構成
@@ -67,18 +70,21 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | [mac/Tools/TrackpadProbe/](mac/Tools/TrackpadProbe/) | トラックパッド入力を調べる開発用ツール（アプリには含みません） |
 | [ios/JIKA/](ios/JIKA/) | iPhone・iPad アプリ：ホーム画面、ターミナルの画面、キーボード、音声入力、アプリのロック、バックグラウンドからの再接続 |
 | `*/Configuration/` | 各アプリのビルド設定、Bundle ID、Entitlements、`Info.plist` |
+| [jika-signaling/](jika-signaling/) | 交換サーバー（MIT）。[Cloudflare Workers](jika-signaling/CLOUDFLARE.md) または Node.js で運用できます。[通信の流れ](jika-signaling/FLOW.md)と[プロトコル](jika-signaling/PROTOCOL.md) |
 | [worker/](worker/) | 署名付きのリクエストを検証して Apple Push Notification service（APNs）に転送する Cloudflare Worker。接続の状態は保存しません |
 | [website/](website/) | [jika.hideden.dev](https://jika.hideden.dev/) のソースと公開手順 |
 
 ### 接続まわりのコード
 
-接続方法は5つあります（[ConnectionRoute.swift](shared/JIKA/ConnectionRoute.swift)）。どの方法でも Offer と Answer を相手に届け、そのあと WebRTC で端末どうしが直接つながります。
+接続方法は6つあります（[ConnectionRoute.swift](shared/JIKA/ConnectionRoute.swift)）。どの方法でも Offer と Answer を相手に届け、そのあと WebRTC で端末どうしが直接つながります。
 
 | 段階・接続方法 | ファイル |
 | --- | --- |
-| 接続方法の選択、再試行、直結からプッシュ通知・iCloud への切り替え（操作する側） | [OutgoingConnections.swift](shared/JIKA/OutgoingConnections.swift)、[OutgoingDeviceState.swift](shared/JIKA/OutgoingDeviceState.swift)、[mac/JIKA/MacConnectTab.swift](mac/JIKA/MacConnectTab.swift) |
+| 接続方法の選択、再試行、直結から交換サーバー・プッシュ通知・iCloud への切り替え（操作する側） | [OutgoingConnections.swift](shared/JIKA/OutgoingConnections.swift)、[OutgoingDeviceState.swift](shared/JIKA/OutgoingDeviceState.swift)、[mac/JIKA/MacConnectTab.swift](mac/JIKA/MacConnectTab.swift)、[RecentConnectionRoutes.swift](shared/JIKA/RecentConnectionRoutes.swift) |
 | Offer から Answer、セッション開始までの1回の接続（両側） | [SessionModel.swift](shared/JIKA/SessionModel.swift) |
 | 端末の登録と鍵（QR コード、招待コード） | [KeyExchangeBridge.swift](shared/JIKA/KeyExchangeBridge.swift)、[PairingIdentity.swift](shared/JIKA/PairingIdentity.swift)、[ProtectedTrustStore.swift](shared/JIKA/ProtectedTrustStore.swift)、`SignalQR*.swift` |
+| 交換サーバーでの招待と照合 | [HandshakeInvite.swift](shared/JIKA/HandshakeInvite.swift), [HandshakeRegistration.swift](shared/JIKA/HandshakeRegistration.swift), [HandshakeSettings.swift](shared/JIKA/HandshakeSettings.swift) |
+| 交換サーバーの選択、通信、Mac の待ち受け | [SignalingSettings.swift](shared/JIKA/SignalingSettings.swift), [SignalingServer.swift](shared/JIKA/SignalingServer.swift), [SignalSocket.swift](shared/JIKA/SignalSocket.swift), [MacSignalListener.swift](mac/JIKA/MacSignalListener.swift), [MacSignalingService.swift](mac/JIKA/MacSignalingService.swift) |
 | プッシュ通知（登録済みの端末） | [APNSGateway.swift](shared/JIKA/APNSGateway.swift)、[PushEnvironment.swift](shared/JIKA/PushEnvironment.swift)、[PushProgress.swift](shared/JIKA/PushProgress.swift)、[mac/JIKA/MacConnectionNotification.swift](mac/JIKA/MacConnectionNotification.swift)、[worker/src/](worker/src/) |
 | iCloud（同じ Apple Account の端末） | [CloudSignalStore.swift](shared/JIKA/CloudSignalStore.swift)、[PersonalDeviceDirectory.swift](shared/JIKA/PersonalDeviceDirectory.swift)、[PersonalDiscovery.swift](shared/JIKA/PersonalDiscovery.swift)、[PrivateCloudKit.swift](shared/JIKA/PrivateCloudKit.swift) |
 | テザリング・同じネットワークでの直結（Bonjour、インターネット不要） | [HotspotSignaling.swift](shared/JIKA/HotspotSignaling.swift)、[LANConnectionRules.swift](shared/JIKA/LANConnectionRules.swift)、[LANConnectionMonitor.swift](shared/JIKA/LANConnectionMonitor.swift)、[LANInterfaceAddresses.swift](shared/JIKA/LANInterfaceAddresses.swift)、[HotspotICEAddresses.swift](shared/JIKA/HotspotICEAddresses.swift)、[LocalICEPortProof.swift](shared/JIKA/LocalICEPortProof.swift) |
@@ -98,12 +104,15 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 - 接続には2台の端末が関わります。両側のログがあると、片側だけよりずっと多くのことが分かります。`session=<UUID>` は1回の試行で両側に共通です。`connection=<id>` は、片側の端末で1本の WebRTC 接続に属する `ice.*` の行をまとめます。
 - イベントを書いているコードは、イベント名でソースを検索すると見つかります（例：`push.offer.send`、`"ice.failure"`）。
 
+ログを共有する前に、IP アドレス、識別子など、公開したくない情報を伏せてください。招待コードや利用パス、秘密鍵は送らないでください。
+
 | イベント名の先頭 | 記録する内容 | 書いている場所 |
 | --- | --- | --- |
 | `app.launch` | アプリの起動 | `ios/JIKA/JIKAApp.swift`、`mac/JIKA/JIKAApp.swift` |
 | `push.registration`、`push.gateway`、`push.offer`、`push.answer`、`push.enrollment`、`push.notification.received` | 通知トークン、ゲートウェイへのリクエストと HTTP ステータス、Offer・Answer の配送、端末の登録 | `SessionModel.swift`、`APNSGateway.swift`、`PushProgress.swift`、`GuestDiagnostics.swift` |
 | `icloud.offer`、`icloud.answer`、`icloud.share` | iCloud での接続情報の交換と端末の一覧 | `SessionModel.swift`、`CloudSignalStore.swift`、`PersonalDeviceDirectory.swift` |
-| `direct.attempt`、`direct.skipped`、`direct.fallback`、`direct.lookup`、`direct.listener`、`direct.ice` | テザリング・同じネットワークでの直結：ネットワークが条件に合ったか、Bonjour での検索、プッシュ通知・iCloud への切り替え | `OutgoingConnections.swift`、`HotspotSignaling.swift`、`Transport.swift` |
+| `connection.signal.no-receipt` | 交換サーバー経由で受領確認も応答も届かず、通知または iCloud に切り替えたときの経路 | `OutgoingConnections.swift` |
+| `direct.attempt`、`direct.skipped`、`direct.fallback`、`direct.lookup`、`direct.listener`、`direct.ice` | テザリング・同じネットワークでの直結：ネットワークが条件に合ったか、Bonjour での検索、交換サーバー・プッシュ通知・iCloud への切り替え | `OutgoingConnections.swift`、`HotspotSignaling.swift`、`Transport.swift` |
 | `connection.signal`、`connection.action.failed`、`connection.guest`、`connection.web-content.terminated` | Offer・Answer の準備、接続が失敗した段階、WebKit プロセスの停止 | `SessionModel.swift`、`GuestConnectionModel.swift`、`Transport.swift` |
 | `ice.*`（`ice.network`、`ice.state`、`ice.selected`、`ice.stats`、`ice.failure`、`ice.timeout` など） | WebRTC：手元のアドレス、ICE と接続の状態、選ばれた候補の組、失敗の理由 | `transport.html`、`Transport.swift` |
 | `gateway.mapping`、`ice.gateway` | ルーターでのポート開放 | `GatewayPortMapping.swift`、`transport.html` |

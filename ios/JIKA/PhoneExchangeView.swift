@@ -11,7 +11,7 @@ struct PhoneExchangeContent<Content: View>: View {
 
     var body: some View {
         content(openGuest) { method in
-            guard presentation == nil, connections.setup.canSetUpPush else { return }
+            guard presentation == nil, connections.setup.canUseRegistrationInvite else { return }
             presentation = PhoneExchangeRequest(destination: .registration(method))
         }
             .sheet(item: $presentation, onDismiss: guests.releaseUnused) { request in
@@ -24,7 +24,8 @@ struct PhoneExchangeContent<Content: View>: View {
                 if !enabled, presentation?.isRegistration == false { presentation = nil }
             }
             .onReceive(NotificationCenter.default.publisher(for: .connectionRoutesChanged, object: connections.setup.cloudPreferences)) { _ in
-                if !ConnectionRoute.apns.isEnabled(in: connections.setup.cloudPreferences), presentation?.isRegistration == true {
+                if !connections.setup.isConnectionRouteEnabled(.apns),
+                   !connections.setup.isConnectionRouteEnabled(.signaling), presentation?.isRegistration == true {
                     presentation = nil
                 }
             }

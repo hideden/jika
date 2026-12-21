@@ -65,17 +65,19 @@ enum LocalDirectRoute: String {
 
 struct ConnectionProgress: Equatable {
     enum Stage: Int {
-        case discovering, preparing, gathering, sendingOffer, waitingForAnswer, receivedAnswer, connecting, connected
+        case discovering, preparing, gathering, sendingOffer, waitingForAnswer, acknowledged, receivedAnswer, connecting, connected
     }
 
     let method: SessionModel.OutgoingSignalingMethod
     let usesSTUN: Bool
     let fallbackFrom: LocalDirectRoute?
+    let afterMissingServerReceipt: Bool
     var stage: Stage
 
     init(method: SessionModel.OutgoingSignalingMethod, usesSTUN: Bool, stage: Stage = .preparing,
-         fallbackFrom: LocalDirectRoute? = nil) {
+         fallbackFrom: LocalDirectRoute? = nil, afterMissingServerReceipt: Bool = false) {
         self.method = method
+        self.afterMissingServerReceipt = afterMissingServerReceipt
         self.usesSTUN = method.localRoute == nil && usesSTUN
         self.fallbackFrom = method.localRoute == nil ? fallbackFrom : nil
         self.stage = stage
@@ -134,6 +136,10 @@ final class SessionModel: ObservableObject {
 
     @Published private(set) var phase = Phase.idle {
         didSet {
+            if oldValue == .connected && phase != .connected, let registration = connectedRegistration, let offerID {
+                recentRoutes.disconnected(registration: registration, outgoing: isConnectingToPeer, id: offerID)
+                connectedRegistration = nil
+            }
             if (phase == .idle || phase == .preparingOffer), connectionRejectionReason != nil {
                 connectionRejectionReason = nil
             }
@@ -148,6 +154,11 @@ final class SessionModel: ObservableObject {
                 localICEDeadline = nil
             }
             if phase == .ended || phase == .resetting {
+                // A peer can leave before its last ICE update arrives. Don't
+                // leave the next foreground attempt blocked on a stale socket.
+                serverRequest?.cancel()
+                recentRouteHint = nil
+                retryConnection = nil
                 if !isGuestTerminal {
                     files.disconnected()
                     browser.disconnected()
@@ -163,6 +174,37 @@ final class SessionModel: ObservableObject {
         }
     }
     @Published private(set) var connectionProgress: ConnectionProgress?
+    @Published private(set) var signalBook = SignalingBook()
+    @Published private(set) var signalSettingsError: String?
+    var usesServerSignaling: Bool { registeredConnectionRoute == .signaling }
+    private var serverRequest: Task<Void, Error>?
+    private(set) var usingIncrementalICE = false
+    var forceFullExchange = false
+    var recentRouteHint: RecentConnectionRoutes.Hint?
+    var retryConnection: ((UUID?) -> Void)?
+    private(set) var reducedPath: JIKAProtocolSDP.ResumePath?
+    private var peerSupportsFullRetry = false
+    private var connectedRegistration: UUID?
+    private var recentRoutes = RecentConnectionRoutes()
+
+    func recentRoute(for fingerprint: String) -> RecentConnectionRoutes.Hint? {
+        guard let registration = identity?.browserDataStoreIdentifier(for: fingerprint),
+              let hint = recentRoutes.hint(registration: registration, outgoing: true),
+              isConnectionRouteEnabled(hint.route) else { return nil }
+        if hint.route == .signaling && hint.endpoint != signalEndpoint(for: fingerprint) { return nil }
+        return hint
+    }
+    private var serverDestination: SignalingDestination?
+    // An inbound session has no settings book of its own. Remember only the
+    // URL selected by its listener, never the listener’s access pass.
+    private var incomingServerEndpoint: URL?
+    #if os(macOS)
+    enum SignalStatus: Equatable {
+        case off, noPeers, connecting, listening, retrying, partial, failed(SignalingProblem)
+    }
+    @Published private(set) var signalStatus: SignalStatus = .off
+    private var signalService: MacSignalingService?
+    #endif
 
     private func advanceConnectionProgress(to stage: ConnectionProgress.Stage) {
         // An Answer or an open data channel can arrive before an awaited send returns.
@@ -200,6 +242,7 @@ final class SessionModel: ObservableObject {
     @Published private(set) var cloudBusy = false
     @Published private(set) var pushStatus: String?
     @Published private(set) var pushPairingQR: String?
+    @Published private(set) var handshakeRegistration: HandshakeRegistration?
     @Published private(set) var registrationBusy = false
     @Published private(set) var registrationComplete = false
     @Published private(set) var registrationError: String?
@@ -221,7 +264,18 @@ final class SessionModel: ObservableObject {
     }
     var usesLocalSignaling: Bool { localDirectRoute != nil }
     private var localICEDeadline: Task<Void, Never>?
-    private var pushRegistration: (token: String, environment: String)?
+    private var pushRegistration: (token: String, environment: String)? {
+        didSet {
+            if oldValue?.token != pushRegistration?.token || oldValue?.environment != pushRegistration?.environment {
+                localPushRegistrationChanged()
+            }
+        }
+    }
+    private let pushRegistrationChanges = PassthroughSubject<Void, Never>()
+    private var pushRegistrationObserver: AnyCancellable?
+    private weak var pushSetupOwner: SessionModel?
+    private var pushChallenge: UUID?
+    private var pushRequest: UUID?
     @Published private(set) var registrationDeadline: Date?
     private var registrationInvite: KeyExchangeInvite?
     private var registrationJob: Task<Bool, Never>?
@@ -324,6 +378,8 @@ final class SessionModel: ObservableObject {
         }
     }
     @Published private(set) var remoteTerminalSplitSupported = false
+    private(set) var supportsDisplayResume = false
+    private var supportsExistingTabLookup = false
     private(set) var terminalState: TerminalState {
         get { primaryTerminal.state }
         set { primaryTerminal.state = newValue }
@@ -400,6 +456,8 @@ final class SessionModel: ObservableObject {
     @Published private(set) var authorizedTerminalReturn: PeerToolReturnPermission?
     var onConnectionInterrupted: (() -> Void)?
     var onTerminalChannelClosed: (() -> Void)?
+    var onTerminalDisplayTimeout: (() -> Void)?
+    var preserveTerminalSelection: ((UUID) -> Bool)?
     var onViewerToolDenied: ((ViewerResumeTarget.Tool) -> Void)?
     var terminalDisplay: TerminalDisplay { primaryTerminal.display }
     #if os(macOS)
@@ -419,6 +477,14 @@ final class SessionModel: ObservableObject {
     }
     private weak var deviceListOwner: SessionModel?
     private var concurrentRegisteredReception = false
+    // Only a local operator's explicit disconnect populates this bounded, volatile list.
+    // Keyed by the authenticated signer AND prior session. A new manual connection has no prior ID.
+    private struct StoppedSession {
+        let peer: String
+        let id: UUID
+        let expires: ContinuousClock.Instant
+    }
+    private var stoppedSessions: [StoppedSession] = []
     private var incomingLocalOfferDigest: Data?
     @Published private(set) var incomingRegisteredSessions: [SessionModel] = []
     private var incomingRegisteredObservations: [ObjectIdentifier: AnyCancellable] = [:]
@@ -437,7 +503,11 @@ final class SessionModel: ObservableObject {
     private let terminalProfiles: TerminalProfileStore
     private final class HostedTerminalAttachment {
         let terminal: LocalTerminalSession
+        // The local grid owner stays the same across viewer display generations.
         let attachmentID = UUID()
+        var displayID: UUID
+        var suspended = false
+        var needsSnapshot = true
         let usesOutputFlow: Bool
         var profileChanges: AnyCancellable?
         var ready = false
@@ -447,7 +517,8 @@ final class SessionModel: ObservableObject {
         var queuedFrames = 0
         var outputDeadline: ContinuousClock.Instant?
 
-        init(terminal: LocalTerminalSession, usesOutputFlow: Bool) {
+        init(displayID: UUID, terminal: LocalTerminalSession, usesOutputFlow: Bool) {
+            self.displayID = displayID
             self.terminal = terminal
             self.usesOutputFlow = usesOutputFlow
         }
@@ -633,6 +704,7 @@ final class SessionModel: ObservableObject {
     }
 
     deinit {
+        serverRequest?.cancel()
         cloudListener?.cancel()
         manualOfferExpiry?.cancel()
         incomingPushDeadline?.cancel()
@@ -659,6 +731,7 @@ final class SessionModel: ObservableObject {
     }
 
     func loadIdentity() {
+        defer { reloadSignalSettings() }
         guard phase == .idle else { return }
         pauseCloudListener()
         defer { armCloudListener() }
@@ -708,6 +781,7 @@ final class SessionModel: ObservableObject {
     func savePairingCode(_ code: String, pairingRevision: UUID? = nil) throws {
         guard let identity else { throw CloudFailure(L("pairing.key.load.failed")) }
         try identity.pair(with: code, pairingRevision: pairingRevision)
+        reloadSignalSettings()
         pauseCloudListener()
         peerFingerprint = identity.peerFingerprint
         pairingInput = ""
@@ -716,6 +790,13 @@ final class SessionModel: ObservableObject {
     }
 
     var registeredPeerFingerprints: [String] { identity?.registeredPeerFingerprints ?? [] }
+    var registeredPeerRoles: [(fingerprint: String, direction: PairingIdentity.HandshakeDirection?)] {
+        identity?.registeredPeerRoles ?? []
+    }
+
+    func canInitiateConnection(to fingerprint: String) -> Bool {
+        registeredPeerRoles.contains { $0.fingerprint == fingerprint && $0.direction != .incoming }
+    }
 
     func mcpRegistration(for fingerprint: String) -> UUID? {
         identity?.browserDataStoreIdentifier(for: fingerprint)
@@ -797,6 +878,12 @@ final class SessionModel: ObservableObject {
     func disconnectRegisteredDevice(_ fingerprint: String) async {
         #if os(macOS)
         if let session = incomingRegisteredSession(for: fingerprint) {
+            // Record before yielding. Never mark a network loss or normal replacement as a manual stop.
+            stoppedSessions.removeAll { $0.expires <= .now }
+            for id in [session.offerID, session.replacingConnectionID].compactMap({ $0 }) {
+                stoppedSessions.append(StoppedSession(peer: fingerprint, id: id, expires: .now + .seconds(300)))
+            }
+            if stoppedSessions.count > 256 { stoppedSessions.removeFirst(stoppedSessions.count - 256) }
             await session.reset()
             releaseIncomingRegisteredSession(session)
             return
@@ -843,8 +930,10 @@ final class SessionModel: ObservableObject {
     }
 
     private func removeRegistration(_ fingerprint: String, announceToAccount: Bool) throws {
+        handshakeRegistration?.cancel()
         guard let identity else { throw CloudFailure(L("pairing.key.load.failed")) }
         try identity.forgetPeer(fingerprint, announceToAccount: announceToAccount)
+        defer { reloadSignalSettings() }
         pauseCloudListener()
         invalidatePersonalPairing(with: fingerprint)
         try? pushRouteStore.remove(for: fingerprint)
@@ -876,7 +965,8 @@ final class SessionModel: ObservableObject {
                                    cloudPreferences: cloudPreferences, outgoingPeerFingerprint: fingerprint,
                                    pushRouteStore: pushRouteStore,
                                    sendAnswer: sendPushAnswer)
-        session.usePushRegistration(from: self)
+        session.recentRoutes = recentRoutes
+        session.followPushRegistration(from: self)
         session.pushProgress = pushProgress
         session.sendPushSignal = sendPushSignal
         #if os(macOS)
@@ -889,6 +979,7 @@ final class SessionModel: ObservableObject {
     func enableConcurrentRegisteredReception() {
         guard role == .mac, !isGuestTerminal, outgoingPeerFingerprint == nil, incomingPeerFingerprint == nil else { return }
         concurrentRegisteredReception = true
+        refreshSignalReception()
     }
 
     func incomingRegisteredSession(for fingerprint: String) -> SessionModel? {
@@ -900,9 +991,14 @@ final class SessionModel: ObservableObject {
     }
 
     private func reserveIncomingRegisteredSession(
-        for fingerprint: String, identity verifiedIdentity: PairingIdentity, replacing previous: UUID?,
-        replacingPendingLocal: Bool = true
+        for fingerprint: String, identity verifiedIdentity: PairingIdentity, offer: PairingIdentity.VerifiedOffer,
+        via route: ConnectionRoute
     ) -> Result<SessionModel, PairingIdentity.ConnectionRejectionReason> {
+        let previous = offer.replacing
+        stoppedSessions.removeAll { $0.expires <= .now }
+        if let previous, stoppedSessions.contains(where: { $0.peer == fingerprint && $0.id == previous }) {
+            return .failure(offer.supportsHostStop ? .endedByHost : .alreadyConnected)
+        }
         for ended in incomingRegisteredSessions where ended.phase == .ended {
             releaseIncomingRegisteredSession(ended)
         }
@@ -910,9 +1006,22 @@ final class SessionModel: ObservableObject {
             // Only the registered signer of this exact established connection may hand it off.
             // A delayed request for an older connection cannot evict its replacement.
             let resumesExisting = existing.phase == .connected && previous != nil && existing.offerID == previous
-            let replacesLostAnswer = replacingPendingLocal && existing.usesLocalSignaling &&
-                existing.replacingConnectionID == previous && (existing.phase == .preparingAnswer || existing.phase == .connecting)
-            guard resumesExisting || replacesLostAnswer else { return .failure(.alreadyConnected) }
+            let pending = existing.phase == .preparingAnswer || existing.phase == .connecting
+            let apple = route == .icloud || route == .apns
+            let replacesLostAnswer = pending && existing.usesLocalSignaling && (apple || route == .signaling) &&
+                existing.replacingConnectionID == previous
+            // The Mac can have accepted a full server Offer even if its ACK was
+            // lost. Only a verified Apple Offer from this peer can take it over.
+            // On reconnect both attempts may name the last connected session.
+            let replacesUnacknowledged = pending && apple && existing.usesServerSignaling && previous != nil &&
+                (existing.offerID == previous || existing.replacingConnectionID == previous)
+            // The same registered signer can replace exactly the unfinished
+            // fast attempt. An unrelated or delayed Offer cannot evict a peer.
+            let retriesFastAttempt = pending && previous != nil && existing.offerID == previous &&
+                (existing.usingIncrementalICE || existing.reducedPath != nil)
+            guard resumesExisting || replacesLostAnswer || replacesUnacknowledged || retriesFastAttempt else {
+                return .failure(.alreadyConnected)
+            }
             discardIncomingSession(existing)
         }
 
@@ -923,7 +1032,11 @@ final class SessionModel: ObservableObject {
                                    sendAnswer: sendPushAnswer)
         session.deviceListOwner = self
         session.replacingConnectionID = previous
-        session.usePushRegistration(from: self)
+        session.recentRoutes = recentRoutes
+        if let registration = verifiedIdentity.browserDataStoreIdentifier(for: fingerprint) {
+            session.recentRouteHint = recentRoutes.hint(registration: registration, outgoing: false, replacing: previous)
+        }
+        session.followPushRegistration(from: self)
         session.pushProgress = pushProgress
         session.useSTUN = useSTUN
         session.stunAddress = stunAddress
@@ -966,7 +1079,7 @@ final class SessionModel: ObservableObject {
         }
         guard let fingerprint = verifier.peerFingerprint else { throw PairingError.missingPeer }
         try checkLocalReception(for: fingerprint)
-        switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, replacing: offer.replacing, replacingPendingLocal: false) {
+        switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, offer: offer, via: route.connectionRoute) {
         case .failure(let reason):
             return try verifier.makeConnectionRejection(id: offer.id, deadline: offer.deadline, reason: reason)
         case .success(let session):
@@ -996,8 +1109,9 @@ final class SessionModel: ObservableObject {
     // For older pairings without a directory entry, the saved push grants distinguish hosts from incoming-only devices.
     func hasIncomingOnlyRegistration(for fingerprint: String) -> Bool {
         do {
-            guard try pushRouteStore.route(for: fingerprint, direction: .incoming) != nil else { return false }
-            return try pushRouteStore.route(for: fingerprint, direction: .outgoing) == nil
+            if let direction = try identity?.handshakeDirection(for: fingerprint) { return direction == .incoming }
+            guard try hasPairingGrant(for: fingerprint, direction: .incoming) else { return false }
+            return try !hasPairingGrant(for: fingerprint, direction: .outgoing)
         } catch {
             return false
         }
@@ -1006,8 +1120,8 @@ final class SessionModel: ObservableObject {
     private func checkLocalReception(for fingerprint: String) throws {
         // Push pairing is directional. An outgoing-only registration does not admit its Mac as a viewer.
         if deviceListPeople.contains(where: { $0.devices.contains { $0.id == fingerprint } }) { return }
-        if try pushRouteStore.route(for: fingerprint, direction: .outgoing) != nil,
-           try pushRouteStore.route(for: fingerprint, direction: .incoming) == nil {
+        if try hasPairingGrant(for: fingerprint, direction: .outgoing),
+           try !hasPairingGrant(for: fingerprint, direction: .incoming) {
             throw PairingError.missingPeer
         }
     }
@@ -1029,7 +1143,7 @@ final class SessionModel: ObservableObject {
     #endif
 
     func canConnectUsingPersonalCloud(to fingerprint: String) -> Bool {
-        isConnectionRouteEnabled(.icloud) && registeredPeerFingerprints.contains(fingerprint) &&
+        isConnectionRouteEnabled(.icloud) && canInitiateConnection(to: fingerprint) &&
             personalDevices.contains { $0.id == fingerprint && $0.kind == .mac }
     }
 
@@ -1068,7 +1182,19 @@ final class SessionModel: ObservableObject {
             phase = .preparingOffer
             advanceConnectionProgress(to: .gathering)
             error = nil
-            let sdp = try await transport.createOffer(stunURL: stun, hotspotAddresses: hotspotAddresses)
+            let resumable = outgoingPeerFingerprint != nil && (registeredConnectionRoute == .apns || registeredConnectionRoute == .icloud)
+            if resumable, stun != nil, !forceFullExchange, retryConnection != nil,
+               let hint = recentRouteHint, hint.route == registeredConnectionRoute {
+                reducedPath = hint.reducedPath
+            }
+            if reducedPath == .host, let progress = connectionProgress {
+                connectionProgress = ConnectionProgress(method: progress.method, usesSTUN: false,
+                    stage: progress.stage, fallbackFrom: progress.fallbackFrom,
+                    afterMissingServerReceipt: progress.afterMissingServerReceipt)
+            }
+            var sdp = try await transport.createOffer(stunURL: reducedPath == .host ? nil : stun,
+                                                       hotspotAddresses: hotspotAddresses, reducedPath: reducedPath)
+            if resumable { sdp = try JIKAProtocolSDP.advertisingResume(sdp, path: reducedPath) }
             guard attempt == generation, phase == .preparingOffer else { return }
             let offer = try identity.makeOffer(sdp: sdp, to: peerFingerprint, replacing: replacingConnectionID)
             offerID = offer.id
@@ -1080,7 +1206,10 @@ final class SessionModel: ObservableObject {
                 scheduleManualOfferExpiry(at: manualOfferDeadline)
             }
         } catch {
-            if attempt == generation, !Task.isCancelled { await actionFailed(error, beganConnection: phase != .idle) }
+            if attempt == generation, !Task.isCancelled {
+                if reducedPath != nil && retryFullExchange() { return }
+                await actionFailed(error, beganConnection: phase != .idle)
+            }
         }
     }
 
@@ -1126,7 +1255,22 @@ final class SessionModel: ObservableObject {
         setConnectionDirection(outgoing: false)
         phase = .preparingAnswer
         error = nil
-        let answer = try await transport.createAnswer(sdp: sdp, stunURL: stun, hotspotAddresses: hotspotAddresses)
+        let answer: String
+        if usingIncrementalICE {
+            answer = try await transport.incrementalAnswer(sdp: sdp, stunURL: stun, preferred: recentRouteHint?.localType)
+        } else {
+            let options = try JIKAProtocolSDP.readResume(sdp)
+            peerSupportsFullRetry = options.supported && incomingPeerFingerprint != nil &&
+                (registeredConnectionRoute == .apns || registeredConnectionRoute == .icloud)
+            // Only mirror a reduction if our network and route still match.
+            // Remember the caller's attempt even when our answer uses all candidates.
+            reducedPath = peerSupportsFullRetry ? options.path : nil
+            let selected = recentRouteHint?.route == registeredConnectionRoute && recentRouteHint?.reducedPath == reducedPath &&
+                (stun != nil || reducedPath == .host) ? reducedPath : nil
+            let local = try await transport.createAnswer(sdp: options.sdp, stunURL: selected == .host ? nil : stun,
+                                                         hotspotAddresses: hotspotAddresses, reducedPath: selected)
+            answer = peerSupportsFullRetry ? try JIKAProtocolSDP.advertisingResume(local, path: selected) : local
+        }
         guard attempt == generation, phase == .preparingAnswer else { return }
         transport.recordConnectionDiagnostic("connection.signal.answer-prepared session=\(id)")
         outbound = try identity.makeAnswer(sdp: answer, for: id)
@@ -1168,7 +1312,7 @@ final class SessionModel: ObservableObject {
             guard attempt == generation, !Task.isCancelled else { return false }
             connectionRejectionReason = refusal
             if source == .push {
-                pushProgress.record(.failed(.activeSession), for: activePushProgressID)
+                pushProgress.record(.failed(refusal == .endedByHost ? .connectionEnded : .activeSession), for: activePushProgressID)
                 pushStatus = refusal.localizedDescription
             }
             awaitingBilateralAnswer = false
@@ -1192,7 +1336,8 @@ final class SessionModel: ObservableObject {
                 return false
             }
             if attempt == generation, !Task.isCancelled {
-                await actionFailed(error, beganConnection: phase != .awaitingAnswer)
+                if reducedPath != nil && phase == .connecting && retryFullExchange() { return true }
+                if phase != .ended { await actionFailed(error, beganConnection: phase != .awaitingAnswer) }
             }
             return false
         }
@@ -1219,8 +1364,11 @@ final class SessionModel: ObservableObject {
         advanceConnectionProgress(to: .receivedAnswer)
         phase = .connecting
         error = nil
-        try await transport.acceptAnswer(sdp: sdp)
+        let options = try JIKAProtocolSDP.readResume(sdp)
+        peerSupportsFullRetry = options.supported
+        try await transport.acceptAnswer(sdp: options.sdp)
         if attempt == generation {
+            if reducedPath != nil && phase == .connecting { scheduleFullRetry(after: .milliseconds(1500)) }
             advanceConnectionProgress(to: .connecting)
             inbound = ""
         }
@@ -1348,6 +1496,12 @@ final class SessionModel: ObservableObject {
 
     func connectionRoutesDidChange() {
         objectWillChange.send()
+        reloadSignalSettings()
+        if let serverDestination, let identity, usesServerSignaling, phase != .connected,
+           (try? SignalingBook.load(identity).permits(serverDestination, identity: identity)) != true,
+           phase != .ended, beginReset() {
+            Task { await finishReset() }
+        }
         updatePersonalDiscoveryRoute()
         updateCloudListener()
         if !isConnectionRouteEnabled(.apns) {
@@ -1413,7 +1567,7 @@ final class SessionModel: ObservableObject {
 
     private func armCloudListener() {
         guard canListenForCloudOffers, !ownFingerprint.isEmpty else { return }
-        let registered = Set(registeredPeerFingerprints)
+        let registered = Set(registeredPeerRoles.compactMap { $0.direction == .outgoing ? nil : $0.fingerprint })
         guard registered != listeningPeers else { return }
         pauseCloudListener()
         guard !registered.isEmpty else { return }
@@ -1530,7 +1684,7 @@ final class SessionModel: ObservableObject {
         guard let verifier = identity?.makeSessionIdentity(isolatingSelection: true) else { return }
         do {
             let offer = try verifier.readOffer(signal.offer, matching: signal.id, from: fingerprint)
-            switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, replacing: offer.replacing) {
+            switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, offer: offer, via: .icloud) {
             case .success(let session):
                 if incomingProtocolIssue?.peer == fingerprint { incomingProtocolIssue = nil }
                 session.cloudRecord = (store, pair, signal.id)
@@ -1564,12 +1718,13 @@ final class SessionModel: ObservableObject {
     }
     #endif
 
-    func connectUsingCloud(fallbackFrom: LocalDirectRoute? = nil) {
+    func connectUsingCloud(fallbackFrom: LocalDirectRoute? = nil, afterMissingServerReceipt: Bool = false) {
         guard isConnectionRouteEnabled(.icloud), canChangeCloudConnection, let peerFingerprint, !ownFingerprint.isEmpty else { return }
         let store = makeCloudStore()
         let pair = "\(ownFingerprint)-\(peerFingerprint)"
         pauseCloudListener()
-        connectionProgress = ConnectionProgress(method: .cloud, usesSTUN: useSTUN, fallbackFrom: fallbackFrom)
+        connectionProgress = ConnectionProgress(method: .cloud, usesSTUN: useSTUN, fallbackFrom: fallbackFrom,
+                                                afterMissingServerReceipt: afterMissingServerReceipt)
         beginCloudExchange(expiresAt: Date().addingTimeInterval(300), outgoing: true) {
             try await self.sendCloudOffer(pair: pair, store: store)
         }
@@ -1757,6 +1912,16 @@ final class SessionModel: ObservableObject {
             let newlyConnected = phase != .connected
             if newlyConnected { GuestDiagnostics.record("connection.transport.connected") }
             self.route = route
+            retryConnection = nil
+            if let peer = peerFingerprint, let method = registeredConnectionRoute, let offerID,
+               let registration = identity?.browserDataStoreIdentifier(for: peer) {
+                if newlyConnected { connectedRegistration = registration }
+                guard connectedRegistration == registration else { return }
+                recentRoutes.connected(registration: registration, outgoing: isConnectingToPeer, id: offerID,
+                    route: method, pair: route, failedLocal: connectionProgress?.fallbackFrom ?? recentRouteHint?.failedLocal,
+                    supportsFullRetry: peerSupportsFullRetry,
+                    endpoint: method == .signaling ? (serverDestination?.card.endpoint ?? incomingServerEndpoint) : nil)
+            }
             if connectedAt == nil { connectedAt = .now }
             if newlyConnected {
                 pendingTerminalReturn?.didConnect()
@@ -1776,7 +1941,7 @@ final class SessionModel: ObservableObject {
                 }
             }
             #if os(macOS)
-            if newlyConnected, cloudBusy || (usesLocalSignaling && !isConnectingToPeer),
+            if newlyConnected, cloudBusy || ((usesLocalSignaling || usesServerSignaling) && !isConnectingToPeer),
                let fingerprint = peerPublicKeys?.fingerprint {
                 (deviceListOwner ?? self).addToDeviceList([fingerprint])
             }
@@ -1787,6 +1952,7 @@ final class SessionModel: ObservableObject {
             error = nil
             if cloudBusy { finishCloudExchange(clearRecord: isConnectingToPeer) }
         case .disconnected:
+            if phase == .connecting && retryFullExchange() { return }
             GuestDiagnostics.record("connection.transport.disconnected")
             if usesPushSignaling && phase == .awaitingAnswer {
                 pushProgress.record(.failed(.connectionEnded), for: activePushProgressID)
@@ -1801,6 +1967,7 @@ final class SessionModel: ObservableObject {
         case .message(let text):
             if phase == .connected { appendMessage(text, outgoing: false) }
         case .failed(let detail):
+            if phase == .connecting && retryFullExchange() { return }
             GuestDiagnostics.record("connection.transport.failed")
             let interrupted = phase == .connected && transport.connectionWasInterrupted
             if usesPushSignaling && phase == .awaitingAnswer {
@@ -1850,6 +2017,16 @@ final class SessionModel: ObservableObject {
 
     private func beginReset() -> Bool {
         guard phase != .resetting else { return false }
+        serverRequest?.cancel()
+        serverRequest = nil
+        serverDestination = nil
+        incomingServerEndpoint = nil
+        usingIncrementalICE = false
+        reducedPath = nil
+        peerSupportsFullRetry = false
+        forceFullExchange = false
+        retryConnection = nil
+        recentRouteHint = nil
         replacingConnectionID = nil
         if registrationInvite != nil || registrationBusy { cancelKeyRegistration() }
         if usesPushSignaling && phase == .awaitingAnswer {
@@ -1899,10 +2076,10 @@ final class SessionModel: ObservableObject {
 
     var canOpenRemoteTerminal: Bool { phase == .connected && isConnectingToPeer }
 
-    func recoverTerminalChannel(tab: UUID, source: Date) async {
+    func recoverTerminalChannel(tab: UUID?, source: Date) async {
         guard canOpenRemoteTerminal, !isGuestTerminal, connectedAt == source, !terminalChannelReady else { return }
         preferredTerminalTabOnReconnect = tab
-        pendingTerminalReturn = PeerToolReturnPermission(source: source)
+        pendingTerminalReturn = tab.map { _ in PeerToolReturnPermission(source: source) }
         if !(await transport.reopenTerminalChannel()), pendingTerminalReturn?.source == source {
             pendingTerminalReturn = nil
             preferredTerminalTabOnReconnect = nil
@@ -2249,7 +2426,13 @@ final class SessionModel: ObservableObject {
         }
         remoteTerminalTabsAvailable = false
         terminalState = .opening
-        enqueue(.requestTabs)
+        // A normal first visit can start a shell. Returning to a specific tab
+        // must never create a replacement when that tab has gone away.
+        if preferredTerminalTabOnReconnect != nil && supportsExistingTabLookup {
+            enqueue(.requestAlertTabs)
+        } else {
+            enqueue(.requestTabs)
+        }
         openTimeout?.cancel()
         openTimeout = Task { [weak self] in
             try? await Task.sleep(for: .seconds(12))
@@ -2276,6 +2459,7 @@ final class SessionModel: ObservableObject {
               !windowTerminals.contains(where: { $0.tabID == id }),
               remoteTerminalTabs.contains(where: { $0.id == id }) else { return }
         if userInitiated, case .primary = createdTabDestination { createdTabDestination = nil }
+        preferredTerminalTabOnReconnect = nil
         remoteTerminalRequested = true
         openTimeout?.cancel()
         primaryTerminal.open(id)
@@ -2382,6 +2566,13 @@ final class SessionModel: ObservableObject {
     }
 
     private func openPreferredRemoteTerminalTab(fallbackIndex: Int = 0) {
+        if let preferredTerminalTabOnReconnect, !workspaceManagesTerminalSelection,
+           !remoteTerminalTabs.contains(where: { $0.id == preferredTerminalTabOnReconnect }) {
+            // A different shell could receive a command intended for the missing one.
+            // Keep any surviving split pane and wait for an explicit selection.
+            terminalState = .closed(L("terminal.remote.tab.ended"))
+            return
+        }
         if remoteTerminalTabs.count == 1, remoteTerminalTabs.first?.id == secondaryTerminal?.tabID {
             closeSecondaryTerminal()
         }
@@ -2422,6 +2613,10 @@ final class SessionModel: ObservableObject {
         pendingRemoteTerminalTabIDs.removeAll(keepingCapacity: true)
         let isInitialCatalog = !remoteTerminalTabsAvailable
         let previousIndex = remoteTerminalTabs.firstIndex { $0.id == selectedRemoteTerminalTabID }
+        if let selected = selectedRemoteTerminalTabID, !ids.contains(selected), !tabsAwaitingClosure.contains(selected),
+           preserveTerminalSelection?(selected) == true {
+            preferredTerminalTabOnReconnect = selected
+        }
         #if os(iOS)
         if !remoteTerminalTabDetails.keys.allSatisfy(ids.contains) {
             remoteTerminalTabDetails = remoteTerminalTabDetails.filter { ids.contains($0.key) }
@@ -2446,9 +2641,21 @@ final class SessionModel: ObservableObject {
     }
 
     private func receiveTerminal(_ frame: TerminalFrame) {
-        if isConnectingToPeer, terminalAttachments.contains(where: { $0.receive(frame) }) { return }
+        if isConnectingToPeer, terminalAttachments.contains(where: { $0.receive(frame) }) {
+            if case .ended(_, TerminalFrame.displayTimeout) = frame { onTerminalDisplayTimeout?() }
+            return
+        }
         switch (isConnectingToPeer, frame) {
-        case let (true, .permission(allowed, allowsInput, supportsSplit, maximumAttachments, supportsAlerts)):
+        case let (_, .pushSetup(challenge, request, sealed)):
+            receiveConnectedPushSetup(challenge: challenge, request: request, sealed: sealed)
+        case let (true, .permission(allowed, allowsInput, supportsSplit, maximumAttachments, supportsAlerts, displayResume, challenge)):
+            if pushChallenge != challenge {
+                pushChallenge = challenge
+                pushRequest = nil
+                requestConnectedPushSetup()
+            }
+            supportsDisplayResume = allowed && !isGuestTerminal && displayResume == true
+            supportsExistingTabLookup = supportsDisplayResume || (allowed && !isGuestTerminal && supportsAlerts == true)
             remoteAttachmentLimit = allowed ? min(TerminalTabInfo.maximumOpenTabs, max(1, maximumAttachments ?? (supportsSplit == true ? 2 : 1))) : 1
             let canSplit = allowed && supportsSplit == true
             if remoteTerminalSplitSupported != canSplit {
@@ -2513,7 +2720,7 @@ final class SessionModel: ObservableObject {
             finishAlertUpdate(id: id, accepted: accepted)
         #elseif os(macOS)
         case (false, .requestAlertTabs) where !isGuestTerminal && allowRemoteTerminal:
-            // A notification for a closed tab must never create a new shell.
+            // A notification or return to a closed tab must never create a new shell.
             remoteRequestedTerminalTabs = true
             publishLocalTerminalTabs(force: true)
         case let (false, .alertSubscription(id, proof)):
@@ -2560,6 +2767,17 @@ final class SessionModel: ObservableObject {
             if let stream = hostedTerminals[id], stream.usesOutputFlow, bytes > 0, bytes <= stream.unconsumedOutput {
                 stream.unconsumedOutput -= bytes
             }
+        case let (false, .suspendOutput(id)) where !isGuestTerminal && allowRemoteTerminal:
+            guard let stream = hostedTerminals[id], stream.usesOutputFlow, stream.ready else { return }
+            GuestDiagnostics.record("host.terminal.suspended")
+            stream.suspended = true
+            stream.ready = false
+            // Only a fully acknowledged, unchanged renderer can be reused.
+            stream.needsSnapshot = stream.unconsumedOutput != 0 || stream.queuedFrames != 0
+            discardPendingOutput(for: stream)
+            updateTerminalSenderPressure(stream)
+        case let (false, .resumeOutput(id, newID)) where !isGuestTerminal:
+            resumeLocalTerminalPeer(id, as: newID)
         case let (false, .input(id, bytes)) where allowRemoteTerminalInput:
             if let stream = hostedTerminals[id], stream.ready {
                 stream.terminal.sendInput(bytes, from: stream.attachmentID)
@@ -2854,8 +3072,16 @@ final class SessionModel: ObservableObject {
 
     private func publishTerminalPermission() {
         let alerts = registeredScreenPeer != nil && isConnectionRouteEnabled(.apns)
+        if connectedPushPeer != nil {
+            if pushChallenge == nil { pushChallenge = UUID() }
+        } else {
+            pushChallenge = nil
+            pushRequest = nil
+        }
         enqueue(.permission(allowRemoteTerminal, allowsInput: allowRemoteTerminalInput, supportsSplit: true,
-                            maximumAttachments: TerminalTabInfo.maximumOpenTabs, supportsAlerts: alerts ? true : nil))
+                            maximumAttachments: TerminalTabInfo.maximumOpenTabs, supportsAlerts: alerts ? true : nil,
+                            supportsDisplayResume: !isGuestTerminal && allowRemoteTerminal ? true : nil,
+                            pushChallenge: pushChallenge))
     }
 
     private func localTerminalChanged(id: UUID, state: TerminalState) {
@@ -2947,11 +3173,17 @@ final class SessionModel: ObservableObject {
             enqueue(.ended(id: id, reason: "terminal.tab.protocol.update"))
             return
         }
-        let stream = HostedTerminalAttachment(terminal: terminal, usesOutputFlow: supportsOutputFlow)
+        let stream = HostedTerminalAttachment(displayID: id, terminal: terminal, usesOutputFlow: supportsOutputFlow)
         hostedTerminals[id] = stream
         let joined = terminal.attachRemote(id: stream.attachmentID, writable: allowRemoteTerminalInput, columns: columns, rows: rows,
                                            supportsSharedSize: supportsSharedSize) { [weak self, weak stream] update in
-            guard let self, let stream, self.hostedTerminals[id] === stream else { return }
+            guard let self, let stream, self.hostedTerminals[stream.displayID] === stream else { return }
+            let id = stream.displayID
+            if stream.suspended {
+                stream.needsSnapshot = true
+                if case let .failed(reason) = update { self.endLocalTerminalAttachment(id, reason: reason) }
+                return
+            }
             switch update {
             case let .grid(columns, rows):
                 self.enqueue(.grid(id: id, columns: columns, rows: rows))
@@ -2978,20 +3210,49 @@ final class SessionModel: ObservableObject {
             return
         }
         stream.profileChanges = terminalProfiles.$profile.removeDuplicates().sink { [weak self, weak stream] profile in
-            guard let self, let stream, self.hostedTerminals[id] === stream, self.allowRemoteTerminal else { return }
-            self.enqueue(.appearance(id: id, profile: profile))
+            guard let self, let stream, !stream.suspended,
+                  self.hostedTerminals[stream.displayID] === stream, self.allowRemoteTerminal else { return }
+            self.enqueue(.appearance(id: stream.displayID, profile: profile))
         }
+    }
+
+    private func resumeLocalTerminalPeer(_ id: UUID, as newID: UUID) {
+        guard hostedTerminals[newID] == nil else { return }
+        guard allowRemoteTerminal, canShareLocalTerminal, let stream = hostedTerminals[id], stream.suspended else {
+            enqueue(.ended(id: newID, reason: "terminal.remote.not.open"))
+            return
+        }
+        hostedTerminals.removeValue(forKey: id)
+        stream.displayID = newID
+        stream.suspended = false
+        hostedTerminals[newID] = stream
+        enqueue(.appearance(id: newID, profile: terminalProfiles.profile))
+        if !stream.needsSnapshot {
+            stream.ready = true
+            enqueue(.outputFlow(id: newID, preservesDisplay: true))
+            enqueue(.opened(id: newID))
+        } else if !stream.terminal.refreshRemote(id: stream.attachmentID) {
+            endLocalTerminalAttachment(newID, reason: "terminal.remote.not.open")
+        }
+    }
+
+    private func discardPendingOutput(for stream: HostedTerminalAttachment) {
+        outbox.removeAll { frame in
+            guard frame.hostAttachmentID == stream.displayID else { return false }
+            queuedBytes -= frameCost(frame)
+            return true
+        }
+        stream.queuedFrames = 0
+        stream.queuedBytes = 0
+        stream.unconsumedOutput = 0
+        stream.outputDeadline = nil
     }
 
     private func detachLocalTerminalPeer(_ id: UUID) {
         guard let stream = hostedTerminals.removeValue(forKey: id) else { return }
         stream.profileChanges = nil
-        remoteTerminalAttached = hostedTerminals.values.contains(where: { $0.ready })
-        outbox.removeAll { frame in
-            guard frame.hostAttachmentID == id else { return false }
-            queuedBytes -= frameCost(frame)
-            return true
-        }
+        remoteTerminalAttached = hostedTerminals.values.contains(where: { $0.ready || $0.suspended })
+        discardPendingOutput(for: stream)
         stream.terminal.detachRemote(id: stream.attachmentID)
     }
 
@@ -3023,7 +3284,8 @@ final class SessionModel: ObservableObject {
                 return index
             }
             if let deadline = stream.outputDeadline, ContinuousClock.now >= deadline {
-                endLocalTerminalAttachment(id, reason: "terminal.remote.display.timeout")
+                GuestDiagnostics.record("host.terminal.display-timeout")
+                endLocalTerminalAttachment(id, reason: TerminalFrame.displayTimeout)
                 return nextHostTerminalFrameIndex()
             }
             if stream.outputDeadline == nil { stream.outputDeadline = .now + .seconds(30) }
@@ -3045,6 +3307,7 @@ final class SessionModel: ObservableObject {
 
     private func frameCost(_ frame: TerminalFrame) -> Int {
         switch frame {
+        case let .pushSetup(_, _, sealed): return sealed.utf8.count + 192
         case let .output(_, bytes), let .input(_, bytes): return bytes.count + 128
         case let .tabs(tabs, _, _): return tabs.reduce(128) { $0 + $1.title.utf8.count * 2 + 168 }
         case let .tabDetails(_, details):
@@ -3123,6 +3386,9 @@ final class SessionModel: ObservableObject {
                 let frame = self.outbox.remove(at: index)
                 let cost = self.frameCost(frame)
                 self.queuedBytes -= cost
+                if case let .pushSetup(challenge, request, _) = frame {
+                    guard challenge == self.pushChallenge, request == self.pushRequest, self.connectedPushPeer != nil else { continue }
+                }
                 #if os(macOS)
                 if case let .tabDetails(tabID, _) = frame,
                    !self.canSendTabDetails || self.tabDetailSubscriptions[tabID] == nil { continue }
@@ -3187,6 +3453,8 @@ final class SessionModel: ObservableObject {
         outbox.removeAll()
         queuedBytes = 0
         terminalChannelReady = false
+        pushChallenge = nil
+        pushRequest = nil
         remoteTerminalAllowed = false
         remoteTerminalInputAllowed = false
         guestTerminalConsent = false
@@ -3209,6 +3477,8 @@ final class SessionModel: ObservableObject {
         #endif
         remoteTerminalRequested = false
         remoteAttachmentLimit = 1
+        supportsDisplayResume = false
+        supportsExistingTabLookup = false
         clearWindowTerminals(sendClose: false)
         remoteTerminalSplitSupported = false
         primaryTerminal.clear(sendClose: false)
@@ -3224,12 +3494,20 @@ final class SessionModel: ObservableObject {
 }
 
 extension SessionModel {
-    var canStartRegistration: Bool {
+    var canStartRegistration: Bool { handshakeRegistration == nil && registrationAvailable }
+
+    private var registrationAvailable: Bool {
         !isGuestTerminal && outgoingPeerFingerprint == nil && incomingPeerFingerprint == nil && (phase == .idle || phase == .ended) &&
             !registrationBusy && !cloudBusy && !pushBusy && personalPairing == nil && !personalDiscoveryBusy
     }
 
     var canSetUpPush: Bool { isConnectionRouteEnabled(.apns) && canStartRegistration }
+
+    var canUseRegistrationInvite: Bool { canRegisterByHandshake || canSetUpPush }
+    var registrationPushDestination: KeyExchangeBridge.Registration? {
+        guard isConnectionRouteEnabled(.apns), let pushRegistration else { return nil }
+        return (pushRegistration.token, pushRegistration.environment, role.pushTopic)
+    }
 
     func updatePushDeviceToken(_ data: Data, environment: String = "sandbox") {
         guard isConnectionRouteEnabled(.apns) else { return }
@@ -3240,16 +3518,10 @@ extension SessionModel {
         }
         guard token != pushRegistration?.token || environment != pushRegistration?.environment else { return }
         pushRegistration = (token, environment)
+        if let running = handshakeRegistration, running.localPush != nil { running.cancel() }
         pushDeviceTokenAvailable = true
         if !joiningRegistration { clearPushPairingQR() }
-        let directions: [APNSRoute.Direction] = role == .mac ? [.incoming, .outgoing] : [.outgoing]
-        let stale = registeredPeerFingerprints.contains { fingerprint in
-            directions.contains { direction in
-                guard let route = try? pushRouteStore.route(for: fingerprint, direction: direction),
-                      direction == .incoming || route.usesBilateralPush else { return false }
-                return !route.matchesLocal(token: token, environment: environment)
-            }
-        }
+        let stale = hasStalePushRoute(token: token, environment: environment)
         let destinationID = APNSGateway.diagnosticDestinationID(token: token, environment: environment)
         pushProgress.recordRegistration(stale ? .tokenRegisteredWithStaleRoute : .tokenRegistered, destinationID: destinationID)
         GuestDiagnostics.record("push.registration.route topic=\(role.pushTopic) environment=\(environment)")
@@ -3278,6 +3550,7 @@ extension SessionModel {
         }
         pushProgress.recordRegistration(.failed(.registration))
         pushRegistration = nil
+        if let active = handshakeRegistration, active.localPush != nil { active.fail(reason) }
         for offer in pushOffersAwaitingRegistration {
             pushProgress.record(.failed(.registration), for: offer.progressID)
         }
@@ -3295,6 +3568,101 @@ extension SessionModel {
         #if os(iOS)
         refreshTerminalAlerts()
         #endif
+    }
+
+    // The setup model owns the OS registration. Both receiving sessions and outgoing
+    // links follow it, including a token arriving after WebRTC was already connected.
+    private func followPushRegistration(from setup: SessionModel) {
+        pushSetupOwner = setup
+        usePushRegistration(from: setup)
+        pushRegistrationObserver = setup.pushRegistrationChanges.sink { [weak self, weak setup] in
+            guard let self, let setup else { return }
+            self.usePushRegistration(from: setup)
+        }
+    }
+
+    private var connectedPushPeer: (identity: PairingIdentity, code: String, local: KeyExchangeBridge.Registration, offer: UUID)? {
+        guard phase == .connected, terminalChannelReady, !isGuestTerminal, let offerID,
+              let route = registeredConnectionRoute, isConnectionRouteEnabled(route),
+              let local = registrationPushDestination, let identity, let keys = signalingKeys,
+              keys.peer.fingerprint == peerFingerprint, let registration = connectedRegistration,
+              let code = try? identity.connectedPeerCode(keys, registration: registration, outgoing: isConnectingToPeer)
+        else { return nil }
+        #if os(macOS)
+        if !isConnectingToPeer && registeredScreenPeer != keys.peer.fingerprint { return nil }
+        #else
+        guard isConnectingToPeer else { return nil }
+        #endif
+        return (identity, code, local, offerID)
+    }
+
+    private func localPushRegistrationChanged() {
+        pushRequest = nil
+        if !isConnectingToPeer { pushChallenge = nil }
+        pushRegistrationChanges.send()
+        guard phase == .connected, terminalChannelReady else { return }
+        if isConnectingToPeer { requestConnectedPushSetup() }
+        #if os(macOS)
+        if !isConnectingToPeer { publishTerminalPermission() }
+        #endif
+    }
+
+    // The challenge advertises readiness without sending the Mac's destination.
+    // Older viewers ignore it. No grant goes to an older or opted-out host.
+    private func requestConnectedPushSetup() {
+        guard isConnectingToPeer, let challenge = pushChallenge, pushRequest == nil,
+              let peer = connectedPushPeer else { return }
+        let setup = APNSGateway.ConnectedSetup(offer: peer.offer, challenge: challenge, request: UUID())
+        guard let sealed = try? setup.seal(by: peer.identity, to: peer.code, local: peer.local, repliesOnly: true) else { return }
+        pushRequest = setup.request
+        enqueue(.pushSetup(challenge: challenge, request: setup.request, sealedGrant: sealed))
+    }
+
+    private func receiveConnectedPushSetup(challenge: UUID, request: UUID, sealed: String) {
+        guard challenge == pushChallenge, let peer = connectedPushPeer,
+              isConnectingToPeer ? pushRequest == request : pushRequest != request else { return }
+        let setup = APNSGateway.ConnectedSetup(offer: peer.offer, challenge: challenge, request: request)
+        do {
+            var route = try setup.open(sealed, by: peer.identity, from: peer.code, local: peer.local, hosting: !isConnectingToPeer)
+            let reply = isConnectingToPeer ? nil : try setup.seal(by: peer.identity, to: peer.code, local: peer.local, repliesOnly: false)
+            let direction: APNSRoute.Direction = isConnectingToPeer ? .outgoing : .incoming
+            guard route.peerFingerprint == peerFingerprint, try route.direction == direction else { return }
+            let saved = try pushRouteStore.route(for: route.peerFingerprint, direction: direction)
+            if saved?.matchesAuthorization(route, from: peer.code) != true {
+                route.learnedOnConnection = saved == nil ? true : saved?.learnedOnConnection
+                try pushRouteStore.save(route)
+                objectWillChange.send()
+                pushSetupOwner?.objectWillChange.send()
+                (pushSetupOwner ?? self).clearResolvedPushWarning()
+            }
+            // Only acknowledge a durable return route. A lost response is repaired on reconnect.
+            if let reply {
+                pushRequest = request
+                enqueue(.pushSetup(challenge: challenge, request: request, sealedGrant: reply))
+            } else {
+                pushRequest = nil
+            }
+        } catch {
+            // Optional setup failure must never interrupt a working peer connection.
+            GuestDiagnostics.record("push.connected-setup.failed")
+        }
+    }
+
+    private func hasStalePushRoute(token: String, environment: String) -> Bool {
+        let directions: [APNSRoute.Direction] = role == .mac ? [.incoming, .outgoing] : [.outgoing]
+        return registeredPeerFingerprints.contains { fingerprint in
+            directions.contains { direction in
+                guard let route = try? pushRouteStore.route(for: fingerprint, direction: direction),
+                      direction == .incoming || route.usesBilateralPush else { return false }
+                return !route.matchesLocal(token: token, environment: environment)
+            }
+        }
+    }
+
+    private func clearResolvedPushWarning() {
+        guard let local = pushRegistration, pushStatus == (role == .mac ? L("push.mac.token.changed") : L("push.device.token.changed")),
+              !hasStalePushRoute(token: local.token, environment: local.environment) else { return }
+        pushStatus = nil
     }
 
     func clearPushPairingQR() {
@@ -3384,7 +3752,17 @@ extension SessionModel {
         cancelKeyRegistration()
         do {
             onStart?(registrationGeneration)
-            let invite = try KeyExchangeBridge.readInvite(value, mode: .registration, method: method)
+            let invite: KeyExchangeInvite
+            if value.hasPrefix(SignalQR.Kind.handshake.prefix) {
+                let combined = try HandshakeInvite(code: value)
+                guard !isConnectionRouteEnabled(.signaling), let push = combined.push else {
+                    throw HandshakeIssue.noCommonRoute
+                }
+                // A copied QR may be pasted. Use the method signed by the Mac.
+                invite = push
+            } else {
+                invite = try KeyExchangeBridge.readInvite(value, mode: .registration, method: method)
+            }
             guard invite.ownerCode != identity.pairingCode else { throw APNSGatewayError.wrongDevice }
             guard invite.supportsBilateralPush || invite.supportsDirectChannel else {
                 throw APNSGatewayError.requiresReregistration
@@ -3430,7 +3808,26 @@ extension SessionModel {
             if current == registrationGeneration { registrationBusy = false }
             return
         }
-        guard role == .mac, canSetUpPush, let identity, let invite = registrationInvite, invite.accepts(notice) else { return }
+        guard role == .mac, registrationAvailable, let identity else { return }
+        let invite: KeyExchangeInvite
+        if let session = handshakeRegistration {
+            guard session.hosting, session.state == .inviting, isHandshakeAllowed(session),
+                  let push = session.invitation.push, push.accepts(notice) else { return }
+            // Claim the joint invitation on the main actor before the first suspension.
+            // A verified exchange hello in .comparing already owns the invitation.
+            if notice.isEnrollment {
+                guard let frame = notice.frame,
+                      let hello = try? identity.openEnrollment(frame, context: push.encryptionContext(attempt: notice.attempt, reply: false)),
+                      (try? APNSGateway.enrollmentRequester(in: hello, identity: identity, invite: push, attempt: notice.attempt)) != nil
+                else { return }
+            }
+            invite = push
+            session.handoffToPush()
+            scheduleRegistrationExpiry(push)
+        } else {
+            guard let active = registrationInvite, active.accepts(notice) else { return }
+            invite = active
+        }
         // Consume the invitation before awaiting Worker I/O. Duplicate pushes, other
         // invitation types, and pushes for a sheet that has closed cannot enrol a peer.
         registrationInvite = nil
@@ -3517,11 +3914,15 @@ extension SessionModel {
         let peer = try APNSGateway.enrollmentReply(to: hello, identity: identity, invite: invite, attempt: attempt,
                                                   macToken: local.token, environment: local.environment, bilateral: true)
         GuestDiagnostics.record("push.enrollment.hello.verified")
+        if invite.isCombined {
+            try await confirmPushRegistration(invite, attempt: attempt, requester: peer.peerCode)
+            guard invite.matchesRegistration(try currentPushRegistration()) else { throw APNSGatewayError.wrongDevice }
+        }
         let answer = try identity.sealEnrollment(peer.message, to: peer.peerCode,
                                                  context: invite.encryptionContext(attempt: attempt, reply: true))
         let request = try APNSGateway.bilateralReplyRequest(answer, session: attempt, expires: invite.expires,
                                                             route: peer.route, identity: identity, enrollmentPeer: peer.peerCode)
-        try commitRegistration(peer.route, code: peer.peerCode, identity: identity, deadline: invite.expires, name: peer.name)
+        try commitRegistration(peer.route, code: peer.peerCode, identity: identity, invitation: invite, name: peer.name)
         lastEnrollmentReply = (invite, notice, peer.route.peerFingerprint, request)
         GuestDiagnostics.record("push.enrollment.reply.submitting")
         try await sendRegistrationPush(request)
@@ -3544,12 +3945,15 @@ extension SessionModel {
         GuestDiagnostics.record("push.enrollment.hello.submitting")
         try await sendRegistrationPush(request)
         GuestDiagnostics.record("push.enrollment.hello.accepted")
+        if invite.isCombined {
+            try await confirmPushRegistration(invite, attempt: attempt, requester: identity.pairingCode)
+        }
         for try await peer in replies {
             try Task.checkCancellation()
             guard pushRegistration?.token == local.token, pushRegistration?.environment == local.environment else {
                 throw APNSGatewayError.invalidToken
             }
-            try commitRegistration(peer.route, code: invite.ownerCode, identity: identity, deadline: invite.expires, name: peer.name)
+            try commitRegistration(peer.route, code: invite.ownerCode, identity: identity, invitation: invite, name: peer.name)
             GuestDiagnostics.record("push.enrollment.peer.stored")
             return
         }
@@ -3589,7 +3993,7 @@ extension SessionModel {
         try await channel.send(reply.message)
         guard try await channel.receive() == "register.accept" else { throw APNSGatewayError.invalidResponse }
         try Task.checkCancellation()
-        try commitRegistration(reply.route, code: reply.peerCode, identity: identity, deadline: invite.expires, name: reply.name)
+        try commitRegistration(reply.route, code: reply.peerCode, identity: identity, invitation: invite, name: reply.name)
         try await channel.send("register.stored")
         guard try await channel.receive() == "register.done" else { throw APNSGatewayError.invalidResponse }
     }
@@ -3610,8 +4014,28 @@ extension SessionModel {
         guard pushRegistration?.token == local.token, pushRegistration?.environment == local.environment else {
             throw APNSGatewayError.invalidToken
         }
-        try commitRegistration(peer.route, code: invite.ownerCode, identity: identity, deadline: invite.expires, name: peer.name)
+        try commitRegistration(peer.route, code: invite.ownerCode, identity: identity, invitation: invite, name: peer.name)
         try await channel.send("register.done")
+    }
+
+    private func currentPushRegistration() throws -> APNSGateway.LocalRegistration {
+        guard isConnectionRouteEnabled(.apns), let pushRegistration else { throw APNSGatewayError.invalidToken }
+        return pushRegistration
+    }
+
+    // A combined QR is also a shareable code. Scanning it alone must not
+    // authorize an unattended pairing via its alternative push ticket.
+    private func confirmPushRegistration(_ invite: KeyExchangeInvite, attempt: UUID, requester: String) async throws {
+        try Task.checkCancellation()
+        let check = try RegistrationFingerprintCheck(invite: invite, attempt: attempt, requesterCode: requester)
+        let current = registrationGeneration
+        defer { if registrationGeneration == current { registrationFingerprintCheck = nil } }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            registrationApproval = continuation
+            registrationFingerprintCheck = check
+        }
+        try Task.checkCancellation()
+        guard current == registrationGeneration, Date.now < invite.expires else { throw CancellationError() }
     }
 
     func confirmRegistrationFingerprint(_ id: UUID) {
@@ -3663,25 +4087,28 @@ extension SessionModel {
         try Task.checkCancellation()
     }
 
-    private func commitRegistration(_ route: APNSRoute, code: String, identity: PairingIdentity, deadline: Date, name: String? = nil) throws {
+    private func commitRegistration(_ route: APNSRoute, code: String, identity: PairingIdentity,
+                                    invitation: KeyExchangeInvite, name: String? = nil) throws {
         guard isConnectionRouteEnabled(.apns) else { throw CancellationError() }
-        guard deadline > .now else { throw APNSGatewayError.expired }
+        guard invitation.expires > .now else { throw APNSGatewayError.expired }
         let direction = try route.direction
         let previous = try pushRouteStore.route(for: route.peerFingerprint, direction: direction)
         try pushRouteStore.save(route)
         do {
-            try identity.pair(with: code)
+            try identity.pairByInvitation(with: code, revision: invitation.id)
         } catch {
             if let previous { try pushRouteStore.save(previous) }
             else { try pushRouteStore.remove(for: route.peerFingerprint, direction: direction) }
             throw error
         }
         peerFingerprint = identity.peerFingerprint
+        republishPersonalRegistration()
         if let name { cloudPreferences.set(name, forKey: role.devicePreferencesKey + ".deviceName." + route.peerFingerprint) }
         #if os(macOS)
         if direction == .incoming { addToDeviceList([route.peerFingerprint]) }
         if let name { rememberTerminalDeviceName(name, for: route.peerFingerprint) }
         #endif
+        reloadSignalSettings()
         error = nil
     }
 
@@ -3716,6 +4143,7 @@ extension SessionModel {
             #if os(macOS)
             addToDeviceList([result.route.peerFingerprint])
             #endif
+            reloadSignalSettings()
             error = nil
             pushPairingQR = result.replyQR
             pushStatus = role == .mac ? L("pairing.scan.reply.on.iphone") :
@@ -3726,6 +4154,11 @@ extension SessionModel {
             clearPushPairingQR()
             pushStatus = error.localizedDescription
         }
+    }
+
+    private func hasPairingGrant(for fingerprint: String, direction: APNSRoute.Direction) throws -> Bool {
+        guard let route = try pushRouteStore.route(for: fingerprint, direction: direction) else { return false }
+        return route.learnedOnConnection != true
     }
 
     private func storedPushRoute(to fingerprint: String, direction: APNSRoute.Direction) throws -> APNSRoute? {
@@ -3755,7 +4188,7 @@ extension SessionModel {
     }
 
     enum OutgoingSignalingMethod: Equatable {
-        case push, cloud, local(LocalDirectRoute)
+        case push, cloud, signaling, local(LocalDirectRoute)
 
         var localRoute: LocalDirectRoute? {
             if case .local(let route) = self { return route }
@@ -3774,13 +4207,14 @@ extension SessionModel {
         }
     }
 
-    func preferredOutgoingSignaling(for fingerprint: String) -> OutgoingSignalingMethod? {
-        if canConnectUsingPersonalCloud(to: fingerprint) {
-            if prefersAPNsOverICloud, (try? usableOutgoingPushRoute(to: fingerprint)) != nil {
-                return .push
-            }
-            return .cloud
-        }
+    func preferredOutgoingSignaling(for fingerprint: String, usableOnly: Bool = false) -> OutgoingSignalingMethod? {
+        if canConnectUsingServer(to: fingerprint) { return .signaling }
+        guard !isConnectionRouteEnabled(.signaling) || (signalSettingsError == nil && signalBook.destinations[fingerprint] == nil)
+        else { return nil }
+        if let route = preferredAppleRoute(for: fingerprint) { return route }
+        guard !usableOnly else { return nil }
+        // When this is the only configured route, let the push UI explain
+        // a stale token or old registration instead of hiding the device.
         do {
             return try storedPushRoute(to: fingerprint, direction: .outgoing) != nil ? .push : nil
         } catch {
@@ -3789,12 +4223,76 @@ extension SessionModel {
         }
     }
 
+    /// Only routes usable by this specific outgoing pairing can receive a fallback.
+    func preferredAppleRoute(for fingerprint: String) -> OutgoingSignalingMethod? {
+        guard canInitiateConnection(to: fingerprint) else { return nil }
+        let cloud = canConnectUsingPersonalCloud(to: fingerprint)
+        if cloud && !prefersAPNsOverICloud { return .cloud }
+        if (try? usableOutgoingPushRoute(to: fingerprint)) != nil { return .push }
+        return cloud ? .cloud : nil
+    }
+
+    /// Local configuration for this particular peer, not a probe of the peer's presence.
+    func routeState(_ route: ConnectionRoute, for fingerprint: String, incoming: Bool = false,
+                    localRoutes: [LocalDirectRoute] = []) -> PeerRouteState {
+        guard isConnectionRouteEnabled(route) else { return .off }
+        switch route {
+        case .apns:
+            let direction: APNSRoute.Direction = incoming ? .incoming : .outgoing
+            do {
+                guard let route = try pushRouteStore.route(for: fingerprint, direction: direction),
+                      route.peerFingerprint == fingerprint, try route.direction == direction else { return .notSetUp }
+                guard route.usesBilateralPush else { return .needsUpdate }
+                guard let local = pushRegistration else { return .waitingForToken }
+                return route.matchesLocal(token: local.token, environment: local.environment) ? .configured : .needsUpdate
+            } catch { return .unavailable }
+        case .signaling:
+            guard signalSettingsError == nil else { return .unavailable }
+            #if os(macOS)
+            if incoming {
+                guard signalBook.receiver != nil else { return .off }
+                guard (try? checkLocalReception(for: fingerprint)) != nil,
+                      !(signalBook.usesOfficial && signalBook.activeCard(for: fingerprint) != nil) else { return .notSetUp }
+                switch signalStatus {
+                case .failed, .retrying: return .unavailable
+                case .connecting, .partial: return .checking
+                case .off, .noPeers: return .notSetUp
+                case .listening: return .configured
+                }
+            }
+            #endif
+            return canConnectUsingServer(to: fingerprint) ? .configured : .notSetUp
+        case .icloud:
+            let known = incoming ? personalDevices.contains { $0.id == fingerprint } : canConnectUsingPersonalCloud(to: fingerprint)
+            return known ? .configured : .notListed
+        case .lan:
+            if localRoutes.contains(.sameNetwork) { return .allowed }
+            if !LANConnectionRules.load(from: cloudPreferences).hasActiveRules { return .needsNetwork }
+            return incoming ? .notDetected : .checkOnConnect
+        case .hotspot:
+            if incoming { return .enabled }
+            return localRoutes.contains(.hotspot) ? .allowed : .notDetected
+        case .guest:
+            return .off
+        }
+    }
+
+    func inactiveRouteLabel(for fingerprint: String) -> String {
+        switch routeState(.apns, for: fingerprint) {
+        case .notSetUp: L("peer.routes.push.not.set")
+        case .needsUpdate: L("peer.routes.push.stale")
+        case .waitingForToken: L("peer.routes.push.waiting")
+        default: L("peer.routes.none")
+        }
+    }
+
     func canConnectUsingPush(to fingerprint: String) -> Bool {
         (try? pushRoute(to: fingerprint, direction: .outgoing)) != nil
     }
 
     func connectUsingPush(to fingerprint: String, startedAt: ContinuousClock.Instant = .now,
-                          retryIntervals: [Duration] = [], fallbackFrom: LocalDirectRoute? = nil) async {
+                          retryIntervals: [Duration] = [], fallbackFrom: LocalDirectRoute? = nil,
+                          afterMissingServerReceipt: Bool = false) async {
         guard isConnectionRouteEnabled(.apns), !isGuestTerminal, let identity, phase == .idle || phase == .ended else { return }
         if phase == .ended { await reset() }
         guard isConnectionRouteEnabled(.apns), canChangeCloudConnection else { return }
@@ -3816,7 +4314,8 @@ extension SessionModel {
             pauseCloudListener()
             pushBusy = true
             registeredConnectionRoute = .apns
-            connectionProgress = ConnectionProgress(method: .push, usesSTUN: useSTUN, fallbackFrom: fallbackFrom)
+            connectionProgress = ConnectionProgress(method: .push, usesSTUN: useSTUN, fallbackFrom: fallbackFrom,
+                                                    afterMissingServerReceipt: afterMissingServerReceipt)
             pushConnectStartedAt = startedAt
             pushStatus = L("connection.progress.preparing")
             await prepareOffer()
@@ -4030,12 +4529,12 @@ extension SessionModel {
         }
         #if os(macOS)
         if concurrentRegisteredReception {
-            switch reserveIncomingRegisteredSession(for: fingerprint, identity: identity, replacing: offer.replacing) {
+            switch reserveIncomingRegisteredSession(for: fingerprint, identity: identity, offer: offer, via: .apns) {
             case .success(let session):
                 return await session.answerRegisteredPushOffer(offer, from: fingerprint, identity: identity, route: route,
                                                                receivedAt: receivedAt, digest: digest, progressID: progressID)
             case .failure(let reason):
-                pushProgress.record(.failed(.activeSession), for: progressID)
+                pushProgress.record(.failed(reason == .endedByHost ? .connectionEnded : .activeSession), for: progressID)
                 do {
                     let rejection = try identity.makeConnectionRejection(id: offer.id, deadline: offer.deadline, reason: reason)
                     try await sendPushAnswer(rejection, offer.id, offer.deadline, route, identity)
@@ -4458,6 +4957,624 @@ extension SessionModel {
             throw MCPFailure("Queued \(deliveries.count - failures.count) of \(deliveries.count) notifications. \(first.localizedDescription)")
         }
         return deliveries.count
+    }
+}
+#endif
+
+// MARK: - Initial registration over an exchange server
+
+extension SessionModel {
+    var canRegisterByHandshake: Bool {
+        canStartRegistration && registrationInvite == nil && isConnectionRouteEnabled(.signaling) &&
+            identity != nil && signalSettingsError == nil
+    }
+
+    /// Selecting Custom immediately stops access to the JIKA server, including
+    /// while the URL field is still empty. Never guess between mixed old settings.
+    func selectExchangeServer(_ choice: ExchangeServerChoice) throws {
+        try updateSignalSettings { book in
+            book.selection = choice
+            book.allowOfficial = choice == .jika
+        }
+    }
+
+    /// The same URL is used to issue and accept invitations. An optional
+    /// listener pass belongs exclusively to this Mac's room on this URL.
+    func saveCustomExchangeServer(_ endpoint: URL, pass: String? = nil) throws {
+        guard try SignalingServer.endpoint(endpoint.absoluteString) == endpoint,
+              endpoint != SignalingServer.official else { throw SignalingProblem.address }
+        let verifiedPass = try SignalingServer.validatedPass(pass, for: endpoint)
+        guard role == .mac || verifiedPass == nil else { throw SignalingProblem.pass }
+        try updateSignalSettings { book in
+            book.selection = .custom
+            book.allowOfficial = false
+            book.registrationServer = endpoint
+            if role == .mac { book.host = SignalingHost(endpoint: endpoint, pass: verifiedPass) }
+        }
+    }
+
+    /// Refresh only the direction already authorized. Older APNs pairings
+    /// identify that direction by the existing grant instead of a role.
+    private func canRefreshHandshakePush(_ invite: HandshakeInvite, peer: String, hosting: Bool,
+                                         identity: PairingIdentity) throws -> Bool {
+        guard invite.push != nil, registrationPushDestination != nil else { return false }
+        if !hosting {
+            guard signalEndpoint(for: peer) == invite.card.endpoint else { return false }
+            if invite.card.endpoint != SignalingServer.official {
+                guard signalBook.activeCard(for: peer)?.card.room == invite.card.room else { return false }
+            }
+        }
+        if let existing = try identity.handshakeDirection(for: peer) {
+            return existing == (hosting ? .incoming : .outgoing)
+        }
+        return try hasPairingGrant(for: peer, direction: hosting ? .incoming : .outgoing)
+    }
+
+    /// Reading a QR must never change global settings or contact a new URL.
+    /// A client confirms the reviewed endpoint separately before opening a socket.
+    func previewHandshake(_ code: String, reviewDifferentServer: Bool = false) throws -> HandshakeInvite {
+        guard canRegisterByHandshake, let identity else { throw HandshakeIssue.disabled }
+        let invite = try HandshakeInvite(code: code)
+        guard invite.card.fingerprint != identity.fingerprint else { throw PairingError.ownCode }
+        guard reviewDifferentServer || invite.card.endpoint == signalBook.enrollmentEndpoint else { throw HandshakeIssue.differentServer }
+        let peer = invite.card.fingerprint
+        if try identity.registeredPeerDataStoreIdentifiers()[peer] != nil,
+           try !canRefreshHandshakePush(invite, peer: peer, hosting: false, identity: identity) {
+            throw HandshakeIssue.existing
+        }
+        return invite
+    }
+
+    func joinHandshake(_ code: String, pass: String? = nil, reviewedEndpoint: URL? = nil) throws -> HandshakeRegistration {
+        let invite = try previewHandshake(code, reviewDifferentServer: reviewedEndpoint != nil)
+        if let reviewedEndpoint, invite.card.endpoint != reviewedEndpoint { throw HandshakeIssue.differentServer }
+        guard let identity else { throw PairingError.missingPeer }
+        let url = invite.card.endpoint
+        let host = try SignalingHost(endpoint: url, pass: SignalingServer.validatedPass(pass, for: url))
+        cancelKeyRegistration()
+        let registration = try HandshakeRegistration(model: self, identity: identity, invitation: invite, server: host)
+        handshakeRegistration = registration
+        registration.start()
+        return registration
+    }
+
+    #if os(macOS)
+    func issueHandshake(method: KeyRegistrationMethod = .qr) throws -> HandshakeRegistration {
+        guard canRegisterByHandshake, role == .mac, concurrentRegisteredReception,
+              let identity, let server = signalBook.receiver else { throw HandshakeIssue.disabled }
+        try SignalingServer.checkTestNetwork(server.endpoint)
+        _ = try SignalingServer.validatedPass(server.pass, for: server.endpoint)
+        // A private server already allows the Mac's stable room. An official
+        // invitation gets a unique temporary room, unrelated to any other pair.
+        let key = try server.endpoint == SignalingServer.official
+            ? Curve25519.Signing.PrivateKey() : SignalingBook.hostKey(for: server.endpoint, identity: identity)
+        let card = try SignalingCard(identity: identity, endpoint: server.endpoint, key: key)
+        cancelKeyRegistration()
+        let invite = try HandshakeInvite.issue(identity: identity, card: card, push: registrationPushDestination, method: method)
+        let registration = try HandshakeRegistration(model: self, identity: identity, invitation: invite,
+                                                  server: server, listeningKey: key)
+        handshakeRegistration = registration
+        registration.start()
+        refreshSignalReception()
+        return registration
+    }
+    #endif
+
+    func isHandshakeAllowed(_ session: HandshakeRegistration) -> Bool {
+        guard handshakeRegistration === session, isConnectionRouteEnabled(.signaling), signalSettingsError == nil,
+              session.server.endpoint == session.invitation.card.endpoint else { return false }
+        if let local = session.localPush {
+            guard let current = registrationPushDestination,
+                  current.token == local.token, current.environment == local.environment, current.topic == local.topic else { return false }
+        }
+        return session.hosting ? signalBook.receiver == session.server : signalBook.enrollmentEndpoint == session.selectedEndpoint
+    }
+
+    func commitHandshake(_ session: HandshakeRegistration, peerCode: String, grant: APNSGateway.Envelope? = nil) throws {
+        guard isHandshakeAllowed(session), let identity, let revision = session.approvedRevision, session.invitation.expires > Date(),
+              try SignalingBook.load(identity) == signalBook else { throw HandshakeIssue.cancelled }
+        let fingerprint = try PairingIdentity.fingerprint(forPairingCode: peerCode)
+        let previousID = try identity.registeredPeerDataStoreIdentifiers()[fingerprint]
+        guard previousID == session.initialRegistrations[fingerprint] else { throw HandshakeIssue.cancelled }
+        guard (grant != nil) == session.setsUpPush else { throw HandshakeIssue.invalid }
+        var trustDirection: PairingIdentity.HandshakeDirection? = session.hosting ? .incoming : .outgoing
+        if previousID != nil {
+            trustDirection = try identity.handshakeDirection(for: fingerprint)
+            // An interrupted final reply can leave just the Mac registered.
+            // A push refresh otherwise needs the same peer, direction and server.
+            if !(session.hosting && trustDirection == .incoming) {
+                guard grant != nil, try canRefreshHandshakePush(session.invitation, peer: fingerprint,
+                                                               hosting: session.hosting, identity: identity) else {
+                    throw HandshakeIssue.existing
+                }
+            }
+        }
+        let direction: APNSRoute.Direction = session.hosting ? .incoming : .outgoing
+        var prior: APNSRoute?
+        if let grant {
+            guard let local = session.localPush, let ticket = session.invitation.push else { throw HandshakeIssue.disabled }
+            let route = try APNSGateway.handshakeRoute(grant: grant, identity: identity, peerCode: peerCode,
+                                                       invitation: ticket, local: local, hosting: session.hosting)
+            guard try route.direction == direction else { throw APNSGatewayError.wrongDevice }
+            prior = try pushRouteStore.route(for: fingerprint, direction: direction)
+            try pushRouteStore.save(route)
+        }
+        var paired = false
+        do {
+            try identity.pairByInvitation(with: peerCode, revision: revision, direction: trustDirection)
+            paired = true
+            let perMac = session.server.endpoint != session.selectedEndpoint
+            if previousID == nil && !session.hosting && (perMac || session.server.endpoint != SignalingServer.official) {
+                guard let registration = try identity.registeredPeerDataStoreIdentifiers()[fingerprint] else {
+                    throw PairingError.missingPeer
+                }
+                // The temporary official invitation room is never reused for a connection.
+                let card: SignalingCard
+                if session.server.endpoint == SignalingServer.official {
+                    let key = try identity.signalPair(peer: fingerprint, host: false).roomKey()
+                    card = try SignalingCard(fingerprint: fingerprint, endpoint: SignalingServer.official, key: key)
+                } else {
+                    card = session.invitation.card
+                }
+                let saved = SignalingDestination(card: card, registration: registration, pass: session.server.pass,
+                                                  invitationOverride: perMac ? true : nil)
+                signalBook = try SignalingBook.update(identity) { $0.destinations[fingerprint] = saved }
+            }
+        } catch {
+            if grant != nil {
+                if let prior { try? pushRouteStore.save(prior) }
+                else { try? pushRouteStore.remove(for: fingerprint, direction: direction) }
+            }
+            if paired && previousID == nil { try identity.forgetPeer(fingerprint, announceToAccount: false) }
+            throw error
+        }
+        peerFingerprint = identity.peerFingerprint
+        republishPersonalRegistration()
+        #if os(macOS)
+        if session.hosting { addToDeviceList([fingerprint]) }
+        #endif
+        error = nil
+    }
+
+    func endHandshake(_ registration: HandshakeRegistration) {
+        guard handshakeRegistration === registration else { return }
+        handshakeRegistration = nil
+        if registration.state == .complete { registrationComplete = true }
+        reloadSignalSettings()
+        armCloudListener()
+    }
+}
+
+// MARK: - Registered signaling servers
+
+extension SessionModel {
+    private func reloadSignalSettings() {
+        guard outgoingPeerFingerprint == nil, incomingPeerFingerprint == nil, !isGuestTerminal else { return }
+        defer {
+            if let session = handshakeRegistration, !isHandshakeAllowed(session) { session.cancel() }
+            #if os(macOS)
+            refreshSignalReception()
+            #endif
+        }
+        guard isConnectionRouteEnabled(.signaling), let identity else {
+            if signalBook != SignalingBook() { signalBook = SignalingBook() }
+            let failure = isConnectionRouteEnabled(.signaling) ? identityError : nil
+            if signalSettingsError != failure { signalSettingsError = failure }
+            return
+        }
+        do {
+            let loaded = try SignalingBook.load(identity)
+            if loaded != signalBook { signalBook = loaded }
+            if signalSettingsError != nil { signalSettingsError = nil }
+        } catch {
+            signalBook = SignalingBook()
+            signalSettingsError = error.localizedDescription
+        }
+    }
+
+    private func updateSignalSettings(_ body: (inout SignalingBook) -> Void) throws {
+        guard let identity, !isGuestTerminal, outgoingPeerFingerprint == nil, incomingPeerFingerprint == nil,
+              isConnectionRouteEnabled(.signaling) else { throw PairingError.missingPeer }
+        try SignalingBook.update(identity, body)
+        reloadSignalSettings()
+        NotificationCenter.default.post(name: .connectionRoutesChanged, object: cloudPreferences)
+    }
+
+    func previewSignalCard(_ code: String) throws -> SignalingCard {
+        guard let identity, isConnectionRouteEnabled(.signaling) else { throw PairingError.missingPeer }
+        let card = try SignalingCard.read(code, identity: identity).card
+        guard card.endpoint != SignalingServer.official else { throw SignalingProblem.card }
+        guard signalBook.acceptsCard(for: card.endpoint) else { throw HandshakeIssue.differentServer }
+        guard !hasIncomingOnlyServerRegistration(card.fingerprint) else { throw PairingError.missingPeer }
+        return card
+    }
+
+    private func hasIncomingOnlyServerRegistration(_ fingerprint: String) -> Bool {
+        #if os(macOS)
+        guard role == .mac else { return false }
+        if personalDevices.contains(where: { $0.id == fingerprint && $0.kind == .mac }) {
+            return !canInitiateConnection(to: fingerprint)
+        }
+        return hasIncomingOnlyRegistration(for: fingerprint)
+        #else
+        return false
+        #endif
+    }
+
+    func saveSignalDestination(code: String, pass: String? = nil) throws {
+        guard let identity else { throw PairingError.missingPeer }
+        let (card, registration) = try SignalingCard.read(code, identity: identity)
+        guard card.endpoint != SignalingServer.official else { throw SignalingProblem.card }
+        guard signalBook.acceptsCard(for: card.endpoint) else { throw HandshakeIssue.differentServer }
+        guard !hasIncomingOnlyServerRegistration(card.fingerprint) else { throw PairingError.missingPeer }
+        let token = try SignalingServer.validatedPass(pass, for: card.endpoint)
+        let entry = SignalingDestination(card: card, registration: registration, pass: token)
+        try updateSignalSettings { $0.destinations[card.fingerprint] = entry }
+    }
+
+    func removeSignalDestination(_ fingerprint: String) throws {
+        try updateSignalSettings { $0.destinations[fingerprint] = nil }
+    }
+
+    func signalEndpoint(for fingerprint: String) -> URL? {
+        guard isConnectionRouteEnabled(.signaling), signalSettingsError == nil,
+              !hasIncomingOnlyServerRegistration(fingerprint),
+              let registration = identity?.browserDataStoreIdentifier(for: fingerprint) else { return nil }
+        if let entry = signalBook.activeCard(for: fingerprint) {
+            return entry.registration == registration ? entry.card.endpoint : nil
+        }
+        return signalBook.usesOfficial ? SignalingServer.official : nil
+    }
+
+    func signalDestination(for fingerprint: String) throws -> SignalingDestination {
+        guard let identity, signalEndpoint(for: fingerprint) != nil else { throw PairingError.missingPeer }
+        return try signalBook.destination(for: fingerprint, identity: identity)
+    }
+
+    func canConnectUsingServer(to fingerprint: String) -> Bool {
+        signalEndpoint(for: fingerprint) != nil
+    }
+
+    /// Only a delivery failure before the first ACK or Answer can leave this
+    /// route. The caller closes the old transport before making a fresh Offer.
+    func connectUsingServer(_ destination: SignalingDestination, fallbackFrom: LocalDirectRoute? = nil,
+                            canFallBack: @escaping @MainActor () -> Bool) async -> SignalingProblem? {
+        let card = destination.card
+        guard !Task.isCancelled, canChangeCloudConnection, !isGuestTerminal, let identity,
+              outgoingPeerFingerprint == card.fingerprint, peerFingerprint == card.fingerprint,
+              isConnectionRouteEnabled(.signaling) else { return nil }
+        let attempt = generation
+        registeredConnectionRoute = .signaling
+        serverDestination = destination
+        connectionProgress = ConnectionProgress(method: .signaling, usesSTUN: useSTUN, fallbackFrom: fallbackFrom)
+        func current() throws {
+            try Task.checkCancellation()
+            guard generation == attempt, isConnectionRouteEnabled(.signaling),
+                  try SignalingBook.load(identity).permits(destination, identity: identity) else {
+                throw CancellationError()
+            }
+        }
+        do {
+            try current()
+            guard try SignalingServer.endpoint(card.endpoint.absoluteString) == card.endpoint else {
+                throw SignalingProblem.address
+            }
+            try SignalingServer.checkTestNetwork(card.endpoint)
+            let pass = try SignalingServer.validatedPass(destination.pass, for: card.endpoint)
+            let key = try identity.signalPair(peer: card.fingerprint, host: false)
+                .callerKey(endpoint: card.endpoint, room: card.room)
+            let request = Task { @MainActor [weak self] in
+                guard let self else { throw CancellationError() }
+                try current()
+                let stun = try self.configuredSTUN()
+                self.setConnectionDirection(outgoing: true)
+                self.phase = .preparingOffer
+                self.advanceConnectionProgress(to: .gathering)
+                self.error = nil
+
+                // Opening the socket starts TLS and the server challenge while
+                // WebKit gathers. Only the explicitly selected endpoint is used.
+                let socket = try SignalSocket(endpoint: card.endpoint, room: card.room, pass: pass, invite: card.invite)
+                let timeout = Task { @MainActor in
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    socket.close()
+                }
+                defer { timeout.cancel(); socket.close() }
+                // Bound only network waits, never ICE gathering. A server-only
+                // client retains the normal 30-second exchange deadline.
+                func receiptDeadline() -> Task<Void, Never> {
+                    Task { @MainActor in
+                        do {
+                            try await Task.sleep(for: .seconds(3))
+                            try current()
+                        } catch { return }
+                        guard !self.forceFullExchange, canFallBack() else { return }
+                        socket.close()
+                    }
+                }
+                try await withTaskCancellationHandler {
+                    try await self.transport.prepareSignalOffer(stunURL: stun)
+                    try current()
+                    let capable: Bool
+                    do {
+                        let deadline = receiptDeadline()
+                        defer { deadline.cancel() }
+                        capable = try await socket.negotiate()
+                    } catch { throw SignalingProblem.transport(error) }
+                    var incremental = capable && !self.forceFullExchange
+                    while true {
+                        try current()
+                        self.usingIncrementalICE = incremental
+                        let sdp = try await self.transport.signalOffer(trickle: incremental,
+                                                                      preferred: self.recentRouteHint?.localType)
+                        try current()
+                        guard self.phase == .preparingOffer else { throw CancellationError() }
+                        let offer = try identity.makeOffer(sdp: sdp, to: card.fingerprint, replacing: self.replacingConnectionID)
+                        self.offerID = offer.id
+                        self.outbound = offer.token
+                        self.phase = .awaitingAnswer
+                        self.advanceConnectionProgress(to: .sendingOffer)
+                        self.transport.recordConnectionDiagnostic("connection.signal.offer-prepared session=\(offer.id) trickle=\(incremental)")
+                        let response: String
+                        do {
+                            let deadline = receiptDeadline()
+                            defer { deadline.cancel() }
+                            try await socket.offer(offer.token, key: key, trickle: incremental)
+                            try current()
+                            self.advanceConnectionProgress(to: .waitingForAnswer)
+                            response = try await socket.nextAnswer {
+                                deadline.cancel()
+                                guard self.generation == attempt else { return }
+                                self.advanceConnectionProgress(to: .acknowledged)
+                                if incremental && self.retryConnection != nil {
+                                    // The host opened the Offer but may fail before producing an Answer.
+                                    self.scheduleFullRetry(after: .seconds(4), while: .awaitingAnswer)
+                                }
+                            }
+                        } catch is SignalSocket.LegacyRequired where incremental {
+                            // The server did not deliver the partial Offer. No second
+                            // socket or PC is needed. Use a new UUID and fresh proof.
+                            try current()
+                            guard self.phase == .awaitingAnswer else { throw CancellationError() }
+                            self.phase = .preparingOffer
+                            self.advanceConnectionProgress(to: .gathering)
+                            incremental = false
+                            continue
+                        } catch {
+                            try current()
+                            let failure = SignalingProblem.transport(error)
+                            if incremental && self.connectionProgress?.stage == .acknowledged &&
+                                (failure == .unavailable || failure == .timeout) && self.retryFullExchange() { return }
+                            throw failure
+                        }
+
+                        try current()
+                        guard self.phase == .awaitingAnswer else { return }
+                        let remote = try identity.readAnswer(response, for: offer.id, updateSelection: false)
+                        try await self.acceptVerifiedAnswer(remote, identity: identity, attempt: attempt)
+                        try current()
+                        if self.phase == .connecting { self.startServerICEDeadline() }
+                        if incremental, let id = socket.challenge {
+                            let keys = try identity.candidateExchange(session: offer.id, peer: card.fingerprint)
+                            let stream = SignalSocket.ICE(socket: socket, id: id)
+                            let reader = Task { @MainActor in await socket.readCandidates(into: stream) }
+                            defer { reader.cancel(); stream.finish() }
+                            try await self.transport.exchangeCandidates(stream, keys: keys)
+                            self.transport.recordConnectionDiagnostic("connection.signal.candidates-complete")
+                        }
+                        return
+                    }
+                } onCancel: { Task { @MainActor in socket.close() } }
+            }
+            serverRequest = request
+            defer { if generation == attempt { serverRequest = nil } }
+            try await withTaskCancellationHandler {
+                try await request.value
+            } onCancel: { request.cancel() }
+        } catch {
+            guard attempt == generation, phase != .connected, phase != .ended else { return nil }
+            if Task.isCancelled || error is CancellationError {
+                await reset()
+                return nil
+            }
+            if let refusal = error as? PairingIdentity.ConnectionRejectionReason { connectionRejectionReason = refusal }
+            if let failure = error as? SignalingProblem, failure.allowsFallbackBeforeReceipt,
+               !forceFullExchange, let progress = connectionProgress,
+               progress.stage.rawValue < ConnectionProgress.Stage.acknowledged.rawValue,
+               (try? current()) != nil, canFallBack() {
+                return failure
+            }
+            if usingIncrementalICE && (phase == .connecting || phase == .preparingOffer),
+               retryFullExchange() { return nil }
+            await actionFailed(error, beganConnection: true)
+        }
+        return nil
+    }
+
+    @discardableResult
+    private func retryFullExchange() -> Bool {
+        guard !forceFullExchange, isConnectingToPeer, usingIncrementalICE || reducedPath != nil,
+              let retryConnection, phase == .connecting || phase == .preparingOffer ||
+              (phase == .awaitingAnswer && usingIncrementalICE && connectionProgress?.stage == .acknowledged) else { return false }
+        self.retryConnection = nil
+        let previous = phase == .preparingOffer ? replacingConnectionID : offerID
+        transport.recordConnectionDiagnostic("connection.signal.retry-full")
+        if cloudBusy { finishCloudExchange() }
+        clearManualOfferExpiry()
+        phase = .ended
+        retryConnection(previous)
+        return true
+    }
+
+    private func scheduleFullRetry(after delay: Duration, while waiting: Phase = .connecting) {
+        localICEDeadline?.cancel()
+        let attempt = generation
+        localICEDeadline = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, self.generation == attempt, self.phase == waiting else { return }
+            self.retryFullExchange()
+        }
+    }
+
+    private func startServerICEDeadline() {
+        if isConnectingToPeer && usingIncrementalICE && retryConnection != nil {
+            scheduleFullRetry(after: .seconds(3))
+            return
+        }
+        localICEDeadline?.cancel()
+        localICEDeadline = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(40)) } catch { return }
+            guard let self, self.usesServerSignaling, self.phase == .connecting else { return }
+            self.localICEDeadline = nil
+            await self.actionFailed(CloudFailure(L("transport.exchange.timeout")), beganConnection: true)
+        }
+    }
+}
+
+
+#if os(macOS)
+extension SessionModel {
+    func setSignalStatus(_ value: SignalStatus) {
+        if signalStatus != value { signalStatus = value }
+    }
+
+    func signalHostCard(for endpoint: URL) throws -> (card: SignalingCard, code: String) {
+        guard endpoint != SignalingServer.official else { throw SignalingProblem.card }
+        guard let identity, !isGuestTerminal, role == .mac, isConnectionRouteEnabled(.signaling),
+              outgoingPeerFingerprint == nil, incomingPeerFingerprint == nil else { throw PairingError.missingPeer }
+        let key = try SignalingBook.hostKey(for: endpoint, identity: identity)
+        let card = try SignalingCard(identity: identity, endpoint: endpoint, key: key)
+        return try (card, card.encode(by: identity))
+    }
+
+    func setExchangeListening(_ enabled: Bool) throws {
+        guard role == .mac else { throw PairingError.missingPeer }
+        if enabled {
+            guard let host = signalBook.configuredReceiver,
+                  try SignalingServer.endpoint(host.endpoint.absoluteString) == host.endpoint else {
+                throw SignalingProblem.address
+            }
+            _ = try SignalingServer.validatedPass(host.pass, for: host.endpoint)
+        }
+        try updateSignalSettings { $0.stoppedListening = !enabled }
+    }
+
+    func refreshSignalReception(force: Bool = false) {
+        guard role == .mac, !isGuestTerminal, concurrentRegisteredReception,
+              outgoingPeerFingerprint == nil, incomingPeerFingerprint == nil else { return }
+        guard isConnectionRouteEnabled(.signaling), signalSettingsError == nil,
+              let host = signalBook.receiver, let identity else {
+            signalService?.stop()
+            signalService = nil
+            setSignalStatus(.off)
+            return
+        }
+        do {
+            guard try SignalingServer.endpoint(host.endpoint.absoluteString) == host.endpoint else {
+                throw SignalingProblem.address
+            }
+            _ = try SignalingServer.validatedPass(host.pass, for: host.endpoint)
+            let automatic = host.endpoint == SignalingServer.official
+            var plans: [String: MacSignalingService.Plan] = [:]
+            let privateKey = automatic ? nil : try SignalingBook.hostKey(for: host.endpoint, identity: identity)
+            try identity.forEachSignalSource(accepting: { fingerprint in
+                // An outgoing-only registration grants no access in reverse.
+                if automatic, signalBook.activeCard(for: fingerprint) != nil { return false }
+                return (try? checkLocalReception(for: fingerprint)) != nil
+            }) { fingerprint, registration, pair in
+                let key = try privateKey ?? pair.roomKey()
+                let room = SignalSocket.encode(key.publicKey.rawRepresentation)
+                if plans[room] == nil {
+                    let card = try SignalingCard(identity: identity, endpoint: host.endpoint, key: key)
+                    plans[room] = .init(host: host, card: card, key: key)
+                }
+                let caller = try pair.callerKey(endpoint: host.endpoint, room: room)
+                plans[room]?.peers[SignalSocket.encode(caller.publicKey.rawRepresentation)] =
+                    .init(fingerprint: fingerprint, registration: registration)
+            }
+            if let session = handshakeRegistration, session.hosting, isHandshakeAllowed(session),
+               let key = session.listeningKey {
+                let card = session.invitation.card
+                if plans[card.room] == nil { plans[card.room] = .init(host: host, card: card, key: key) }
+                guard let plan = plans[card.room], plan.peers.count < PairingIdentity.maximumPeers else {
+                    session.fail(PairingError.peerLimit)
+                    return
+                }
+                plans[card.room]?.inviteKey = session.invitation.callerKey
+            }
+            guard !plans.isEmpty else {
+                signalService?.stop()
+                signalService = nil
+                setSignalStatus(.noPeers)
+                return
+            }
+            try SignalingServer.checkTestNetwork(host.endpoint)
+            if signalService == nil { signalService = MacSignalingService(model: self) }
+            signalService?.listen(plans, force: force)
+        } catch {
+            signalService?.stop()
+            setSignalStatus(.failed(SignalingProblem.transport(error)))
+            if let session = handshakeRegistration, session.hosting { session.fail(error) }
+        }
+    }
+
+    func answerServerOffer(_ token: String, from peer: MacSignalingService.Peer,
+                           stream: SignalSocket.ICE? = nil, acknowledge: MacSignalListener.Acknowledge) async throws -> String {
+        let fingerprint = peer.fingerprint
+        func current() throws {
+            try Task.checkCancellation()
+            guard role == .mac, concurrentRegisteredReception, !isGuestTerminal, signalBook.receiver != nil,
+                  isConnectionRouteEnabled(.signaling),
+                  identity?.browserDataStoreIdentifier(for: fingerprint) == peer.registration else {
+                throw CancellationError()
+            }
+            try checkLocalReception(for: fingerprint)
+        }
+        try current()
+        guard token.utf8.count <= 16 * 1024,
+              let verifier = identity?.makeSessionIdentity(isolatingSelection: true) else { throw PairingError.invalidToken }
+        let offer: PairingIdentity.VerifiedOffer
+        do {
+            offer = try verifier.readOffer(token, from: fingerprint)
+        } catch let refusal as PairingIdentity.ProtocolRejection {
+            incomingProtocolIssue = (fingerprint, refusal.localizedDescription)
+            return refusal.token
+        }
+        try await acknowledge()
+        try current()
+        switch reserveIncomingRegisteredSession(for: fingerprint, identity: verifier, offer: offer, via: .signaling) {
+        case .failure(let reason):
+            return try verifier.makeConnectionRejection(id: offer.id, deadline: offer.deadline, reason: reason)
+        case .success(let session):
+            if incomingProtocolIssue?.peer == fingerprint { incomingProtocolIssue = nil }
+            session.registeredConnectionRoute = .signaling
+            session.incomingServerEndpoint = signalBook.receiver?.endpoint
+            session.usingIncrementalICE = stream != nil
+            if session.recentRouteHint?.route != .signaling || session.recentRouteHint?.endpoint != signalBook.receiver?.endpoint {
+                session.recentRouteHint = nil
+            }
+            do {
+                try await session.answerVerifiedOffer(sdp: offer.sdp, id: offer.id, identity: verifier,
+                                                      stun: session.configuredSTUN(), authenticatedPeer: fingerprint)
+                try current()
+                guard incomingRegisteredSession(for: fingerprint) === session, session.phase == .connecting,
+                      offer.deadline > Date(), session.outbound.utf8.count <= 16 * 1024 else { throw CancellationError() }
+                if let stream {
+                    let keys = try verifier.candidateExchange(session: offer.id, peer: fingerprint)
+                    stream.run = { [weak session] stream in
+                        try current()
+                        guard let session, session.offerID == offer.id,
+                              session.phase == .connecting || session.phase == .connected else { return }
+                        try await session.transport.exchangeCandidates(stream, keys: keys)
+                    }
+                }
+                session.startServerICEDeadline()
+                return session.outbound
+            } catch {
+                if incomingRegisteredSession(for: fingerprint) === session { discardIncomingSession(session) }
+                throw error
+            }
+        }
     }
 }
 #endif

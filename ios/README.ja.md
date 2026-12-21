@@ -4,7 +4,9 @@
 
 iPhone・iPad 版は、自分の Mac や、ゲストとして招待された Mac に接続するアプリです。Mac のターミナル、画面、共有フォルダ、`localhost` を使います。iPhone 自身を共有する機能はありません。このフォルダには、iPhone・iPad の画面、キーボード、音声入力のコードがあります。端末の登録、接続情報の交換、WebRTC の通信、ターミナルの表示、画面共有のビューアは Mac 版と共通で、[../shared/JIKA/](../shared/JIKA/) にあります。
 
-このソースは iOS 版 1.2.0（ビルド 171）です。[App Store の製品ページ](https://apps.apple.com/app/id6839673618)
+このソースは iOS 版 1.3.0（ビルド 172）です。[App Store の製品ページ](https://apps.apple.com/app/id6839673618)
+
+「新しいMacに接続」で招待を読み取り、接続先と照合コードを両方で確かめます。登録後は接続先を長押しすると「交換サーバーで接続」を選べます。 [交換サーバーの使い方](https://jika.hideden.dev/docs/#exchange-server)
 
 **設定 → 接続設定 → 接続診断** で「診断を開始」を選ぶと、端末を登録する前でも回線を調べられます。「ルーターの機能も確認」は初期設定でオフです。オンにするとルーターの応答を確認します。ポートの開放や設定変更は行いません。
 
@@ -43,6 +45,7 @@ Mac が Answer や登録の返信をプッシュ通知で返せるように、�
 | --- | --- |
 | アプリ、ホーム画面、設定 | `JIKAApp.swift`、`ContentView.swift`、`PhoneDeviceHome.swift`、`PhoneHomeHeader.swift`、`PhoneAboutSettings.swift`（サポート、デバッグログ、バージョン） |
 | 端末の登録とゲスト招待 | `PhonePushRegistration.swift`、`PhoneExchangeView.swift` |
+| 交換サーバーでの登録と再接続 | [HandshakeRegistration.swift](../shared/JIKA/HandshakeRegistration.swift), [RecentConnectionRoutes.swift](../shared/JIKA/RecentConnectionRoutes.swift) |
 | バックグラウンドへの移行と再接続 | `PhoneConnectionLifecycle.swift` |
 | ターミナル | `TerminalPage.swift`、`PhoneTerminalTabStrip.swift`、`TerminalKeyboardInsets.swift`、`TerminalKeyboardPreferences.swift`、`DockedKeyboardAvoidance.swift` |
 | キーボードとレイアウト | `SplitKeyboard.swift`、`SplitAccessoryBar.swift`、`KeyboardLayoutLibrary.swift`、`KeyboardLayoutLibraryView.swift`、`KeyboardLayoutSession.swift`、`KeyboardLayoutDisplay.swift`、`KeyboardDefinitionValidator.swift`、`KeyboardImportFailure.swift`。キー自体は [../shared/JIKA/TerminalAssets.bundle/](../shared/JIKA/TerminalAssets.bundle/) の Web ページです |

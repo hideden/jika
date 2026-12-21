@@ -68,9 +68,25 @@ final class PersonalPairingTests: XCTestCase {
     }
 
     func testDiscoversMacByDeviceIDAndRequiresSeparateApprovals() async throws {
+        try await exercisePersonalRegistration(exchangeEnabled: true)
+    }
+
+    func testPersonalRegistrationWorksWithExchangeServerAndPushDisabled() async throws {
+        try await exercisePersonalRegistration(exchangeEnabled: false)
+    }
+
+    private func exercisePersonalRegistration(exchangeEnabled: Bool) async throws {
         let directory = InMemoryPersonalDirectory()
         let (mac, phone) = try makePeers(directory: directory)
         defer { stop(mac, phone) }
+        if !exchangeEnabled {
+            for model in [mac, phone] {
+                ConnectionRoute.signaling.setEnabled(false, in: model.cloudPreferences)
+                ConnectionRoute.apns.setEnabled(false, in: model.cloudPreferences)
+                model.connectionRoutesDidChange()
+                XCTAssertFalse(model.canRegisterByHandshake)
+            }
+        }
         var incomingPrompts = 0
         mac.onIncomingPersonalPairing = { incomingPrompts += 1 }
         let sameName = "Shared Mac"

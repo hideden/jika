@@ -289,6 +289,7 @@ struct MacReceiveTab: View {
                 ConnectionStatusSections(model: session, peerName: row.name, showsDetailsLink: false)
                     .id(ObjectIdentifier(session.transport))
             }
+            PeerConnectionRoutes(connections: connections.registered, fingerprint: row.id, incoming: true)
             Fingerprint(label: L("pairing.fingerprint.title"), value: row.id)
             Button("pairing.unpair", role: .destructive) { removing = row }
                 .buttonStyle(MacDashboardToolbarButton())
@@ -331,7 +332,7 @@ struct MacReceiveTab: View {
         }
         let icon = row.symbol
         let reception = incomingSession ?? model
-        let hotspotStage: ConnectionProgress.Stage? = if incomingSession?.usesLocalSignaling == true {
+        let incomingStage: ConnectionProgress.Stage? = if incomingSession?.usesLocalSignaling == true || incomingSession?.usesServerSignaling == true {
             switch incomingSession?.phase {
             case .preparingAnswer: .gathering
             case .connecting: .connecting
@@ -352,7 +353,7 @@ struct MacReceiveTab: View {
                         .frame(width: 6, height: 6)
                     Text(issue != nil ? L("connection.failed.status") : incoming && outgoing ? L("connection.bidirectional") :
                             incoming ? L("connection.incoming.mac.title") : outgoing ? L("connection.outgoing.mac.title") :
-                            hotspotStage != nil ? L("connection.state.connecting") : L("connection.state.disconnected"))
+                            incomingStage != nil ? L("connection.state.connecting") : L("connection.state.disconnected"))
                 }
                 .font(.system(size: 11)).foregroundStyle(JIKAStyle.muted)
                 if let subtitle { Text(verbatim: subtitle).font(.caption2).foregroundStyle(JIKAStyle.muted) }
@@ -422,9 +423,12 @@ struct MacReceiveTab: View {
                 notifications
                 controls
             }
-            if let hotspotStage, let route = incomingSession?.localDirectRoute {
-                ConnectionProgressDiagram(progress: .init(method: .local(route), usesSTUN: false, stage: hotspotStage),
+            if let incomingStage, let route = incomingSession?.localDirectRoute {
+                ConnectionProgressDiagram(progress: .init(method: .local(route), usesSTUN: false, stage: incomingStage),
                                           peerName: displayName, peerSymbol: route == .hotspot ? "iphone" : icon)
+            } else if let incomingStage, let incomingSession, incomingSession.usesServerSignaling {
+                ConnectionProgressDiagram(progress: .init(method: .signaling, usesSTUN: incomingSession.useSTUN, stage: incomingStage),
+                                          peerName: displayName, peerSymbol: icon)
             }
             if let issue { Text(issue).font(.caption).foregroundStyle(JIKAStyle.danger) }
             if incoming, let issue = incomingSession?.registeredScreenError {
@@ -461,7 +465,7 @@ private extension IncomingPushExchange.Answer {
 }
 
 @MainActor
-private struct ReceiveDeviceRow<Controls: View>: View {
+struct ReceiveDeviceRow<Controls: View>: View {
     let id: String
     let name: String
     let subtitle: String?
@@ -471,7 +475,8 @@ private struct ReceiveDeviceRow<Controls: View>: View {
     @ViewBuilder let controls: () -> Controls
 
     var body: some View {
-        DisclosureGroup(isExpanded: Binding(get: { expanded == id }, set: { expanded = $0 ? id : nil })) {
+        let isExpanded = Binding(get: { expanded == id }, set: { expanded = $0 ? id : nil })
+        DisclosureGroup(isExpanded: isExpanded) {
             VStack(alignment: .leading, spacing: 14, content: controls)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -499,6 +504,8 @@ private struct ReceiveDeviceRow<Controls: View>: View {
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
+            // The name can be a separate navigation button. Keep it out of a second button.
+            .onTapGesture { isExpanded.wrappedValue.toggle() }
             .accessibilityIdentifier("receive.device.row")
         }
     }

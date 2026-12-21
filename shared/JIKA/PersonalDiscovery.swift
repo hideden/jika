@@ -194,7 +194,7 @@ extension SessionModel {
     }
 
     private var canExchangePersonalKeys: Bool {
-        isConnectionRouteEnabled(.icloud) && (phase == .idle || phase == .ended) && !cloudBusy
+        handshakeRegistration == nil && isConnectionRouteEnabled(.icloud) && (phase == .idle || phase == .ended) && !cloudBusy
     }
 
     private func updatePersonalDevices(_ roster: [PersonalDevice]) async {

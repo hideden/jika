@@ -565,7 +565,7 @@ final class LoopbackSTUN {
     let url: String
     private let source: DispatchSourceRead
 
-    init() throws {
+    init(delayMS: Int = 0) throws {
         let fd = Darwin.socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
         guard fd >= 0 else { throw POSIXError(.ENOTSOCK) }
         var address = sockaddr_in()
@@ -585,7 +585,10 @@ final class LoopbackSTUN {
         }
         url = "stun:127.0.0.1:\(UInt16(bigEndian: address.sin_port))"
         source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: DispatchQueue(label: "JIKATests.STUN"))
-        source.setEventHandler { Self.answerRequest(fd) }
+        source.setEventHandler {
+            if delayMS > 0 { usleep(UInt32(min(1000, delayMS)) * 1000) }
+            Self.answerRequest(fd)
+        }
         source.setCancelHandler { Darwin.close(fd) }
         source.resume()
     }

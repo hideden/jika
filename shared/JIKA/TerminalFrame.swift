@@ -77,9 +77,13 @@ struct TerminalTabDetails: Codable, Equatable {
 // stream frame carries an attachment ID so data from an old selection is ignored.
 enum TerminalFrame: Codable, Equatable {
     case permission(Bool, allowsInput: Bool? = nil, supportsSplit: Bool? = nil, maximumAttachments: Int? = nil,
-                    supportsAlerts: Bool? = nil)
+                    supportsAlerts: Bool? = nil, supportsDisplayResume: Bool? = nil, pushChallenge: UUID? = nil)
+    // Only sent after the receiving Mac advertises a fresh challenge in permission.
+    // Does not require or confer terminal access or an alert subscription.
+    case pushSetup(challenge: UUID, request: UUID, sealedGrant: String)
     case alertSubscription(id: UUID, grant: APNSGateway.Envelope?)
     case alertResult(id: UUID, accepted: Bool)
+    // Read the existing catalog without starting a shell (notifications and handoff).
     case requestAlertTabs
     // An absent key preserves the original permission request on older hosts.
     case requestPermission(supportsLiveAlerts: Bool? = nil, notificationActions: Bool? = nil,
@@ -99,7 +103,10 @@ enum TerminalFrame: Codable, Equatable {
     case opened(id: UUID)
     case appearance(id: UUID, profile: TerminalAppearance)
     case input(id: UUID, bytes: Data)
-    case outputFlow(id: UUID)
+    case outputFlow(id: UUID, preservesDisplay: Bool? = nil)
+    // Only sent to a registered host that advertised support in permission.
+    case suspendOutput(id: UUID)
+    case resumeOutput(id: UUID, newID: UUID)
     case output(id: UUID, bytes: Data)
     case outputConsumed(id: UUID, bytes: Int)
     case resize(id: UUID, columns: Int, rows: Int)
@@ -112,12 +119,13 @@ enum TerminalFrame: Codable, Equatable {
     static let maxChunk = 8192
     static let maxTabsPerFrame = 48
     static let outputWindow = 256 * 1024
+    static let displayTimeout = "terminal.remote.display.timeout"
 
     /// Frames queued on the host which must retain their order within one attachment.
     var hostAttachmentID: UUID? {
         switch self {
         case let .output(id, _), let .grid(id, _, _), let .sizeControl(id, _, _),
-             let .appearance(id, _), let .opened(id), let .outputFlow(id):
+             let .appearance(id, _), let .opened(id), let .outputFlow(id, _):
             return id
         default: return nil
         }
@@ -137,17 +145,21 @@ enum TerminalFrame: Codable, Equatable {
             return !bytes.isEmpty && bytes.count <= Self.maxChunk
         case let .outputConsumed(_, bytes):
             return (1...Self.outputWindow).contains(bytes)
+        case let .resumeOutput(id, newID):
+            return id != newID
         case let .ended(_, reason):
             return reason.utf8.count <= 1024
         case let .appearance(_, profile):
             return profile.isValid
+        case let .pushSetup(_, _, sealedGrant):
+            return (1...4096).contains(sealedGrant.utf8.count)
         case let .alertSubscription(_, grant):
             guard let grant else { return true }
             return (1...3072).contains(grant.body.utf8.count) && grant.signature.utf8.count == 86
         case .liveAlert(let notice): return notice.isValid
         case .alertResult, .requestAlertTabs: return true
         case .close, .opened, .requestTabs, .createTab, .tabCreated, .closeTab, .tabCloseRejected,
-             .permission, .requestPermission, .sizeControl, .outputFlow:
+             .permission, .requestPermission, .sizeControl, .outputFlow, .suspendOutput:
             return true
         }
     }

@@ -23,15 +23,21 @@ enum PairingError: LocalizedError {
 
 @MainActor
 final class PairingIdentity {
+    enum HandshakeDirection: String, Codable { case incoming, outgoing }
+
     private struct Registration: Equatable, Codable {
         let keys: Data
         let id: UUID
         let pairingRevision: UUID?
 
-        init(keys: Data, id: UUID = UUID(), pairingRevision: UUID? = nil) {
+        // Direction belongs to the trust record even when the server is disabled.
+        let handshakeDirection: HandshakeDirection?
+
+        init(keys: Data, id: UUID = UUID(), pairingRevision: UUID? = nil, handshakeDirection: HandshakeDirection? = nil) {
             self.keys = keys
             self.id = id
             self.pairingRevision = pairingRevision
+            self.handshakeDirection = handshakeDirection
         }
     }
 
@@ -75,6 +81,7 @@ final class PairingIdentity {
         // Older hosts can still report a simultaneous connection limit.
         case capacity = 1
         case alreadyConnected = 2
+        case endedByHost = 3
 
         var errorDescription: String? {
             switch self {
@@ -82,13 +89,15 @@ final class PairingIdentity {
                 return L("connection.mac.limit")
             case .alreadyConnected:
                 return L("connection.mac.duplicate")
+            case .endedByHost:
+                return L("connection.mac.ended")
             }
         }
     }
 
     private static let context = Data("PeerLink/signaling/v1".utf8)
     private static let ttl: TimeInterval = 300
-    private static let maximumPeers = 64
+    static let maximumPeers = 64
     private static let maximumConsumedOffers = 256
     // One registered device cannot fill the shared record and lock the other devices out.
     private static let maximumConsumedOffersPerPeer = 128
@@ -184,6 +193,12 @@ final class PairingIdentity {
     var peerFingerprint: String? { selectedPeer(in: registry())?.fingerprint }
     var registeredPeerFingerprints: [String] { registry().peers.map(\.fingerprint) }
 
+    // One protected-store read for all peers. Older registrations have no
+    // handshake direction and retain their route-specific access checks.
+    var registeredPeerRoles: [(fingerprint: String, direction: HandshakeDirection?)] {
+        registry().peers.map { ($0.fingerprint, $0.registration.handshakeDirection) }
+    }
+
     func browserDataStoreIdentifier(for fingerprint: String) -> UUID? {
         registry().peers.first { $0.fingerprint == fingerprint }?.registration.id
     }
@@ -202,11 +217,86 @@ final class PairingIdentity {
         }
     }
 
+    /// Resolve the exact registration that authenticated this live connection.
+    /// Removal, re-pairing and direction changes invalidate a pending push exchange.
+    func connectedPeerCode(_ keys: ConnectionSignaling, registration: UUID, outgoing: Bool) throws -> String {
+        guard let peer = try readRegistry().peers.first(where: { $0.registration.id == registration }),
+              peer.registration.handshakeDirection != (outgoing ? .incoming : .outgoing) else {
+            throw PairingError.missingPeer
+        }
+        let expected = signalingKeys(for: peer)
+        guard keys.peer == expected.peer, keys.local == expected.local else {
+            throw PairingError.missingPeer
+        }
+        return "PLK1." + peer.keys.base64EncodedString()
+    }
+
     func registeredPushSigningKey(for fingerprint: String) -> String? {
         registry().peers.first { $0.fingerprint == fingerprint }.map {
             APNSGateway.base64URL($0.verifier.rawRepresentation)
         }
     }
+
+    // Only this device signs its setup card. No registration key goes to a WebSocket server.
+    func signServerCard(_ payload: Data) throws -> Data {
+        try signing.signature(for: Data("jika.signal.card.v1\n".utf8) + payload)
+    }
+
+    func verifyServerCard(_ payload: Data, signature: Data, from fingerprint: String) throws -> UUID {
+        guard let peer = try readRegistry().peers.first(where: { $0.fingerprint == fingerprint }) else {
+            throw PairingError.missingPeer
+        }
+        guard peer.verifier.isValidSignature(signature, for: Data("jika.signal.card.v1\n".utf8) + payload)
+        else { throw PairingError.invalidToken }
+        return peer.registration.id
+    }
+
+    // Both devices derive these admission keys from the existing registration.
+    // The inner signed offer and answer still authenticate each party.
+    struct SignalPair {
+        fileprivate let secret: SharedSecret
+        fileprivate let receiver: String
+        fileprivate let caller: String
+
+        func roomKey() throws -> Curve25519.Signing.PrivateKey {
+            try key(context: [SignalingServer.official.absoluteString], domain: "jika.signal.room.v1")
+        }
+
+        func callerKey(endpoint: URL, room: String) throws -> Curve25519.Signing.PrivateKey {
+            try key(context: [endpoint.absoluteString, room], domain: "jika.signal.caller.v1")
+        }
+
+        private func key(context: [String], domain: String) throws -> Curve25519.Signing.PrivateKey {
+            let info = (context + [receiver, caller]).joined(separator: "\n")
+            let bytes = secret.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(domain.utf8),
+                                                      sharedInfo: Data(info.utf8), outputByteCount: 32)
+            return try bytes.withUnsafeBytes { try Curve25519.Signing.PrivateKey(rawRepresentation: Data($0)) }
+        }
+    }
+
+    private func signalPair(peer: Peer, host: Bool) throws -> SignalPair {
+        guard peer.registration.handshakeDirection != (host ? .outgoing : .incoming) else { throw PairingError.missingPeer }
+        return try SignalPair(secret: decryption.sharedSecretFromKeyAgreement(with: peer.encryptionKey),
+                       receiver: host ? fingerprint : peer.fingerprint, caller: host ? peer.fingerprint : fingerprint)
+    }
+
+    func signalPair(peer fingerprint: String, host: Bool) throws -> SignalPair {
+        guard let peer = try readRegistry().peers.first(where: { $0.fingerprint == fingerprint }) else {
+            throw PairingError.missingPeer
+        }
+        return try signalPair(peer: peer, host: host)
+    }
+
+    #if os(macOS)
+    // One coherent registry read per listener refresh. Avoid repeatedly reading
+    // the whole Keychain record and performing agreement twice for each pair.
+    func forEachSignalSource(accepting: (String) -> Bool, _ visit: (String, UUID, SignalPair) throws -> Void) throws {
+        for peer in try readRegistry().peers where peer.registration.handshakeDirection != .outgoing && accepting(peer.fingerprint) {
+            try visit(peer.fingerprint, peer.registration.id, signalPair(peer: peer, host: true))
+        }
+    }
+    #endif
+
     var personalRevocations: [String: UUID] {
         get throws { try readRegistry().personalRevocations }
     }
@@ -342,10 +432,30 @@ final class PairingIdentity {
         }
     }
 
-    func pair(with code: String, pairingRevision: UUID? = nil) throws {
+    func handshakeDirection(for fingerprint: String) throws -> HandshakeDirection? {
+        try readRegistry().peers.first { $0.fingerprint == fingerprint }?.registration.handshakeDirection
+    }
+
+    func signHandshake(_ payload: Data, purpose: HandshakeInvite.Purpose) throws -> Data {
+        try signing.signature(for: purpose.signedBytes(payload))
+    }
+
+    func pair(with code: String, pairingRevision: UUID? = nil, handshakeDirection: HandshakeDirection? = nil) throws {
+        try storePairing(code, revision: pairingRevision, direction: handshakeDirection, renewingInvitation: false)
+    }
+
+    /// Both sides know this revision from the approved invitation. Never reuse the legacy
+    /// all-zero revision, or a delayed iCloud withdrawal could delete a newer pairing.
+    func pairByInvitation(with code: String, revision: UUID, direction: HandshakeDirection? = nil) throws {
+        guard revision != Self.legacyPersonalRevision else { throw PairingError.invalidCode }
+        try storePairing(code, revision: revision, direction: direction, renewingInvitation: true)
+    }
+
+    private func storePairing(_ code: String, revision pairingRevision: UUID?,
+                              direction handshakeDirection: HandshakeDirection?, renewingInvitation: Bool) throws {
         let keys = try Self.decodePairingCode(code)
         guard keys != publicKeys else { throw PairingError.ownCode }
-        guard let peer = Self.peer(Registration(keys: keys, pairingRevision: pairingRevision)) else {
+        guard let peer = Self.peer(Registration(keys: keys, pairingRevision: pairingRevision, handshakeDirection: handshakeDirection)) else {
             throw PairingError.invalidCode
         }
         let replacedID: UUID? = try updateRegistry { registry in
@@ -356,12 +466,21 @@ final class PairingIdentity {
             if let index = registry.peers.firstIndex(where: { $0.fingerprint == peer.fingerprint }) {
                 let known = registry.registrations[index]
                 guard known.keys == keys else { throw PairingError.invalidCode }
+                if let handshakeDirection, known.handshakeDirection != handshakeDirection {
+                    throw HandshakeIssue.existing
+                }
                 guard let pairingRevision, pairingRevision != known.pairingRevision else {
                     if !isolatesSelection { registry.selection = peer.fingerprint }
                     return nil
                 }
-                registry.registrations[index] = peer.registration
-                previousID = known.id
+                if renewingInvitation {
+                    // Reconfirming the same keys must not reset permissions, server settings or browser data.
+                    registry.registrations[index] = Registration(keys: keys, id: known.id, pairingRevision: pairingRevision,
+                                                                 handshakeDirection: known.handshakeDirection)
+                } else {
+                    registry.registrations[index] = peer.registration
+                    previousID = known.id
+                }
             } else {
                 guard registry.registrations.count < Self.maximumPeers else { throw PairingError.peerLimit }
                 registry.registrations.append(peer.registration)
@@ -393,7 +512,7 @@ final class PairingIdentity {
             let wasSelected = registry.selected?.fingerprint == fingerprint
             let registration = registry.registrations.remove(at: index)
             registry.offers = registry.offers.mapValues { offer in
-                offer.registration == registration ? ConsumedOffer(deadline: offer.deadline, registration: nil) : offer
+                offer.registration?.id == registration.id ? ConsumedOffer(deadline: offer.deadline, registration: nil) : offer
             }
             let revision = registration.pairingRevision ?? Self.legacyPersonalRevision
             registry.retiredRevisions[fingerprint] = revision
@@ -417,7 +536,7 @@ final class PairingIdentity {
         } else {
             selectedPeer(in: registry)
         }
-        guard let peer = recipient else { throw PairingError.missingPeer }
+        guard let peer = recipient, peer.registration.handshakeDirection != .incoming else { throw PairingError.missingPeer }
         let id = UUID()
         let created = now()
         let versions = supportedProtocolVersions
@@ -433,6 +552,7 @@ final class PairingIdentity {
         let id: UUID
         let deadline: Date
         let replacing: UUID?
+        let supportsHostStop: Bool
     }
 
     func readOffer(_ token: String, matching expectedID: UUID? = nil,
@@ -440,7 +560,8 @@ final class PairingIdentity {
                    allowedFingerprints: Set<String>? = nil) throws -> VerifiedOffer {
         let registry = try readRegistry()
         let peers = registry.peers.filter { peer in
-            (expectedFingerprint == nil || peer.fingerprint == expectedFingerprint) &&
+            peer.registration.handshakeDirection != .outgoing &&
+                (expectedFingerprint == nil || peer.fingerprint == expectedFingerprint) &&
                 (allowedFingerprints?.contains(peer.fingerprint) ?? true)
         }
         let (offer, peer) = try open(token, kind: .offer, from: peers)
@@ -463,7 +584,8 @@ final class PairingIdentity {
                                      registration: peer.registration, protocolVersion: selected), id: id, peer: peer)
         if isolatesSelection { sessionSelection = peer.fingerprint }
         verifiedSignalingKeys = signalingKeys(for: peer)
-        return VerifiedOffer(sdp: details.sdp, id: offer.id, deadline: deadline, replacing: details.replacing)
+        return VerifiedOffer(sdp: details.sdp, id: offer.id, deadline: deadline, replacing: details.replacing,
+                             supportsHostStop: details.supportsHostStop)
     }
 
     private func recordOffer(_ offer: ConsumedOffer, id: String, peer: Peer) throws {
@@ -517,6 +639,65 @@ final class PairingIdentity {
         if updateSelection { try selectRegisteredPeer(peer) }
         verifiedSignalingKeys = signalingKeys(for: peer)
         return details.sdp
+    }
+
+    /// Only created for the verified peer of this Offer/Answer. Bind each
+    /// incremental packet to the same registration, exchange, direction and
+    /// position. In particular a valid packet from a retired attempt is invalid.
+    @MainActor
+    final class CandidateExchange {
+        private let owner: PairingIdentity
+        private let peer: Peer
+        private let session: UUID
+        private var sent = 0, received = 0
+
+        fileprivate init(_ identity: PairingIdentity, session: UUID, fingerprint: String) throws {
+            guard let peer = try identity.readRegistry().peers.first(where: { $0.fingerprint == fingerprint }),
+                  identity.verifiedSignalingKeys?.peer.fingerprint == fingerprint else {
+                throw PairingError.missingPeer
+            }
+            owner = identity
+            self.session = session
+            self.peer = peer
+        }
+
+        private func context(_ index: Int, sending: Bool) throws -> Data {
+            guard index < 16, try owner.readRegistry().registrations.contains(peer.registration) else {
+                throw PairingError.withdrawnPairing
+            }
+            let base = Data("PeerLink/ice/v1/\(session.uuidString)/\(index)/".utf8)
+            return base + (sending ? owner.publicKeys + peer.keys : peer.keys + owner.publicKeys)
+        }
+
+        func seal(_ json: String) throws -> String {
+            let info = try context(sent, sending: true)
+            guard !json.isEmpty, json.utf8.count <= 6000 else { throw PairingError.invalidToken }
+            var sender = try HPKE.Sender(recipientKey: peer.encryptionKey, ciphersuite: ConnectionSignaling.cipherSuite, info: info)
+            let encrypted = try sender.seal(Data(json.utf8))
+            let body = sender.encapsulatedKey + encrypted
+            let signature = try owner.signing.signature(for: info + body)
+            sent += 1
+            return "PLI1." + (signature + body).base64EncodedString()
+        }
+
+        func open(_ token: String) throws -> String {
+            let info = try context(received, sending: false)
+            guard token.hasPrefix("PLI1."), token.utf8.count <= 8192,
+                  let bytes = Data(base64Encoded: String(token.dropFirst(5))), bytes.count > 112,
+                  peer.verifier.isValidSignature(bytes.prefix(64), for: info + bytes.dropFirst(64)) else {
+                throw PairingError.invalidToken
+            }
+            var recipient = try HPKE.Recipient(privateKey: owner.decryption, ciphersuite: ConnectionSignaling.cipherSuite,
+                                               info: info, encapsulatedKey: bytes.subdata(in: 64..<96))
+            let data = try recipient.open(bytes.dropFirst(96))
+            guard data.count <= 6000, let text = String(data: data, encoding: .utf8) else { throw PairingError.invalidToken }
+            received += 1
+            return text
+        }
+    }
+
+    func candidateExchange(session: UUID, peer: String) throws -> CandidateExchange {
+        try CandidateExchange(self, session: session, fingerprint: peer)
     }
 
     // Fixed-width header: Ed25519 signature (64 bytes), HPKE encapsulated X25519 key (32 bytes).
