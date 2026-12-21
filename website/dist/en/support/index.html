@@ -47,15 +47,24 @@
             <summary><h3>My Mac isn’t listed or won’t connect</h3></summary>
             <ol>
               <li>Make sure JIKA is running on the Mac and the Mac is awake. Refresh the Mac list on the device you’re using.</li>
-              <li>In JIKA on both devices, check Settings → Connections and enable the connection method you want. For a local connection, check <a href="/en/docs/#trouble-direct">Wi-Fi or Personal Hotspot</a>.</li>
+              <li>In JIKA on both devices, check Settings → Connections and enable the connection method you want. For a local connection, check <a href="/en/docs/#trouble-direct">Wi-Fi or Personal Hotspot</a>. For an exchange server, check the <a href="#exchange">Mac’s listener</a>.</li>
               <li>If you can’t connect from another network, open Settings → Connections → Connection Test on each device and select Run Test. Use the networks you intend to connect from. No pairing or active connection is needed (JIKA 1.1.1 or later).</li>
             </ol>
             <p>Use Compare Two Devices in JIKA or <a href="/en/nat/">compare the codes in your browser</a>. Enter the codes starting with <code>J1-</code> and read “What to try first.” <a href="/en/docs/#connection-test">Connection Test instructions</a></p>
             <p class="small">The STUN servers contacted during testing see your public IP address and UDP port. Neither appears in the test codes. Your device compares them locally.</p>
           </details>
+          <details id="exchange" data-search="exchange server listener connection error access pass custom URL">
+            <summary><h3>I can’t connect through an exchange server</h3></summary>
+            <ol>
+              <li>Update JIKA on the Mac to <a href="/en/#download">1.3.1 or later</a>. Keep it awake with JIKA open. On both devices, enable <strong>Exchange server</strong> in <strong>Settings → Connections</strong>.</li>
+              <li>Check <strong>Listen on this Mac</strong>. If paused, choose <strong>Start listening</strong>. If there’s an error, check the message and choose <strong>Reconnect</strong>. When you see <strong>Listening for connection requests</strong>, try <a href="/en/docs/#exchange-server">Connect via exchange server</a> from the other device.</li>
+              <li>For a custom server, check both URLs, whether the server allows the Mac’s public key and whether any required passes have expired. If you changed servers, check the <a href="/en/docs/#custom-server">setting saved for that Mac</a> on the calling device too.</li>
+              <li>If the connection stalls after <strong>Mac received the request</strong>, check the Mac’s response and permissions. Even when the server delivers a request, the networks still need to allow a direct connection. Try <a href="#connection-test">Connection Test</a> on both devices.</li>
+            </ol>
+          </details>
           <details id="pairing">
             <summary><h3>I can’t pair or the verification codes don’t match</h3></summary>
-            <p>For QR or invitation codes, enable Push notifications under Settings → Connections → Enabled connection methods on both devices. Wait for any other pairing or connection in progress to finish.</p>
+            <p>To pair with a QR or invitation code, open Settings → Connections on both devices. Enable the <a href="/en/docs/#exchange-server">exchange server or push notifications</a> on both. Wait for any pairing or connection attempt to finish, then issue a new invitation.</p>
             <p>If the verification codes differ, stop pairing and reject the mismatch. Invitation codes expire after five minutes. <a href="/en/docs/#setup">Check the pairing steps</a>.</p>
           </details>
           <details id="permissions">
@@ -162,7 +171,7 @@ Question: <span class="slot" id="question">(write your question here)</span>
               <h4>How it works</h4>
               <ul>
                 <li><button class="ask" type="button">How do the iPhone and the Mac connect directly? Is there really no relay server?</button></li>
-                <li><button class="ask" type="button">What do the iCloud and push notification connection methods each send, and where?</button></li>
+                <li><button class="ask" type="button">What data goes to the exchange server, iCloud and the push gateway for each connection method?</button></li>
               </ul>
               <h4>Security</h4>
               <ul>
@@ -198,16 +207,17 @@ Question: <span class="slot" id="question">(write your question here)</span>
 - What I was trying to do:
 - What actually happened (including any message shown):
 - When it happened (my local time and time zone):
-- Connection method: iCloud / push notifications / direct over Personal Hotspot / direct on the same Wi-Fi / Guest Connection / not sure
+- Connection method: JIKA Exchange Server / custom exchange server / iCloud / push notifications / direct over Personal Hotspot / direct on the same Wi-Fi / Guest Connection / not sure
 - Each device’s network: (e.g. iPhone on cellular, Mac on home Wi-Fi)
 - How often: every time / sometimes / once
 - What I’ve already tried:
 
 ## How to investigate
 1. First, read “Repository map,” “Where connection code lives” and “Reading a debug log” in README.md.
-2. Check the App line in each log. In hideden/jika, use commit 0444f57 for JIKA 1.2.0 (Mac 155, iOS 171), commit 93a63fa for 1.1.1 (Mac 150, iOS 167) or commit 2d55bce for 1.1.0 (Mac 149, iOS 165). For other builds, check the history of mac/Configuration/App.xcconfig or ios/Configuration/App.xcconfig for the matching version and build. Say if you cannot verify an exact match.
+2. Check the App line in each log. In hideden/jika, use commit 405882d for JIKA 1.3.1 (Mac 157), commit 42c0d17 for 1.3.0 (Mac 156, iOS 172), commit 0444f57 for 1.2.0 (Mac 155, iOS 171), commit 93a63fa for 1.1.1 (Mac 150, iOS 167) or commit 2d55bce for 1.1.0 (Mac 149, iOS 165). For other builds, check the history of mac/Configuration/App.xcconfig or ios/Configuration/Version.xcconfig for the matching version and build. Say if you cannot verify an exact match.
 3. Read each timestamp with its UTC offset. A trailing Z means UTC. Align the times across both devices. Find the lines around when the problem happened, search the source for each event name, and read the code that writes the line.
 4. If there are logs from both devices, match them by the session= value and identify which device stopped at which step.
+5. For exchange server attempts, distinguish receipt by the Mac, fallback to another method and the stage where the direct connection stopped.
 
 ## What I’d like back
 - The cause, with the log lines and the source file names and line numbers that support it
@@ -221,16 +231,16 @@ Only investigate. Don’t change the source code or my Mac’s settings.</code><
           <details id="privacy">
             <summary><h3>Before you share logs</h3></summary>
             <p>Debug logs include timestamps, connection events, IP addresses, connection details such as SDP and ICE candidates, and app and OS versions. They leave your device only if you save or share them.</p>
-            <p>Sharing a log with an AI sends data to that service. Check how it handles data, choose just the lines you need and remove personal information and IP addresses. Keep full logs and invitation codes out of public posts. <a href="/en/privacy/">Privacy Policy</a>.</p>
+            <p>Sharing a log with an AI sends data to that service. Check how it handles data, choose just the lines you need and remove personal information and IP addresses. Keep invitation codes, server setup codes, access passes and private keys out of reports. Never post full logs publicly. <a href="/en/privacy/">Privacy Policy</a>.</p>
           </details>
         </section>
-        <p class="updated">Updated December 16, 2026</p>
+        <p class="updated">Updated December 21, 2026</p>
       </article>
       <aside class="doc contact" id="report" aria-labelledby="contact-title">
         <h2 id="contact-title">Contact</h2>
         <a class="contact-link" href="https://discord.gg/way3w8HHer"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#chat"/></svg><span><strong>Discord</strong><small>Ask a question</small></span><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
         <a class="contact-link" href="https://github.com/hideden/jika/issues"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#report"/></svg><span><strong>GitHub Issues</strong><small>Report a bug or request a feature</small></span><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
-        <p>Keep device names, IP addresses, invitation codes and full logs out of public posts.</p>
+        <p>Keep device names, IP addresses, invitation codes, setup codes, access passes and full logs out of public posts.</p>
         <details id="report-template">
           <summary><h3>Report template</h3></summary>
           <div class="prompt">
@@ -239,7 +249,7 @@ Only investigate. Don’t change the source code or my Mac’s settings.</code><
 - What happened and any error message
 - Local device, OS and JIKA versions
 - Remote Mac, OS and JIKA versions
-- Connection method and networks
+- Connection method and networks (for exchange servers, default or custom and listener status)
 - Time and frequency
 - Steps already tried</code></pre>
           </div>

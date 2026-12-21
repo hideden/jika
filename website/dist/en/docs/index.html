@@ -68,13 +68,15 @@
       </nav>
       <article class="doc">
         <details id="whats-new" class="release" data-search="update release notes">
-          <summary><h2>What’s new in JIKA 1.2.0</h2></summary>
+          <summary><h2>What’s new in JIKA 1.3</h2></summary>
+          <p><a href="/en/#download">Update to 1.3.1 on Mac and 1.3.0 on iPhone or iPad</a> to use these features.</p>
           <ul>
-            <li><a href="#terminal-tabs">Terminal tabs</a><br>See the task name, status and elapsed time. On iPhone and iPad, tabs waiting for approval or an answer appear first. On Mac, the new left sidebar also shows working folders and process names.</li>
-            <li><a href="#terminal-notifications">Terminal notifications</a><br>Tap an alert when a task finishes or needs input to return to its tab. With <a href="#jika-command">jika notify</a>, you can also send alerts that open screen sharing, shared folders or the browser.</li>
-            <li><a href="#browser">Browser</a> and <a href="#screen-menu">screen sharing</a><br>On iPhone and iPad, the margins and address bar now match the page background. When a connection stabilizes during screen sharing, text becomes sharper sooner.</li>
+            <li><a href="#exchange-server">Pair and connect through an exchange server</a><br>Even when iCloud and push notifications are unavailable, you can pair your Mac using a <a href="#setup-qr">QR code</a> or an <a href="#setup-code">invitation code</a>. Use the default JIKA Exchange Server or choose your own server.</li>
+            <li><strong>Choose your connection methods</strong><br>Turn the exchange server, push notifications and iCloud on or off independently. If you enable push notifications on both devices after pairing, JIKA sets them up the next time you connect.</li>
+            <li><strong>Reconnect using the last route</strong><br>When you reconnect to the same Mac on the same network within 10 minutes, JIKA gives the last successful route priority. When the network changes, JIKA gathers fresh connection candidates.</li>
           </ul>
-          <p>To use terminal notifications, <a href="/en/#download">update JIKA on both the remote Mac and your device to 1.2.0 or later</a>.</p>
+          <p>Version 1.3.1 for Mac fixes a crash that could occur while waiting for connections through the exchange server.</p>
+          <p>Version 1.2.0 added <a href="#terminal-tabs">progress indicators for each tab</a> and <a href="#terminal-notifications">terminal notifications</a>.</p>
           <p>Version 1.1.1 added <a href="#connection-test">Connection Test</a> and <a href="#screen-control">panning while zoomed in</a>, and made <a href="#terminal-input">pasting</a> more reliable. Version 1.1.0 reduced audio dropouts and added <a href="#screen-audio">microphone sharing</a>.</p>
         </details>
         <section class="guide-section">
@@ -86,7 +88,7 @@
         </section>
         <section class="guide-section">
           <h2 id="setup">2. First-time setup</h2>
-          <p>Use iCloud if both devices share an Apple Account. Otherwise use a QR code or an invitation code. After pairing, <a href="#permissions">allow the features you need</a> on the Mac.</p>
+          <p>If the devices share an Apple Account, you can <a href="#setup-icloud">pair through iCloud</a>. You can also <a href="#exchange-server">pair through an exchange server using a QR or invitation code</a>. Then <a href="#permissions">allow the features you need on the Mac</a>.</p>
           <details id="setup-icloud" data-search="pairing Apple ID">
             <summary><h3>Pair a Mac on the same Apple Account</h3></summary>
             <ol>
@@ -101,7 +103,8 @@
             <ol>
               <li>In JIKA on the Mac, choose <strong>Share This Mac</strong> → <strong>Add a New Device</strong> → <strong>Show QR Code</strong>. On a Mac with no devices yet, you can also start from <strong>Add with QR Code</strong> on the <strong>Permissions</strong> screen.</li>
               <li>In JIKA on the iPhone, tap <strong>Scan QR Code</strong>. If you have already paired a Mac, open <strong>Connect to a New Mac</strong> on the home screen to find it.</li>
-              <li>Scan the QR code shown on the Mac with the iPhone’s camera.</li>
+              <li>Scan the QR code on the Mac with the iPhone’s camera. If prompted, check the Mac and server address before tapping <strong>Request pairing</strong>.</li>
+              <li>When verification codes appear, compare all groups on both screens. Approve on the Mac and confirm on the iPhone only if they match.</li>
               <li>When pairing finishes, the Mac shows the device’s name and the start of its fingerprint. Click <strong>Set Up Permissions</strong> to choose what this device may use (see <a href="#permissions">4. Permissions on the Mac</a>). If you don’t recognize the device, click <strong>Unpair if you don’t recognize it</strong>.</li>
             </ol>
           </details>
@@ -110,11 +113,11 @@
             <ol>
               <li>In JIKA on the Mac, choose <strong>Share This Mac</strong> → <strong>Add a New Device</strong> → <strong>Issue Invitation Code</strong>. Click <strong>Copy Invitation Code</strong> and send the code to the other device, for example in a message.</li>
               <li>In JIKA on the iPhone, open <strong>Enter Invitation Code</strong> (or <strong>Connect to a New Mac</strong> → <strong>Enter Invitation Code</strong> if you have already paired a Mac), paste the code, and tap <strong>Verify code</strong>.</li>
-              <li>Compare the verification codes on both screens in person or on a call. Open <strong>Show fingerprints</strong> to compare the two devices’ key fingerprints as well.</li>
-              <li>If they match, choose <strong>Codes match — Register</strong> on both devices.</li>
+              <li>If prompted, check the Mac and server address and tap <strong>Request pairing</strong>. Compare all groups of the verification code in person or over a call.</li>
+              <li>Only if they match, approve on the Mac and confirm pairing on the iPhone.</li>
             </ol>
             <div class="note caution">
-              <p>If the codes are different, another device may be intercepting the connection. Don’t register; choose <strong>Codes don’t match</strong> instead. Finish comparing the codes on both screens within five minutes of issuing the invitation.</p>
+              <p>Cancel pairing if any group differs. Finish verification on both devices within five minutes of issuing the invitation.</p>
             </div>
           </details>
           <details id="mac-ready" data-search="sleep lid closed keep awake">
@@ -147,7 +150,7 @@
               <li>Once connected, the features the Mac allows — <strong>Terminal</strong>, <strong>Screen Sharing</strong>, <strong>File Transfer</strong> and <strong>Browser</strong> — appear under the Mac’s name. While nothing is allowed yet, each feature shows <strong>Not allowed</strong>. As soon as you allow them on the Mac, they become available on the same screen.</li>
               <li>When you’re done, tap <strong>Disconnect</strong> at the bottom of the screen.</li>
             </ol>
-            <p>If a connection fails, tap <strong>Try Again</strong>. If a Mac can be reached by both iCloud and push notifications and you want the other method this time, touch and hold the Mac in the list and choose <strong>Connect via iCloud</strong> or <strong>Connect via Push</strong>.</p>
+            <p>If a connection fails, tap <strong>Try Again</strong>. To choose a method for this connection, touch and hold the Mac in the list and select an available option, such as <strong>Connect via exchange server</strong>.</p>
           </details>
           <details id="connect-methods">
             <summary><h3>Connection methods</h3></summary>
@@ -156,18 +159,50 @@
               <table>
                 <thead><tr><th>Method</th><th>What it needs</th><th>Good for</th></tr></thead>
                 <tbody>
+                  <tr><td><strong>Exchange server</strong></td><td>Enabled on both devices. Use the JIKA Exchange Server or your own server.</td><td>Pairing and connecting even without iCloud or push notifications</td></tr>
                   <tr><td><strong>iCloud</strong></td><td>Both devices on the same Apple Account</td><td>Your own devices, at home or away</td></tr>
-                  <tr><td><strong>Push notifications</strong></td><td>Devices paired with a QR code or invitation code</td><td>A Mac on a different Apple Account; reaching it from away</td></tr>
+                  <tr><td><strong>Push notifications</strong></td><td>Enabled and set up on both devices</td><td>Reaching a paired Mac over the internet</td></tr>
                   <tr><td><strong>Connect directly over Personal Hotspot</strong></td><td>The Mac joined to your iPhone’s or iPad’s Personal Hotspot over Wi-Fi</td><td>On the move. The connection doesn’t go through the internet</td></tr>
                   <tr><td><strong>Connect directly on the same <span class="nw">Wi-Fi</span></strong></td><td>Turned on on both devices, with the network added (<strong>Connect directly on the same network</strong> on the Mac)</td><td>Home or office. Traffic stays on your LAN</td></tr>
                   <tr><td><strong>Guest Connection</strong></td><td>An invitation from the Mac</td><td>A one-time connection without pairing</td></tr>
                 </tbody>
               </table>
             </div>
-            <p>By default, <strong>iCloud</strong>, <strong>Push notifications</strong>, <strong>Guest Connection</strong> and <strong>Connect directly over Personal Hotspot</strong> are on, and <strong>Connect directly on the same Wi-Fi</strong> (<strong>Connect directly on the same network</strong> on the Mac) is off.</p>
-            <p>With iCloud and push notifications, the devices exchange connection details over the internet and then connect to each other directly. When a Mac can be reached both ways, JIKA uses iCloud by default. To prefer push notifications, change <strong>Connections to paired Macs</strong> → <strong>Preferred method</strong> in <strong>Connections</strong>. Over iCloud, the Mac can take 10 to 30 seconds to notice a connection request.</p>
+            <p>By default, <strong>Exchange server</strong>, <strong>iCloud</strong>, <strong>Push notifications</strong>, <strong>Guest Connection</strong> and <strong>Connect directly over Personal Hotspot</strong> are on, and <strong>Connect directly on the same Wi-Fi</strong> (<strong>Connect directly on the same network</strong> on the Mac) is off.</p>
+            <p>See how to <a href="#exchange-server">pair and connect with the JIKA Exchange Server</a> or <a href="#custom-server">switch to your own server</a>. The server delivers <a href="/en/privacy/#signal">encrypted pairing and connection details</a>. Screens, terminal sessions and files travel directly between devices.</p>
+            <p>JIKA normally tries a local connection first, then the exchange server. If the Mac sends neither a receipt nor a reply, JIKA can start a new attempt using iCloud or push notifications, following your preference when both are available. It won’t switch after a receipt or a rejection. With iCloud, the Mac may take 10 to 30 seconds to notice a request.</p>
 
             <p>You don’t need to set up port forwarding manually. If a direct internet connection stalls, JIKA may ask a compatible router for a temporary UDP port mapping. Use <a href="#connection-test">Connection Test</a> to check both networks.</p>
+          </details>
+          <details id="exchange-server" data-search="JIKA Exchange Server signaling QR invitation code listener iCloud APNs push notifications">
+            <summary><h3>Pair and connect through an exchange server</h3></summary>
+            <p>With JIKA 1.3 or later on both devices, you can pair across Apple Accounts and without push notifications. If the Mac is already paired and the exchange server is on for both devices, skip to step 4.</p>
+            <ol>
+              <li>In JIKA on both devices, open <strong>Settings → Connections</strong> and turn on <strong>Exchange server</strong>. The default is <strong>JIKA Exchange Server</strong>. If you run your own server, <a href="#custom-server">set it up first</a>.</li>
+              <li>On the Mac you want to share, open <strong>Share This Mac → Add a New Device</strong> and show a <a href="#setup-qr">QR code</a> or issue an <a href="#setup-code">invitation code</a>. Scan or paste it on the other device. Check the Mac’s fingerprint and server URL before choosing <strong>Request pairing</strong>. Cancel if you don’t recognize either one.</li>
+              <li>Compare every group of the verification code. If they all match, select <strong>Codes match, approve</strong> on the Mac and <strong>Codes match, pair devices</strong> on the other device. In <a href="#permissions">Permissions on the Mac</a>, enable only the features you want to share.</li>
+              <li>Keep the Mac awake with JIKA open. Under <strong>Settings → Connections → Listen on this Mac</strong>, look for <strong>Listening for connection requests</strong>. Choose the Mac on your other device. To select <strong>Connect via exchange server</strong> for this attempt, touch and hold the Mac on iPhone or iPad, or open its connection screen on another Mac.</li>
+            </ol>
+            <div class="note caution">
+              <p>An invitation pairs one device and expires after at most five minutes. The QR code and the code copied from it are the same invitation. Share it only with the intended recipient because it may contain push notification details. If the codes differ, cancel and issue a new invitation.</p>
+            </div>
+            <p><strong>Using push notifications too</strong> — When both devices have push enabled and have received their notification tokens, they automatically exchange tokens and sending permissions after approval or during a paired connection. To leave the Mac’s token out of an invitation, turn off push on the Mac before issuing it.</p>
+            <p><strong>If an older app can’t read the invitation</strong> — Update both devices. To pair with an older version, turn off the exchange server on the Mac, enable push notifications on both devices and issue a new QR or invitation code.</p>
+            <p><strong>To pause new requests</strong>, choose <strong>Stop listening</strong> on the Mac. Existing direct sessions continue. Choose <strong>Start listening</strong> to resume. Turning off <strong>Exchange server</strong> also ends sessions started this way. To revoke access for a particular device, unpair it on the Mac.</p>
+            <p><a href="/en/privacy/#signal">Data exchanged and retention</a> · <a href="/en/support/#exchange">Troubleshoot the listener or a connection</a></p>
+          </details>
+          <details id="custom-server" data-search="custom exchange server WSS WebSocket URL Cloudflare Workers Node.js public key access pass JKS1 setup code">
+            <summary><h3>Use a custom exchange server</h3></summary>
+            <p>The server must support JIKA’s exchange protocol. To host one on Cloudflare Workers or Node.js, see the <a href="https://github.com/hideden/jika/tree/1.3.1/jika-signaling">server source and setup instructions</a>.</p>
+            <ol>
+              <li>On the Mac you want to share, go to <strong>Settings → Connections → Exchange server</strong>. Choose <strong>Custom exchange server</strong> and enter a hostname or a URL such as <code>wss://server.example.org/v1/signal</code>. Keep access passes out of the URL.</li>
+              <li>If the server restricts who can listen, choose <strong>Show public key for this server</strong> and ask the operator to allow that key. See the <a href="https://github.com/hideden/jika/blob/1.3.1/jika-signaling/CLOUDFLARE.md">Cloudflare setup guide</a> for details.</li>
+              <li>If the operator requires a listener pass, enter it on the sharing Mac. Select <strong>Save URL</strong> and check the Mac’s listener status. Obtain any required passes separately from invitations and setup codes.</li>
+            </ol>
+            <p><strong>For a new Mac</strong>, turn on the exchange server on the other device and <a href="#exchange-server">pair using the Mac’s invitation</a>. If you confirm an address that differs from your default, JIKA uses it only for that Mac.</p>
+            <p><strong>For a paired Mac</strong>, choose <strong>Custom exchange server</strong> on the other device and save the same URL. Open <strong>QR and setup codes for paired devices</strong> on the sharing Mac. On the other device choose <strong>Add a Mac’s server</strong> and scan the QR code or paste the setup code beginning with <code>JKS1.</code>. Check the Mac and URL, enter a pass if required and save.</p>
+            <p><strong>To switch back</strong>, choose <strong>JIKA Exchange Server</strong> on both devices. A server confirmed for a particular Mac during pairing stays in effect when the default changes. If that Mac still appears under <strong>Macs using a custom exchange server</strong>, use the minus button to remove its server setting.</p>
+            <p>If your server doesn’t respond, JIKA won’t automatically try the JIKA Exchange Server. To avoid using iCloud and push notifications, turn both off on both devices before issuing an invitation. Screen sharing and file transfers still need a direct connection between the devices.</p>
           </details>
           <details id="hotspot" data-search="tethering personal hotspot">
             <summary><h3>Connect directly over Personal Hotspot</h3></summary>
@@ -175,7 +210,7 @@
               <li>Join the Mac to your iPhone’s (or iPad’s) Personal Hotspot over Wi-Fi.</li>
               <li>In JIKA on the iPhone, tap your paired Mac.</li>
             </ol>
-            <p><strong>Connect directly over Personal Hotspot</strong> is on by default on both devices. This connection doesn’t go through the internet. If the Mac can’t be found or reached directly, JIKA connects through iCloud or push notifications, whichever is available.</p>
+            <p><strong>Connect directly over Personal Hotspot</strong> is on by default on both devices. This connection doesn’t go through the internet. If the Mac can’t be found or reached directly, JIKA tries another enabled method, such as the exchange server.</p>
           </details>
           <details id="lan" data-search="local network LAN WiFi">
             <summary><h3>Connect directly on your home network</h3></summary>
@@ -470,7 +505,7 @@ jika list</code></pre>
             <summary><h3>Encryption, verification and protecting the shared screen</h3></summary>
             <ul>
               <li><strong>Direct, encrypted connections.</strong> Terminal input and output, screen video and audio, shared microphone audio, keystrokes, files and browser traffic travel directly between the connected devices over an encrypted connection. The developer’s servers never receive or relay this data.</li>
-              <li><strong>Verified pairing.</strong> When you pair, you confirm the other device with a verification code (or by scanning its QR code). After that, each connection is checked against the key saved when you paired.</li>
+              <li><strong>Verified pairing.</strong> When pairing through an exchange server, check the Mac and server address and compare the verification codes on both screens, even when you scan a QR code. JIKA checks each subsequent connection against the key saved when you paired.</li>
               <li><strong>Per-device, per-feature permissions.</strong> Everything starts off. <strong>Force Disconnect</strong> and <strong>Unpair</strong> are always available, and the Mac’s menu bar icon offers <strong>Disconnect This Device</strong> and <strong>Disconnect All</strong>. The menu bar icon turns green while a device is connected.</li>
               <li><strong>Protect JIKA on a shared screen.</strong> Turn on <strong>Block control of JIKA through screen sharing</strong> in the Mac’s <strong>Settings</strong> → <strong>Screen Sharing</strong> to make JIKA view-only for remote users. They can still control other apps.</li>
             </ul>
@@ -485,6 +520,7 @@ jika list</code></pre>
               <li>Check that JIKA is running on the Mac (its icon is in the menu bar) and that the Mac isn’t asleep.</li>
               <li>Check that the method you want is on under <strong>Settings</strong> → <strong>Connections</strong> → <strong>Enabled connection methods</strong> on both devices.</li>
               <li>If a Mac on your Apple Account doesn’t appear, open JIKA on the Mac, then refresh the list on the iPhone.</li>
+              <li>If you use an exchange server, check the <a href="/en/support/#exchange">listener and server settings</a> on the sharing Mac.</li>
               <li>Over iCloud, the Mac can take 10 to 30 seconds to notice a request. Apple may delay push notifications.</li>
               <li>JIKA connects the devices directly, without a relay server. If your network or firewall blocks a direct path, the connection fails. In that case, try <a href="#hotspot">Personal Hotspot</a> or a <a href="#lan">direct connection on your home network</a>.</li>
               <li>If JIKA asks you to update, update JIKA on the device it names. If you see “Update JIKA on both devices, then register again using a new registration QR or invitation code from the Mac,” do exactly that.</li>
@@ -506,7 +542,7 @@ jika list</code></pre>
           </details>
           <details id="trouble-register" data-search="can't pair register">
             <summary><h3>The pairing buttons are disabled</h3></summary>
-            <p>While <strong>Push notifications</strong> is off, you can’t pair with a QR code or an invitation code. Use <strong>Open Settings</strong>, go to <strong>Connections</strong>, and turn on <strong>Push notifications</strong> under <strong>Enabled connection methods</strong>. Pairing also has to wait until any other pairing or connection in progress finishes.</p>
+            <p>On both devices, open <strong>Settings</strong> → <strong>Connections</strong> and enable <strong>Exchange server</strong> or <strong>Push notifications</strong>. Choose a method both devices can use, finish any other pairing or connection attempt, then issue a new invitation.</p>
           </details>
           <details id="trouble-direct" data-search="WiFi hotspot not working">
             <summary><h3>Personal Hotspot or same-Wi-Fi connections don’t work</h3></summary>
@@ -555,7 +591,7 @@ jika list</code></pre>
           <p>Try the <a href="/en/support/">support checklists</a>, ask a question on <a href="https://discord.gg/way3w8HHer">Discord</a>, or use <a href="https://github.com/hideden/jika/issues">GitHub Issues</a> for bugs and feature requests. You can copy the <a href="/en/support/#report">report template</a>.</p>
           <p>To investigate with Claude Code or Codex, see <a href="/en/support/#ask">how to ask about the source</a>.</p>
         </section>
-        <p class="updated">Updated December 16, 2026</p>
+        <p class="updated">Updated December 21, 2026</p>
       </article>
     </div>
   </main>
