@@ -13,7 +13,7 @@ JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the termi
 
 This repository holds the source of JIKA 1.4.0 (macOS build 158 and iOS build 173), the [exchange server](jika-signaling/), the Cloudflare Worker that relays push notifications, and the website.
 
-JIKA 1.4.0 adds [optional TURN support](https://jika.hideden.dev/en/docs/#turn) for paired devices. Update both apps, then open **Settings → Connections → TURN server** on the receiving Mac. Use Cloudflare Realtime or a custom server such as coturn. TURN is off by default. JIKA does not operate a relay. Your provider may charge for relayed traffic.
+JIKA 1.4.0 adds [optional TURN support](https://jika.hideden.dev/en/docs/#turn) for paired devices. Update both apps, then open **Settings → Connections → TURN server** on the receiving Mac. Use Cloudflare Realtime or a custom server such as coturn. TURN is off by default. JIKA does not operate a TURN server. Your provider may charge for relayed traffic.
 
 With the exchange server enabled in Settings → Connections on both devices, you can pair by QR code or invitation code without iCloud or push notifications. Check that every group of the verification code matches on both devices. The server delivers encrypted pairing and connection details. Terminal and screen content never passes through the exchange server. Paired devices can also exchange connection details through iCloud or push notifications. JIKA prefers iCloud when both are available. [Exchange server guide](https://jika.hideden.dev/en/docs/#exchange-server) · [Privacy policy](https://jika.hideden.dev/en/privacy/#signal)
 

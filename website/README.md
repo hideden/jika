@@ -48,9 +48,14 @@ Cloudflare Workers Static Assets は `dist/` 全体を配信します。公開�
 
 新しい Mac 版を追加するときは、公証済みの配布 ZIP を `dist/downloads/` に置き、そのファイル名と SHA-256 を一覧に追記します。`dist/index.html` と `dist/en/index.html` のダウンロードリンク、ビルド番号、表示サイズを更新してから上のコマンドを実行します。既存の行を残すと以前の直接リンクも引き続き利用できます。
 
-## JIKA 1.3 のソースと配布ファイル
+## JIKA 1.4.0 のソースと配布ファイル
+
+- [1.4.0](https://github.com/hideden/jika/tree/1.4.0) は iPhone・iPad 版 173 と Mac 版 158 に対応します。公式ダウンロードは [JIKA-1.4.0-build158-macOS.zip](https://jika.hideden.dev/downloads/JIKA-1.4.0-build158-macOS.zip) です。
+- [TURN の設定](https://jika.hideden.dev/docs/#turn)は接続先の Mac だけで行います。[Cloudflare Realtime](https://jika.hideden.dev/docs/#turn-cloudflare)、[カスタムサーバー](https://jika.hideden.dev/docs/#turn-custom)、[接続経路の確認](https://jika.hideden.dev/docs/#turn-check)、[トラブルシューティング](https://jika.hideden.dev/support/#turn)はそれぞれの見出しに直接リンクできます。
+- 登録や接続情報の交換については[交換サーバー](https://jika.hideden.dev/docs/#exchange-server)と[独自交換サーバー](https://jika.hideden.dev/docs/#custom-server)、情報の扱いについては[交換サーバーのポリシー](https://jika.hideden.dev/privacy/#signal)と[TURN のポリシー](https://jika.hideden.dev/privacy/#turn)を参照してください。
+
+### 以前の配布物
 
 - [1.3.0](https://github.com/hideden/jika/tree/1.3.0) は iPhone・iPad 版 172 と Mac 版 156 のソースです。
 - [1.3.1](https://github.com/hideden/jika/tree/1.3.1) は Mac 版 157 のソースです。交換サーバーとの通信が切れたときにアプリが終了することがある問題を修正しました。
-- Mac の公式ダウンロードは `JIKA-1.3.1-build157-macOS.zip` です。以前のリンク `JIKA-1.3.0-build156-macOS.zip` でも修正版 157 を配信しています。両ファイルの SHA-256 が同じなのはこのためです。調査時にはアプリ本体またはログに表示されるビルド番号を確認します。
-- 設定手順のリンクは [交換サーバー](https://jika.hideden.dev/docs/#exchange-server) と [独自交換サーバー](https://jika.hideden.dev/docs/#custom-server) です。アプリからは [プライバシーポリシーの交換サーバーの項目](https://jika.hideden.dev/privacy/#signal) を開けます。
+- `JIKA-1.3.1-build157-macOS.zip` と旧リンクの `JIKA-1.3.0-build156-macOS.zip` は、どちらも修正版 157 を配信しています。両ファイルの SHA-256 が同じなのはこのためです。調査時にはアプリ本体またはログに表示されるビルド番号を確認します。

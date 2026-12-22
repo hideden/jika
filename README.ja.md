@@ -13,7 +13,7 @@ JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです
 
 このリポジトリには、JIKA 1.4.0（macOS ビルド 158、iOS ビルド 173）のソース、[交換サーバー](jika-signaling/)、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
 
-JIKA 1.4.0 では、登録済みの端末からの接続で [TURN 中継](https://jika.hideden.dev/docs/#turn) を使えます。両方の JIKA を更新し、接続先の Mac だけで **設定 → 接続設定 → TURN サーバー** を開きます。Cloudflare Realtime または coturn などのカスタムサーバーに対応します。初期設定はオフです。JIKA は中継先を提供していません。サービスにより通信料がかかります。
+JIKA 1.4.0 では、登録済みの端末からの接続で [TURN 中継](https://jika.hideden.dev/docs/#turn) を使えます。両方の JIKA を更新し、接続先の Mac だけで **設定 → 接続設定 → TURN サーバー** を開きます。Cloudflare Realtime または coturn などのカスタムサーバーに対応します。初期設定はオフです。JIKA は TURN サーバーを提供していません。利用するサービスによっては通信料がかかります。
 
 両方の端末で「設定 → 接続設定 → 交換サーバー」をオンにすると、iCloud やプッシュ通知を使わずに QR コードや招待コードで登録できます。照合コードがすべて一致することを両方で確認してください。交換サーバーは登録や接続のための暗号化した情報を届けます。ターミナルや画面の内容は交換サーバーを通りません。交換サーバーを使わない場合、登録済みの端末は iCloud やプッシュ通知でも接続情報を交換できます。両方が使えるときは iCloud を優先します。 [交換サーバーの使い方](https://jika.hideden.dev/docs/#exchange-server) · [プライバシーポリシー](https://jika.hideden.dev/privacy/#signal)
 

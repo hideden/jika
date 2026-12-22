@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>JIKAの使い方 — 初期設定・機能・トラブル解決</title>
-  <meta name="description" content="JIKA の使い方。iPhone・iPad・Mac の登録と接続、接続診断、ターミナル、画面共有、Mac の音声再生とマイク送信、ファイル転送、ブラウザ、キーボード、困ったときの対処を説明します。">
+  <meta name="description" content="JIKA の使い方。iPhone・iPad・Mac の登録と接続、TURN サーバーの設定、接続診断、ターミナル、画面共有、Mac の音声再生とマイク送信、ファイル転送、ブラウザ、キーボード、困ったときの対処を説明します。">
   <link rel="canonical" href="https://jika.hideden.dev/docs/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/docs/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/docs/">
@@ -43,6 +43,7 @@
         <nav class="help-jumps" aria-label="よく使う項目">
           <a href="#setup">初期設定</a>
           <a href="#connection-test">接続診断</a>
+          <a href="#turn">TURN 設定</a>
           <a href="/support/">困ったとき<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
         </nav>
       </div>
@@ -68,8 +69,14 @@
       </nav>
       <article class="doc">
         <details id="whats-new" class="release" data-search="アップデート 新着 更新履歴">
-          <summary><h2>JIKA 1.3 の新機能と改善</h2></summary>
-          <p><a href="/#download">Mac 版 1.3.1 と iPhone・iPad 版 1.3.0</a> に更新すると、次の機能を使えます。</p>
+          <summary><h2>JIKA 1.4.0 の新機能と改善</h2></summary>
+          <p>新しい接続機能を使うには、<a href="/#download">両方の端末の JIKA を更新</a>してください。</p>
+          <ul>
+            <li><a href="#turn">直結できないときに TURN で中継</a><br>登録済みの Mac から応答は届くのに直結できないとき、Cloudflare Realtime や coturn などを経由して接続できます。設定は接続先の Mac だけで済みます。</li>
+            <li><a href="#turn-check">通信経路を確認</a><br>「接続の詳細」で、直結と TURN 中継のどちらでつながったかがわかります。</li>
+            <li><a href="#connect-methods">接続設定を整理</a><br>iCloud とプッシュ通知の両方で接続情報を交換できる場合は、iCloud を優先します。それぞれのオン・オフは引き続き選べます。</li>
+          </ul>
+          <h4>1.3 で加わった機能</h4>
           <ul>
             <li><a href="#exchange-server">交換サーバーで登録・接続</a><br>iCloud やプッシュ通知が使えないときも、<a href="#setup-qr">QR コード</a>や<a href="#setup-code">招待コード</a>で Mac を登録できます。初期設定の JIKA交換サーバーのほか、自分で運用するサーバーも選べます。</li>
             <li><strong>接続方法を個別に選択</strong><br>交換サーバー、プッシュ通知、iCloud をそれぞれオン・オフできます。登録後に両方の端末でプッシュ通知をオンにすると、次の接続時に自動で設定されます。</li>
@@ -169,8 +176,8 @@
               </table>
             </div>
             <p>初期設定では「交換サーバー」「iCloud」「プッシュ通知」「ゲスト接続」「テザリング時は直結」がオン、「同じWi-Fiでは直結」（Mac では「同じネットワークでは直結」）がオフです。</p>
-            <p><a href="#exchange-server">JIKA交換サーバーで登録・接続する手順</a>と、<a href="#custom-server">独自交換サーバーへの切り替え方</a>を確認できます。サーバーは登録や接続に必要な<a href="/privacy/#signal">暗号化された情報</a>を届けます。画面やターミナルの内容、ファイルは端末間で直接やり取りします。</p>
-            <p>通常はローカルでの直結を優先し、次に交換サーバーを使います。Mac から受領確認も応答も届かなければ、使える iCloud またはプッシュ通知のどちらかで新たに接続を試みます。両方使えるときは「優先する方法」に従います。受領確認後や、Mac が拒否した場合は切り替えません。iCloud では Mac が要求に気づくまで10〜30秒ほどかかることがあります。</p>
+            <p><a href="#exchange-server">JIKA交換サーバーで登録・接続する手順</a>と、<a href="#custom-server">独自交換サーバーへの切り替え方</a>を確認できます。サーバーは登録や接続に必要な<a href="/privacy/#signal">暗号化された情報</a>を届けます。画面やターミナルの内容、ファイルは交換サーバーを通りません。直結できないときに備えて、接続先の Mac で <a href="#turn">TURN 中継</a>を設定できます。</p>
+            <p>通常はローカルでの直結を優先し、次に交換サーバーを使います。Mac から受領確認も応答も届かなければ、使える iCloud またはプッシュ通知のどちらかで新たに接続を試みます。両方が使えるときは iCloud を優先します。受領確認後や、Mac が拒否した場合は切り替えません。iCloud では Mac が要求に気づくまで10〜30秒ほどかかることがあります。</p>
 
             <p>手動でポートを開く必要はありません。インターネット経由の直結が進まない場合、JIKA は対応ルーターに UDP ポートの一時転送を要求することがあります。つながらないときは<a href="#connection-test">接続診断</a>で両方の回線を確認できます。</p>
           </details>
@@ -188,21 +195,63 @@
             </div>
             <p><strong>通知も使う場合</strong>　両方でプッシュ通知がオンで通知先を取得できると、登録の承認後、または登録済みの端末どうしが接続したときに通知先と送信許可を自動で交換します。通知先を招待に含めたくないときは、発行前に Mac 側でプッシュ通知をオフにします。</p>
             <p><strong>新しい招待を読めない場合</strong>　両方を最新版に更新します。旧版との登録には、Mac で交換サーバーをオフにし、両方でプッシュ通知を使える状態にして、新しい QR か招待コードを発行します。</p>
-            <p><strong>待ち受けを止める場合</strong>　Mac の「待ち受けを停止」を選ぶと、今の直接接続は続きます。「待ち受けを開始」で再開できます。「交換サーバー」をオフにすると、この方法で始めた接続も終了します。特定の端末からのアクセスを取り消すには、Mac 側でその端末の登録を解除します。</p>
+            <p><strong>交換サーバーでの待ち受けを止めるには</strong>、Mac の「設定」→「接続設定」で「交換サーバー」をオフにします。この方法で開始した接続も終了します。特定の端末だけのアクセスを取り消すには、Mac でその端末の登録を解除します。</p>
             <p><a href="/privacy/#signal">交換する情報と保存期間</a> · <a href="/support/#exchange">待ち受けや接続がうまくいかないとき</a></p>
           </details>
           <details id="custom-server" data-search="独自交換サーバー URL WSS WebSocket Cloudflare Workers Node.js 公開鍵 利用パス JKS1 設定コード">
             <summary><h3>独自交換サーバーを使う</h3></summary>
-            <p>JIKA の通信手順に対応したサーバーが必要です。自分で用意する場合は、<a href="https://github.com/hideden/jika/tree/1.3.1/jika-signaling">交換サーバーのソースと導入手順</a>を参照してください。Cloudflare Workers と Node.js で動かせます。</p>
+            <p>JIKA の通信手順に対応したサーバーが必要です。自分で用意する場合は、<a href="https://github.com/hideden/jika/tree/1.4.0/jika-signaling">交換サーバーのソースと導入手順</a>を参照してください。Cloudflare Workers と Node.js で動かせます。</p>
             <ol>
               <li>共有する Mac の「設定」→「接続設定」→「交換サーバー」で「独自交換サーバー」を選び、ホスト名または <code>wss://server.example.org/v1/signal</code> の形式で URL を入力します。利用パスは URL に含めません。</li>
-              <li>サーバーが公開鍵で待ち受けを制限する場合は「このサーバー用の公開鍵を表示」で公開鍵を確認し、運営者に登録してもらいます。<a href="https://github.com/hideden/jika/blob/1.3.1/jika-signaling/CLOUDFLARE.md">Cloudflare での設定手順</a>もご覧ください。</li>
+              <li>サーバーが公開鍵で待ち受けを制限する場合は「このサーバー用の公開鍵を表示」で公開鍵を確認し、運営者に登録してもらいます。<a href="https://github.com/hideden/jika/blob/1.4.0/jika-signaling/CLOUDFLARE.md">Cloudflare での設定手順</a>もご覧ください。</li>
               <li>待ち受け用の利用パスが必要な場合だけ、Mac の利用パス欄に入力します。「URLを保存」を選び、Mac の待ち受け状態を確認します。利用パスは招待や設定コードとは別に受け取ってください。</li>
             </ol>
             <p><strong>初めて登録する Mac</strong>　手元の端末でも交換サーバーをオンにして、<a href="#exchange-server">Mac の招待から登録</a>します。招待の URL が端末の既定値と違う場合、確認して登録した URL はその Mac 専用になります。</p>
             <p><strong>すでに登録した Mac</strong>　手元の端末でも「独自交換サーバー」を選び、同じ URL を保存します。Mac の「登録済み端末用のQRと設定コード」を開き、手元の「Macの交換先を追加」で QR を読み取るか、<code>JKS1.</code> から始まる設定コードを貼り付けます。Mac と URL を確認し、必要な場合は利用パスを入力して保存します。</p>
             <p><strong>元に戻す場合</strong>　両方で「JIKA交換サーバー」を選びます。招待時に確認した Mac 専用の設定は既定値を変えても残ります。「独自交換サーバーを使うMac」に残っている場合は、該当する Mac の「−」で交換先の設定を解除します。</p>
-            <p>独自サーバーが応答しなくても JIKA交換サーバーには自動で切り替わりません。iCloud とプッシュ通知を使いたくない場合は、招待を発行する前に両方の端末でこの2つをオフにします。交換サーバーを変えても、画面やファイルの通信には端末どうしの直結が必要です。</p>
+            <p>独自サーバーが応答しなくても JIKA交換サーバーには自動で切り替わりません。iCloud とプッシュ通知を使いたくない場合は、招待を発行する前に両方の端末でこの2つをオフにします。交換サーバーを変えても、画面やファイルはそこを通りません。Mac から応答は届いても直結できないときは、<a href="#turn">TURN の設定</a>を確認してください。</p>
+          </details>
+          <details id="turn" data-search="TURN サーバー 設定 中継 直結できない Cloudflare Realtime coturn eturnal カスタム 共有シークレット 固定ユーザー名 リレー NAT">
+            <summary><h3>直結できないときに TURN サーバーを使う</h3></summary>
+            <p>登録済みの Mac から応答は届くのに、外出先の回線から直結できないときに使えます。JIKA は最初に直結を試し、失敗したときだけ、指定したサーバーを経由して再試行します。画面や音声、ターミナル、ファイルは中継時も端末間で暗号化されます。</p>
+            <div class="note">
+              <p><strong>設定するのは接続先の Mac だけです。</strong>両方の JIKA を <a href="/#download">1.4.0 以降</a>に更新してください。iPhone・iPad や操作する側の Mac にキーを入力する必要はありません。</p>
+              <p>初期設定はオフです。JIKA は TURN サーバーを提供していません。ご自身のアカウントやサーバーを使うため、通信量に応じて料金がかかる場合があります。</p>
+            </div>
+            <h4>接続先の Mac で準備する</h4>
+            <ol>
+              <li>初めて使う端末は、先に <a href="#setup">Mac を登録</a>します。登録済みなら再登録は不要です。</li>
+              <li>Mac で JIKA の<strong>「設定」→「接続設定」→「TURN サーバー」</strong>を開き、<strong>「直結できない場合に中継する」</strong>をオンにします。</li>
+              <li>初回は設定画面が開きます。「サービス」で <a href="#turn-cloudflare">Cloudflare</a> か <a href="#turn-custom">カスタム</a> を選び、次のどちらかの手順に進みます。</li>
+            </ol>
+            <h4 id="turn-cloudflare">Cloudflare Realtime を使う場合</h4>
+            <ol>
+              <li>「Cloudflare の TURN 設定を開く」を押し、<a href="https://dash.cloudflare.com/?to=/:account/realtime/turn">Cloudflare の管理画面</a>でアカウントを選びます。「Realtime」→「TURN Server」で、初回は案内に従って利用を有効にします。<a href="https://developers.cloudflare.com/realtime/sfu/platform/pricing/">料金と無料枠</a>もご確認ください。</li>
+              <li>JIKA 用の <a href="https://developers.cloudflare.com/realtime/turn/generate-credentials/">TURN キーを作成</a>します。Secret は作成時にしか表示されないため、入力が終わるまで画面を閉じないでください。</li>
+              <li>JIKA の「TURN Key ID」にキーの ID、「TURN Key Secret」にそのキーの Secret を貼り付けて、<strong>「保存して有効にする」</strong>を押します。</li>
+            </ol>
+            <p>この設定だけで Mac が期限付きの認証情報を取得します。Cloudflare の汎用 API トークン、追加の Worker、独自ドメインは不要です。</p>
+            <h4 id="turn-custom">coturn などのカスタムサーバーを使う場合</h4>
+            <ol>
+              <li>「サービス」で「カスタム」を選び、「TURN URL」にサーバーのアドレスを入力します。同じ認証情報で使える URL を、改行または空白で区切って最大8件まで指定できます。
+                <p>次の例の <code>t.test</code> とポート番号を実際の値に置き換え、サーバーが対応する行だけを使います。</p>
+                <pre><code>turn:t.test:3478?transport=udp
+turn:t.test:3478?transport=tcp
+turns:t.test:5349?transport=tcp</code></pre>
+              </li>
+              <li>サーバーの設定に合わせて「認証方式」を選びます。
+                <ul>
+                  <li><strong>共有シークレット</strong>　coturn や eturnal の TURN REST 認証で使います。coturn では <code>use-auth-secret</code> を有効にし、<code>static-auth-secret</code> と同じ値を JIKA に入力します。Mac が端末ごとに期限付きの認証情報を発行するため、Mac とサーバーの時計を合わせてください。</li>
+                  <li><strong>固定ユーザー名とパスワード</strong>　サーバー管理者から受け取ったユーザー名とパスワードを入力します。この情報で認証するのは接続先の Mac だけです。操作する端末から中継先への UDP 通信が必要です。操作する端末が NAT の内側にある場合は、その端末から STUN サーバーにも通信できる回線を使ってください。</li>
+                </ul>
+              </li>
+              <li><strong>「保存して有効にする」</strong>を押します。</li>
+            </ol>
+            <h4 id="turn-check">実際の接続経路を確認する</h4>
+            <p>手元の端末から登録済みの Mac にいつもどおり接続し、「接続の詳細」を開きます。中継時は<strong>「TURN 中継」</strong>と表示されます。直結できる回線では、設定後も直結します。中継サービスの請求対象となる通信量は、サービス側の管理画面で確認してください。</p>
+            <p><strong>交換サーバーをオフにしている場合</strong>も、iCloud またはプッシュ通知で接続情報を交換できれば TURN を使えます。Mac が応答しない場合や接続を拒否した場合は中継に進みません。初回登録、ゲスト接続、同じネットワークやテザリングでの直結も対象外です。</p>
+            <p>設定済みの Mac では「設定を編集…」で変更できます。スイッチをオフにすると設定を残したまま次回から中継を止められます。「削除」を選ぶと Mac のキーチェーンから認証情報も削除されます。発行済みの一時認証情報は発行から24時間有効です。</p>
+            <p><a href="/support/#turn">TURN でつながらないとき</a> · <a href="/privacy/#turn">中継先に伝わる情報と認証情報の扱い</a></p>
           </details>
           <details id="hotspot" data-search="テザリング インターネット共有">
             <summary><h3>テザリングで直結する</h3></summary>
@@ -508,7 +557,7 @@ jika list</code></pre>
           <details id="data-safety">
             <summary><h3>通信・端末の認証・画面共有の保護</h3></summary>
             <ul>
-              <li><strong>端末どうしで直接、暗号化して通信します。</strong>ターミナルの入出力、画面の映像と音声、共有したマイクの音声、キー入力、ファイル、Mac 経由のブラウザの通信は、接続中の端末どうしが暗号化された接続で直接やり取りします。開発者のサーバーはこれらのデータを受け取らず、中継もしません。</li>
+              <li><strong>端末間で暗号化します。</strong>ターミナルの入出力、画面の映像や音声、共有したマイクの音声、キー入力、ファイル、Mac 経由のブラウザ通信は端末間で暗号化され、開発者のサーバーを通りません。TURN を使うと、<a href="/privacy/#turn">中継先には IP アドレスや通信量などが伝わります</a>。</li>
               <li><strong>相手を確かめてから登録します。</strong>交換サーバーを使うときは QR コードを読み取った場合も、Mac と URL を確認し、照合コードを両方の画面で見比べます。登録後は保存した相手の鍵で、接続のたびに相手を確かめます。</li>
               <li><strong>許可は端末ごと・機能ごとです。</strong>登録直後はすべてオフです。「強制切断」「登録を解除」はいつでも使えます。Mac のメニューバーのアイコンからも、「この端末を切断」「すべての接続を切断」を選べます。接続中は、メニューバーのアイコンが緑色になります。</li>
               <li><strong>共有画面から JIKA を守ります。</strong>Mac の「設定」→「画面共有」で「画面共有からJIKAの操作を禁止」をオンにすると、共有画面上の JIKA は閲覧専用になります（ほかのアプリは操作できます）。</li>
@@ -526,7 +575,7 @@ jika list</code></pre>
               <li>同じ Apple Account の Mac が表示されないときは、Mac で JIKA を開いてから、iPhone で一覧を更新します。</li>
               <li>交換サーバーを使う場合は、共有する Mac で<a href="/support/#exchange">待ち受けの状態と交換先</a>を確認します。</li>
               <li>iCloud では Mac が気づくまで10〜30秒ほどかかることがあります。プッシュ通知は、Apple 側の都合で届くのが遅れることがあります。</li>
-              <li>接続には、中継サーバーを使わずに端末どうしを直接つなぎます。ネットワークやファイアウォールが直接の通信を許さない場合は接続できません。その場合は、<a href="#hotspot">テザリングでの直結</a>や<a href="#lan">同じネットワークでの直結</a>を試してください。</li>
+              <li>Mac から応答は届いても直結できないときは、<a href="#hotspot">テザリング</a>や<a href="#lan">同じネットワークでの直結</a>のほか、<a href="#turn">ご自身の TURN サーバーでの中継</a>を試せます。すでに設定済みの場合は、<a href="/support/#turn">TURN の確認項目</a>をご覧ください。</li>
               <li>JIKA の更新を求めるメッセージが表示されたときは、表示された側の端末の JIKA を最新版にします。「両方の端末でJIKAを更新し、Macの新しい登録QRまたは招待コードでもう一度登録してください。」と表示されたときは、そのとおりに登録し直します。</li>
             </ul>
           </details>
@@ -595,7 +644,7 @@ jika list</code></pre>
           <p><a href="/support/">症状別のサポート</a>で解決しないときは、<a href="https://discord.gg/way3w8HHer">Discordで質問</a>するか、<a href="https://github.com/hideden/jika/issues">GitHub Issuesで不具合や要望を報告</a>できます。<a href="/support/#report">報告用のテンプレート</a>もご利用ください。</p>
           <p>公開ソースを使って自分で調べる場合は、<a href="/support/#ask">Claude CodeやCodexへの依頼例</a>があります。</p>
         </section>
-        <p class="updated">2026年12月21日 更新</p>
+        <p class="updated">2026年12月22日 更新</p>
       </article>
     </div>
   </main>

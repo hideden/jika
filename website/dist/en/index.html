@@ -44,11 +44,11 @@
     <section class="hero" aria-labelledby="hero-title">
       <div class="wrap hero-inner">
         <div class="hero-copy">
-          <a id="whats-new" class="new-link" href="/en/docs/#whats-new"><span>JIKA 1.3</span>New ways to connect<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+          <a id="whats-new" class="new-link" href="/en/docs/#whats-new"><span>JIKA 1.4.0</span>Optional TURN relay<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
           <h1 id="hero-title">Your Mac, from<br><em>iPhone or iPad.</em></h1>
           <p class="hero-lead">Pick up where you left off. Use the terminal and desktop on your Mac from an iPhone, iPad or another Mac.</p>
           <div class="hero-actions">
-            <a class="button mac-action" href="/downloads/JIKA-1.3.1-build157-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
+            <a class="button mac-action" href="/downloads/JIKA-1.4.0-build158-macOS.zip" download><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg><span class="desktop-label">Download for Mac</span><span class="compact-label">Get for Mac</span></a>
             <a class="button ios-action" href="https://apps.apple.com/app/id6839673618?uo=4"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span class="desktop-label">Get on the App Store</span><span class="compact-label">App Store</span></a>
           </div>
         </div>
@@ -200,7 +200,7 @@
       </div>
     </section>
     <section id="connection" class="connections"><div class="wrap">
-        <div class="chapter"><span>Connections</span><h2>Your devices connect directly, at home or away.</h2></div>
+        <div class="chapter"><span>Connections</span><h2>Encrypted at home and on the go.</h2></div>
         <div class="route-grid">
           <article id="local-route" class="route local">
             <p class="route-place">Registered home LAN</p>
@@ -211,10 +211,10 @@
           </article>
           <article id="remote-route" class="route remote">
             <p class="route-place">Away from home</p>
-            <h3>Reach your Mac from outside.</h3>
+            <h3>Connect directly or use your own relay.</h3>
             <div class="path" aria-hidden="true"><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg></span><span>iPhone</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#globe"/></svg></span><span>Internet</span></span><span class="wire"></span><span class="node"><span class="node-icon"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg></span><span>Mac</span></span></div>
-            <p class="route-text">You don’t need to set up port forwarding manually. Screen updates, keystrokes, terminal output and files travel directly between your devices over an encrypted connection. No relay server carries that data.</p>
-            <a class="route-link" href="/en/docs/#connection-test">Troubleshoot with Connection Test<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+            <p class="route-text">No manual port forwarding is needed. If a paired device can’t connect directly, JIKA can use a TURN server you set up on your Mac. Your screen, keystrokes, terminal output and files stay encrypted end to end.</p>
+            <a class="route-link" href="/en/docs/#turn">Set up a TURN relay<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
           </article>
         </div>
         <section class="security" id="security" aria-labelledby="security-title">
@@ -263,16 +263,17 @@
     </div></section>
     <section id="download" class="download"><div class="wrap download-layout">
         <div><h2 class="section-title">Get JIKA for free.</h2>
-          <p class="download-copy">No JIKA account, ads or tracking. All features are free.</p>
+          <p class="download-copy">All JIKA features are free. No JIKA account, ads or tracking. If you enable TURN, your provider may charge for relayed traffic.</p>
           <div class="text-links">
-            <a class="text-link" href="/en/docs/#whats-new">What’s new in 1.3<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+            <a class="text-link" href="/en/docs/#whats-new">What’s new in 1.4.0<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
+            <a class="text-link" href="/en/docs/#connection-test">Run a connection test<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
             <a class="text-link" href="/en/nat/">Compare test codes<svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
             <a class="source-link" href="https://github.com/hideden/jika"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#code"/></svg>Read the source on GitHub</a>
           </div>
         </div>
         <div class="downloads">
-          <a class="download-item" href="/downloads/JIKA-1.3.1-build157-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>Download for macOS</strong><small>macOS 14 or later · 1.3.1 (157) · 10.5 MB ZIP</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
-          <a class="download-item" href="https://apps.apple.com/app/id6839673618?uo=4"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>Get JIKA for iPhone and iPad on the App Store</strong><small>iOS 17+ or iPadOS 17+ · 1.3.0</small></span></a>
+          <a class="download-item" href="/downloads/JIKA-1.4.0-build158-macOS.zip" download><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#laptop"/></svg><span><strong>Download for macOS</strong><small>macOS 14 or later · 1.4.0 (158) · 10.7 MB ZIP</small></span><svg class="icon end-icon" aria-hidden="true"><use href="/assets/icons.svg#download"/></svg></a>
+          <a class="download-item" href="https://apps.apple.com/app/id6839673618?uo=4"><svg class="platform-icon" aria-hidden="true"><use href="/assets/icons.svg#phone"/></svg><span><strong>Get JIKA for iPhone and iPad on the App Store</strong><small>iOS 17+ or iPadOS 17+ · 1.4.0</small></span></a>
         </div>
     </div></section>
   </main>

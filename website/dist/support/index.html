@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101a16">
   <title>サポート — JIKA</title>
-  <meta name="description" content="Macにつながらない、画面が映らない、マイクが使えないときの対処方法。接続診断の手順、Discordでの質問、GitHubでの不具合報告、デバッグログの保存方法を案内します。">
+  <meta name="description" content="Macにつながらない、画面が映らない、マイクが使えないときの対処方法。接続診断や TURN 中継の確認手順、Discordでの質問、GitHubでの不具合報告、デバッグログの保存方法を案内します。">
   <link rel="canonical" href="https://jika.hideden.dev/support/">
   <link rel="alternate" hreflang="ja" href="https://jika.hideden.dev/support/">
   <link rel="alternate" hreflang="en" href="https://jika.hideden.dev/en/support/">
@@ -56,11 +56,23 @@
           <details id="exchange" data-search="交換サーバー 接続できない 待ち受け 利用パス 独自 URL">
             <summary><h3>交換サーバーで接続できない</h3></summary>
             <ol>
-              <li>JIKA の Mac 版を <a href="/#download">1.3.1 以降</a>に更新し、Mac を起こして JIKA を開きます。両方の「設定」→「接続設定」で「交換サーバー」をオンにします。</li>
-              <li>Mac の「このMacの待ち受け」を確認します。停止中は「待ち受けを開始」を選び、エラーが出ているときは原因を確認して「再接続」を選びます。「接続要求を待ち受け中」になったら、手元の端末から<a href="/docs/#exchange-server">「交換サーバーで接続」</a>を試します。</li>
+              <li>JIKA の Mac 版を <a href="/#download">1.4.0 以降</a>に更新し、Mac を起こして JIKA を開きます。両方の「設定」→「接続設定」で「交換サーバー」をオンにします。</li>
+              <li>Mac の「このMacの待ち受け」を確認します。エラーが出ているときは原因を確認して「再接続」を選びます。「接続要求を待ち受け中」になったら、手元の端末から<a href="/docs/#exchange-server">「交換サーバーで接続」</a>を試します。</li>
               <li>独自サーバーを使う場合は、両方の URL、Mac 用の公開鍵の許可、利用パスの期限を確認します。サーバーを変えた場合は、手元の端末に残る<a href="/docs/#custom-server">Mac 専用の交換先</a>も確認してください。</li>
-              <li>「Macが要求を受領」と表示された後で止まる場合は、Mac 側の応答とアクセス許可を確認します。交換サーバーに届いても、回線が直結に対応しないと通信できません。両方で<a href="#connection-test">接続診断</a>を試してください。</li>
+              <li>「Macが要求を受領」と表示された後で止まったら、Mac 側の応答とアクセス許可を確認します。Mac から応答は届くのに直結できないときは、両方で<a href="#connection-test">接続診断</a>を行うか、<a href="#turn">TURN の設定</a>を確認してください。</li>
             </ol>
+          </details>
+          <details id="turn" data-search="TURN 中継 リレー Cloudflare coturn 認証 直結できない">
+            <summary><h3>TURN を設定してもつながらない、または中継にならない</h3></summary>
+            <p>両方の JIKA が 1.4.0 以降か、接続先の Mac で<a href="/docs/#turn">「直結できない場合に中継する」</a>がオンかを確認します。変更は次回の接続から反映されます。</p>
+            <ul>
+              <li><strong>直結でつながる</strong>　正常です。JIKA は直結を優先します。<a href="/docs/#turn-check">「接続の詳細」</a>に「TURN 中継」と表示されたときだけ、中継を使っています。</li>
+              <li><strong>Mac から応答がない</strong>　TURN には先に接続情報の交換が必要です。Mac を起こし、JIKA を開きます。交換サーバーがオフで、iCloud やプッシュ通知でも応答が届かない場合は、両方で<a href="#exchange">交換サーバー</a>をオンにして「交換サーバーで接続」を試します。未登録の端末やゲストは TURN を使えません。</li>
+              <li><strong>Cloudflare で認証できない</strong>　Mac の「設定を編集…」で、同じ <a href="/docs/#turn-cloudflare">TURN キー</a>の ID と Secret を入力したか確認します。Secret を紛失したときは新しいキーを作成します。</li>
+              <li><strong>中継アドレスを取得できない</strong>　<a href="/docs/#turn-custom">カスタムサーバー</a>のホスト名、ポート、通信方式、認証方式を確認します。共有シークレット方式では Mac とサーバーの時刻を合わせます。固定ユーザー名とパスワードの場合は、手元の端末から中継先へ UDP 通信が必要です。</li>
+              <li><strong>長時間の接続後に切れた</strong>　Cloudflare と共有シークレット方式の一時認証情報は発行から24時間で期限が切れます。接続し直して新しい認証情報を取得してください。</li>
+            </ul>
+            <p>サポートへの連絡には表示されたエラーとサービス名だけを添え、キー、シークレット、パスワードは送らないでください。<a href="/privacy/#turn">中継先に伝わる情報</a></p>
           </details>
           <details id="pairing">
             <summary><h3>登録ボタンが押せない・照合コードが違う</h3></summary>
@@ -149,7 +161,7 @@ Exported: 2026-12-15T23:36:00+09:00</code></pre>
             <div class="prompt" id="ask-prompt">
               <span class="label">依頼文（質問）</span>
               <button class="copy" type="button" data-copy="ask-text">コピー</button>
-              <pre><code id="ask-text">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac に直接つなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、公開ソースに基づいて次の質問に答えてください。
+              <pre><code id="ask-text">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac につなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、公開ソースに基づいて次の質問に答えてください。
 
 質問：<span class="slot" id="question">（ここに聞きたいことを書く）</span>
 
@@ -170,7 +182,7 @@ Exported: 2026-12-15T23:36:00+09:00</code></pre>
               </ul>
               <h4>仕組み</h4>
               <ul>
-                <li><button class="ask" type="button">iPhone と Mac はどうやって直接つながる？ 中継サーバーは本当に使っていない？</button></li>
+                <li><button class="ask" type="button">どんなときに TURN 中継に切り替わる？ 中継先には何が見える？</button></li>
                 <li><button class="ask" type="button">交換サーバー、iCloud、プッシュ通知を使うとき、それぞれ何がどこに送られる？</button></li>
               </ul>
               <h4>安全性</h4>
@@ -198,7 +210,7 @@ Exported: 2026-12-15T23:36:00+09:00</code></pre>
             <div class="prompt">
               <span class="label">依頼文（不具合調査）</span>
               <button class="copy" type="button" data-copy="trouble-text">コピー</button>
-              <pre><code id="trouble-text">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac に直接つなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、公開ソースに基づいて、私の環境で起きている問題の原因を調べ、私ができる対処を教えてください。
+              <pre><code id="trouble-text">https://github.com/hideden/jika は、iPhone・iPad や別の Mac から Mac につなぐアプリ「JIKA」のソースコードです。このリポジトリを読んで（できる環境なら clone して）、公開ソースに基づいて、私の環境で起きている問題の原因を調べ、私ができる対処を教えてください。
 
 ■ デバッグログ
 （添付したファイル、またはファイルのパス。どの端末のログかは、各ファイル先頭の OS の行で分かります）
@@ -208,16 +220,17 @@ Exported: 2026-12-15T23:36:00+09:00</code></pre>
 - 実際に起きたこと（表示されたメッセージなど）：
 - 起きた時刻（現地時刻とタイムゾーン）：
 - 使った接続方法：JIKA交換サーバー ／ 独自交換サーバー ／ iCloud ／ プッシュ通知 ／ テザリングで直結 ／ 同じ Wi-Fi で直結 ／ ゲスト接続 ／ わからない
+- 「接続の詳細」の表示（直結 ／ TURN 中継 ／ わからない）。認証情報は書かないでください。
 - それぞれの端末のネットワーク：（例：iPhone はモバイル回線、Mac は自宅の Wi-Fi）
 - 起きる頻度：毎回 ／ ときどき ／ 1回だけ
 - すでに試したこと：
 
 ■ 調べ方
 1. 最初に README.ja.md の「リポジトリの構成」「接続まわりのコード」「デバッグログの読み方」を読んでください。
-2. ログ先頭の App の行でバージョンとビルド番号を確認してください。hideden/jika で、1.3.1（Mac 157）はコミット 405882d、1.3.0（Mac 156、iOS 172）はコミット 42c0d17、1.2.0（Mac 155、iOS 171）はコミット 0444f57、1.1.1（Mac 150、iOS 167）はコミット 93a63fa、1.1.0（Mac 149、iOS 165）はコミット 2d55bce を参照してください。それ以外は mac/Configuration/App.xcconfig または ios/Configuration/Version.xcconfig の履歴で該当する版を調べ、一致する版が見つからない場合は明記してください。
+2. ログ先頭の App の行でバージョンとビルド番号を確認してください。hideden/jika で、1.4.0（Mac 158、iOS 173）はコミット 44fc11c、1.3.1（Mac 157）はコミット 405882d、1.3.0（Mac 156、iOS 172）はコミット 42c0d17、1.2.0（Mac 155、iOS 171）はコミット 0444f57、1.1.1（Mac 150、iOS 167）はコミット 93a63fa、1.1.0（Mac 149、iOS 165）はコミット 2d55bce を参照してください。それ以外は mac/Configuration/App.xcconfig または ios/Configuration/Version.xcconfig の履歴で該当する版を調べ、一致する版が見つからない場合は明記してください。
 3. ログの各時刻に付いた時差を読み、端末どうしの時刻をそろえてください。末尾が Z の場合は UTC です。問題が起きた時刻の前後の行を探し、イベント名でソースを検索して、その行を記録しているコードを読んでください。
 4. 両方の端末のログがある場合は、session= の値で突き合わせ、どちらの端末のどの段階で止まったかを特定してください。
-5. 交換サーバーでは、受領確認が届いたか、別の接続方法に切り替わったか、直接接続のどの段階で止まったかを分けてください。
+5. 要求の受領と応答、直結の失敗、TURN での再試行のどこで止まったかを分けてください。TURN の認証情報は求めないでください。
 
 ■ 答えてほしいこと
 - 原因：根拠になるログの行と、ソースのファイル名・行番号を添えて
@@ -231,16 +244,16 @@ Exported: 2026-12-15T23:36:00+09:00</code></pre>
           <details id="privacy">
             <summary><h3>ログを共有する前に</h3></summary>
             <p>デバッグログには日時、接続の経過、IPアドレス、接続情報（SDPやICEの候補）、アプリとOSのバージョンなどが含まれます。ログは、自分で保存・共有したときだけ端末の外に出ます。</p>
-            <p>AIにログを渡すと、そのサービスにデータが送られます。データの取り扱いを確認し、必要な行だけを選び、個人情報やIPアドレスを伏せてください。招待コード、交換先の設定コード、利用パス、秘密鍵は送らないでください。ログ全文は公開しないでください。<a href="/privacy/">プライバシーポリシー</a></p>
+            <p>AIにログを渡すと、そのサービスにデータが送られます。データの取り扱いを確認し、必要な行だけを選び、個人情報やIPアドレスを伏せてください。招待コード、交換先の設定コード、利用パス、TURN の認証情報、秘密鍵は送らないでください。ログ全文は公開しないでください。<a href="/privacy/">プライバシーポリシー</a></p>
           </details>
         </section>
-        <p class="updated">2026年12月21日 更新</p>
+        <p class="updated">2026年12月22日 更新</p>
       </article>
       <aside class="doc contact" id="report" aria-labelledby="contact-title">
         <h2 id="contact-title">お問い合わせ</h2>
         <a class="contact-link" href="https://discord.gg/way3w8HHer"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#chat"/></svg><span><strong>Discord</strong><small>使い方の質問・相談</small></span><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
         <a class="contact-link" href="https://github.com/hideden/jika/issues"><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#report"/></svg><span><strong>GitHub Issues</strong><small>不具合の報告・機能の要望</small></span><svg class="icon" aria-hidden="true"><use href="/assets/icons.svg#arrow"/></svg></a>
-        <p>端末名やIPアドレス、招待コード、設定コード、利用パス、ログ全文などは投稿しないでください。</p>
+        <p>端末名やIPアドレス、招待コード、設定コード、利用パス、TURN の認証情報、ログ全文などは投稿しないでください。</p>
         <details id="report-template">
           <summary><h3>報告用テンプレート</h3></summary>
           <div class="prompt">
@@ -250,6 +263,7 @@ Exported: 2026-12-15T23:36:00+09:00</code></pre>
 ・手元の機種、OS、JIKAのバージョン
 ・接続先のMac、OS、JIKAのバージョン
 ・接続方法と回線（交換サーバーは標準・独自の別と待ち受け状態）
+・直結か TURN 中継か（わかる場合）
 ・発生した日時と頻度
 ・試したこと</code></pre>
           </div>
