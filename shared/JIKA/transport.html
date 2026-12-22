@@ -68,6 +68,7 @@
     const maxMessageBytes = 2048;
     const textEncoder = new TextEncoder();
     const directTypes = ["host", "srflx", "prflx"];
+    const supportsType = (type, allowRelay) => directTypes.includes(type) || (allowRelay && type === "relay");
     const routeRecoveryMilliseconds = 30000;
     const finalRouteProbeMilliseconds = 2000;
     const iceStates = ["new", "checking", "connected", "completed", "disconnected", "failed", "closed"];
@@ -83,6 +84,9 @@
             const message = {
                 token: session.token, event, value, screenID: session.registeredScreenID || "", networkInterrupted
             };
+            if (event === "failed" && networkInterrupted && awaitingDirectICE(session)) {
+                message.initialICEFailed = true;
+            }
             if (event === "guestControlGrant") {
                 message.clipboard = !!value && session.clipboardSupported === true;
                 message.definitionInput = !!value && session.guestDefinitionInput === true;
@@ -124,7 +128,9 @@
             const value = [event, "mode=" + session.mode, "role=" + session.role, "ice=" + ice, "gathering=" + gathering,
                 "pc=" + (connectionState || "unknown"), "signaling=" + (signalingState || "unknown"), ...fields].join(" ");
             const message = {token: session.token, event: "iceDiagnostic", value};
-            if (typeof detail === "string") message.detail = detail;
+            // TURN URLs and error details can include server metadata. Only
+            // report states and counts during an authorized relay attempt.
+            if (!session.turn && typeof detail === "string") message.detail = detail;
             window.webkit.messageHandlers.peerEvents.postMessage(message);
         } catch {
             // Diagnostics must not affect negotiation.
@@ -171,12 +177,13 @@
     function iceDescriptionDiagnostic(session, description, sdp, deferred = false) {
         if (typeof sdp !== "string") return;
         const counts = {host: 0, srflx: 0, prflx: 0, ipv4: 0, ipv6: 0, mdns: 0, unknown: 0};
+        if (session.turn) counts.relay = 0;
         const lines = sdp.split(/\r?\n/);
         for (const line of lines) {
             if (!line.startsWith("a=candidate:")) continue;
             const fields = line.trim().split(/\s+/);
             const type = fields[7]?.toLowerCase();
-            if (!directTypes.includes(type)) continue;
+            if (!supportsType(type, session.turn)) continue;
             counts[type]++;
             counts[iceAddressKind(fields[4])]++;
         }
@@ -246,6 +253,7 @@
         active = null;
         finishRouteRecovery(session);
         clearTimeout(session.expiry);
+        clearTimeout(session.turnFallbackTimer);
         clearTimeout(session.screenOpenTimeout);
         clearTimeout(session.keyframeRequestTimer);
         clearInterval(session.monitor);
@@ -274,6 +282,14 @@
     function indicatesAuthenticationFailure(snapshot) {
         return snapshot?.detail === "dtls-failure" || snapshot?.detail === "fingerprint-failure" ||
             snapshot?.rx !== undefined || snapshot?.tx !== undefined;
+    }
+
+    // A DataChannel error by itself is not permission to contact a relay.
+    // This timer exists only after a verified, TURN-capable, full direct Answer.
+    function awaitingDirectICE(session) {
+        return session.turnFallbackTimer !== undefined && !session.route && !session.recovery &&
+            !["connected", "completed", "closed"].includes(session.pc.iceConnectionState) &&
+            session.pc.sctp?.transport?.state !== "failed" && !indicatesAuthenticationFailure(session.guestDTLSError);
     }
 
     function deadline(session, delay, reason) {
@@ -334,7 +350,22 @@
         session.recovery = recovery;
     }
 
-    function openSession(token, stunURL, mode, role) {
+    function turnPeer(server) {
+        if (!server || !Array.isArray(server.urls) || !server.urls.length || server.urls.length > 8 ||
+            !server.urls.every(url => typeof url === "string" && url.length <= 320 &&
+                /^turns?:(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]{1,5})?(?:\?transport=(?:tcp|udp))?$/.test(url)) ||
+            ![server.username, server.credential].every(v => typeof v === "string" && v.length > 0 && v.length <= 256)) {
+            throw Error("turn.error.credentials");
+        }
+        try {
+            return new RTCPeerConnection({
+                iceServers: [{urls: server.urls, username: server.username, credential: server.credential}],
+                bundlePolicy: "max-bundle"
+            });
+        } catch { throw Error("turn.error.server"); }
+    }
+
+    function openSession(token, stunURL, mode, role, turn, turnServer) {
         if (token < latestToken) throw Error("transport.connection.changed");
         latestToken = token;
         dispose(active);
@@ -342,12 +373,12 @@
         if (stunURL && !/^stun:(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::[0-9]{1,5})?$/.test(stunURL)) {
             throw Error("transport.address.lookup.invalid");
         }
-        const pc = new RTCPeerConnection({
+        const pc = turnServer ? turnPeer(turnServer) : new RTCPeerConnection({
             iceServers: stunURL ? [{ urls: stunURL }] : [],
             bundlePolicy: "max-bundle"
         });
         const session = {
-            pc, token, usesSTUN: Boolean(stunURL), mode, role,
+            pc, token, usesSTUN: Boolean(stunURL), mode, role, turn, localTURN: Boolean(turnServer),
             payloadBytes: { bytesSent: 0, bytesReceived: 0 },
             channel: null, route: "", pending: [], checking: false, routeGeneration: 0, recovery: null,
             guestVideoSequence: 0, guestVideoNeedsKeyframe: true,
@@ -359,12 +390,16 @@
             takeNameCredit: packetBudget(6, 0.5)
         };
         active = session;
-        if (stunURL && window.webkit?.messageHandlers?.gatewayMapping) {
+        if (!turn && stunURL && window.webkit?.messageHandlers?.gatewayMapping) {
             session.gateway = {};
             pc.addEventListener("iceconnectionstatechange", () => checkGatewayFallback(session));
         }
         pc.oniceconnectionstatechange = () => {
             if (active !== session) return;
+            if (["connected", "completed"].includes(pc.iceConnectionState)) {
+                clearTimeout(session.turnFallbackTimer);
+                session.turnFallbackTimer = undefined;
+            }
             iceDiagnostic(session, "ice.state");
             void captureICEStats(session, "ice-state");
         };
@@ -385,7 +420,7 @@
             }, null, 2) : "End of local candidates");
             const username = candidate?.usernameFragment;
             if (!username || username.length > 256 || !candidate.candidate) return;
-            const records = readSignaledCandidates("a=ice-ufrag:" + username + "\r\na=" + candidate.candidate);
+            const records = readSignaledCandidates("a=ice-ufrag:" + username + "\r\na=" + candidate.candidate, session.localTURN);
             if (!records?.candidates.length) return;
             if (!session.gatheredLocal || session.gatheredLocal.username !== username) session.gatheredLocal = {username, candidates:[]};
             if (session.gatheredLocal.candidates.length < 64) session.gatheredLocal.candidates.push(records.candidates[0]);
@@ -397,12 +432,15 @@
             if ((pc.connectionState === "failed" || pc.connectionState === "disconnected") && tryFailedGatewayICE(session)) return;
             if (pc.connectionState === "failed") {
                 guestDiagnostic(session, "peer.failed");
-                const reason = "transport.udp.connection.failed";
+                const reason = session.turn ? "turn.error.connection" : "transport.udp.connection.failed";
                 fail(session, guestRTCErrorMessage(reason, session.guestDTLSError),
                      pc.iceConnectionState === "failed" && !indicatesAuthenticationFailure(session.guestDTLSError));
             }
             if (pc.connectionState === "disconnected" && (session.route || session.recovery)) {
                 pauseRoute(session);
+            } else if (pc.connectionState === "disconnected" && awaitingDirectICE(session)) {
+                // ICE may still recover before the full direct deadline.
+                return;
             } else if (pc.connectionState === "disconnected" || pc.connectionState === "closed") {
                 void captureICEStats(session, pc.connectionState);
                 guestDiagnostic(session, "peer.disconnected");
@@ -531,7 +569,7 @@
 
     // The authenticated incremental exchange may start before any UDP candidate exists.
     // All other transports still require a data-only SDP with at least one usable address.
-    function directSDP(sdp, isLocal, allowEmpty = false) {
+    function checkedSDP(sdp, isLocal, allowEmpty = false, allowRelay = false) {
         if (typeof sdp !== "string" || sdp.length > 65536 || sdp.includes("\0")) throw Error("transport.sdp.format.invalid");
         const lines = sdp.trimEnd().split(/\r?\n/);
         const media = lines.filter(line => line.startsWith("m="));
@@ -545,7 +583,7 @@
             if (line.startsWith("a=candidate:")) {
                 const fields = line.trim().split(/\s+/);
                 const usable = fields[1] === "1" && fields[2]?.toLowerCase() === "udp" &&
-                    fields[6]?.toLowerCase() === "typ" && directTypes.includes(fields[7]?.toLowerCase());
+                    fields[6]?.toLowerCase() === "typ" && supportsType(fields[7]?.toLowerCase(), allowRelay);
                 if (!usable) {
                     if (!isLocal) throw Error("transport.udp.candidate.unsupported");
                     continue;
@@ -576,7 +614,7 @@
 
     function initialDescription(session) {
         const exchange = session.incremental;
-        const local = directSDP(session.pc.localDescription.sdp, true, true);
+        const local = checkedSDP(session.pc.localDescription.sdp, true, true);
         if (!iceUsername(local)) throw Error("transport.sdp.format.invalid");
         const lines = candidateLines(local);
         // Prefer the previously working type only if it is already present.
@@ -598,7 +636,11 @@
 
     function receivedDescription(session, sdp) {
         const exchange = session.incremental;
-        const checked = directSDP(sdp, false, !!exchange);
+        const checked = checkedSDP(sdp, false, !!exchange, session.turn);
+        if (session.turn && session.role === "offer" &&
+            !readSignaledCandidates(checked, true)?.candidates.some(c => c.type === "relay")) {
+            throw Error("turn.error.allocation");
+        }
         const fields = checked.split("\r\n").filter(line => line.startsWith("a=x-jika-trickle"));
         if (!exchange) {
             if (fields.length) throw Error("transport.sdp.format.invalid");
@@ -622,7 +664,7 @@
         const e = session.incremental, pc = session.pc;
         if (!e || e.localDone || e.waiting || ++e.batches > 16) throw Error("transport.connection.inactive");
         const ready = () => pc.iceGatheringState === "complete" || Date.now() >= e.expires ||
-            candidateLines(directSDP(pc.localDescription.sdp, true, true)).some(line => !e.sent.has(line));
+            candidateLines(checkedSDP(pc.localDescription.sdp, true, true)).some(line => !e.sent.has(line));
         while (!ready()) {
             await new Promise((resolve, reject) => {
                 let timer;
@@ -648,7 +690,7 @@
             });
             if (active !== session) throw Error("transport.connection.ended");
         }
-        const local = directSDP(pc.localDescription.sdp, true, true);
+        const local = checkedSDP(pc.localDescription.sdp, true, true);
         const ufrag = iceUsername(local), candidates = [];
         if (!ufrag || ufrag !== session.localCandidates.username) throw Error("transport.connection.changed");
         let used = 0, more = false;
@@ -718,7 +760,7 @@
         session.preparedSignal = false;
         await gather(session, false);
         if (active !== session) throw Error("transport.connection.ended");
-        const result = await advertiseGateway(session, directSDP(session.pc.localDescription.sdp, true));
+        const result = await advertiseGateway(session, checkedSDP(session.pc.localDescription.sdp, true));
         session.localCandidates = readSignaledCandidates(result);
         iceDescriptionDiagnostic(session, "ice.offer.local", result);
         return result;
@@ -755,7 +797,7 @@
                     finish();
                     return;
                 }
-                const types = session.usesSTUN ? "srflx" : "(?:host|srflx)";
+                const types = session.localTURN ? "relay" : session.usesSTUN ? "srflx" : "(?:host|srflx)";
                 if (new RegExp("^a=candidate:.*? 1 udp .*? typ " + types + "\\b", "im").test(sdp)) {
                     clearTimeout(settle);
                     settle = setTimeout(() => finish(), 750);
@@ -765,7 +807,7 @@
             // candidates have arrived. The one-off exchange can use that snapshot.
             const timer = setTimeout(() => {
                 try {
-                    directSDP(pc.localDescription?.sdp, true);
+                    checkedSDP(pc.localDescription?.sdp, true, false, session.localTURN);
                     finish();
                 } catch {
                     finish(Error("transport.udp.candidates.lookup.failed"));
@@ -829,7 +871,7 @@
                     checking = true;
                     try {
                         const description = await window.webkit.messageHandlers.scopedICE.postMessage({
-                            token: session.token, sdp: directSDP(sdp, true), complete
+                            token: session.token, sdp: checkedSDP(sdp, true), complete
                         });
                         if (description && !finished && active === session &&
                             iceUsername(description) === iceUsername(pc.localDescription?.sdp)) {
@@ -870,16 +912,17 @@
         return { transport, pair };
     }
 
-    function selectedRoute(report, pair, path) {
+    function selectedRoute(session, report, pair, path) {
         if (!pair) return "";
         const local = report.get(pair.localCandidateId);
         const remote = report.get(pair.remoteCandidateId);
-        if ([local, remote].some(candidate => (candidate?.protocol && candidate.protocol.toLowerCase() !== "udp") ||
-            (candidate?.candidateType && !directTypes.includes(candidate.candidateType)))) {
+        if ([local, remote].some((candidate, index) => (candidate?.protocol && candidate.protocol.toLowerCase() !== "udp") ||
+            (candidate?.candidateType && !supportsType(candidate.candidateType, index ? session.turn : session.localTURN)))) {
             throw Error("transport.udp.route.unsupported");
         }
         if (!path) return "";
-        return "UDP · " + local.candidateType + " ↔ " + remote.candidateType;
+        const kind = local.candidateType === "relay" || remote.candidateType === "relay" ? "TURN" : "UDP";
+        return kind + " · " + local.candidateType + " ↔ " + remote.candidateType;
     }
 
     function exposedAddress(value) {
@@ -917,6 +960,7 @@
             address: reportedCandidateAddress(candidate),
             port: Number.isInteger(candidate.port) && candidate.port > 0 && candidate.port <= 65535 ? candidate.port : undefined,
             protocolName: candidate.protocol,
+            relayProtocol: candidate.candidateType === "relay" ? candidate.relayProtocol : undefined,
             candidateType: candidate.candidateType
         };
     }
@@ -1176,7 +1220,7 @@
         await finishGatewayCandidates(session);
     }
 
-    function readSignaledCandidates(sdp) {
+    function readSignaledCandidates(sdp, allowRelay = false) {
         const username = iceUsername(sdp);
         if (!username) return;
         const candidates = [];
@@ -1184,7 +1228,7 @@
             if (!line.startsWith("a=candidate:")) continue;
             const fields = line.slice("a=candidate:".length).trim().split(/\s+/);
             const [foundation, component, protocol, priority, address, port, typ, type] = fields;
-            if (component !== "1" || protocol?.toLowerCase() !== "udp" || typ !== "typ" || !directTypes.includes(type)) continue;
+            if (component !== "1" || protocol?.toLowerCase() !== "udp" || typ !== "typ" || !supportsType(type, allowRelay)) continue;
             const extensionIndex = fields.findIndex((field, i) => i >= 8 && i % 2 === 0 && field === "ufrag");
             if (extensionIndex >= 0 && fields[extensionIndex + 1] !== username) continue;
             candidates.push({ foundation, priority: Number(priority), address: exposedAddress(address), port: Number(port), type });
@@ -1232,7 +1276,7 @@
         if (!stat || !sameICEGeneration(stat, exchanged, description)) return;
         // Gathering may continue after JIKA sends its one-off SDP. Include only candidates
         // from the same generation. Multiple plausible candidates must remain ambiguous.
-        const current = readSignaledCandidates(description.sdp);
+        const current = readSignaledCandidates(description.sdp, session.localTURN);
         const gathered = session.gatheredLocal;
         const candidates = [...exchanged.candidates, ...(current?.candidates ?? []),
             ...(gathered?.username === exchanged.username ? gathered.candidates : [])];
@@ -1412,7 +1456,7 @@
             }
             const {pair, transport} = report ? selectedPath(report) : {};
             const path = report && selectedLANPath(session, report, pair, transport, previousPath);
-            const route = report && selectedRoute(report, pair, path);
+            const route = report && selectedRoute(session, report, pair, path);
             if (!route || session.pc.connectionState !== "connected") {
                 // Just after resuming, WebKit can return an empty snapshot before ICE
                 // publishes the selected pair. Keep polling until the final timer fires.
@@ -1445,6 +1489,7 @@
                 }
                 finishRouteRecovery(session);
                 clearTimeout(session.expiry);
+                clearTimeout(session.turnFallbackTimer);
                 guestDiagnostic(session, "peer.connected");
                 emit(session, "connected", route);
                 if (session.mode === "registered" && session.role === "offer" && session.remoteScreenGrant !== undefined) {
@@ -1817,7 +1862,8 @@
             return null;
         }
         const candidates = [report.get(pair.localCandidateId), report.get(pair.remoteCandidateId)];
-        if (!candidates.every(c => c?.protocol?.toLowerCase() === "udp" && directTypes.includes(c.candidateType))) return null;
+        if (!candidates.every((c, i) => c?.protocol?.toLowerCase() === "udp" &&
+            supportsType(c.candidateType, i ? session.turn : session.localTURN))) return null;
         const usernames = [session.pc.currentLocalDescription, session.pc.currentRemoteDescription].map(d => iceUsername(d?.sdp));
         const id = JSON.stringify([pair.id, ...usernames, ...candidates.map((c, i) =>
             [c.id, c.candidateType, c.usernameFragment || usernames[i]])]);
@@ -1828,7 +1874,8 @@
             return [c.port || undefined, c.foundation, c.priority, iceMDNSHost(address),
                 unicastAddress(address) ? address.toLowerCase() : undefined];
         });
-        const path = {id, attributes, succeeded: pair.state === "succeeded"};
+        const path = {id, attributes, succeeded: pair.state === "succeeded",
+            relayed: candidates.some(c => c.candidateType === "relay")};
         if (rechecking) {
             if (transport?.selectedCandidatePairId !== pair.id || session.pc.connectionState !== "connected" ||
                 !["connected", "completed"].includes(session.pc.iceConnectionState)) return null;
@@ -1867,7 +1914,8 @@
 
     function canUseLANReport(session) {
         return active === session && session.localDisplayName && session.receivedPeerName &&
-            session.pc.connectionState === "connected" && session.lanPath && session.lanChannel?.readyState === "open";
+            session.pc.connectionState === "connected" && session.lanPath && !session.lanPath.relayed &&
+            session.lanChannel?.readyState === "open";
     }
 
     function canExchangeLAN(session) {
@@ -2035,7 +2083,8 @@
             // WebKit can close SCTP before delivering the ICE failure callback. Only
             // classify a registered viewer's close as retryable with evidence of ICE loss.
             const ice = session.pc.iceConnectionState;
-            if (session.mode === "registered" && session.role === "offer" && (session.route || session.recovery) &&
+            if (session.mode === "registered" && session.role === "offer" &&
+                (session.route || session.recovery || awaitingDirectICE(session)) &&
                 (ice === "failed" || ice === "disconnected") && session.pc.sctp?.transport?.state !== "failed" &&
                 !indicatesAuthenticationFailure(session.guestDTLSError)) {
                 fail(session, "transport.channel.error", true);
@@ -2050,7 +2099,9 @@
             iceErrorDiagnostic(session, "dataChannel", event?.error);
             guestDiagnostic(session, "video.error", snapshot);
             const report = snapshot.detail || snapshot.sctp !== undefined ? snapshot : session.guestDTLSError;
-            const networkError = (!snapshot.detail || ["data-channel-failure", "sctp-failure"].includes(snapshot.detail)) &&
+            const initialICEError = ["failed", "disconnected"].includes(session.pc.iceConnectionState);
+            const networkError = (!awaitingDirectICE(session) || initialICEError) &&
+                (!snapshot.detail || ["data-channel-failure", "sctp-failure"].includes(snapshot.detail)) &&
                 !indicatesAuthenticationFailure(snapshot) && !indicatesAuthenticationFailure(session.guestDTLSError) &&
                 session.pc.sctp?.transport?.state !== "failed";
             fail(session, guestRTCErrorMessage(reason, report), networkError);
@@ -3079,7 +3130,8 @@
     }
 
     async function describe(token, { sdp, stunURL, mode = "registered", quality = "high", codec = "h264", waitForAllCandidates = false,
-                                     deferRemoteCandidates = "0", hotspotPeer, signalOffer, trickle, preferred, reducedPath }, role) {
+                                     deferRemoteCandidates = "0", hotspotPeer, signalOffer, trickle, preferred, reducedPath,
+                                     turn = false, turnServer }, role) {
         if (!["registered", "guestScreen", "keyExchange"].includes(mode)) throw Error("transport.connection.method.invalid");
         if (mode === "guestScreen" && !validVideoQuality(quality)) throw Error("transport.screen.quality.invalid");
         if (mode === "guestScreen" && !validVideoCodec(codec)) throw Error("transport.screen.codec.invalid");
@@ -3090,7 +3142,10 @@
             (reducedPath === "host" ? !!stunURL : reducedPath !== "srflx" || !stunURL))) {
             throw Error("transport.connection.method.invalid");
         }
-        const session = openSession(token, stunURL, mode, role);
+        if (typeof turn !== "boolean" || (turnServer && !turn) ||
+            (turn && (mode !== "registered" || hotspotPeer || signalOffer || trickle || reducedPath || (stunURL && turnServer) ||
+                      (role === "answer" && !turnServer)))) throw Error("turn.error.negotiation");
+        const session = openSession(token, stunURL, mode, role, turn, turnServer);
         session.hotspotPeer = hotspotPeer;
         if ((signalOffer || trickle) && (mode !== "registered" || hotspotPeer)) throw Error("transport.connection.method.invalid");
         if (trickle === "1" && role === "answer") startIncremental(session, preferred);
@@ -3124,7 +3179,7 @@
                     remote = lines.filter(line => !isCandidate(line)).join("\r\n");
                 }
                 if (remote !== offer) iceDiagnostic(session, "ice.offer.applied", [], remote);
-                session.remoteCandidates = readSignaledCandidates(sdp);
+                session.remoteCandidates = readSignaledCandidates(sdp, session.turn);
                 await pc.setRemoteDescription({ type: "offer", sdp: remote });
             }
             operation = role === "offer" ? "createOffer" : "createAnswer";
@@ -3144,7 +3199,10 @@
                 result = await gatherScopedDescription(session);
             } else {
                 await gather(session, waitForAllCandidates, reducedPath);
-                result = directSDP(pc.localDescription.sdp, true);
+                result = checkedSDP(pc.localDescription.sdp, true, false, session.localTURN);
+                if (session.localTURN && !readSignaledCandidates(result, true)?.candidates.some(c => c.type === "relay")) {
+                    throw Error("turn.error.allocation");
+                }
                 if (reducedPath && candidateLines(result).some(line => line.split(/\s+/)[7] === reducedPath)) {
                     result = result.split("\r\n").filter(line =>
                         !line.startsWith("a=candidate:") || line.split(/\s+/)[7] === reducedPath
@@ -3153,9 +3211,9 @@
             }
             if (active !== session) throw Error("transport.connection.ended");
             // The full retry negotiates optional gateway mapping if needed.
-            if (!reducedPath) result = await advertiseGateway(session, result);
+            if (!reducedPath && !turn) result = await advertiseGateway(session, result);
             if (active !== session) throw Error("transport.connection.ended");
-            session.localCandidates = readSignaledCandidates(result);
+            session.localCandidates = readSignaledCandidates(result, session.localTURN);
             iceDescriptionDiagnostic(session, "ice." + role + ".local", result);
             checkGatewayFallback(session);
             if (!session.route && connectionChannel(session)?.readyState !== "open") {
@@ -3509,7 +3567,7 @@
             const candidates = session.deferredRemoteCandidates.splice(0);
             for (const line of candidates) {
                 const candidate = line === "a=end-of-candidates" ? "" : line.slice(2);
-                // directSDP validates that the Offer contains exactly one media section.
+                // checkedSDP validates that the Offer contains exactly one media section.
                 try {
                     await session.pc.addIceCandidate({ candidate, sdpMLineIndex: 0 });
                     iceDiagnostic(session, "ice.candidate.released", [], line);
@@ -3522,15 +3580,17 @@
             session.deferredRemoteCandidates = null;
             checkGatewayFallback(session);
         },
-        async acceptAnswer(token, { sdp }) {
+        async acceptAnswer(token, { sdp, turnFallback }) {
             const session = current(token);
+            const canRetryTURN = turnFallback === true && session.mode === "registered" && !session.turn &&
+                !session.hotspotPeer && !session.incremental;
             iceDescriptionDiagnostic(session, "ice.answer.remote", sdp);
             try {
                 if (session.pc.signalingState !== "have-local-offer") throw Error("transport.answer.unexpected");
                 const received = receivedDescription(session, sdp);
                 const answer = remoteGatewayDescription(session, received);
                 if (answer !== received) iceDiagnostic(session, "ice.answer.applied", [], answer);
-                session.remoteCandidates = readSignaledCandidates(answer);
+                session.remoteCandidates = readSignaledCandidates(answer, session.turn);
                 await session.pc.setRemoteDescription({ type: "answer", sdp: answer });
             } catch (error) {
                 iceErrorDiagnostic(session, "setRemoteAnswer", error);
@@ -3541,7 +3601,17 @@
             checkGatewayFallback(session);
             observeDTLS(session);
             if (!session.route && connectionChannel(session)?.readyState !== "open") {
-                deadline(session, 30000, "transport.udp.connection.timeout");
+                deadline(session, 30000, session.turn ? "turn.error.connection" : "transport.udp.connection.timeout");
+                // This full attempt has already tried ordinary ICE and the
+                // negotiated gateway fallback (6 s plus up to 4 s). Never
+                // retry an authentication failure or an established route.
+                if (canRetryTURN && !["connected", "completed"].includes(session.pc.iceConnectionState)) {
+                    session.turnFallbackTimer = setTimeout(() => {
+                        if (active === session && awaitingDirectICE(session)) {
+                            fail(session, "transport.udp.connection.failed", true);
+                        }
+                    }, 12000);
+                }
                 emit(session, "connecting");
             }
         },

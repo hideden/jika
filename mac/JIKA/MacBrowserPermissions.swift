@@ -26,7 +26,6 @@ struct MacBrowserPermissionControl: View {
         .help(note)
         .accessibilityHint(Text(note))
         .accessibilityIdentifier("receive.browser")
-        .frame(width: MacServicePicker.width, alignment: .leading)
     }
 }
 

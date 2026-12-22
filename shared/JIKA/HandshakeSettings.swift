@@ -1,26 +1,5 @@
 import SwiftUI
 
-/// Pairing always starts with a signed invitation.
-struct HandshakeSettings: View {
-    @ObservedObject var model: SessionModel
-    @State private var joining = false
-
-    var body: some View {
-        Section {
-            Button { joining = true } label: {
-                Label("handshake.join", systemImage: "qrcode.viewfinder")
-            }
-            .disabled(!model.canUseRegistrationInvite)
-            .accessibilityIdentifier("handshake.register")
-            .sheet(isPresented: $joining, onDismiss: model.cancelKeyRegistration) { HandshakeSheet(model: model, hosting: false) }
-        } header: {
-            Text("handshake.add.mac")
-        } footer: {
-            Text("handshake.server.hint")
-        }
-    }
-}
-
 struct HandshakeEndpointRow: View {
     let url: URL?
     var editable = true
@@ -75,26 +54,6 @@ struct HandshakeServerEditor: View {
         }
         #if os(macOS)
         .frame(width: 500, height: 480)
-        #endif
-    }
-}
-
-/// Settings and Home open the same QR / invitation-code forms.
-struct HandshakeSheet: View {
-    @ObservedObject var model: SessionModel
-    let hosting: Bool
-    var autoIssue = false
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        #if os(macOS)
-        if hosting {
-            MacDeviceRegistrationSheet(model: model, initialMethod: autoIssue ? .qr : nil)
-        } else {
-            MacOutgoingRegistrationSheet(model: model, initialMethod: .code) { dismiss() }
-        }
-        #else
-        PhonePushRegistration(model: model, initialMethod: .code)
         #endif
     }
 }

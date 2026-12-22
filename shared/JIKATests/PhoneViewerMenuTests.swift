@@ -31,12 +31,24 @@ final class PhoneViewerMenuTests: XCTestCase {
         let model = SessionModel(role: .phone, identityProvider: { identity }, cloudPreferences: defaults)
         func letters(_ rows: [String]) -> String { rows.joined().lowercased().filter(\.isLetter) }
 
-        let methods = Form { ConnectionRouteSettings(model: model) }.defaultAppStorage(defaults)
-        let methodRows = try await renderedRows(methods, height: 600, named: "Connection methods")
-        for phrase in ["pushnotifications", "exchangeserver", "guestconnection", "appleaccount"] {
-            XCTAssertTrue(letters(methodRows).contains(phrase), methodRows.description)
+        let connections = OutgoingConnections(setup: model, localDiscovery: nil)
+        let methods = NavigationStack { PhoneSettings(connections: connections).connectionSettings }
+            .environmentObject(PhoneAppLock(defaults: defaults))
+            .tint(JIKAStyle.accentText)
+            .defaultAppStorage(defaults)
+        for exchangeEnabled in [true, false] {
+            ConnectionRoute.signaling.setEnabled(exchangeEnabled, in: defaults)
+            let methodRows = try await renderedRows(methods, height: exchangeEnabled ? 1430 : 1100,
+                named: exchangeEnabled ? "Connection methods" : "Connection methods without exchange", width: 390)
+            let text = letters(methodRows)
+            for phrase in ["icloud", "pushnotifications", "exchangeserver", "guestconnection",
+                           "appleaccount", "apns", "connectiontest"] {
+                XCTAssertTrue(text.contains(phrase), methodRows.description)
+            }
+            XCTAssertEqual(text.contains("customexchangeserver"), exchangeEnabled, methodRows.description)
+            XCTAssertFalse(text.contains("scanorpasteaninvitation"), methodRows.description)
+            XCTAssertFalse(text.contains("preferredmethod"), methodRows.description)
         }
-        XCTAssertTrue(letters(methodRows).contains("apns"), methodRows.description)
 
         let direct = Form { LANConnectionSettings { EmptyView() } }
         let directRows = try await renderedRows(direct, height: 420, named: "Direct connection on Wi-Fi")
@@ -228,11 +240,19 @@ final class PhoneViewerMenuTests: XCTestCase {
         XCTAssertTrue(labels.contains("customexchangeserver"), rows.description)
         XCTAssertTrue(labels.contains("serverurl"), rows.description)
         XCTAssertTrue(labels.contains("saveurl"), rows.description)
-        XCTAssertTrue(labels.contains("invitation"), rows.description)
+        XCTAssertFalse(labels.contains("scanorpasteaninvitation"), rows.description)
         try model.saveCustomExchangeServer(SignalingServer.endpoint("home.example.org"))
         let configured = try await renderedRows(view, height: 600, named: "Saved custom URL on phone")
         XCTAssertTrue(configured.joined().lowercased().filter(\.isLetter).contains("homeexampleorg"), configured.description)
-        let sheet = HandshakeSheet(model: model, hosting: false).defaultAppStorage(defaults)
+        let home = PhoneDeviceHome(connections: OutgoingConnections(setup: model, localDiscovery: nil),
+                                   guests: OutgoingGuests(preferences: defaults), addMac: { _ in },
+                                   openGuestExchange: { _ in }, showPeer: { _, _ in }, showGuest: { _, _ in })
+            .defaultAppStorage(defaults)
+        let homeRows = try await renderedRows(home, height: 850, named: "First pairing from Home")
+        let actions = homeRows.joined().lowercased().filter(\.isLetter)
+        XCTAssertTrue(actions.contains("scanqrcode"), homeRows.description)
+        XCTAssertTrue(actions.contains("enterinvitationcode"), homeRows.description)
+        let sheet = PhonePushRegistration(model: model, initialMethod: .code).defaultAppStorage(defaults)
         let join = try await renderedRows(sheet, height: 620, named: "Join private Mac on phone")
         let text = join.joined().lowercased().filter(\.isLetter)
         XCTAssertTrue(text.contains("homeexampleorg"), join.description)
@@ -253,7 +273,7 @@ final class PhoneViewerMenuTests: XCTestCase {
                                  cloudPreferences: defaults, pushRouteStore: TestPushRoutes())
         XCTAssertTrue(model.signalBook.usesOfficial)
         let privacy = Form { SignalingSettings(model: model, showsPrivacy: true) }.defaultAppStorage(defaults)
-        let details = try await renderedRows(privacy, height: 710, named: "Exchange privacy on phone")
+        let details = try await renderedRows(privacy, height: 920, named: "Exchange privacy on phone")
         let text = details.joined().lowercased().filter(\.isLetter)
         XCTAssertTrue(text.contains("jikaexchangeserver"), details.description)
         XCTAssertTrue(text.contains("cloudflare"), details.description)
@@ -471,10 +491,10 @@ extension XCTestCase {
         }
     }
 
-    func renderedRows(_ menu: some View, height: CGFloat, named name: String,
+    func renderedRows(_ menu: some View, height: CGFloat, named name: String, width: CGFloat = 320,
                       inspect: (@MainActor (UIView) throws -> Void)? = nil) async throws -> [String] {
-        let image = try await capture(menu, height: height, named: name, language: "en", inspect: inspect)
-        _ = try await capture(menu, height: height, named: name, language: "ja")
+        let image = try await capture(menu, height: height, named: name, language: "en", width: width, inspect: inspect)
+        _ = try await capture(menu, height: height, named: name, language: "ja", width: width)
         let request = VNRecognizeTextRequest()
         request.recognitionLanguages = ["en-US"]
         let cgImage = try XCTUnwrap(image.cgImage)

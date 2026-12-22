@@ -264,7 +264,7 @@ struct MacReceiveTab: View {
         let session = incoming?.registeredScreenPeer == row.id ? incoming : nil
         return MacPeerDetailPage(name: row.name, symbol: row.symbol,
                                  status: session == nil ? "connection.state.disconnected" : "connection.active",
-                                 transport: session?.transport, contentWidth: 632) {
+                                 transport: session?.transport, relayed: session?.usingTURN == true, contentWidth: 632) {
             if let session {
                 HStack(spacing: 8) {
                     ConnectionDetailsButton(title: L("connection.details.title")) {
@@ -277,12 +277,23 @@ struct MacReceiveTab: View {
                 .buttonStyle(MacDashboardToolbarButton())
             }
         } content: {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("permissions.title")
+            VStack(alignment: .leading, spacing: 12) {
+                let title = Text("permissions.title")
                     .font(.headline)
                     .foregroundStyle(JIKAStyle.ink)
                     .accessibilityAddTraits(.isHeader)
-                MacTerminalDeviceToggle(model: model, session: session ?? model, peer: row.id)
+                let notifications = MacTerminalDeviceToggle(model: model, session: session ?? model, peer: row.id)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        title
+                        Spacer(minLength: 12)
+                        notifications
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        title
+                        notifications
+                    }
+                }
                 MacReceiverServices(model: model, fingerprint: row.id, layout: .detail)
             }
             if let session {

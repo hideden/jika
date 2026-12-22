@@ -35,23 +35,6 @@
         }
       }
     },
-    "handshake.join": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scan or paste an invitation"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "招待を読み取る"
-          }
-        }
-      }
-    },
     "handshake.configure": {
       "extractionState": "manual",
       "localizations": {
@@ -65,57 +48,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "サーバーを設定"
-          }
-        }
-      }
-    },
-    "handshake.add.mac": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pair a Mac"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Macを登録"
-          }
-        }
-      }
-    },
-    "handshake.server.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Scan a QR code or paste an invitation code, then review the exchange server URL in the invitation."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "QRまたは招待コードを読み取り、招待に記載された交換サーバーのURLを確認します。"
-          }
-        }
-      }
-    },
-    "handshake.invite": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invite a new device"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "新しい端末を招待"
           }
         }
       }
@@ -585,13 +517,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each invitation pairs one device. Paired devices can reconnect without an invitation. The Mac must be awake and JIKA must be running."
+            "value": "The Mac must be awake and JIKA must be running."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "招待は1台につき1回だけ使えます。登録後の接続には不要です。Macがスリープ中、またはJIKAが終了中は応答できません。"
+            "value": "Macがスリープ中、またはJIKAが終了中は応答できません。"
           }
         }
       }
@@ -609,40 +541,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "一部の端末からの接続を待ち受けています。"
-          }
-        }
-      }
-    },
-    "signal.other.methods": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud and push notifications"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloudとプッシュ通知"
-          }
-        }
-      }
-    },
-    "signal.other.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When both methods are available, JIKA prefers this one if you don’t use an exchange server or a paired Mac doesn’t acknowledge a request through it."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "交換サーバーを使わない場合や、登録済みのMacから受領確認が届かない場合に、両方が使えればここで選んだ方法を優先します。"
           }
         }
       }
@@ -670,13 +568,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Exchanges JIKA connection details. You can use it in place of iCloud or push notifications (APNs)."
+            "value": "Exchanges connection details in place of iCloud or push notifications (APNs). Turning it off ends connections started through the server."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "JIKAの接続情報を交換するサーバーです。iCloudやプッシュ通知（APNs）の代わりに使えます。"
+            "value": "iCloudやプッシュ通知（APNs）の代わりに接続情報を交換します。オフにすると、この経路で開始した接続も終了します。"
           }
         }
       }
@@ -1860,47 +1758,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Create a new invitation for each device. Use a setup code to change the exchange server for an already paired device."
+            "value": "Use a setup code to change the exchange server for a paired device."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "新しい端末ごとに招待を発行します。登録済みの端末の交換先を変えるときは設定コードを使います。"
-          }
-        }
-      }
-    },
-    "signal.start": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Start listening"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待ち受けを開始"
-          }
-        }
-      }
-    },
-    "signal.stop": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stop listening"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待ち受けを停止"
+            "value": "登録済みの端末の交換先を変えるときは設定コードを使います。"
           }
         }
       }
@@ -2064,13 +1928,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ready to invite a new device."
+            "value": "No paired devices to listen for."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "新しい端末を招待できます。"
+            "value": "待ち受け対象の端末がありません。"
           }
         }
       }
@@ -9178,40 +9042,6 @@
         }
       }
     },
-    "connection.method.fallback.hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloud connects devices on the same Apple Account. If only one method is available, JIKA uses it."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iCloudは同じApple Accountの端末同士で使えます。利用できる方法が1つの場合は、その方法で接続します。"
-          }
-        }
-      }
-    },
-    "connection.method.preferred": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preferred method"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "優先する方法"
-          }
-        }
-      }
-    },
     "connection.method.push": {
       "extractionState": "manual",
       "localizations": {
@@ -9293,23 +9123,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "このMacから接続中"
-          }
-        }
-      }
-    },
-    "connection.paired.macs.title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connections to paired Macs"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "登録済みのMacへの接続"
           }
         }
       }
@@ -9558,13 +9371,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sent the connection request using push notifications. Waiting for the Mac to respond."
+            "value": "APNs accepted the request. Delivery of push notifications can take time."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "プッシュ通知で接続要求を送りました。Macの応答を待っています。"
+            "value": "APNs がプッシュ通知を受け付けました。Mac に届くまで時間がかかることがあります。"
           }
         }
       }
@@ -10000,13 +9813,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Relayed"
+            "value": "TURN relay"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "中継"
+            "value": "TURN 中継"
           }
         }
       }
@@ -26072,6 +25885,618 @@
           "stringUnit": {
             "state": "translated",
             "value": "接続経路がUDP直結か確認できませんでした。"
+          }
+        }
+      }
+    },
+    "turn.authentication": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Authentication"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "認証方式"
+          }
+        }
+      }
+    },
+    "turn.cloudflare.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a TURN key under Realtime in Cloudflare. The key stays in this Mac’s keychain. Registered devices receive temporary credentials."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudflare の Realtime で TURN キーを作成します。キーはこの Mac のキーチェーンに保存し、登録済み端末には期限付きの認証情報を渡します。"
+          }
+        }
+      }
+    },
+    "turn.connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected through TURN with end-to-end encryption."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "端末間で暗号化し、TURN 経由で接続しています。"
+          }
+        }
+      }
+    },
+    "turn.connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A direct connection failed. Trying the Mac’s TURN server…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直結できなかったため、Mac に設定した TURN サーバーで接続を試しています。"
+          }
+        }
+      }
+    },
+    "turn.custom": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "カスタム"
+          }
+        }
+      }
+    },
+    "turn.dashboard": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Cloudflare TURN settings"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudflare の TURN 設定を開く"
+          }
+        }
+      }
+    },
+    "turn.edit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edit settings…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "設定を編集…"
+          }
+        }
+      }
+    },
+    "turn.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a relay if a direct connection fails"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "直結できない場合に中継する"
+          }
+        }
+      }
+    },
+    "turn.error.allocation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t obtain a relay address. Check the TURN server, credentials and network."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中継アドレスを取得できませんでした。TURN サーバー、認証情報、通信環境を確認してください。"
+          }
+        }
+      }
+    },
+    "turn.error.authorization": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudflare rejected the TURN key. Check the Key ID and Secret."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudflare で認証できませんでした。TURN キーの ID と Secret を確認してください。"
+          }
+        }
+      }
+    },
+    "turn.error.connection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The TURN connection failed. Check the server and both devices’ networks."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN 経由で接続できませんでした。サーバーと両端末の通信環境を確認してください。"
+          }
+        }
+      }
+    },
+    "turn.error.credentials": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the TURN credentials and try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN の認証情報を確認してください。"
+          }
+        }
+      }
+    },
+    "turn.error.negotiation": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t verify the TURN response. Start a new connection."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN の応答を確認できませんでした。もう一度接続してください。"
+          }
+        }
+      }
+    },
+    "turn.error.server": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter valid turn: or turns: URLs. Check the host, port and transport."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "turn: または turns: で始まる URL のホスト名、ポート、通信方式を確認してください。"
+          }
+        }
+      }
+    },
+    "turn.error.storage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t access the TURN settings in this Mac’s keychain."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac のキーチェーンで TURN 設定を読み書きできませんでした。"
+          }
+        }
+      }
+    },
+    "turn.error.unavailable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t obtain TURN credentials. Check the receiving Mac’s settings and network."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN の認証情報を取得できませんでした。受信側 Mac の設定と通信環境を確認してください。"
+          }
+        }
+      }
+    },
+    "turn.fixed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Username and password"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "固定ユーザー名とパスワード"
+          }
+        }
+      }
+    },
+    "turn.fixed.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Only this Mac uses the password stored in its keychain. The other device must be able to reach the relay over UDP."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キーチェーンに保存したパスワードはこの Mac だけで使用します。操作端末から中継先への UDP 通信が必要です。"
+          }
+        }
+      }
+    },
+    "turn.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Applies to new connections from registered devices. Use your own TURN server or account. Your provider may charge for relayed traffic."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登録済み端末からの次回以降の接続に適用します。ご自身で用意したサーバーやアカウントを使います。中継した通信量に応じて料金がかかる場合があります。"
+          }
+        }
+      }
+    },
+    "turn.key.id": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN Key ID"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN Key ID"
+          }
+        }
+      }
+    },
+    "turn.key.token": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN Key Secret"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN Key Secret"
+          }
+        }
+      }
+    },
+    "turn.password": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Password"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "パスワード"
+          }
+        }
+      }
+    },
+    "turn.pricing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pricing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "料金を確認"
+          }
+        }
+      }
+    },
+    "turn.save.enable": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save and Enable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存して有効にする"
+          }
+        }
+      }
+    },
+    "turn.traffic.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your TURN provider may measure traffic differently. Check your provider’s dashboard for billable usage."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここでの送受信量と中継サービスの計測値は異なる場合があります。請求対象の通信量はサービス側で確認してください。"
+          }
+        }
+      }
+    },
+    "turn.provider": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Service"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サービス"
+          }
+        }
+      }
+    },
+    "turn.remove": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the TURN settings and credentials from this Mac?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Mac から TURN の設定と認証情報を削除しますか？"
+          }
+        }
+      }
+    },
+    "turn.shared": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shared secret"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共有シークレット"
+          }
+        }
+      }
+    },
+    "turn.shared.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For TURN REST authentication with coturn or eturnal. The secret stays in this Mac’s keychain. Registered devices receive temporary credentials."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "coturn や eturnal の TURN REST 認証用です。共有シークレットはこの Mac のキーチェーンに保存し、登録済み端末には期限付きの認証情報を渡します。"
+          }
+        }
+      }
+    },
+    "turn.progress.connecting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connecting through TURN"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN サーバーに接続中"
+          }
+        }
+      }
+    },
+    "turn.progress.connecting.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Establishing an encrypted connection through the relay."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中継サーバーを経由して、Mac との暗号化通信を確立しています。"
+          }
+        }
+      }
+    },
+    "turn.progress.requesting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing the TURN relay"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN 中継を準備中"
+          }
+        }
+      }
+    },
+    "turn.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN サーバー"
+          }
+        }
+      }
+    },
+    "turn.urls": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN URLs"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TURN URL"
+          }
+        }
+      }
+    },
+    "turn.urls.hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Separate turn: or turns: URLs with spaces or new lines. Use the same credentials for all URLs."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "turn: または turns: で始まる URL を空白か改行で区切ります。すべての URL に同じ認証情報を使います。"
+          }
+        }
+      }
+    },
+    "turn.username": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Username"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ユーザー名"
           }
         }
       }

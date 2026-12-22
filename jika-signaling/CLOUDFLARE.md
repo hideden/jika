@@ -68,7 +68,7 @@ npx wrangler deploy --config wrangler.local.jsonc
 
 ## 5　未登録の端末を招待する
 
-1. 受け側の Mac で「URLを保存」を押します。以前に待ち受けを停止した場合だけ、「このMacの待ち受け」から「待ち受けを開始」を押します。初めての端末なら「新しい端末を招待できます」と表示されます。
+1. 受け側の Mac で「URLを保存」を押します。「交換サーバー」がオンなら、登録済みの端末からの接続を自動で待ち受けます。初めての登録では「待ち受け対象の端末がありません」と表示されても、そのまま次に進めます。
 2. 操作する端末でも「交換サーバー」をオンにします。既定のサーバーとして使う場合は同じ URL を保存します。招待からこの Mac だけの URL を読み取ることもできます。独自交換サーバーだけで登録したいときは、発行前に両端のプッシュ通知と iCloud をオフにします。
 3. Mac の「このMacを共有 → 新しい端末を追加」から QR か招待コードを発行します。操作側で「新しいMacに接続」を開き、5分以内に読み取るか貼り付けてください。QR とそこからコピーした招待コードを合わせて1台限りです。通知先がある場合は招待に含まれるため、相手だけに渡します。
 4. Mac と URL を確認して「登録をリクエスト」を押します。手順4の許可リストを使う場合、利用パスは空欄です。両画面で照合コードが全組一致したときだけ、Mac で「一致しているので承認」、相手の端末で「一致しているので登録する」を押します。Mac の「アクセス許可」で許可する操作を選びます。別の端末を登録するには「次の端末を招待」を押します。複数の Mac から同じ Worker に別々の招待を同時に出せます。
@@ -78,7 +78,7 @@ npx wrangler deploy --config wrangler.local.jsonc
 
 再登録は不要です。両端で同じ独自交換サーバーの URL を保存したうえで、受け側の Mac の「このMacの待ち受け」から「登録済み端末用のQRと設定コード」を開きます。発信側の「接続設定 → Macの交換先を追加」で QR を読むか設定コードを貼り付け、Mac とホスト名を確認して保存します。この操作は初回登録の招待とは別です。
 
-「待ち受けを停止」しても成立済みの直接通信は続きます。次に接続するときは待ち受けを再開してください。STUN やほかの経路の通信は各設定に従います。
+「交換サーバー」をオフにすると発信と待ち受けが止まり、この経路で開始した接続も終了します。オンに戻すと保存した設定で再開します。STUN やほかの経路の通信は各設定に従います。
 
 ## 困ったときと更新
 
@@ -88,8 +88,8 @@ npx wrangler deploy --config wrangler.local.jsonc
 | 招待を読み取れない | 両端の JIKA を同じ環境の対応版に更新し、QR または招待コードを発行し直します。登録済み端末用の設定コードとは異なります。 |
 | 接続を拒否された | 許可リスト、ホスト名、末尾の `/v1/signal` を確認します。既定ポート、末尾のスラッシュ、クエリーを付けません。 |
 | 接続できない・受領確認がない | Mac が起きていて JIKA が待ち受け中か、同じ環境の JIKA か、端末登録が有効か確認します。登録済みの相手で受領確認も応答もなければ、発信端末は利用可能な iCloud か APNs の一方で再試行します。 |
-| 応答は届くが直結できない | 接続診断で両方の回線を確認します。TURN やデータ転送の中継機能はありません。 |
-| アクセスを止めたい | Mac の待ち受けを停止し、相手の登録を解除します。Mac 全体を外す場合はその公開鍵を削除して再デプロイします。既存の接続を止めるには端末側で切断します。 |
+| 応答は届くが直結できない | 接続診断で両方の回線を確認します。この Worker には中継機能がありません。必要なら受信側 Mac の「接続設定」で別途 TURN サーバーを設定します。 |
+| アクセスを止めたい | 特定の端末からのアクセスを止めるには、Mac で相手の登録を解除します。Mac 全体を外す場合はその公開鍵を削除して再デプロイします。既存の接続を止めるには端末側で切断します。 |
 
 0.7.0 の手順は QR・招待コードの統合と通知の設定に対応します。[交換の流れ](FLOW.md)も参照してください。初回登録は両端のアプリが処理します。既存の v1 サーバーを更新する必要はありません。0.4.0 からは両端が対応していれば Trickle ICE が自動で有効になります。候補を同じ WebSocket で追加送信するため、別のドメインやデータベースの設定は不要です。旧クライアントもこれまでどおり使えます。専用の試験鍵で検証する場合は、[README の疎通確認](README.md)のコマンドに `--trickle` を付けると双方向の候補転送を確認できます。
 
@@ -104,7 +104,7 @@ Pairing works with existing v1 servers. Update both apps to use a single invitat
 3. On both devices, open **Settings → Connections**, enable **Exchange server**, and select **Custom exchange server**. On the receiving Mac, enter your hostname in **Server URL**, choose **Show public key for this server** and copy the 43-character public key. Leave Settings open until deployment finishes.
 4. Edit the existing `name`, `vars.SIGNAL_URL` and `vars.JIKA_ROOMS` fields. Set `JIKA_ROOMS` to the copied public key. Use commas for multiple Macs. Leave `JIKA_ISSUER` empty and keep the bindings, SQLite migration and rate limit. Choose a unique rate limit namespace if you have other Workers. Never upload private keys or APNs credentials.
 5. Run `npx wrangler deploy --config wrangler.local.jsonc --dry-run`. Check the output. Publish with `npx wrangler deploy --config wrangler.local.jsonc`. Cloudflare usage limits and charges apply.
-6. Choose **Save URL** on the Mac. Enable the exchange server on the other device. If you previously stopped listening on the Mac, choose **Start listening**. For a **new device**, choose **Invite a new device** on the Mac. On the other device, scan the QR code or paste its invitation code within five minutes. Verify the Mac and URL, leave the access pass blank for this allowlist and choose **Request pairing**. Each QR code pairs one device. Compare every group in the code and choose **Codes match, approve** on the Mac and **Codes match, pair devices** on the caller. To pair another device, choose **Invite another device** for a fresh QR code. Other Macs can issue separate invitations on the same Worker at the same time. Review Access Permissions on the receiving Mac. JIKA saves this server for the Mac. To pair using only your server, disable push and iCloud on both devices before issuing the invitation. Otherwise, a push-enabled invite includes the Mac’s push destination. Share it privately. If both devices support and enable push and have destinations, they exchange encrypted destinations and grants after both users approve. Actual push delivery uses the separate JIKA push gateway and Apple.
+6. Choose **Save URL** on the Mac. Enable the exchange server on the other device. The Mac listens automatically when **Exchange server** is on. For a **new device**, open **Share This Mac → Add a New Device** on the Mac and choose **Show QR Code** or **Issue Invitation Code**. On the other device, scan the QR code or paste its invitation code within five minutes. Verify the Mac and URL, leave the access pass blank for this allowlist and choose **Request pairing**. Each QR code pairs one device. Compare every group in the code and choose **Codes match, approve** on the Mac and **Codes match, pair devices** on the caller. To pair another device, choose **Invite another device** for a fresh QR code. Other Macs can issue separate invitations on the same Worker at the same time. Review Access Permissions on the receiving Mac. JIKA saves this server for the Mac. To pair using only your server, disable push and iCloud on both devices before issuing the invitation. Otherwise, a push-enabled invite includes the Mac’s push destination. Share it privately. If both devices support and enable push and have destinations, they exchange encrypted destinations and grants after both users approve. Actual push delivery uses the separate JIKA push gateway and Apple.
 7. For **paired devices**, save the same server URL on both devices, then choose **QR and setup codes for paired devices** on the Mac. Choose **Add a Mac’s server** on the other device, scan or paste the setup code, check the Mac and hostname and save. No new pairing invitation is required.
 8. Choose **Connect via exchange server** to test. A browser GET is not a WebSocket test.
-9. If rejected, check the exact URL and allowlist. A changed hostname needs a new public key and setup code. If the answer arrives but the direct connection fails, check both networks. The Worker has no TURN or data relay. To revoke access, stop listening, unpair the device, update the allowlist as needed and redeploy.
+9. If rejected, check the exact URL and allowlist. A changed hostname needs a new public key and setup code. If the answer arrives but the direct connection fails, check both networks. The Worker does not relay session data. You can configure a separate TURN server in Connection Settings on the receiving Mac. Turning off **Exchange server** stops listening and ends sessions started through the server. To revoke access for a device, unpair it. Update the allowlist and redeploy if you need to remove a Mac.

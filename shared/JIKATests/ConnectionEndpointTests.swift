@@ -8,10 +8,28 @@ final class ConnectionEndpointTests: XCTestCase {
         XCTAssertNil(ConnectionStatistics.Candidate(address: nil, port: nil, protocolName: "udp", candidateType: "host").portLabel)
     }
 
+    @MainActor
+    func testRelayLabelHasOnePathBeforeAndAfterFirstStatisticsSample() throws {
+        let relay = L("connection.route.relayed")
+        XCTAssertEqual(ConnectionLatencyLabel.summary(nil, includePath: true, relayed: true), relay)
+        for (local, remote) in [("relay", "srflx"), ("srflx", "relay")] {
+            let sample = try ConnectionStatistics.sample(json: """
+                {"localCandidate":{"candidateType":"\(local)","protocolName":"udp"},
+                 "remoteCandidate":{"candidateType":"\(remote)","protocolName":"udp"},
+                 "roundTripTimeSeconds":0.026}
+                """, sessionID: UUID(), since: nil)
+            let summary = ConnectionLatencyLabel.summary(sample, includePath: true, relayed: true)
+            XCTAssertEqual(summary.components(separatedBy: relay).count, 2)
+            XCTAssertEqual(summary, relay + " · UDP · 26 ms")
+            XCTAssertEqual(ConnectionLatencyLabel.summary(sample, includePath: false, relayed: true), "26 ms")
+        }
+    }
+
     func testConnectionPathUsesSelectedCandidatesEvenWhenAddressesAreHidden() throws {
-        func path(local: String, remote: String?) throws -> String? {
+        func path(local: String, remote: String?, relayProtocol: String? = nil) throws -> String? {
             func candidate(_ kind: String) -> [String: String] { ["candidateType": kind, "protocolName": "udp"] }
             var report = ["localCandidate": candidate(local)]
+            report["localCandidate"]?["relayProtocol"] = relayProtocol
             report["remoteCandidate"] = remote.map(candidate)
             let json = try JSONEncoder().encode(report)
             return try JSONDecoder().decode(ConnectionStatistics.self, from: json).connectionPath
@@ -19,6 +37,9 @@ final class ConnectionEndpointTests: XCTestCase {
         XCTAssertEqual(try path(local: "host", remote: "host"), L("connection.route.direct") + " · UDP")
         XCTAssertEqual(try path(local: "srflx", remote: "prflx"), L("connection.route.direct.external") + " · UDP")
         XCTAssertEqual(try path(local: "relay", remote: "host"), L("connection.route.relayed") + " · UDP")
+        XCTAssertEqual(try path(local: "relay", remote: "host", relayProtocol: "tcp"), L("connection.route.relayed") + " · TCP")
+        XCTAssertEqual(try path(local: "relay", remote: "relay", relayProtocol: "tls"), L("connection.route.relayed") + " · TLS")
+        XCTAssertEqual(try path(local: "host", remote: "relay", relayProtocol: "tls"), L("connection.route.relayed") + " · UDP")
         XCTAssertNil(try path(local: "host", remote: nil))
         XCTAssertNil(try path(local: "host", remote: "unknown"))
     }

@@ -50,6 +50,32 @@ enum JIKAProtocolSDP {
         return (description, decoded.supported, previous, capability != nil)
     }
 
+    private static let turn = "a=x-jika-turn"
+
+    enum TURNMode: String {
+        case available = "1"
+        case relay = "1 relay"
+    }
+
+    // This attribute is a capability on a direct call. Only an explicitly
+    // authorized, fresh ICE generation may carry the second value.
+    static func addingTURN(_ mode: TURNMode, to sdp: String) throws -> String {
+        let (media, field) = try inspect(sdp, matching: [turn])
+        guard media != nil, field == nil else { throw TURNError.negotiation }
+        return try adding(turn + ":" + mode.rawValue, to: sdp)
+    }
+
+    static func readTURN(_ sdp: String) throws -> (sdp: String, mode: TURNMode?) {
+        let (media, field) = try inspect(sdp, matching: [turn])
+        guard let field else { return (sdp, nil) }
+        let prefix = turn + ":"
+        guard let media, field.range.location < media, field.line.hasPrefix(prefix),
+              let mode = TURNMode(rawValue: String(field.line.dropFirst(prefix.count))) else {
+            throw TURNError.negotiation
+        }
+        return ((sdp as NSString).replacingCharacters(in: field.range, with: ""), mode)
+    }
+
     private static let resume = "a=x-jika-resume"
 
     enum ResumePath: String, CaseIterable {

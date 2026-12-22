@@ -84,21 +84,27 @@ struct MacGuestDetail: View {
     }
 }
 
+extension OutgoingConnections {
+    func showsConnectionDetail(for link: Link) -> Bool {
+        let model = link.model
+        return isStartingConnection(to: link.id) || model.cloudBusy || model.pushBusy || model.error != nil ||
+            (model.phase != .idle && model.phase != .ended)
+    }
+}
+
 @MainActor
 struct MacRegisteredDetail: View {
     let link: OutgoingConnections.Link
     @ObservedObject var model: SessionModel
-    let connections: OutgoingConnections
+    @ObservedObject var connections: OutgoingConnections
     let mcpControls: MCPDeviceControls?
     let workspace: TerminalWorkspace
     let showWorkspace: () -> Void
-    let startingLocalRoute: LocalDirectRoute?
     let openTerminal: (SessionModel, String) -> Void
     let disconnect: () async -> Void
     var canRetry = true
     var retry: (() -> Void)? = nil
-    /// A retry over a direct route is scheduled before the session itself changes phase.
-    var starting = false
+    private var starting: Bool { connections.isStartingConnection(to: link.id) }
 
     // A failed attempt can start again only once the session has stopped working on it.
     private var offersRetry: Bool {
@@ -132,7 +138,7 @@ struct MacRegisteredDetail: View {
                     if model.connectionRejectionReason == nil && canRetry {
                         NATDiagnosticButton()
                     }
-                } else if let progress = model.connectionProgress ?? startingLocalRoute.map({ ConnectionProgress(method: .local($0), usesSTUN: false, stage: .discovering) }) {
+                } else if let progress = connections.displayedProgress(for: link) {
                     ConnectionProgressDiagram(progress: progress, peerName: model.peerDisplayName ?? link.name)
                         .frame(maxWidth: 620).frame(maxWidth: .infinity)
                         .accessibilityIdentifier("peer.connection.progress")
@@ -166,7 +172,8 @@ private struct MacPeerTools: View {
     private var showsScreen: Bool { guest != nil ? guestScreenAvailable : model.remoteScreenAvailable }
 
     var body: some View {
-        MacPeerDetailPage(name: name, status: "connection.active", transport: guest?.transport ?? model.transport,
+        MacPeerDetailPage(name: name, status: "connection.active",
+                          transport: guest?.transport ?? model.transport, relayed: model.usingTURN,
                           showsConnectionCard: guest == nil) {
             connectionActions
         } content: {

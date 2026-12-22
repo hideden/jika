@@ -63,25 +63,79 @@ struct MacServicePicker: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var isPermissionCard = false
+}
+
+/// The SwiftUI segmented picker hugs its labels even inside a wider frame. Size the native
+/// control itself to the card so its hit targets and keyboard focus match the visible segments.
+private struct CardSegments: NSViewRepresentable {
+    let labels: [String]
+    let selected: Int
+    let select: (Int) -> Void
+
+    final class Coordinator: NSObject {
+        var selected = -1
+        var select: ((Int) -> Void)?
+
+        @objc func changed(_ sender: NSSegmentedControl) {
+            // A folder chooser or system permission prompt can reject the request.
+            let requested = sender.selectedSegment
+            sender.selectedSegment = selected
+            select?(requested)
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let segments = NSSegmentedControl(labels: labels, trackingMode: .selectOne,
+                                          target: context.coordinator, action: #selector(Coordinator.changed))
+        segments.segmentDistribution = .fillEqually
+        return segments
+    }
+
+    func updateNSView(_ segments: NSSegmentedControl, context: Context) {
+        context.coordinator.selected = selected
+        context.coordinator.select = select
+        segments.isEnabled = context.environment.isEnabled
+        segments.selectedSegment = selected
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSSegmentedControl, context: Context) -> CGSize? {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? MacServicePicker.width
+        return CGSize(width: width, height: nsView.intrinsicContentSize.height)
+    }
+}
+
 struct MacPermissionPicker<Option: Hashable>: View {
     let title: String
     // The first segment turns the service off.
     let options: [(value: Option, title: String)]
     @Binding var selection: Option
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.isPermissionCard) private var inCard
 
     var body: some View {
         // AppKit delivers segment actions inside SwiftUI's update transaction.
         let choice = Binding(get: { selection }, set: { newValue in
             Task { @MainActor in selection = newValue }
         })
-        Picker(title, selection: choice) {
-            ForEach(options, id: \.value) { option in Text(verbatim: option.title).tag(option.value) }
+        Group {
+            if inCard {
+                CardSegments(labels: options.map(\.title), selected: options.firstIndex { $0.value == selection } ?? -1) { index in
+                    if options.indices.contains(index) { choice.wrappedValue = options[index].value }
+                }
+            } else {
+                Picker(title, selection: choice) {
+                    ForEach(options, id: \.value) { option in Text(verbatim: option.title).tag(option.value) }
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: MacServicePicker.width)
+            }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
         .accessibilityLabel(title)
-        .frame(width: MacServicePicker.width)
         // Keep AppKit's selected bezel inside the opaque part of the rounded track.
         // The full segment hit targets and keyboard focus ring remain native.
         .clipShape(Rectangle().inset(by: 4))
@@ -98,8 +152,8 @@ struct MacPermissionPicker<Option: Hashable>: View {
                         selected ? JIKAStyle.surface : Color.clear
                     let line = grantsControl ? Color.clear : grantsService ? JIKAStyle.accentLine : JIKAStyle.separator
                     Text(verbatim: option.title)
-                        .font(.system(size: 11, weight: .semibold))
-                        // Four-character levels such as 読み取り only just fit a third of the track.
+                        .font(.system(size: inCard ? 12 : 11, weight: .semibold))
+                        // The compact device list has less room for labels such as 読み取り.
                         .lineLimit(1).minimumScaleFactor(0.8)
                         .foregroundStyle(ink)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -123,6 +177,55 @@ struct MacPermissionPicker<Option: Hashable>: View {
     }
 }
 
+struct MacPermissionCardTitle: View {
+    let title: LocalizedStringKey
+    let icon: String
+
+    var body: some View {
+        Label(title, systemImage: icon)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(JIKAStyle.ink)
+            .frame(minHeight: 18)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Keep each pair as tall as its larger card, including any live display or permission messages.
+/// Use the same controls when resizing to a single column so open menus keep their state.
+private struct PermissionCardGrid: Layout {
+    private let spacing: CGFloat = 12
+    private let minimumWidth: CGFloat = 220
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? minimumWidth
+        return CGSize(width: width, height: frames(width: width, subviews: subviews).last?.maxY ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (card, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+            card.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       anchor: .topLeading, proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        let columns = width >= 2 * minimumWidth + spacing ? 2 : 1
+        let cardWidth = columns == 2 ? (width - spacing) / 2 : width
+        let proposal = ProposedViewSize(width: cardWidth, height: nil)
+        var frames: [CGRect] = []
+        var y: CGFloat = 0
+        for start in stride(from: 0, to: subviews.count, by: columns) {
+            let row = subviews[start..<min(start + columns, subviews.count)]
+            let height = row.map { $0.sizeThatFits(proposal).height }.max() ?? 0
+            for column in 0..<row.count {
+                frames.append(CGRect(x: CGFloat(column) * (cardWidth + spacing), y: y, width: cardWidth, height: height))
+            }
+            y += height + spacing
+        }
+        return frames
+    }
+}
+
 @MainActor
 struct MacReceiverServices: View {
     enum Layout {
@@ -141,7 +244,7 @@ struct MacReceiverServices: View {
         let services = model.receiverServices(for: fingerprint)
         // These are the owner's own devices, so what each level allows is a tooltip rather than a line under every picker.
         let terminalLevel = MacServiceLevel(enabled: services.terminalEnabled, input: services.terminalInputAllowed)
-        let terminal = VStack(alignment: .leading, spacing: 5) {
+        let terminal = VStack(alignment: .leading, spacing: layout == .detail ? 10 : 5) {
             MacServicePicker(title: L("terminal.title"), interaction: L("terminal.input.title"), level: Binding(get: {
                 MacServiceLevel(enabled: services.terminalEnabled, input: services.terminalInputAllowed)
             }, set: { level in
@@ -151,17 +254,19 @@ struct MacReceiverServices: View {
             .accessibilityHint(Text(terminalLevel.terminalNote()))
             .accessibilityIdentifier("receive.terminal")
 
-            Toggle("terminal.image.paste.allow", isOn: Binding(
+            Toggle(isOn: Binding(
                 get: { services.terminalImagePasteAllowed },
                 set: { model.setReceiverTerminalImagePasteAllowed($0, for: fingerprint) }
-            ))
+            )) {
+                Text("terminal.image.paste.allow")
+                    .frame(maxWidth: layout == .detail ? .infinity : nil, alignment: .leading)
+            }
             .toggleStyle(.switch)
             .controlSize(.mini)
             .disabled(!services.terminalEnabled || !services.terminalInputAllowed)
             .help("terminal.image.paste.allow.hint")
             .accessibilityHint("terminal.image.paste.allow.hint")
             .accessibilityIdentifier("receive.terminal.imagePaste")
-            .frame(maxWidth: layout == .detail ? 204 : nil, alignment: .leading)
         }
         let hosting = model.incomingRegisteredSession(for: fingerprint) ?? (model.registeredScreenPeer == fingerprint ? model : nil)
         let screen = ReceiverScreenControls(enabled: services.screenEnabled, displayID: services.screenDisplayID,
@@ -185,20 +290,28 @@ struct MacReceiverServices: View {
                 LabeledContent("browser.title") { browser }
             }
         case .detail:
-            let column = GridItem(.adaptive(minimum: 220), spacing: 12, alignment: .topLeading)
-            LazyVGrid(columns: [column], alignment: .leading, spacing: 12) {
-                permissionCard("terminal.title", icon: "terminal") { terminal }
-                permissionCard("screen.sharing.title", icon: "display") { screen }
-                permissionCard("files.sharing.title", icon: "folder") {
+            PermissionCardGrid {
+                permissionCard {
+                    MacPermissionCardTitle(title: "terminal.title", icon: "terminal")
+                    terminal
+                }
+                permissionCard {
+                    MacPermissionCardTitle(title: "screen.sharing.title", icon: "display")
+                    screen
+                }
+                permissionCard {
                     files
                     // The clipboard and files taken from this device follow it too, so it stays usable with sharing off.
                     if let registration = model.mcpRegistration(for: fingerprint) {
                         GatekeeperCheckToggle(registration: registration, defaults: model.cloudPreferences)
-                            .frame(maxWidth: 204, alignment: .leading)
                     }
                 }
-                permissionCard("browser.title", icon: "globe") { browser }
+                permissionCard {
+                    MacPermissionCardTitle(title: "browser.title", icon: "globe")
+                    browser
+                }
             }
+            .environment(\.isPermissionCard, true)
         case .columns:
             let column = GridItem(.fixed(columnWidth), spacing: 0, alignment: .topLeading)
             LazyVGrid(columns: Array(repeating: column, count: columnCount), alignment: .leading, spacing: 10) {
@@ -211,17 +324,12 @@ struct MacReceiverServices: View {
         }
     }
 
-    private func permissionCard<Control: View>(_ title: LocalizedStringKey, icon: String,
-                                               @ViewBuilder control: () -> Control) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(JIKAStyle.ink)
-                .accessibilityAddTraits(.isHeader)
+    private func permissionCard<Control: View>(@ViewBuilder control: () -> Control) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             control()
         }
-        .frame(maxWidth: .infinity, minHeight: 68, alignment: .topLeading)
-        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(14)
         .dashboardSurface()
     }
 

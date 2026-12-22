@@ -251,7 +251,6 @@ struct PeerConnectionRoutes: View {
     }
 }
 
-/// The connection methods with what each is for, then the choice between iCloud and push.
 @MainActor
 struct ConnectionRouteSettings: View {
     @ObservedObject var model: SessionModel
@@ -285,20 +284,6 @@ struct ConnectionRouteSettings: View {
         }
         if enabled(.signaling).wrappedValue {
             SignalingSettings(model: model)
-        }
-        if enabled(.icloud).wrappedValue && enabled(.apns).wrappedValue {
-            Section {
-                Picker("connection.method.preferred", selection: $model.prefersAPNsOverICloud) {
-                    Text(verbatim: "iCloud").tag(false)
-                    Text("connection.method.push").tag(true)
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("settings.connection.preferredSignaling")
-            } header: {
-                Text(enabled(.signaling).wrappedValue ? "signal.other.methods" : "connection.paired.macs.title")
-            } footer: {
-                Text(enabled(.signaling).wrappedValue ? "signal.other.hint" : "connection.method.fallback.hint")
-            }
         }
         Section {
             NATDiagnosticButton(settings: true)

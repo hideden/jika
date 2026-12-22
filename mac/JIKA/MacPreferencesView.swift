@@ -297,6 +297,7 @@ struct MacPreferencesView: View {
                     OwnFingerprintRow(model: model)
                 }
                 ConnectionRouteSettings(model: model)
+                MacTURNSettings(store: MacTURNStore(defaults: model.cloudPreferences))
                 CloudDeviceDirectorySettings(model: model)
                 MacBrowserAuthoritySettings()
                 PairingResetSection(connections: connections)

@@ -35,12 +35,14 @@ struct GatekeeperCheckToggle: View {
 
     var body: some View {
         if compact {
-            Toggle("files.gatekeeper.check", isOn: $checks)
-                .toggleStyle(.switch)
-                .controlSize(.mini)
-                .help("files.gatekeeper.check.hint")
-                .accessibilityHint("files.gatekeeper.check.hint")
-                .accessibilityIdentifier("files.gatekeeper")
+            Toggle(isOn: $checks) {
+                Text("files.gatekeeper.check").frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .controlSize(.mini)
+            .help("files.gatekeeper.check.hint")
+            .accessibilityHint("files.gatekeeper.check.hint")
+            .accessibilityIdentifier("files.gatekeeper")
         } else {
             VStack(alignment: .leading, spacing: 3) {
                 Toggle(isOn: $checks) {

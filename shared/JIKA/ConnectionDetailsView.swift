@@ -259,6 +259,11 @@ struct ConnectionDetailsView: View {
             }
             ConnectionTrafficGrid(stats: stats, failed: failed, idPrefix: "connection.details")
                 .padding(.horizontal, 14)
+            if stats?.usesTURN == true {
+                Text("turn.traffic.hint")
+                    .font(.caption).foregroundStyle(JIKAStyle.muted)
+                    .padding(.horizontal, 14)
+            }
             if let stats, stats.sentAsApplicationPayload || stats.receivedAsApplicationPayload {
                 let directions = [stats.sentAsApplicationPayload ? L("action.send") : nil,
                                   stats.receivedAsApplicationPayload ? L("connection.receive") : nil].compactMap { $0 }
@@ -376,10 +381,12 @@ struct ConnectionDetailsView: View {
             case "host": L("network.address.host")
             case "srflx": L("network.address.server.reflexive")
             case "prflx": L("network.address.peer.reflexive")
+            case "relay": L("connection.route.relayed")
             default: raw
             }
         }
-        let path = [candidate?.protocolName?.uppercased(), kind].compactMap { $0 }.joined(separator: " · ")
+        let link = candidate?.turnTransport ?? candidate?.protocolName?.uppercased()
+        let path = [link, kind].compactMap { $0 }.joined(separator: " · ")
         return VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline) {
@@ -609,16 +616,25 @@ struct ConnectionLatencyLabel: View {
     @StateObject private var metrics: ConnectionMetrics
 
     private let includePath: Bool
+    private let relayed: Bool
 
-    init(transport: Transport, includePath: Bool = false) {
+    init(transport: Transport, includePath: Bool = false, relayed: Bool = false) {
         self.includePath = includePath
+        self.relayed = relayed
         _metrics = StateObject(wrappedValue: ConnectionMetrics.forTransport(transport))
     }
 
+    static func summary(_ sample: ConnectionStatistics?, includePath: Bool, relayed: Bool) -> String {
+        let latency = sample?.roundTripTimeSeconds.map(ConnectionDetailsView.rtt)
+        guard includePath else { return latency ?? "— ms" }
+        // The selected route is known before the first statistics sample arrives.
+        let path = sample?.connectionPath ?? (relayed ? L("connection.route.relayed") : nil)
+        let parts = [path, latency].compactMap { $0 }
+        return parts.isEmpty ? "— ms" : parts.joined(separator: " · ")
+    }
+
     var body: some View {
-        let latency = metrics.sample?.roundTripTimeSeconds.map(ConnectionDetailsView.rtt) ?? "— ms"
-        let description = [includePath ? metrics.sample?.connectionPath : nil, latency]
-            .compactMap { $0 }.joined(separator: " · ")
+        let description = Self.summary(metrics.sample, includePath: includePath, relayed: relayed)
         return Text(verbatim: description)
             .font(.caption.monospaced())
             .accessibilityLabel(includePath ? L("statistics.path.and.latency") : L("statistics.round.trip.time"))
@@ -784,12 +800,17 @@ extension ConnectionStatistics.Candidate {
 }
 
 extension ConnectionStatistics {
+    var usesTURN: Bool {
+        localCandidate?.candidateType == "relay" || remoteCandidate?.candidateType == "relay"
+    }
+
     var connectionPath: String? {
         guard let local = localCandidate?.candidateType, let remote = remoteCandidate?.candidateType else { return nil }
         let types = Set([local, remote])
         let path: String
-        if types.contains("relay") {
+        if usesTURN {
             path = L("connection.route.relayed")
+            if let link = localCandidate?.turnTransport { return "\(path) · \(link)" }
         } else if types.isSubset(of: ["host", "srflx", "prflx"]) {
             path = types.contains("srflx") ? L("connection.route.direct.external") : L("connection.route.direct")
         } else {

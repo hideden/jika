@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the terminal tabs running in JIKA on your Mac, see and control the Mac's screen, move files to and from a shared folder, and open sites on the Mac's `localhost`. The devices connect directly to each other over WebRTC. Connection details are signed and encrypted, and no relay server carries your terminal or screen.
+JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the terminal tabs running in JIKA on your Mac, see and control the Mac's screen, move files to and from a shared folder, and open sites on the Mac's `localhost`. Devices sign and encrypt connection details. They normally connect directly over WebRTC. If a direct connection fails, they can use a TURN relay you configure. Session content is encrypted end to end on either path.
 
 **Website, downloads and docs: [jika.hideden.dev](https://jika.hideden.dev/en/)**
 
@@ -11,11 +11,11 @@ JIKA lets you use your Mac from your iPhone, iPad or another Mac. Open the termi
 - How to use JIKA: [User guide](https://jika.hideden.dev/en/docs/), including [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting)
 - Questions and bug reports: [GitHub Issues](https://github.com/hideden/jika/issues) or [Discord](https://discord.gg/way3w8HHer)
 
-This repository holds the source of JIKA for macOS 1.3.1 (build 157) and iOS 1.3.0 (build 172), the [exchange server](jika-signaling/), the Cloudflare Worker that relays push notifications, and the website.
+This repository holds the source of JIKA 1.4.0 (macOS build 158 and iOS build 173), the [exchange server](jika-signaling/), the Cloudflare Worker that relays push notifications, and the website.
 
-JIKA 1.3.1 for Mac fixes a crash that could occur if the exchange server connection closed and the same ping completed twice. For the exact source used to build iOS 1.3.0 (172), see the [1.3.0 tag](https://github.com/hideden/jika/tree/1.3.0).
+JIKA 1.4.0 adds [optional TURN support](https://jika.hideden.dev/en/docs/#turn) for paired devices. Update both apps, then open **Settings → Connections → TURN server** on the receiving Mac. Use Cloudflare Realtime or a custom server such as coturn. TURN is off by default. JIKA does not operate a relay. Your provider may charge for relayed traffic.
 
-With the exchange server enabled in Settings → Connections on both devices, you can pair by QR code or invitation code without iCloud or push notifications. Check that every group of the verification code matches on both devices. The server delivers encrypted pairing and connection details. Terminal and screen sessions still need a direct WebRTC connection. [Exchange server guide](https://jika.hideden.dev/en/docs/#exchange-server) · [Privacy policy](https://jika.hideden.dev/en/privacy/#signal)
+With the exchange server enabled in Settings → Connections on both devices, you can pair by QR code or invitation code without iCloud or push notifications. Check that every group of the verification code matches on both devices. The server delivers encrypted pairing and connection details. Terminal and screen content never passes through the exchange server. Paired devices can also exchange connection details through iCloud or push notifications. JIKA prefers iCloud when both are available. [Exchange server guide](https://jika.hideden.dev/en/docs/#exchange-server) · [Privacy policy](https://jika.hideden.dev/en/privacy/#signal)
 
 If you can’t connect, choose **Settings → Connections → Connection Test → Run Test** on each device. The STUN servers used for the test see your public IP address and port. [Compare the two test codes](https://jika.hideden.dev/en/docs/#connection-test) to see which network to check and what to try next. The comparison runs on your device.
 
@@ -78,7 +78,7 @@ This section is written so that people and AI agents can find their way around. 
 
 ### Where connection code lives
 
-JIKA has six connection methods ([ConnectionRoute.swift](shared/JIKA/ConnectionRoute.swift)). Each one gets an Offer and an Answer to the other device, then WebRTC connects the two devices directly.
+Devices exchange an Offer and an Answer using one of [six connection methods](shared/JIKA/ConnectionRoute.swift). WebRTC then chooses a path. After a successful exchange via an exchange server, iCloud or push notifications, a failed direct connection can fall back to TURN if the receiving Mac has enabled it.
 
 | Step or method | Files |
 | --- | --- |
@@ -93,6 +93,7 @@ JIKA has six connection methods ([ConnectionRoute.swift](shared/JIKA/ConnectionR
 | Guest invitations (a Mac shared with someone else) | [GuestIdentity.swift](shared/JIKA/GuestIdentity.swift), [GuestConnectionModel.swift](shared/JIKA/GuestConnectionModel.swift), [OutgoingGuests.swift](shared/JIKA/OutgoingGuests.swift), [mac/JIKA/MacGuestReception.swift](mac/JIKA/MacGuestReception.swift) |
 | Offer and Answer contents | [RegisteredSignalDescription.swift](shared/JIKA/RegisteredSignalDescription.swift), [JIKAProtocolSDP.swift](shared/JIKA/JIKAProtocolSDP.swift), [JIKAProtocolVersion.swift](shared/JIKA/JIKAProtocolVersion.swift), [SignalCompression.swift](shared/JIKA/SignalCompression.swift) |
 | WebRTC, ICE and STUN | [transport.html](shared/JIKA/transport.html), [Transport.swift](shared/JIKA/Transport.swift), [STUNPortObservation.swift](shared/JIKA/STUNPortObservation.swift), [ConnectionStatistics.swift](shared/JIKA/ConnectionStatistics.swift) |
+| TURN settings, credentials and fallback | [MacTURNSettings.swift](mac/JIKA/MacTURNSettings.swift) · [MacTURNConfiguration.swift](mac/JIKA/MacTURNConfiguration.swift) · [MacTURNHost.swift](mac/JIKA/MacTURNHost.swift) · [TURNRelay.swift](shared/JIKA/TURNRelay.swift) |
 | Connection Test and test code comparison | [NATProbe.swift](shared/JIKA/NATProbe.swift), [STUNBehaviorTest.swift](shared/JIKA/STUNBehaviorTest.swift), [NATGatewayCheck.swift](shared/JIKA/NATGatewayCheck.swift), [NATDiagnosis.swift](shared/JIKA/NATDiagnosis.swift), [nat-check.html](shared/JIKA/nat-check.html) |
 | Opening a port on the home router (PCP, NAT-PMP, UPnP) | [GatewayPortMapping.swift](shared/JIKA/GatewayPortMapping.swift), [GatewayDatagramMapper.swift](shared/JIKA/GatewayDatagramMapper.swift), [UPnPPortMapper.swift](shared/JIKA/UPnPPortMapper.swift) |
 
@@ -117,9 +118,10 @@ Before sharing a log, redact private details such as IP addresses and identifier
 | `direct.attempt`, `direct.skipped`, `direct.fallback`, `direct.lookup`, `direct.listener`, `direct.ice` | Personal Hotspot and same Wi-Fi: whether the network qualified, Bonjour lookup, fallback to the exchange server, push or iCloud | `OutgoingConnections.swift`, `HotspotSignaling.swift`, `Transport.swift` |
 | `connection.signal`, `connection.action.failed`, `connection.guest`, `connection.web-content.terminated` | Offer/Answer prepared, the phase where a connection failed, the WebKit process stopping | `SessionModel.swift`, `GuestConnectionModel.swift`, `Transport.swift` |
 | `ice.*` (`ice.network`, `ice.state`, `ice.selected`, `ice.stats`, `ice.failure`, `ice.timeout`, …) | WebRTC: local addresses, ICE and connection states, the selected candidate pair, why it failed | `transport.html`, `Transport.swift` |
+| `connection.turn.retry`, `connection.turn.failed` | Retrying with TURN and errors preparing a relay connection | `SessionModel.swift` |
 | `gateway.mapping`, `ice.gateway` | Port mapping on the router | `GatewayPortMapping.swift`, `transport.html` |
 | `viewer.*`, `host.*` | Terminal, screen and input after connecting (viewer = the device in use, host = the Mac being used) | `GuestConnectionModel.swift`, `ScreenStreamView.swift`, `mac/JIKA/GuestScreenInput.swift` |
 
-JIKA has no TURN relay. If both devices are on networks that block a direct path, ICE fails (`ice.failure`, `ice.timeout`), and the [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting) page suggests Personal Hotspot or a same Wi-Fi connection.
+If you see `ice.failure` or `ice.timeout`, first check whether the receiving Mac replied. If it did and the direct connection failed, check the [TURN settings and connection path](https://jika.hideden.dev/en/docs/#turn). For problems with pairing or getting a reply, see [Troubleshooting](https://jika.hideden.dev/en/docs/#troubleshooting).
 
 The log has IP addresses and other connection details. Don't post it publicly without checking it first.

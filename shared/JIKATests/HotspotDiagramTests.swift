@@ -4,6 +4,67 @@ import XCTest
 
 @MainActor
 final class HotspotDiagramTests: XCTestCase {
+    func testOnlyPushWaitingForAnAnswerReportsAPNsAcceptance() {
+        let sending = ConnectionProgress(method: .push, usesSTUN: true, stage: .sendingOffer)
+        let waiting = ConnectionProgress(method: .push, usesSTUN: true, stage: .waitingForAnswer)
+        let accepted = L("connection.progress.push.accepted.hint")
+        XCTAssertTrue(accepted.contains("APNs"))
+        XCTAssertTrue(accepted.contains(L("connection.method.push.sentence")))
+        XCTAssertNotEqual(sending.caption, accepted)
+        XCTAssertEqual(waiting.caption, accepted)
+        for method in [SessionModel.OutgoingSignalingMethod.signaling, .cloud] {
+            XCTAssertNotEqual(ConnectionProgress(method: method, usesSTUN: true, stage: .waitingForAnswer).caption, accepted)
+        }
+    }
+
+    func testRelayProgressUsesTheRightServiceAcrossExchangeMethods() throws {
+        for method in [SessionModel.OutgoingSignalingMethod.signaling, .cloud, .push] {
+            let request = ConnectionProgress(method: method, usesSTUN: false, turn: .request)
+            let relay = ConnectionProgress(method: method, usesSTUN: true, turn: .connect(nil))
+            XCTAssertFalse(request.showsRelay)
+            XCTAssertEqual(request.caption, L("turn.connecting"))
+            XCTAssertTrue(relay.showsRelay)
+            XCTAssertFalse(relay.showsSTUN)
+            XCTAssertNotEqual(request.title, relay.title)
+            XCTAssertGreaterThanOrEqual(relay.displayStep, request.displayStep)
+            var ready = relay
+            ready.stage = .connected
+            XCTAssertEqual(ready.caption, L("turn.connected"))
+            XCTAssertTrue(ready.showsRelay)
+        }
+    }
+
+    func testAutomaticRelayNeverRestartsConnectionProgress() {
+        let direct = ConnectionProgress(method: .signaling, usesSTUN: true, stage: .connecting)
+        var previous = direct.displayStep
+        for turn in [TURNFallback.request, .connect(nil)] {
+            let step = ConnectionProgress(method: .signaling, usesSTUN: true, turn: turn)
+            for stage in [ConnectionProgress.Stage.preparing, .gathering, .sendingOffer, .waitingForAnswer,
+                          .acknowledged, .receivedAnswer, .connecting] {
+                var current = step
+                current.stage = stage
+                XCTAssertEqual(current.title, step.title)
+                XCTAssertEqual(current.caption, step.caption)
+                XCTAssertFalse(current.showsSTUN)
+                XCTAssertGreaterThanOrEqual(current.displayStep, previous)
+                previous = current.displayStep
+            }
+        }
+    }
+
+    func testRelayStepsKeepTheSameHeightAtDifferentWidths() throws {
+        for width: CGFloat in [322, 414, 620] {
+            var heights = Set<Int>()
+            for turn in [TURNFallback.request, .connect(nil)] {
+                let state = ConnectionProgress(method: .signaling, usesSTUN: true, stage: .connecting, turn: turn)
+                XCTAssertFalse(state.showsSTUN)
+                let view = ConnectionProgressDiagram(progress: state, peerName: "Studio Mac").frame(width: width)
+                heights.insert(try XCTUnwrap(ImageRenderer(content: view).cgImage).height)
+            }
+            XCTAssertEqual(heights.count, 1, "\(width): \(heights)")
+        }
+    }
+
     func testLocalProgressIgnoresExternalSTUNSettingAtEveryStage() throws {
         let stages: [ConnectionProgress.Stage] = [.discovering, .preparing, .gathering, .sendingOffer,
                                                    .waitingForAnswer, .receivedAnswer, .connecting, .connected]

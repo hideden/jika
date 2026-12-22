@@ -4,9 +4,11 @@
 
 The iPhone and iPad app connects to your Macs and to Macs that invited you as a guest. It uses the Mac's terminal, screen, shared folder and `localhost`; it doesn't share the iPhone itself. This folder holds the iPhone and iPad screens, keyboards and dictation. Pairing, signaling, the WebRTC transport, the terminal view and the screen viewer are shared with the Mac app in [../shared/JIKA/](../shared/JIKA/).
 
-This source is JIKA for iOS 1.3.0 (build 172). [App Store listing](https://apps.apple.com/app/id6839673618).
+This source is JIKA for iOS 1.4.0 (build 173). [App Store listing](https://apps.apple.com/app/id6839673618).
 
 Scan the invitation to add a Mac. Check the server address and compare the verification codes on both devices. Once paired, touch and hold the Mac to connect via the exchange server. [Exchange server guide](https://jika.hideden.dev/en/docs/#exchange-server)
+
+If a direct connection fails, a paired device can use the [TURN relay configured on the Mac](https://jika.hideden.dev/en/docs/#turn). No TURN credentials are entered on the iPhone or iPad. Open **Connection Details** to check the active path.
 
 Choose **Settings → Connections → Connection Test → Run Test** to check your network, even before pairing. **Also check the router** is off by default. When enabled, it checks for replies from the router without opening ports or changing settings.
 

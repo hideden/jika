@@ -228,8 +228,7 @@ struct SignalingBook: Equatable, Codable {
         return registrationServer ?? (usesOfficial ? SignalingServer.official : nil)
     }
     var destinations: [String: SignalingDestination] = [:]
-    // Missing fields in existing private profiles keep those overrides. A user
-    // stopping the listener must not implicitly turn the official listener on.
+    // Legacy Keychain field, consumed once when the Mac loads its exchange settings.
     var stoppedListening: Bool?
     var allowOfficial: Bool?
     private static let account = "signaling.book.v1"
@@ -273,9 +272,7 @@ struct SignalingBook: Equatable, Codable {
         url != SignalingServer.official && (displayedChoice == nil || (displayedChoice == .custom && registrationServer == url))
     }
 
-    var receiver: SignalingHost? { stoppedListening == true ? nil : configuredReceiver }
-
-    var configuredReceiver: SignalingHost? {
+    var receiver: SignalingHost? {
         if selection != .jika, let host, host.endpoint != SignalingServer.official {
             guard selection == nil || host.endpoint == registrationServer else { return nil }
             return host

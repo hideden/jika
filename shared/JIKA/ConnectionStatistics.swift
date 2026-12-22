@@ -7,7 +7,16 @@ struct ConnectionStatistics: Decodable, Equatable {
         let port: UInt16?
         let protocolName: String?
         let candidateType: String?
+        var relayProtocol: String? = nil
         var signaledAddresses: [String]? = nil
+
+        // ICE still uses a UDP candidate when the client talks TCP or TLS
+        // to its relay. Only a local candidate reports that client hop.
+        var turnTransport: String? {
+            guard candidateType == "relay", let value = relayProtocol?.uppercased(),
+                  ["UDP", "TCP", "TLS"].contains(value) else { return nil }
+            return value
+        }
 
         var hasNumericAddress: Bool {
             address.map(Self.isNumericAddress) == true

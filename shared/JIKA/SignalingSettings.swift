@@ -18,7 +18,6 @@ struct SignalingSettings: View {
             #if os(macOS)
             if model.role == .mac { SignalHostSettings(model: model) }
             #endif
-            HandshakeSettings(model: model)
             if !model.registeredPeerFingerprints.isEmpty,
                model.signalBook.displayedChoice != .jika || destinations.contains(where: { $0.invitationOverride == true }) {
                 destinationSettings

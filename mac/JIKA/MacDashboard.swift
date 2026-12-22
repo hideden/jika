@@ -143,6 +143,7 @@ struct MacPeerDetailPage<Actions: View, Content: View>: View {
     var symbol = "desktopcomputer"
     let status: LocalizedStringResource
     var transport: Transport? = nil
+    var relayed = false
     var contentWidth: CGFloat = .infinity
     var showsConnectionCard = false
     @ViewBuilder let actions: () -> Actions
@@ -193,7 +194,8 @@ struct MacPeerDetailPage<Actions: View, Content: View>: View {
                     Text(status)
                     if let transport {
                         Text(verbatim: "·")
-                        ConnectionLatencyLabel(transport: transport, includePath: true).id(ObjectIdentifier(transport))
+                        ConnectionLatencyLabel(transport: transport, includePath: true, relayed: relayed)
+                            .id(ObjectIdentifier(transport))
                     }
                 }
                 .font(.system(size: 12)).foregroundStyle(JIKAStyle.muted)

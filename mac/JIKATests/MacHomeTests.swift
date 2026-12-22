@@ -90,6 +90,8 @@ final class MacHomeTests: XCTestCase {
         let suite = "JIKA.RegistrationSheet.\(UUID())"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
+        // Exchange server invitations can be issued without a notification token.
+        ConnectionRoute.signaling.setEnabled(false, in: defaults)
         let host = try identity(defaults: defaults)
         let model = SessionModel(role: .mac, identityProvider: { host }, cloudPreferences: defaults)
         defer { model.cancelKeyRegistration() }
@@ -482,6 +484,49 @@ final class MacHomeTests: XCTestCase {
         }
     }
 
+    func testTURNEditorMasksCredentialsInAllModes() async throws {
+        let secret = "NEVERDISPLAYME"
+        let urls = ["turn:relay.example.org:3478?transport=udp", "turns:relay.example.org:5349?transport=tcp"]
+        let examples: [MacTURNConfiguration] = [
+            .cloudflare(keyID: "example-key", secret: secret),
+            .sharedSecret(urls: urls, secret: secret),
+            .fixed(TURNServer(urls: urls, username: "example-user", credential: secret))
+        ]
+        for (index, config) in examples.enumerated() {
+            let editor = MacTURNEditor(draft: TURNSettingsDraft(configuration: config), enablesOnSave: true) { _ in
+                XCTFail("Saved on open")
+            }
+            let controller = NSHostingController(rootView: editor)
+            let window = NSWindow(contentViewController: controller)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let content = try XCTUnwrap(window.contentView)
+            window.setContentSize(content.fittingSize)
+            window.makeKeyAndOrderFront(nil)
+            // AppKit may not have a backing bitmap yet when other tests are
+            // closing their WebViews. Inspect and attach the same rendered frame.
+            var rendered: NSBitmapImageRep?
+            try await waitUntil {
+                content.layoutSubtreeIfNeeded()
+                content.displayIfNeeded()
+                guard !content.bounds.isEmpty,
+                      let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return false }
+                content.cacheDisplay(in: content.bounds, to: bitmap)
+                rendered = bitmap
+                return true
+            }
+            let bitmap = try XCTUnwrap(rendered)
+            let text = try visibleText(in: bitmap)
+            XCTAssertTrue(text.contains("TURN"), text)
+            XCTAssertFalse(text.contains(secret))
+            let attachment = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
+                                           uniformTypeIdentifier: "public.png")
+            attachment.name = "turn-settings-\(index)"
+            attachment.lifetime = .keepAlways
+            add(attachment)
+        }
+    }
+
     func testConnectionSettingsProvideIndependentRouteSwitches() async throws {
         let suite = "JIKA.MacRouteSettings." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -722,6 +767,10 @@ final class MacHomeTests: XCTestCase {
         model.setReceiverTerminalPermissions(enabled: true, allowsInput: true, for: peer.fingerprint)
         model.setReceiverTerminalImagePasteAllowed(true, for: peer.fingerprint)
         model.setBrowserAllowed(true, for: peer.fingerprint)
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = scratch.appendingPathComponent("Projects/work", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: scratch) }
 
         // Tall enough for the four stacked cards.
         let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 1_180, height: 720),
@@ -730,7 +779,7 @@ final class MacHomeTests: XCTestCase {
         window.appearance = NSAppearance(named: .darkAqua)
         defer { window.close() }
         let hosting = NSHostingController(rootView: MacReceiveTab(model: model, connections: MacConnections(setup: model),
-                                                                   guests: MacGuestReception(), focusedID: peer.fingerprint,
+                                                                   guests: MacGuestReception(preferences: defaults), focusedID: peer.fingerprint,
                                                                    expanded: .constant(nil)))
         hosting.sizingOptions = []
         window.contentViewController = hosting
@@ -744,18 +793,34 @@ final class MacHomeTests: XCTestCase {
                 .map { $0.convert($0.bounds, to: content) }
         }
 
-        for (width, columns, name) in [(1_180.0, 2, "wide"), (390.0, 1, "compact")] {
+        for (width, columns, name) in [(1_180.0, 2, "wide"), (702.0, 2, "regular"),
+                                       (504.0, 2, "medium"), (390.0, 1, "compact")] {
+            if name == "regular" { try model.setSharedFolder(folder, access: .readWrite, for: peer.fingerprint) }
             window.setContentSize(NSSize(width: width, height: 720))
             try await waitUntil {
                 let frames = permissionFrames()
                 return frames.count == 4 && Set(frames.map { Int($0.midX.rounded()) }).count == columns
             }
-            XCTAssertTrue(permissionFrames().allSatisfy(content.bounds.contains))
-            // Image paste, notification recipient, and Gatekeeper must fit at both widths.
+            let frames = permissionFrames()
+            XCTAssertTrue(frames.allSatisfy(content.bounds.contains))
+            // Check the native hit areas, not just the colored overlays. The page is capped at
+            // 632 points with 26-point margins, a 12-point gutter and 14-point card insets.
+            let available = min(width - 52, 632)
+            let pickerWidth = (columns == 2 ? (available - 12) / 2 : available) - 28
+            for frame in frames { XCTAssertEqual(frame.width, pickerWidth, accuracy: 1) }
+            if columns == 2 {
+                let rows = frames.map(\.midY).sorted()
+                XCTAssertEqual(rows[0], rows[1], accuracy: 1)
+                XCTAssertEqual(rows[2], rows[3], accuracy: 1)
+            }
+            // Image paste and Gatekeeper line up with the trailing edge of the left column.
             let controls = views(of: NSSwitch.self, in: window)
             let switches = controls.map { $0.convert($0.bounds, to: content) }
             XCTAssertEqual(switches.count, 3)
-            if width > 400 {
+            let trailingEdge = try XCTUnwrap(frames.map(\.maxX).min())
+            let cardSwitches = switches.filter { abs($0.maxX - trailingEdge) <= 1 }
+            XCTAssertEqual(cardSwitches.count, 2)
+            if name == "medium" {
                 let recipient = try XCTUnwrap(controls.first { $0.state == .off && $0.isEnabled })
                 recipient.performClick(nil)
                 try await waitUntil {
@@ -771,11 +836,44 @@ final class MacHomeTests: XCTestCase {
             content.displayIfNeeded()
             let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: content.bounds))
             content.cacheDisplay(in: content.bounds, to: bitmap)
+            if columns == 2 {
+                // The right card must still cover the area opposite the last switch in the left card.
+                let scale = CGFloat(bitmap.pixelsWide) / content.bounds.width
+                let rightEdge = try XCTUnwrap(frames.map(\.maxX).max())
+                for toggle in cardSwitches {
+                    let y = Int((content.isFlipped ? toggle.midY : content.bounds.height - toggle.midY) * scale)
+                    func background(at edge: CGFloat) throws -> CGFloat {
+                        try XCTUnwrap(bitmap.colorAt(x: Int((edge + 6) * scale), y: y)?.usingColorSpace(.sRGB)).greenComponent
+                    }
+                    XCTAssertEqual(try background(at: trailingEdge), try background(at: rightEdge), accuracy: 0.01)
+                }
+            }
             let screenshot = XCTAttachment(data: try XCTUnwrap(bitmap.representation(using: .png, properties: [:])),
                                            uniformTypeIdentifier: "public.png")
             screenshot.name = "device-permission-cards-\(name)"
             screenshot.lifetime = .keepAlways
             add(screenshot)
+
+            if name == "regular" || name == "compact" {
+                for (index, access) in [(1, FileTransferAccess.readOnly), (2, .readWrite)] {
+                    let files: NSSegmentedControl = try await control(in: window) {
+                        $0.segmentCount == 3 && $0.label(forSegment: 2) == L("files.access.read.write")
+                    }
+                    let point = NSPoint(x: index == 1 ? files.bounds.midX : files.bounds.maxX - 10, y: files.bounds.midY)
+                    try click(files.convert(point, to: nil), in: window)
+                    try await waitUntil {
+                        model.sharedFolder(for: peer.fingerprint)?.access == access && files.selectedSegment == index
+                    }
+                }
+                for enabled in [false, true] {
+                    let browser: NSSegmentedControl = try await control(in: window) { $0.segmentCount == 2 }
+                    let edge = NSPoint(x: enabled ? browser.bounds.maxX - 10 : 10, y: browser.bounds.midY)
+                    try click(browser.convert(edge, to: nil), in: window)
+                    try await waitUntil {
+                        model.browserAllowed(for: peer.fingerprint) == enabled && browser.selectedSegment == (enabled ? 1 : 0)
+                    }
+                }
+            }
         }
     }
 
@@ -823,10 +921,11 @@ final class MacHomeTests: XCTestCase {
         let owner = try identity(defaults: defaults)
         let setup = SessionModel(role: .mac, identityProvider: { owner }, cloudPreferences: defaults)
         let connections = MacConnections(setup: setup)
-        let guests = MacGuestReception()
+        // Exercise guest permissions independently of the developer's local guest and push settings.
+        let guests = MacGuestReception(preferences: defaults)
         let manual = try guests.open(.manual) { stun.url }
         let entry = try guests.open(.qr) { stun.url }
-        let viewer = GuestConnectionModel()
+        let viewer = GuestConnectionModel(qualityPreferences: defaults)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 720),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -976,6 +1075,10 @@ final class MacHomeTests: XCTestCase {
         let region = content.convert(rect, from: nil).intersection(content.bounds)
         let bitmap = try XCTUnwrap(content.bitmapImageRepForCachingDisplay(in: region))
         content.cacheDisplay(in: region, to: bitmap)
+        return try visibleText(in: bitmap)
+    }
+
+    private func visibleText(in bitmap: NSBitmapImageRep) throws -> String {
         let image = try XCTUnwrap(bitmap.cgImage)
         let recognition = VNRecognizeTextRequest()
         recognition.recognitionLanguages = ["ja-JP", "en-US"]

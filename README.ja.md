@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです。Mac 版 JIKA で開いているターミナルのタブの表示と入力を共有し、Mac の画面を表示して操作し、共有フォルダとファイルを受け渡し、Mac の `localhost` で動くサイトを開けます。端末どうしは WebRTC で直接つながります。接続情報は署名・暗号化して交換し、ターミナルや画面の通信を中継するサーバーはありません。
+JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです。Mac 版 JIKA で開いているターミナルのタブの表示と入力を共有し、Mac の画面を表示して操作し、共有フォルダとファイルを受け渡し、Mac の `localhost` で動くサイトを開けます。接続情報は署名・暗号化して交換します。端末どうしは通常 WebRTC で直接つながり、直結できない場合は自分で設定した TURN サーバーを使えます。通信内容はどちらの経路でも端末間で暗号化されます。
 
 **公式サイト・ダウンロード・使い方：[jika.hideden.dev](https://jika.hideden.dev/)**
 
@@ -11,11 +11,11 @@ JIKA は、iPhone・iPad や別の Mac から Mac を操作するアプリです
 - 使い方：[ドキュメント](https://jika.hideden.dev/docs/)（[困ったときは](https://jika.hideden.dev/docs/#troubleshooting)）
 - 質問・不具合の報告：[GitHub Issues](https://github.com/hideden/jika/issues) または [Discord](https://discord.gg/way3w8HHer)
 
-このリポジトリには、macOS 版 1.3.1（ビルド 157）と iOS 版 1.3.0（ビルド 172）のソース、[交換サーバー](jika-signaling/)、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
+このリポジトリには、JIKA 1.4.0（macOS ビルド 158、iOS ビルド 173）のソース、[交換サーバー](jika-signaling/)、プッシュ通知を中継する Cloudflare Worker、公式サイトを収録しています。
 
-Mac 版 1.3.1 では、交換サーバーとの接続が切れたときに Ping の待機処理が二重に完了し、アプリが終了することがある問題を修正しました。 iOS 版 1.3.0（172）の配布時のソースは [1.3.0 タグ](https://github.com/hideden/jika/tree/1.3.0) にあります。
+JIKA 1.4.0 では、登録済みの端末からの接続で [TURN 中継](https://jika.hideden.dev/docs/#turn) を使えます。両方の JIKA を更新し、接続先の Mac だけで **設定 → 接続設定 → TURN サーバー** を開きます。Cloudflare Realtime または coturn などのカスタムサーバーに対応します。初期設定はオフです。JIKA は中継先を提供していません。サービスにより通信料がかかります。
 
-両方の端末で「設定 → 接続設定 → 交換サーバー」をオンにすると、iCloud やプッシュ通知を使わずに QR コードや招待コードで登録できます。照合コードがすべて一致することを両方で確認してください。交換サーバーは登録や接続のための暗号化した情報を届けます。ターミナルや画面などの通信には WebRTC の直結が必要です。 [交換サーバーの使い方](https://jika.hideden.dev/docs/#exchange-server) · [プライバシーポリシー](https://jika.hideden.dev/privacy/#signal)
+両方の端末で「設定 → 接続設定 → 交換サーバー」をオンにすると、iCloud やプッシュ通知を使わずに QR コードや招待コードで登録できます。照合コードがすべて一致することを両方で確認してください。交換サーバーは登録や接続のための暗号化した情報を届けます。ターミナルや画面の内容は交換サーバーを通りません。交換サーバーを使わない場合、登録済みの端末は iCloud やプッシュ通知でも接続情報を交換できます。両方が使えるときは iCloud を優先します。 [交換サーバーの使い方](https://jika.hideden.dev/docs/#exchange-server) · [プライバシーポリシー](https://jika.hideden.dev/privacy/#signal)
 
 接続できないときは、各端末で **設定 → 接続設定 → 接続診断 → 診断を開始** を選びます。診断に使う STUN サーバーには公開 IP アドレスとポートが伝わります。[2台の診断コードを比較](https://jika.hideden.dev/docs/#connection-test)すると、どちらの回線で何を確認すればよいかがわかります。比較は端末内で行います。
 
@@ -78,7 +78,7 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 
 ### 接続まわりのコード
 
-接続方法は6つあります（[ConnectionRoute.swift](shared/JIKA/ConnectionRoute.swift)）。どの方法でも Offer と Answer を相手に届け、そのあと WebRTC で端末どうしが直接つながります。
+[6つの接続方法](shared/JIKA/ConnectionRoute.swift) のいずれかで Offer と Answer を交換した後、WebRTC が通信経路を選びます。交換サーバー、iCloud、プッシュ通知で接続情報を交換して直結に失敗した場合に、接続先の Mac が許可した TURN サーバーを試します。
 
 | 段階・接続方法 | ファイル |
 | --- | --- |
@@ -93,6 +93,7 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | ゲスト招待（ほかの人と共有する Mac） | [GuestIdentity.swift](shared/JIKA/GuestIdentity.swift)、[GuestConnectionModel.swift](shared/JIKA/GuestConnectionModel.swift)、[OutgoingGuests.swift](shared/JIKA/OutgoingGuests.swift)、[mac/JIKA/MacGuestReception.swift](mac/JIKA/MacGuestReception.swift) |
 | Offer・Answer の中身 | [RegisteredSignalDescription.swift](shared/JIKA/RegisteredSignalDescription.swift)、[JIKAProtocolSDP.swift](shared/JIKA/JIKAProtocolSDP.swift)、[JIKAProtocolVersion.swift](shared/JIKA/JIKAProtocolVersion.swift)、[SignalCompression.swift](shared/JIKA/SignalCompression.swift) |
 | WebRTC、ICE、STUN | [transport.html](shared/JIKA/transport.html)、[Transport.swift](shared/JIKA/Transport.swift)、[STUNPortObservation.swift](shared/JIKA/STUNPortObservation.swift)、[ConnectionStatistics.swift](shared/JIKA/ConnectionStatistics.swift) |
+| TURN の設定、認証情報の発行、接続の切り替え | [MacTURNSettings.swift](mac/JIKA/MacTURNSettings.swift) · [MacTURNConfiguration.swift](mac/JIKA/MacTURNConfiguration.swift) · [MacTURNHost.swift](mac/JIKA/MacTURNHost.swift) · [TURNRelay.swift](shared/JIKA/TURNRelay.swift) |
 | 接続診断と診断コードの比較 | [NATProbe.swift](shared/JIKA/NATProbe.swift)、[STUNBehaviorTest.swift](shared/JIKA/STUNBehaviorTest.swift)、[NATGatewayCheck.swift](shared/JIKA/NATGatewayCheck.swift)、[NATDiagnosis.swift](shared/JIKA/NATDiagnosis.swift)、[nat-check.html](shared/JIKA/nat-check.html) |
 | 家庭用ルーターのポート開放（PCP、NAT-PMP、UPnP） | [GatewayPortMapping.swift](shared/JIKA/GatewayPortMapping.swift)、[GatewayDatagramMapper.swift](shared/JIKA/GatewayDatagramMapper.swift)、[UPnPPortMapper.swift](shared/JIKA/UPnPPortMapper.swift) |
 
@@ -117,9 +118,10 @@ xcodebuild -project ios/JIKA.xcodeproj -scheme JIKA -configuration Release \
 | `direct.attempt`、`direct.skipped`、`direct.fallback`、`direct.lookup`、`direct.listener`、`direct.ice` | テザリング・同じネットワークでの直結：ネットワークが条件に合ったか、Bonjour での検索、交換サーバー・プッシュ通知・iCloud への切り替え | `OutgoingConnections.swift`、`HotspotSignaling.swift`、`Transport.swift` |
 | `connection.signal`、`connection.action.failed`、`connection.guest`、`connection.web-content.terminated` | Offer・Answer の準備、接続が失敗した段階、WebKit プロセスの停止 | `SessionModel.swift`、`GuestConnectionModel.swift`、`Transport.swift` |
 | `ice.*`（`ice.network`、`ice.state`、`ice.selected`、`ice.stats`、`ice.failure`、`ice.timeout` など） | WebRTC：手元のアドレス、ICE と接続の状態、選ばれた候補の組、失敗の理由 | `transport.html`、`Transport.swift` |
+| `connection.turn.retry`、`connection.turn.failed` | TURN での再試行と準備中のエラー | `SessionModel.swift` |
 | `gateway.mapping`、`ice.gateway` | ルーターでのポート開放 | `GatewayPortMapping.swift`、`transport.html` |
 | `viewer.*`、`host.*` | 接続後のターミナル・画面・入力（viewer は操作する側、host は操作される Mac） | `GuestConnectionModel.swift`、`ScreenStreamView.swift`、`mac/JIKA/GuestScreenInput.swift` |
 
-JIKA は TURN による中継を使いません。両方の端末が直接の通信を許さないネットワークにいると ICE が失敗し（`ice.failure`、`ice.timeout`）、[困ったときは](https://jika.hideden.dev/docs/#troubleshooting)のとおり、テザリングや同じネットワークでの直結を試すことになります。
+`ice.failure` や `ice.timeout` が出たときは、まず接続先の Mac から応答があったかを確認します。応答後に直結できなければ、[TURN の設定と接続経路](https://jika.hideden.dev/docs/#turn)を確認してください。登録や応答の段階で止まる場合は[接続のトラブルシューティング](https://jika.hideden.dev/docs/#troubleshooting)を参照してください。
 
 ログには IP アドレスなどの接続情報が含まれます。公開の場に貼る前に中身を確認してください。

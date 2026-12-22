@@ -496,6 +496,30 @@ final class PairingTests: XCTestCase {
     }
 
     @MainActor
+    func testTURNReplyIsBoundToTheSignedRequestAndFitsPush() throws {
+        let viewer = try identity(), host = try identity()
+        try viewer.pair(with: host.pairingCode)
+        try host.pair(with: viewer.pairingCode)
+        let previous = UUID()
+        let request = try viewer.makeOffer(sdp: TURNFallback.requestBody, replacing: previous)
+        let received = try host.readOffer(request.token)
+        XCTAssertEqual(received.sdp, TURNFallback.requestBody)
+        XCTAssertEqual(received.replacing, previous)
+        XCTAssertThrowsError(try host.readOffer(request.token))
+        let server = TURNServer(urls: ["turn:relay.example.org", "turns:relay.example.org:443?transport=tcp"],
+                                username: "temporary", credential: "fixture-password")
+        let body = try TURNFallback.reply(for: server)
+        let answer = try host.makeAnswer(sdp: body, for: received.id)
+        XCTAssertFalse(answer.contains(body))
+        XCTAssertFalse(answer.contains(server.credential))
+        XCTAssertLessThan(answer.utf8.count, 3000)
+        XCTAssertThrowsError(try viewer.readAnswer(answer, for: previous))
+        let response = try viewer.readAnswer(answer, for: request.id)
+        XCTAssertEqual(try TURNFallback.readReply(response), .connect(server))
+        XCTAssertThrowsError(try viewer.readAnswer(answer, for: request.id))
+    }
+
+    @MainActor
     func testIncompatibleOfferReturnsAuthenticatedRejectionWithTheOppositeUpdateHint() throws {
         let current = try identity()
         let future = try PairingIdentity(keyMaterial: makeKeyMaterial(), defaults: isolatedDefaults(), now: Date.init,

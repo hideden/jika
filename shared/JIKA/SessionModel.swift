@@ -68,17 +68,29 @@ struct ConnectionProgress: Equatable {
         case discovering, preparing, gathering, sendingOffer, waitingForAnswer, acknowledged, receivedAnswer, connecting, connected
     }
 
+    // One user-visible connection spans several authenticated exchanges.
+    // Keep the phase only; no TURN credentials belong in presentation state.
+    enum RelayStep: Equatable { case request, connect }
+
     let method: SessionModel.OutgoingSignalingMethod
     let usesSTUN: Bool
     let fallbackFrom: LocalDirectRoute?
     let afterMissingServerReceipt: Bool
+    var relayStep: RelayStep?
+    var tryingTURN: Bool { relayStep != nil }
     var stage: Stage
 
     init(method: SessionModel.OutgoingSignalingMethod, usesSTUN: Bool, stage: Stage = .preparing,
-         fallbackFrom: LocalDirectRoute? = nil, afterMissingServerReceipt: Bool = false) {
+         fallbackFrom: LocalDirectRoute? = nil, afterMissingServerReceipt: Bool = false,
+         turn: TURNFallback? = nil) {
         self.method = method
         self.afterMissingServerReceipt = afterMissingServerReceipt
-        self.usesSTUN = method.localRoute == nil && usesSTUN
+        switch turn {
+        case .request: relayStep = .request
+        case .connect: relayStep = .connect
+        case nil: relayStep = nil
+        }
+        self.usesSTUN = method.localRoute == nil && usesSTUN && turn == nil
         self.fallbackFrom = method.localRoute == nil ? fallbackFrom : nil
         self.stage = stage
     }
@@ -148,6 +160,9 @@ final class SessionModel: ObservableObject {
                 pushOfferRetries = nil
             }
             if phase == .connected || phase == .ended || phase == .resetting {
+                turnFallback = nil
+                offeredTURN = false
+                canRetryTURN = false
                 incomingPushDeadline?.cancel()
                 incomingPushDeadline = nil
                 localICEDeadline?.cancel()
@@ -181,7 +196,17 @@ final class SessionModel: ObservableObject {
     private(set) var usingIncrementalICE = false
     var forceFullExchange = false
     var recentRouteHint: RecentConnectionRoutes.Hint?
-    var retryConnection: ((UUID?) -> Void)?
+    var retryConnection: ((UUID?, TURNFallback?) -> Void)?
+    var turnFallback: TURNFallback?
+    private var offeredTURN = false
+    private var canRetryTURN = false
+    var usingTURN: Bool { phase == .connected && route.hasPrefix("TURN · ") }
+    #if os(macOS)
+    private lazy var turnHost = MacTURNHost(store: MacTURNStore(defaults: cloudPreferences))
+    private var turnPeer: MacTURNHost.Peer?
+    private var turnStep: MacTURNHost.Step?
+    private var turnControlReply = false
+    #endif
     private(set) var reducedPath: JIKAProtocolSDP.ResumePath?
     private var peerSupportsFullRetry = false
     private var connectedRegistration: UUID?
@@ -204,12 +229,15 @@ final class SessionModel: ObservableObject {
     }
     @Published private(set) var signalStatus: SignalStatus = .off
     private var signalService: MacSignalingService?
+    private var sawDisabledExchange = false
     #endif
 
     private func advanceConnectionProgress(to stage: ConnectionProgress.Stage) {
         // An Answer or an open data channel can arrive before an awaited send returns.
-        guard let current = connectionProgress, stage.rawValue > current.stage.rawValue else { return }
-        connectionProgress?.stage = stage
+        guard var current = connectionProgress, stage.rawValue > current.stage.rawValue else { return }
+        current.stage = stage
+        if stage == .connected { current.relayStep = usingTURN ? .connect : nil }
+        connectionProgress = current
     }
 
     private(set) var connectedAt: Date?
@@ -724,7 +752,7 @@ final class SessionModel: ObservableObject {
         case .awaitingAnswer:    return L("connection.progress.waiting.for.mac")
         case .preparingAnswer:   return L("connection.response.preparing")
         case .connecting:       return L("connection.mac.connecting")
-        case .connected:        return L("connection.active")
+        case .connected:        return usingTURN ? L("connection.route.relayed") : L("connection.active")
         case .ended:            return L("connection.ended.status")
         case .resetting:        return L("connection.disconnecting")
         }
@@ -999,6 +1027,22 @@ final class SessionModel: ObservableObject {
         if let previous, stoppedSessions.contains(where: { $0.peer == fingerprint && $0.id == previous }) {
             return .failure(offer.supportsHostStop ? .endedByHost : .alreadyConnected)
         }
+        let turnPeer = verifiedIdentity.browserDataStoreIdentifier(for: fingerprint).map {
+            MacTURNHost.Peer(registration: $0, route: route, endpoint: route == .signaling ? signalBook.receiver?.endpoint : nil)
+        }
+        let turnStep: MacTURNHost.Step?
+        if offer.sdp == TURNFallback.requestBody {
+            turnStep = .request
+        } else if (try? JIKAProtocolSDP.readTURN(offer.sdp))?.mode == .relay {
+            turnStep = .connect
+        } else {
+            turnStep = nil
+        }
+        if let turnStep {
+            guard let turnPeer, turnHost.permits(turnStep, for: turnPeer, replacing: previous) else {
+                return .failure(.turnUnavailable)
+            }
+        }
         for ended in incomingRegisteredSessions where ended.phase == .ended {
             releaseIncomingRegisteredSession(ended)
         }
@@ -1019,12 +1063,14 @@ final class SessionModel: ObservableObject {
             // fast attempt. An unrelated or delayed Offer cannot evict a peer.
             let retriesFastAttempt = pending && previous != nil && existing.offerID == previous &&
                 (existing.usingIncrementalICE || existing.reducedPath != nil)
-            guard resumesExisting || replacesLostAnswer || replacesUnacknowledged || retriesFastAttempt else {
+            let retriesWithTURN = turnStep != nil && pending && existing.offerID == previous
+            guard turnStep != nil ? retriesWithTURN : (resumesExisting || replacesLostAnswer || replacesUnacknowledged || retriesFastAttempt) else {
                 return .failure(.alreadyConnected)
             }
             discardIncomingSession(existing)
         }
 
+        if turnStep == nil, let turnPeer { turnHost.beginDirectAttempt(for: turnPeer.registration) }
         let session = SessionModel(role: .mac, identityProvider: { verifiedIdentity },
                                    cloudStore: injectedCloudStore, cloudPollInterval: cloudPollInterval,
                                    cloudPreferences: cloudPreferences, incomingPeerFingerprint: fingerprint,
@@ -1032,6 +1078,9 @@ final class SessionModel: ObservableObject {
                                    sendAnswer: sendPushAnswer)
         session.deviceListOwner = self
         session.replacingConnectionID = previous
+        session.turnHost = turnHost
+        session.turnPeer = turnPeer
+        session.turnStep = turnStep
         session.recentRoutes = recentRoutes
         if let registration = verifiedIdentity.browserDataStoreIdentifier(for: fingerprint) {
             session.recentRouteHint = recentRoutes.hint(registration: registration, outgoing: false, replacing: previous)
@@ -1061,6 +1110,14 @@ final class SessionModel: ObservableObject {
     private func releaseIncomingRegisteredSession(_ session: SessionModel) {
         incomingRegisteredObservations.removeValue(forKey: ObjectIdentifier(session))
         incomingRegisteredSessions.removeAll { $0 === session }
+    }
+
+    // A credential response (or a refusal) has no data channel. Keep only
+    // the one-use grant on the listener, never a pending connection.
+    private func finishTURNControlReply() {
+        guard turnControlReply, phase == .connecting else { return }
+        if cloudBusy { finishCloudExchange(clearRecord: false) }
+        phase = .ended
     }
 
     /// Each local connection carries one registered PLS1 Offer and returns one PLS1 Answer.
@@ -1173,16 +1230,43 @@ final class SessionModel: ObservableObject {
         await prepareOffer()
     }
 
+    private func registeredOfferDescription(_ direct: () async throws -> String) async throws -> String {
+        let eligible = outgoingPeerFingerprint != nil && !isGuestTerminal &&
+            (usesServerSignaling || usesPushSignaling || registeredConnectionRoute == .icloud)
+        if let turnFallback {
+            guard eligible, forceFullExchange, !usingIncrementalICE, replacingConnectionID != nil else {
+                throw TURNError.negotiation
+            }
+            switch turnFallback {
+            case .request: return TURNFallback.requestBody
+            case .connect(let server):
+                // With a host-only account the relay needs a permission for
+                // this viewer's public IP. Keep its configured STUN lookup.
+                let stun = server == nil ? try configuredSTUN() : nil
+                let sdp = try await transport.turnDescription(server: server, stunURL: stun)
+                return try JIKAProtocolSDP.addingTURN(.relay, to: sdp)
+            }
+        }
+        let sdp = try await direct()
+        // Keep accelerated attempts unchanged. They already have a bounded
+        // retry with full direct ICE, including gateway negotiation.
+        guard eligible, !usingIncrementalICE, reducedPath == nil, retryConnection != nil,
+              sdp.utf8.count <= JIKAProtocolSDP.maximumSDPBytes - 128 else { return sdp }
+        offeredTURN = true
+        return try JIKAProtocolSDP.addingTURN(.available, to: sdp)
+    }
+
     private func prepareOffer(hotspotAddresses: HotspotICEAddresses? = nil) async {
         guard phase == .idle, let identity, let peerFingerprint else { return }
         let attempt = generation
         do {
-            let stun = hotspotAddresses == nil ? try configuredSTUN() : nil
+            let stun = hotspotAddresses == nil && turnFallback == nil ? try configuredSTUN() : nil
             setConnectionDirection(outgoing: true)
             phase = .preparingOffer
             advanceConnectionProgress(to: .gathering)
             error = nil
-            let resumable = outgoingPeerFingerprint != nil && (registeredConnectionRoute == .apns || registeredConnectionRoute == .icloud)
+            let resumable = turnFallback == nil && outgoingPeerFingerprint != nil &&
+                (registeredConnectionRoute == .apns || registeredConnectionRoute == .icloud)
             if resumable, stun != nil, !forceFullExchange, retryConnection != nil,
                let hint = recentRouteHint, hint.route == registeredConnectionRoute {
                 reducedPath = hint.reducedPath
@@ -1192,9 +1276,11 @@ final class SessionModel: ObservableObject {
                     stage: progress.stage, fallbackFrom: progress.fallbackFrom,
                     afterMissingServerReceipt: progress.afterMissingServerReceipt)
             }
-            var sdp = try await transport.createOffer(stunURL: reducedPath == .host ? nil : stun,
-                                                       hotspotAddresses: hotspotAddresses, reducedPath: reducedPath)
-            if resumable { sdp = try JIKAProtocolSDP.advertisingResume(sdp, path: reducedPath) }
+            let sdp = try await registeredOfferDescription {
+                let local = try await transport.createOffer(stunURL: reducedPath == .host ? nil : stun,
+                                                            hotspotAddresses: hotspotAddresses, reducedPath: reducedPath)
+                return resumable ? try JIKAProtocolSDP.advertisingResume(local, path: reducedPath) : local
+            }
             guard attempt == generation, phase == .preparingOffer else { return }
             let offer = try identity.makeOffer(sdp: sdp, to: peerFingerprint, replacing: replacingConnectionID)
             offerID = offer.id
@@ -1255,11 +1341,39 @@ final class SessionModel: ObservableObject {
         setConnectionDirection(outgoing: false)
         phase = .preparingAnswer
         error = nil
-        let answer: String
-        if usingIncrementalICE {
-            answer = try await transport.incrementalAnswer(sdp: sdp, stunURL: stun, preferred: recentRouteHint?.localType)
+        let turn = try JIKAProtocolSDP.readTURN(sdp)
+        var answer: String
+        if sdp == TURNFallback.requestBody || turn.mode == .relay {
+            #if os(macOS)
+            guard let turnPeer, let turnStep, !usingIncrementalICE, hotspotAddresses == nil,
+                  authenticatedPeer == incomingPeerFingerprint, incomingPeerFingerprint != nil else {
+                throw TURNError.negotiation
+            }
+            do {
+                let server = try await turnHost.issue(turnStep, for: turnPeer, replacing: replacingConnectionID, next: id)
+                guard attempt == generation, phase == .preparingAnswer else { throw CancellationError() }
+                switch turnStep {
+                case .request:
+                    answer = try TURNFallback.reply(for: server)
+                    turnControlReply = true
+                case .connect:
+                    let local = try await transport.turnDescription(answering: turn.sdp, server: server)
+                    answer = try JIKAProtocolSDP.addingTURN(.relay, to: local)
+                }
+            } catch is CancellationError { throw CancellationError() }
+            catch {
+                turnHost.cancel(registration: turnPeer.registration, id: id)
+                transport.recordConnectionDiagnostic("connection.turn.failed")
+                answer = TURNFallback.failureBody
+                turnControlReply = true
+            }
+            #else
+            throw TURNError.negotiation
+            #endif
+        } else if usingIncrementalICE {
+            answer = try await transport.incrementalAnswer(sdp: turn.sdp, stunURL: stun, preferred: recentRouteHint?.localType)
         } else {
-            let options = try JIKAProtocolSDP.readResume(sdp)
+            let options = try JIKAProtocolSDP.readResume(turn.sdp)
             peerSupportsFullRetry = options.supported && incomingPeerFingerprint != nil &&
                 (registeredConnectionRoute == .apns || registeredConnectionRoute == .icloud)
             // Only mirror a reduction if our network and route still match.
@@ -1270,6 +1384,13 @@ final class SessionModel: ObservableObject {
             let local = try await transport.createAnswer(sdp: options.sdp, stunURL: selected == .host ? nil : stun,
                                                          hotspotAddresses: hotspotAddresses, reducedPath: selected)
             answer = peerSupportsFullRetry ? try JIKAProtocolSDP.advertisingResume(local, path: selected) : local
+            #if os(macOS)
+            if attempt == generation, phase == .preparingAnswer, turn.mode == .available,
+               reducedPath == nil, hotspotAddresses == nil, let turnPeer, authenticatedPeer != nil,
+               answer.utf8.count <= JIKAProtocolSDP.maximumSDPBytes - 32, turnHost.offer(to: turnPeer, id: id) {
+                answer = try JIKAProtocolSDP.addingTURN(.available, to: answer)
+            }
+            #endif
         }
         guard attempt == generation, phase == .preparingAnswer else { return }
         transport.recordConnectionDiagnostic("connection.signal.answer-prepared session=\(id)")
@@ -1364,9 +1485,22 @@ final class SessionModel: ObservableObject {
         advanceConnectionProgress(to: .receivedAnswer)
         phase = .connecting
         error = nil
-        let options = try JIKAProtocolSDP.readResume(sdp)
+        if turnFallback == .request {
+            let next = try TURNFallback.readReply(sdp)
+            guard restartExchange(turn: next) else { throw TURNError.negotiation }
+            return
+        }
+        if sdp == TURNFallback.failureBody { throw TURNError.unavailable }
+        let turn = try JIKAProtocolSDP.readTURN(sdp)
+        if case .connect = turnFallback {
+            guard turn.mode == .relay else { throw TURNError.negotiation }
+        } else {
+            guard turn.mode == nil || (turn.mode == .available && offeredTURN) else { throw TURNError.negotiation }
+            canRetryTURN = turn.mode == .available
+        }
+        let options = try JIKAProtocolSDP.readResume(turn.sdp)
         peerSupportsFullRetry = options.supported
-        try await transport.acceptAnswer(sdp: options.sdp)
+        try await transport.acceptAnswer(sdp: options.sdp, turnFallback: canRetryTURN)
         if attempt == generation {
             if reducedPath != nil && phase == .connecting { scheduleFullRetry(after: .milliseconds(1500)) }
             advanceConnectionProgress(to: .connecting)
@@ -1724,7 +1858,7 @@ final class SessionModel: ObservableObject {
         let pair = "\(ownFingerprint)-\(peerFingerprint)"
         pauseCloudListener()
         connectionProgress = ConnectionProgress(method: .cloud, usesSTUN: useSTUN, fallbackFrom: fallbackFrom,
-                                                afterMissingServerReceipt: afterMissingServerReceipt)
+                                                afterMissingServerReceipt: afterMissingServerReceipt, turn: turnFallback)
         beginCloudExchange(expiresAt: Date().addingTimeInterval(300), outgoing: true) {
             try await self.sendCloudOffer(pair: pair, store: store)
         }
@@ -1822,6 +1956,7 @@ final class SessionModel: ObservableObject {
         try await answerVerifiedOffer(sdp: verifiedOffer.sdp, id: signal.id, identity: verifiedOffer.identity,
                                       stun: configuredSTUN(), authenticatedPeer: fingerprint)
         try await completeCloudAnswer(signal, pair: pair, store: store)
+        finishTURNControlReply()
     }
     #endif
 
@@ -1913,6 +2048,9 @@ final class SessionModel: ObservableObject {
             if newlyConnected { GuestDiagnostics.record("connection.transport.connected") }
             self.route = route
             retryConnection = nil
+            #if os(macOS)
+            if let turnPeer, let offerID { turnHost.cancel(registration: turnPeer.registration, id: offerID) }
+            #endif
             if let peer = peerFingerprint, let method = registeredConnectionRoute, let offerID,
                let registration = identity?.browserDataStoreIdentifier(for: peer) {
                 if newlyConnected { connectedRegistration = registration }
@@ -1968,6 +2106,7 @@ final class SessionModel: ObservableObject {
             if phase == .connected { appendMessage(text, outgoing: false) }
         case .failed(let detail):
             if phase == .connecting && retryFullExchange() { return }
+            if phase == .connecting, canRetryTURN, transport.initialICEFailed, restartExchange(turn: .request) { return }
             GuestDiagnostics.record("connection.transport.failed")
             let interrupted = phase == .connected && transport.connectionWasInterrupted
             if usesPushSignaling && phase == .awaitingAnswer {
@@ -4196,17 +4335,6 @@ extension SessionModel {
         }
     }
 
-    private static let preferPushKey = "connection.preferPush"
-
-    var prefersAPNsOverICloud: Bool {
-        get { cloudPreferences.bool(forKey: Self.preferPushKey) }
-        set {
-            guard newValue != prefersAPNsOverICloud else { return }
-            objectWillChange.send()
-            cloudPreferences.set(newValue, forKey: Self.preferPushKey)
-        }
-    }
-
     func preferredOutgoingSignaling(for fingerprint: String, usableOnly: Bool = false) -> OutgoingSignalingMethod? {
         if canConnectUsingServer(to: fingerprint) { return .signaling }
         guard !isConnectionRouteEnabled(.signaling) || (signalSettingsError == nil && signalBook.destinations[fingerprint] == nil)
@@ -4226,10 +4354,8 @@ extension SessionModel {
     /// Only routes usable by this specific outgoing pairing can receive a fallback.
     func preferredAppleRoute(for fingerprint: String) -> OutgoingSignalingMethod? {
         guard canInitiateConnection(to: fingerprint) else { return nil }
-        let cloud = canConnectUsingPersonalCloud(to: fingerprint)
-        if cloud && !prefersAPNsOverICloud { return .cloud }
-        if (try? usableOutgoingPushRoute(to: fingerprint)) != nil { return .push }
-        return cloud ? .cloud : nil
+        if canConnectUsingPersonalCloud(to: fingerprint) { return .cloud }
+        return (try? usableOutgoingPushRoute(to: fingerprint)) != nil ? .push : nil
     }
 
     /// Local configuration for this particular peer, not a probe of the peer's presence.
@@ -4315,7 +4441,7 @@ extension SessionModel {
             pushBusy = true
             registeredConnectionRoute = .apns
             connectionProgress = ConnectionProgress(method: .push, usesSTUN: useSTUN, fallbackFrom: fallbackFrom,
-                                                    afterMissingServerReceipt: afterMissingServerReceipt)
+                                                    afterMissingServerReceipt: afterMissingServerReceipt, turn: turnFallback)
             pushConnectStartedAt = startedAt
             pushStatus = L("connection.progress.preparing")
             await prepareOffer()
@@ -4600,6 +4726,9 @@ extension SessionModel {
             GuestDiagnostics.record("push.answer.apns-accepted")
             pushStatus = nil
             pushBusy = false
+            #if os(macOS)
+            finishTURNControlReply()
+            #endif
             return true
         } catch {
             guard attempt == generation else { return false }
@@ -5156,14 +5285,29 @@ extension SessionModel {
             refreshSignalReception()
             #endif
         }
-        guard isConnectionRouteEnabled(.signaling), let identity else {
+        let enabled = isConnectionRouteEnabled(.signaling)
+        #if os(macOS)
+        if !enabled { sawDisabledExchange = true }
+        #endif
+        guard enabled, let identity else {
             if signalBook != SignalingBook() { signalBook = SignalingBook() }
-            let failure = isConnectionRouteEnabled(.signaling) ? identityError : nil
+            let failure = enabled ? identityError : nil
             if signalSettingsError != failure { signalSettingsError = failure }
             return
         }
         do {
-            let loaded = try SignalingBook.load(identity)
+            var loaded = try SignalingBook.load(identity)
+            #if os(macOS)
+            if role == .mac, let stopped = loaded.stoppedListening {
+                // Preserve an old opt-out unless the user just switched the server back on.
+                // Disable the route before clearing the old flag, even if the Keychain write fails.
+                if stopped && !sawDisabledExchange {
+                    ConnectionRoute.signaling.setEnabled(false, in: cloudPreferences)
+                }
+                loaded = try SignalingBook.update(identity) { $0.stoppedListening = nil }
+                if !isConnectionRouteEnabled(.signaling) { loaded = SignalingBook() }
+            }
+            #endif
             if loaded != signalBook { signalBook = loaded }
             if signalSettingsError != nil { signalSettingsError = nil }
         } catch {
@@ -5246,7 +5390,8 @@ extension SessionModel {
         let attempt = generation
         registeredConnectionRoute = .signaling
         serverDestination = destination
-        connectionProgress = ConnectionProgress(method: .signaling, usesSTUN: useSTUN, fallbackFrom: fallbackFrom)
+        connectionProgress = ConnectionProgress(method: .signaling, usesSTUN: useSTUN, fallbackFrom: fallbackFrom,
+                                                turn: turnFallback)
         func current() throws {
             try Task.checkCancellation()
             guard generation == attempt, isConnectionRouteEnabled(.signaling),
@@ -5266,7 +5411,7 @@ extension SessionModel {
             let request = Task { @MainActor [weak self] in
                 guard let self else { throw CancellationError() }
                 try current()
-                let stun = try self.configuredSTUN()
+                let stun = self.turnFallback == nil ? try self.configuredSTUN() : nil
                 self.setConnectionDirection(outgoing: true)
                 self.phase = .preparingOffer
                 self.advanceConnectionProgress(to: .gathering)
@@ -5293,7 +5438,7 @@ extension SessionModel {
                     }
                 }
                 try await withTaskCancellationHandler {
-                    try await self.transport.prepareSignalOffer(stunURL: stun)
+                    if self.turnFallback == nil { try await self.transport.prepareSignalOffer(stunURL: stun) }
                     try current()
                     let capable: Bool
                     do {
@@ -5305,8 +5450,9 @@ extension SessionModel {
                     while true {
                         try current()
                         self.usingIncrementalICE = incremental
-                        let sdp = try await self.transport.signalOffer(trickle: incremental,
-                                                                      preferred: self.recentRouteHint?.localType)
+                        let sdp = try await self.registeredOfferDescription {
+                            try await self.transport.signalOffer(trickle: incremental, preferred: self.recentRouteHint?.localType)
+                        }
                         try current()
                         guard self.phase == .preparingOffer else { throw CancellationError() }
                         let offer = try identity.makeOffer(sdp: sdp, to: card.fingerprint, replacing: self.replacingConnectionID)
@@ -5394,15 +5540,22 @@ extension SessionModel {
     @discardableResult
     private func retryFullExchange() -> Bool {
         guard !forceFullExchange, isConnectingToPeer, usingIncrementalICE || reducedPath != nil,
-              let retryConnection, phase == .connecting || phase == .preparingOffer ||
+              phase == .connecting || phase == .preparingOffer ||
               (phase == .awaitingAnswer && usingIncrementalICE && connectionProgress?.stage == .acknowledged) else { return false }
+        return restartExchange(turn: nil)
+    }
+
+    private func restartExchange(turn: TURNFallback?) -> Bool {
+        guard let retryConnection, isConnectingToPeer else { return false }
         self.retryConnection = nil
         let previous = phase == .preparingOffer ? replacingConnectionID : offerID
-        transport.recordConnectionDiagnostic("connection.signal.retry-full")
+        transport.recordConnectionDiagnostic(turn == nil ? "connection.signal.retry-full" : "connection.turn.retry")
         if cloudBusy { finishCloudExchange() }
         clearManualOfferExpiry()
+        // Publish the next progress card before retiring this exchange.
+        // The actual restart runs on the main actor after the previous task.
+        retryConnection(previous, turn)
         phase = .ended
-        retryConnection(previous)
         return true
     }
 
@@ -5447,16 +5600,11 @@ extension SessionModel {
         return try (card, card.encode(by: identity))
     }
 
-    func setExchangeListening(_ enabled: Bool) throws {
-        guard role == .mac else { throw PairingError.missingPeer }
-        if enabled {
-            guard let host = signalBook.configuredReceiver,
-                  try SignalingServer.endpoint(host.endpoint.absoluteString) == host.endpoint else {
-                throw SignalingProblem.address
-            }
-            _ = try SignalingServer.validatedPass(host.pass, for: host.endpoint)
-        }
-        try updateSignalSettings { $0.stoppedListening = !enabled }
+    /// Close the listener sockets without changing the saved server or connected data channels.
+    func stopSignalReception() {
+        signalService?.stop()
+        signalService = nil
+        setSignalStatus(.off)
     }
 
     func refreshSignalReception(force: Bool = false) {
@@ -5464,9 +5612,7 @@ extension SessionModel {
               outgoingPeerFingerprint == nil, incomingPeerFingerprint == nil else { return }
         guard isConnectionRouteEnabled(.signaling), signalSettingsError == nil,
               let host = signalBook.receiver, let identity else {
-            signalService?.stop()
-            signalService = nil
-            setSignalStatus(.off)
+            stopSignalReception()
             return
         }
         do {
@@ -5568,7 +5714,8 @@ extension SessionModel {
                         try await session.transport.exchangeCandidates(stream, keys: keys)
                     }
                 }
-                session.startServerICEDeadline()
+                if session.turnControlReply { session.finishTURNControlReply() }
+                else { session.startServerICEDeadline() }
                 return session.outbound
             } catch {
                 if incomingRegisteredSession(for: fingerprint) === session { discardIncomingSession(session) }

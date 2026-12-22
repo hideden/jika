@@ -48,7 +48,7 @@ final class TransportRecoveryTests: XCTestCase {
             };
             const fakeWindow = {webkit: {messageHandlers: {peerEvents: {postMessage: e => events.push(e)}}}};
             const Peer = class {
-                constructor() { pc = this; this.connectionState = "connected"; this.iceConnectionState = "connected"; }
+                constructor(options) { pc = this; this.options = options; this.connectionState = "connected"; this.iceConnectionState = "connected"; }
                 getStats() { return typeof report === "function" ? report() : report; }
                 createDataChannel(label, options) {
                     const item = channel(label);
@@ -118,6 +118,109 @@ final class TransportRecoveryTests: XCTestCase {
             await api.createOffer(++token, {signalOffer:"1"});
             const offer = () => api.completeSignalOffer(token, {trickle:"1", preferred:"host"});
             """ + "\n" + scenario)
+    }
+
+    func testTURNOnlyFollowsFailedDirectICEAfterNegotiatedFullAnswer() async throws {
+        try await exerciseTrickle("""
+            const remoteSDP = head.replace("local", "remote") + candidates;
+            Peer.prototype.setLocalDescription = function(desc) {
+                this.localDescription = {type:"offer", sdp:head + candidates};
+                this.iceGatheringState = "complete";
+                this.signalingState = "have-local-offer";
+                this.iceConnectionState = "checking";
+                this.connectionState = "connecting";
+            };
+            async function attempt(enabled) {
+                events.length = 0;
+                await api.createOffer(++token, {});
+                await api.acceptAnswer(token, {sdp:remoteSDP, turnFallback:enabled});
+            }
+            await attempt(false);
+            advance(12001);
+            check(!seen("failed").length, "legacy Answer triggered a TURN timeout");
+            await attempt(true);
+            advance(11999);
+            check(!seen("failed").length, "cut short ordinary ICE or gateway mapping");
+            advance(1);
+            check(seen("failed")[0]?.initialICEFailed, "full direct deadline didn't permit a retry");
+            await attempt(true);
+            pc.iceConnectionState = "failed"; state("failed");
+            check(seen("failed")[0]?.initialICEFailed, "initial ICE failure didn't trigger TURN");
+            await attempt(true);
+            pc.iceConnectionState = "failed"; pc.sctp = {transport:{state:"failed"}}; state("failed");
+            check(!seen("failed")[0]?.initialICEFailed, "retry after DTLS failure");
+            await attempt(true);
+            channels.get("peerlink.text.v1").onerror({error:{errorDetail:"fingerprint-failure"}});
+            check(!seen("failed")[0]?.initialICEFailed, "retry after fingerprint mismatch");
+            await attempt(true);
+            channels.get("peerlink.text.v1").onerror({error:{errorDetail:"sctp-failure"}});
+            check(!seen("failed")[0]?.initialICEFailed, "retry without evidence of an ICE failure");
+            await attempt(true);
+            pc.iceConnectionState = "completed"; pc.oniceconnectionstatechange();
+            pc.iceConnectionState = "failed"; state("failed");
+            check(!seen("failed")[0]?.initialICEFailed, "retried after successful ICE");
+            """)
+    }
+
+    func testDirectAnswerIsAppliedAndClosingCancelsTheFallbackDeadline() async throws {
+        try await exerciseTrickle("""
+            const sdp = head.replace("local", "remote") + candidates;
+            Peer.prototype.setLocalDescription = function() {
+                this.localDescription = {type:"offer", sdp:head + candidates};
+                this.iceGatheringState = "complete";
+                this.signalingState = "have-local-offer";
+                this.iceConnectionState = "checking";
+                this.connectionState = "connecting";
+            };
+            await api.createOffer(++token, {});
+            await reject(() => api.acceptAnswer(token, {sdp:head, turnFallback:true}), "malformed Answer");
+            await api.acceptAnswer(token, {sdp, turnFallback:true});
+            check(pc.remoteDescription?.sdp === sdp, "direct Answer did not reach WebRTC");
+            api.close(token);
+            await api.createOffer(++token, {});
+            await api.acceptAnswer(token, {sdp, turnFallback:true});
+            pc.iceConnectionState = "connected";
+            pc.oniceconnectionstatechange();
+            advance(12001);
+            check(!seen("failed").length, "old timer affected the next connection");
+            """)
+    }
+
+    func testRelayCandidatesAreOptInAndNeverAcceptedForGuestOrPartialOffers() async throws {
+        try await exerciseTrickle("""
+            const server = {urls:["turn:example.org:3478"], username:"someone", credential:"private"};
+            const relay = external.replace("srflx", "relay");
+            const remoteSDP = head.replace("local", "remote") + "a=" + relay + nl;
+            const turn = {turn:true, turnServer:server};
+            for (const extra of [{signalOffer:"1"}, {hotspotPeer:"192.0.2.2"}, {trickle:"1"}, {reducedPath:"host"},
+                                 {mode:"guestScreen"}, {mode:"keyExchange"}, {stunURL:"stun:server"}, {turn:false}]) {
+                await reject(() => api.createOffer(++token, {...turn, ...extra}), "unexpected TURN opt-in");
+            }
+            await reject(() => api.createAnswer(++token, {sdp:remoteSDP}), "direct Answer accepted relay");
+            await reject(() => api.createAnswer(++token, {turn:true, sdp:remoteSDP}), "host lacks credentials");
+            let gathered = candidates;
+            Peer.prototype.setLocalDescription = function(desc) {
+                this.localDescription = {type:"offer", sdp:head + gathered};
+                this.iceGatheringState = "complete";
+                this.signalingState = "have-local-offer";
+            };
+            await reject(() => api.createOffer(++token, turn), "expected an actual TURN allocation");
+            await api.createOffer(++token, {turn:true});
+            await reject(() => api.acceptAnswer(token, {sdp:head + candidates}), "host didn't supply a relay");
+            await api.acceptAnswer(token, {sdp:remoteSDP});
+            gathered += "a=" + relay + nl;
+            const offerSDP = await api.createOffer(++token, turn);
+            check(offerSDP.includes("typ relay") && !offerSDP.includes(server.credential), "TURN offer");
+            check(offerSDP.includes("typ host") && (pc.options.iceTransportPolicy ?? "all") === "all",
+                  "TURN negotiation lost the direct candidates");
+            await api.acceptAnswer(token, {sdp:remoteSDP});
+            pc.onicecandidateerror({url:server.urls[0], errorText:server.credential});
+            check(!seen("iceDiagnostic").some(item => item.token === token && item.detail), "TURN diagnostics leaked details");
+            remote.candidateType = "relay";
+            for (const item of channels.values()) { item.readyState = "open"; item.onopen?.(); }
+            await settle();
+            check(seen("connected").at(-1)?.value === "TURN · host ↔ relay", "wrong selected route");
+            """)
     }
 
     func testTrickleStartsEmptyThenChecksCandidateOrderGenerationAndCompletion() async throws {

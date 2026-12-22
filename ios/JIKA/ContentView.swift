@@ -251,12 +251,6 @@ private struct PhonePeerDetail: View {
         return (model.usesPushSignaling ? model.pushStatus : model.cloudStatus) ?? model.statusText
     }
 
-    private var displayedProgress: ConnectionProgress? {
-        if let progress = model.connectionProgress { return progress }
-        guard let startingLocalRoute, model.phase == .idle else { return nil }
-        return ConnectionProgress(method: .local(startingLocalRoute), usesSTUN: false, stage: .discovering)
-    }
-
     private func show(_ next: PhonePeerTool?) {
         terminalAlert = nil
         displayedTerminalConnection = next == .terminal ? model.connectedAt : nil
@@ -304,7 +298,7 @@ private struct PhonePeerDetail: View {
                         .accessibilityIdentifier("terminal.alerts.issue")
                 }
                 ConnectionStatusSections(model: model, peerName: displayName, isVisible: tool == nil)
-            } else if let error = model.error, !waitingToReconnect {
+            } else if let error = model.error, !waitingToReconnect, !connections.isStartingConnection(to: link.id) {
                 VStack(spacing: 16) {
                     DeviceConnectionDiagram(localName: DeviceConnectionDiagram.localDeviceLabel, peerName: displayName, state: .failed)
                     Text("connection.failed.title").font(.title3.bold())
@@ -328,7 +322,7 @@ private struct PhonePeerDetail: View {
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity)
                 .phoneCard()
-            } else if let progress = displayedProgress {
+            } else if let progress = connections.displayedProgress(for: link) {
                 ConnectionProgressDiagram(progress: progress, peerName: displayName)
                     .accessibilityIdentifier("peer.connection.progress")
             } else {

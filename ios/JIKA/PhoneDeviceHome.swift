@@ -364,13 +364,13 @@ struct PhoneDeviceHome: View {
         let target = item.target
         let state = item.state
         let source: String? = switch state {
+        case .connected where connections.link(for: target.id)?.model.usingTURN == true: L("connection.route.relayed")
         case .connected where connections.link(for: target.id)?.model.usesLocalSignaling == true: connections.link(for: target.id)?.model.localDirectRoute?.title
         case .connected where connections.link(for: target.id)?.model.usesServerSignaling == true: L("signal.server.short")
         case .connected: connections.link(for: target.id)?.model.usesPushSignaling == true ? L("connection.push.title") : "iCloud"
         case .ready where item.localRoute != nil: item.localRoute?.title
         case .ready where item.hasServer: L("signal.server.short")
-        case .ready where target.canConnectUsingCloud:
-            item.hasPush && connections.setup.preferredOutgoingSignaling(for: target.id) == .push ? L("connection.push.title") : "iCloud"
+        case .ready where target.canConnectUsingCloud: "iCloud"
         case .ready where item.hasPush: L("connection.push.title")
         case .ready where item.canCheckLAN: L("connection.lan.check")
         default: nil

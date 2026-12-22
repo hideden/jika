@@ -3,8 +3,6 @@ import SwiftUI
 struct SignalHostSettings: View {
     @ObservedObject var model: SessionModel
     @State private var sharing = false
-    @State private var inviting = false
-    @State private var error: String?
 
     var body: some View {
         Section {
@@ -25,31 +23,14 @@ struct SignalHostSettings: View {
                         Button("signal.retry") { model.refreshSignalReception(force: true) }
                     }
                 }
-                Button { inviting = true } label: {
-                    Label("handshake.invite", systemImage: "person.badge.plus")
-                }
-                .frame(minHeight: 32)
-                .disabled(!model.canRegisterByHandshake)
-                .accessibilityIdentifier("handshake.invite")
-                .sheet(isPresented: $inviting) { HandshakeSheet(model: model, hosting: true, autoIssue: true) }
                 if host.endpoint != SignalingServer.official {
                     shareButton
                         .frame(minHeight: 32)
                         .sheet(isPresented: $sharing) { SignalHostCardView(model: model, endpoint: host.endpoint) }
                 }
-                Button("signal.stop") { setListening(false) }
-                    .frame(minHeight: 32)
-                    .accessibilityIdentifier("settings.signal.stop")
-            } else if model.signalBook.configuredReceiver != nil {
-                Button { setListening(true) } label: {
-                    Label("signal.start", systemImage: "antenna.radiowaves.left.and.right")
-                }
-                .disabled(model.signalSettingsError != nil)
-                .accessibilityIdentifier("settings.signal.host")
             } else {
                 Text("handshake.listen.first").foregroundStyle(.secondary)
             }
-            if let error { Text(verbatim: error).foregroundStyle(JIKAStyle.danger).font(.callout) }
         } header: {
             Text("signal.listen.title")
         } footer: {
@@ -63,11 +44,6 @@ struct SignalHostSettings: View {
     private var shareButton: some View {
         Button { sharing = true } label: { Label("signal.show.code", systemImage: "qrcode") }
             .accessibilityIdentifier("settings.signal.show")
-    }
-
-    private func setListening(_ enabled: Bool) {
-        do { try model.setExchangeListening(enabled); error = nil }
-        catch { self.error = error.localizedDescription }
     }
 
     @ViewBuilder private var status: some View {

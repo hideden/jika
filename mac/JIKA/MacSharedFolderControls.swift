@@ -5,6 +5,7 @@ import SwiftUI
 struct MacSharedFolderControls: View {
     @ObservedObject var model: SessionModel
     let peer: String
+    @Environment(\.isPermissionCard) private var inCard
     @State private var error: String?
     @State private var choosingFolder = false
 
@@ -21,26 +22,56 @@ struct MacSharedFolderControls: View {
 
     var body: some View {
         let folders = model.sharedFolders(for: peer)
-        VStack(alignment: .leading, spacing: 5) {
-            MacPermissionPicker(title: L("files.sharing.title"),
-                                options: [(.off, L("setting.off")), (.readOnly, L("files.access.read")),
-                                          (.readWrite, L("files.access.read.write"))],
-                                selection: access)
+        let picker = MacPermissionPicker(title: L("files.sharing.title"),
+                                         options: [(.off, L("setting.off")), (.readOnly, L("files.access.read")),
+                                                   (.readWrite, L("files.access.read.write"))],
+                                         selection: access)
             .help(levelNote(folders.first?.access))
             .accessibilityHint(Text(levelNote(folders.first?.access)))
             .accessibilityIdentifier("receive.files.permission")
-            if let first = folders.first {
-                folderMenu(folders, access: first.access)
+        let summary = folderSummary(folders)
+        Group {
+            if inCard {
+                let title = MacPermissionCardTitle(title: "files.sharing.title", icon: "folder")
+                ViewThatFits(in: .horizontal) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(spacing: 0) {
+                            title
+                            Spacer(minLength: 8)
+                            summary.fixedSize()
+                        }
+                        picker
+                    }
+                    // A long path can use its own line without moving the picker below its neighbor.
+                    VStack(alignment: .leading, spacing: 10) {
+                        title
+                        picker
+                        summary
+                    }
+                }
             } else {
-                Label("files.folder.unselected", systemImage: "folder")
-                    .font(.caption).foregroundStyle(JIKAStyle.muted)
+                VStack(alignment: .leading, spacing: 5) {
+                    picker
+                    summary
+                }
+                .frame(width: MacServicePicker.width, alignment: .leading)
             }
         }
-        .frame(width: MacServicePicker.width, alignment: .leading)
         .disabled(choosingFolder)
         .alert("files.folder.set.failed", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK") { error = nil }
         } message: { Text(verbatim: error ?? "") }
+    }
+
+    @ViewBuilder private func folderSummary(_ folders: [MacSharedFolderGrant]) -> some View {
+        if let first = folders.first {
+            folderMenu(folders, access: first.access)
+        } else if inCard {
+            Text("files.folder.unselected").font(.caption).foregroundStyle(JIKAStyle.muted)
+        } else {
+            Label("files.folder.unselected", systemImage: "folder")
+                .font(.caption).foregroundStyle(JIKAStyle.muted)
+        }
     }
 
     private func levelNote(_ access: FileTransferAccess?) -> LocalizedStringKey {
@@ -77,17 +108,20 @@ struct MacSharedFolderControls: View {
                 }
             }
         } label: {
-            HStack(spacing: 4) {
-                Image(systemName: "folder")
-                // The menu button truncates at the end, so a long path is shortened here to keep the folder in view.
-                Text(verbatim: label).lineLimit(1)
-                Image(systemName: "chevron.down").imageScale(.small)
+            if inCard {
+                Text(verbatim: label).lineLimit(1).truncationMode(.middle)
+            } else {
+                HStack(spacing: 4) {
+                    Image(systemName: "folder")
+                    Text(verbatim: label).lineLimit(1)
+                    Image(systemName: "chevron.down").imageScale(.small)
+                }
+                .font(.caption)
+                .foregroundStyle(JIKAStyle.accentText)
             }
-            .font(.caption)
-            .foregroundStyle(JIKAStyle.accentText)
         }
         .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
+        .menuIndicator(inCard ? .visible : .hidden)
         .help(title)
         .accessibilityLabel(title)
         .accessibilityIdentifier("receive.files.folder")

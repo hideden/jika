@@ -189,6 +189,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
     private var deviceNameChanges: AnyCancellable?
     private var connectionWasEstablished = false
     private(set) var connectionWasInterrupted = false
+    private(set) var initialICEFailed = false
     private(set) var isRecoveringRoute = false
     var onRegisteredRouteRecovery: ((Bool) -> Void)?
     private var generation = 0 {
@@ -204,6 +205,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             definitionInputGrant = nil
             connectionWasEstablished = false
             connectionWasInterrupted = false
+            initialICEFailed = false
             isRecoveringRoute = false
             guestVideoViewerPaused = false
             requestedVideoCodec = .h264
@@ -483,6 +485,7 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
             invalidateVideo()
             gatewayMapping.stop()
             isRecoveringRoute = false
+            initialICEFailed = !connectionWasEstablished && payload["initialICEFailed"] as? Bool == true
             connectionWasInterrupted = connectionWasEstablished && payload["networkInterrupted"] as? Bool == true
             connectionWasEstablished = false
             deviceNameChanges = nil
@@ -495,6 +498,22 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
                      reducedPath: JIKAProtocolSDP.ResumePath? = nil) async throws -> String {
         try await registeredDescription(answering: nil, stunURL: stunURL, hotspotAddresses: hotspotAddresses,
                                         reducedPath: reducedPath)
+    }
+
+    /// A full retry on a fresh peer. No gateway mapping, scoped LAN or trickle
+    /// exchange participates in this generation. A nil server is a caller whose
+    /// host is keeping its fixed TURN password local.
+    func turnDescription(answering offer: String? = nil, server: TURNServer?, stunURL: String? = nil) async throws -> String {
+        guard (offer == nil || server != nil), server == nil || stunURL == nil else { throw TURNError.negotiation }
+        var options: [String: Any] = ["turn": true]
+        if let server { options["turnServer"] = try server.validated().bridgeValue }
+        if let stunURL { options["stunURL"] = stunURL }
+        if let offer { options["sdp"] = offer }
+        generation += 1
+        do {
+            return try await call(offer == nil ? "createOffer" : "createAnswer", options)
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw TURNError.allocation }
     }
 
     /// Start gathering on the same peer connection used for either format.
@@ -995,9 +1014,9 @@ final class Transport: NSObject, ObservableObject, WKNavigationDelegate {
         }
     }
 
-    func acceptAnswer(sdp: String) async throws {
+    func acceptAnswer(sdp: String, turnFallback: Bool = false) async throws {
         let remote = try remoteDescription(sdp, kind: "answer")
-        _ = try await call("acceptAnswer", ["sdp": remote])
+        _ = try await call("acceptAnswer", ["sdp": remote, "turnFallback": turnFallback])
     }
 
     func connectionStatistics(since previous: ConnectionStatistics? = nil,

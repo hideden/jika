@@ -4,7 +4,7 @@ JIKAの接続情報を交換するサーバーです。iCloudやプッシュ通�
 
 **0.7.0 · MIT**　[Cloudflare Worker への公開手順](CLOUDFLARE.md)、[JIKA での設定・初回登録](INTEGRATION.md)、[宛先の決まり方・交換内容・ホスト不在時の動作](FLOW.md) を参照してください。Mac で「独自交換サーバー」を設定し、相手側で招待の URL を確認すると、JIKA交換サーバーを経由せずに初回登録から接続まで行えます。既存の v1 サーバーでも利用できます。配布物に JIKA 本体、公式の運用設定、アカウント情報や秘密鍵は含みません。
 
-**English**　[Deploy a Cloudflare Worker and pair your devices](CLOUDFLARE.md). Choose your server on the Mac and confirm the URL in the QR code or invitation code on the other device. Pairing and connection details, including optional Trickle ICE updates, are encrypted between devices. If both devices also enable push and have a destination, they exchange encrypted push destinations and grants after approval. Disable push and iCloud before issuing an invitation to use only your exchange server for pairing. Session traffic travels directly between devices. Existing v1 servers work without changes.
+**English**　[Deploy a Cloudflare Worker and pair your devices](CLOUDFLARE.md). Choose your server on the Mac and confirm the URL in the QR code or invitation code on the other device. Pairing and connection details, including optional Trickle ICE updates, are encrypted between devices. If both devices also enable push and have a destination, they exchange encrypted push destinations and grants after approval. Disable push and iCloud before issuing an invitation to use only your exchange server for pairing. Session traffic normally travels directly between devices. The receiving Mac can use a separately configured TURN service if direct ICE fails. Existing v1 servers work without changes.
 
 | 知りたいこと | 参照先 |
 |---|---|
@@ -18,9 +18,9 @@ JIKAの接続情報を交換するサーバーです。iCloudやプッシュ通�
 2. 登録後、受け側の Mac は独自交換サーバーでは1本、JIKA交換サーバーでは接続を受け付ける登録端末ごとに1本の WebSocket（WSS）で待ち受けます。
 3. 発信する iPhone や別の Mac は、接続するときだけ同じサーバーに WSS を開きます。Mac は許可した相手の Offer を検証して、受領確認と Answer を返します。
 4. 両端とサーバーが対応していれば、候補の収集が終わる前に応答できます。後から見つかった候補を同じ WSS で暗号化して送り、候補交換が終わると発信側の WSS を閉じます。従来版が含まれる場合は候補をまとめて交換し、応答時に閉じます。
-5. 双方は WebRTC で直接通信します。待ち受ける Mac の WSS は次の要求に備えて残ります。
+5. 双方は WebRTC で通常は直接通信します。受信側 Mac に独自の TURN サーバーを設定した場合、直結失敗後にそのサーバー経由での接続を試せます。待ち受ける Mac の WSS は次の要求に備えて残ります。
 
-APNs のサーバー、Apple の認証鍵、開発者のアカウントやサービスは、この交換には不要です。ターミナル、映像、音声、ファイル、ブラウザの通信は扱いません。TURN、オフラインのメッセージ預かり、ユーザー検索はありません。Mac がスリープ中、アプリが終了中、またはネットワークが直接通信を許さない場合は接続に失敗し得ます。
+APNs のサーバー、Apple の認証鍵、開発者のアカウントやサービスは、この交換には不要です。ターミナル、映像、音声、ファイル、ブラウザの通信は扱いません。交換サーバー自体には TURN、オフラインのメッセージ預かり、ユーザー検索の機能はありません。Mac がスリープ中、アプリが終了中、またはネットワークが直接通信を許さない場合は接続に失敗し得ます。
 
 ## 最初の動作確認
 

@@ -82,6 +82,8 @@ final class PairingIdentity {
         case capacity = 1
         case alreadyConnected = 2
         case endedByHost = 3
+        // Sent only to a caller explicitly requesting the optional TURN exchange.
+        case turnUnavailable = 4
 
         var errorDescription: String? {
             switch self {
@@ -91,6 +93,8 @@ final class PairingIdentity {
                 return L("connection.mac.duplicate")
             case .endedByHost:
                 return L("connection.mac.ended")
+            case .turnUnavailable:
+                return L("turn.error.unavailable")
             }
         }
     }

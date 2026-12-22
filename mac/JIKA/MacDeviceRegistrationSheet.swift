@@ -195,12 +195,6 @@ struct MacDeviceRegistrationSheet: View {
             Text("handshake.listen.first")
             Button("handshake.configure") { editingServer = true }
                 .sheet(isPresented: $editingServer) { HandshakeServerEditor(model: model) }
-            if model.signalBook.configuredReceiver != nil {
-                Button("signal.start") {
-                    do { try model.setExchangeListening(true) }
-                    catch { issueError = error.localizedDescription }
-                }
-            }
         } else if !canUseServer && model.canSetUpPush && !model.pushDeviceTokenAvailable {
             if let reason = model.pushStatus {
                 Text(reason).foregroundStyle(JIKAStyle.danger).textSelection(.enabled)

@@ -185,7 +185,8 @@ final class MacHomeGuidanceTests: XCTestCase {
         _ = try await label(L("signal.server.address"), in: window)
         _ = try await label(L("signal.server.save"), in: window)
         _ = try await label(L("signal.generate.room"), in: window)
-        _ = try await label(L("handshake.join"), in: window)
+        XCTAssertThrowsError(try locate("Scan or paste an invitation", in: window))
+        XCTAssertThrowsError(try locate("招待を読み取る", in: window))
         XCTAssertNil(model.handshakeRegistration)
         XCTAssertNil(model.signalBook.receiver)
         XCTAssertTrue(key.registeredPeerFingerprints.isEmpty)
@@ -347,7 +348,15 @@ final class MacHomeGuidanceTests: XCTestCase {
         }
         window.makeKeyAndOrderFront(nil)
         try await Task.sleep(for: .milliseconds(300))
+        func checkListeningControls() async throws {
+            _ = try await label(L("signal.status.empty"), in: window)
+            for removed in ["新しい端末を招待", "Invite a new device", "待ち受けを停止", "Stop listening",
+                            "待ち受けを開始", "Start listening"] {
+                XCTAssertThrowsError(try locate(removed, in: window))
+            }
+        }
         try snapshot(window, "Default exchange server on Mac")
+        try await checkListeningControls()
         _ = try await label(L("signal.official.name"), in: window)
         // Let AppKit finish a preceding test's gesture and the layout pass
         // after OCR before sending the disclosure mouse events.
@@ -364,7 +373,7 @@ final class MacHomeGuidanceTests: XCTestCase {
         try model.saveCustomExchangeServer(url)
         try await Task.sleep(for: .milliseconds(300))
         try snapshot(window, "Exchange settings on Mac")
-        _ = try await label(L("handshake.invite"), in: window, region: CGRect(x: 0, y: 0, width: 1, height: 0.6))
+        try await checkListeningControls()
         _ = try await label(L("signal.show.code"), in: window)
         _ = try await label(L("signal.generate.room"), in: window)
         XCTAssertEqual(model.signalBook.enrollmentEndpoint, url)
@@ -439,7 +448,7 @@ final class MacHomeGuidanceTests: XCTestCase {
         let down = try event(.leftMouseDown)
         let up = try event(.leftMouseUp)
         NSApp.postEvent(up, atStart: true)
-        window.sendEvent(down)
+        NSApp.postEvent(down, atStart: true)
     }
 
     private func waitUntil(file: StaticString = #filePath, line: UInt = #line, _ predicate: () -> Bool) async throws {

@@ -135,7 +135,14 @@ final class OutgoingConnections: ObservableObject {
     private var routeChanges: AnyCancellable?
     private var lanChanges: AnyCancellable?
     private var linkChanges: [String: Set<AnyCancellable>] = [:]
-    @Published private var scheduledStarts: [String: SessionModel.OutgoingSignalingMethod] = [:]
+    @Published private var scheduledStarts: [String: ConnectionProgress] = [:]
+    // An old transport may still be finishing when its replacement is queued.
+    // The scoped marker bridges that gap without keeping the old session alive.
+    private struct QueuedRetry {
+        let id = UUID()
+        let progress: ConnectionProgress
+    }
+    @Published private var queuedRetries: [String: QueuedRetry] = [:]
     private var startTasks: [String: Task<Void, Never>] = [:]
     private var disconnecting: Set<String> = []
     private var reconciling = false
@@ -212,7 +219,7 @@ final class OutgoingConnections: ObservableObject {
     }
 
     private func applyRouteSettings() {
-        for (id, method) in scheduledStarts where !method.connectionRoute.isEnabled(in: setup.cloudPreferences) {
+        for (id, start) in scheduledStarts where !start.method.connectionRoute.isEnabled(in: setup.cloudPreferences) {
             startTasks[id]?.cancel()
         }
         setup.connectionRoutesDidChange()
@@ -250,9 +257,22 @@ final class OutgoingConnections: ObservableObject {
         (localDiscovery?.availableRoutes() ?? []).filter { $0.connectionRoute.isEnabled(in: setup.cloudPreferences) }
     }
 
-    func startingLocalRoute(_ fingerprint: String) -> LocalDirectRoute? { scheduledStarts[fingerprint]?.localRoute }
+    func startingLocalRoute(_ fingerprint: String) -> LocalDirectRoute? { scheduledStarts[fingerprint]?.method.localRoute }
 
-    func isStartingConnection(to fingerprint: String) -> Bool { scheduledStarts[fingerprint] != nil }
+    func isStartingConnection(to fingerprint: String) -> Bool {
+        scheduledStarts[fingerprint] != nil || queuedRetries[fingerprint] != nil
+    }
+
+    func displayedProgress(for link: Link) -> ConnectionProgress? {
+        queuedRetries[link.id]?.progress ?? link.model.connectionProgress ?? scheduledStarts[link.id]
+    }
+
+    private func initialProgress(_ method: SessionModel.OutgoingSignalingMethod,
+                                 turn: TURNFallback? = nil) -> ConnectionProgress {
+        ConnectionProgress(method: method, usesSTUN: setup.useSTUN,
+                           stage: method.localRoute == nil ? .preparing : .discovering,
+                           turn: turn)
+    }
 
     /// An empty monitor cache is not evidence that a registered Mac is offline.
     /// Permission to browse is checked separately, after refreshing the interface list.
@@ -515,7 +535,7 @@ final class OutgoingConnections: ObservableObject {
                                                   screenConnectionStart: target.tool == .screen ? target.source : nil,
                                                   connectionID: target.connectionID)
         recovery.visibleTarget = target
-        var started = scheduledStarts[link.id] != nil || link.model.cloudBusy || link.model.pushBusy ||
+        var started = isStartingConnection(to: link.id) || link.model.cloudBusy || link.model.pushBusy ||
             (link.model.phase != .ended && link.model.phase != .idle)
         if !started { started = startToolRecovery(link, recovering: recovery) }
         // The directory and local interfaces may not be ready at launch. Older
@@ -533,10 +553,10 @@ final class OutgoingConnections: ObservableObject {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, !self.clientAway, self.restoringTool == target, self.isCurrent(link),
                       link.model.phase != .connected else { return }
-                if !started || (link.model.phase == .idle && self.scheduledStarts[link.id] == nil &&
+                if !started || (link.model.phase == .idle && !self.isStartingConnection(to: link.id) &&
                                 !link.model.cloudBusy && !link.model.pushBusy) {
                     started = self.startToolRecovery(link, recovering: recovery)
-                } else if self.scheduledStarts[link.id] == nil, link.model.phase == .ended {
+                } else if !self.isStartingConnection(to: link.id), link.model.phase == .ended {
                     guard link.model.connectionRejectionReason == .alreadyConnected else { return }
                     if ContinuousClock.now >= retryAfter {
                         started = self.startToolRecovery(link, recovering: recovery)
@@ -544,7 +564,7 @@ final class OutgoingConnections: ObservableObject {
                     }
                 }
             }
-            if !started || (link.model.phase == .idle && self?.scheduledStarts[link.id] == nil) {
+            if !started || (link.model.phase == .idle && self?.isStartingConnection(to: link.id) == false) {
                 link.model.reportLocalSignalingFailure(URLError(.notConnectedToInternet))
             }
         }
@@ -693,52 +713,60 @@ final class OutgoingConnections: ObservableObject {
     }
 
     private func prepareExchange(_ link: Link, using method: SessionModel.OutgoingSignalingMethod,
-                                 recovering: BackgroundLink?, fullRetry: Bool, replacing: UUID?) {
+                                 recovering: BackgroundLink?, fullRetry: Bool, replacing: UUID?, turn: TURNFallback? = nil) {
         let model = link.model
         recovering?.prepare(model)
         model.forceFullExchange = fullRetry
+        model.turnFallback = turn
         model.recentRouteHint = nil
         model.retryConnection = nil
         if fullRetry {
             model.replacingConnectionID = replacing
-            return
-        }
-        if let hint = setup.recentRoute(for: link.id), hint.route == method.connectionRoute {
+            if case .connect = turn { return }
+        } else if let hint = setup.recentRoute(for: link.id), hint.route == method.connectionRoute {
             model.recentRouteHint = hint
         }
         let peer = link.id
-        // An accelerated attempt gets one new authenticated exchange on the
-        // same route. A reset, manual stop or change of destination cancels it.
+        // Each retry is bound to the registration and exchange used by its
+        // predecessor. Never hand credentials to a replacement registration.
+        let registration = setup.mcpRegistration(for: peer)
         let endpoint = method == .signaling ? setup.signalEndpoint(for: peer) : nil
-        model.retryConnection = { [weak self, weak model] failedID in
+        model.retryConnection = { [weak self, weak model] failedID, next in
             guard let self, let model else { return }
             let pending = self.startTasks[peer]
+            let retry = QueuedRetry(progress: self.initialProgress(method, turn: next))
+            self.queuedRetries[peer] = retry
             Task { @MainActor [weak self, weak model] in
                 await pending?.value
-                guard let self, let model, let current = self.link(for: peer), current.model === model,
+                guard let self, self.queuedRetries[peer]?.id == retry.id else { return }
+                defer { self.queuedRetries[peer] = nil }
+                guard let model, let current = self.link(for: peer), current.model === model,
                       self.isCurrent(current), model.phase == .ended, !self.clientAway,
+                      let registration, self.setup.mcpRegistration(for: peer) == registration,
                       self.mayStart(current, recovering: recovering),
                       method.connectionRoute.isEnabled(in: self.setup.cloudPreferences),
                       method != .signaling || self.setup.signalEndpoint(for: peer) == endpoint else { return }
                 _ = self.startConnection(to: peer, using: method, recovering: recovering,
-                                         fullRetry: true, replacing: failedID)
+                                         fullRetry: true, replacing: failedID, turn: next)
             }
         }
     }
 
     private func startConnection(to fingerprint: String, using method: SessionModel.OutgoingSignalingMethod,
-                                 recovering: BackgroundLink? = nil, fullRetry: Bool = false, replacing: UUID? = nil) -> Link? {
+                                 recovering: BackgroundLink? = nil, fullRetry: Bool = false, replacing: UUID? = nil,
+                                 turn: TURNFallback? = nil) -> Link? {
         guard method.connectionRoute.isEnabled(in: setup.cloudPreferences) else { return nil }
         guard let link = selectLink(to: fingerprint) else { return nil }
-        guard scheduledStarts[fingerprint] == nil, !link.model.cloudBusy, !link.model.pushBusy,
+        guard scheduledStarts[fingerprint] == nil, queuedRetries[fingerprint] == nil || fullRetry,
+              !link.model.cloudBusy, !link.model.pushBusy,
               link.model.phase == .idle || link.model.phase == .ended else { return link }
         backgroundLinks.removeValue(forKey: fingerprint)
         if method == .cloud, link.model.phase == .idle {
-            prepareExchange(link, using: method, recovering: recovering, fullRetry: fullRetry, replacing: replacing)
+            prepareExchange(link, using: method, recovering: recovering, fullRetry: fullRetry, replacing: replacing, turn: turn)
             startCloud(link)
             return link
         }
-        scheduledStarts[fingerprint] = method
+        scheduledStarts[fingerprint] = initialProgress(method, turn: turn)
         let startedAt = ContinuousClock.now
         startTasks[fingerprint] = Task { [weak self] in
             guard let self else { return }
@@ -764,9 +792,10 @@ final class OutgoingConnections: ObservableObject {
                       self.mayStart(link, recovering: recovering), link.model.phase == .idle else { return }
                 selected = fallback.method
                 fallbackFrom = fallback.attempted
-                self.scheduledStarts[fingerprint] = selected
+                self.scheduledStarts[fingerprint] = self.initialProgress(selected)
             }
-            self.prepareExchange(link, using: selected, recovering: recovering, fullRetry: fullRetry, replacing: replacing)
+            self.prepareExchange(link, using: selected, recovering: recovering, fullRetry: fullRetry,
+                                 replacing: replacing, turn: turn)
             let startedOnServer = selected == .signaling
             if startedOnServer {
                 let destination: SignalingDestination
@@ -791,7 +820,7 @@ final class OutgoingConnections: ObservableObject {
                     return
                 }
                 selected = next
-                self.scheduledStarts[fingerprint] = next
+                self.scheduledStarts[fingerprint] = self.initialProgress(next)
                 self.prepareExchange(link, using: next, recovering: recovering, fullRetry: false, replacing: nil)
                 link.model.replacingConnectionID = previous
                 GuestDiagnostics.record("connection.signal.no-receipt fallback=\(next == .push ? "apns" : "icloud")")
@@ -843,7 +872,7 @@ final class OutgoingConnections: ObservableObject {
             if link.model.phase == .ended { await link.model.reset() }
             guard mayStart(link, recovering: recovering), link.model.phase == .idle else { return nil }
             recovering?.prepare(link.model)
-            scheduledStarts[link.id] = .local(route)
+            scheduledStarts[link.id] = initialProgress(.local(route))
             attempted = route
             GuestDiagnostics.record("direct.attempt route=\(route.rawValue)")
             do {
@@ -875,6 +904,7 @@ final class OutgoingConnections: ObservableObject {
         onWorkspaceTerminalEvent?(link, .ended)
         #endif
         startTasks.removeValue(forKey: fingerprint)?.cancel()
+        queuedRetries.removeValue(forKey: fingerprint)
         backgroundLinks.removeValue(forKey: fingerprint)
         await link.model.reset()
         links.removeAll { $0.id == fingerprint }
@@ -1005,7 +1035,7 @@ final class OutgoingConnections: ObservableObject {
     }
 
     private func isCloudLink(_ link: Link) -> Bool {
-        if let starting = scheduledStarts[link.id] { return starting == .cloud }
+        if let starting = scheduledStarts[link.id] { return starting.method == .cloud }
         return !link.model.usesPushSignaling && !link.model.usesLocalSignaling && !link.model.usesServerSignaling
     }
 

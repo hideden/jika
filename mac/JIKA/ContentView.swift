@@ -334,15 +334,13 @@ struct MacUnifiedView: View {
                 }
                 detail(returnTo: deviceList) {
                     if let link = connections.registered.link(for: id),
-                       connections.registered.isStartingConnection(to: id) ||
-                       (link.model.phase != .ended && (link.model.phase != .idle || link.model.cloudBusy || link.model.pushBusy || link.model.error != nil)) {
+                       connections.registered.showsConnectionDetail(for: link) {
                         MacRegisteredDetail(link: link, model: link.model, connections: connections.registered, mcpControls: controls, workspace: terminalWorkspace,
-                                            showWorkspace: { navigation.page = .terminal }, startingLocalRoute: connections.registered.startingLocalRoute(id),
+                                            showWorkspace: { navigation.page = .terminal },
                                             openTerminal: openTerminal,
                                             disconnect: { await connections.registered.disconnect(id) },
                                             canRetry: connections.registered.canConnect(to: id),
-                                            retry: { connections.registered.connect(to: id) },
-                                            starting: connections.registered.isStartingConnection(to: id))
+                                            retry: { connections.registered.connect(to: id) })
                     } else {
                         connectionPrompt(target, mcpControls: controls)
                     }
@@ -414,11 +412,7 @@ struct MacUnifiedView: View {
                         Button("connection.push.connect") { connections.registered.connectUsingPush(to: target.id) }
                     }
                 } else if target.canConnectUsingCloud && hasPush {
-                    if model.preferredOutgoingSignaling(for: target.id) == .push {
-                        Button("cloud.connect.action") { connections.registered.connectUsingCloud(to: target.id) }
-                    } else {
-                        Button("connection.push.connect") { connections.registered.connectUsingPush(to: target.id) }
-                    }
+                    Button("connection.push.connect") { connections.registered.connectUsingPush(to: target.id) }
                 }
             } else {
                 Button {

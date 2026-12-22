@@ -519,21 +519,21 @@ final class CloudExchangeTests: XCTestCase {
 
 
     #if DEBUG
-    func testUnreachablePrivateServerUsesOnlyThePreferredAvailableAppleRoute() async throws {
-        try await exerciseUnreachableServer(push: true, cloud: true, preferPush: true, expected: .push)
-        try await exerciseUnreachableServer(push: true, cloud: true, preferPush: false, expected: .cloud)
-        try await exerciseUnreachableServer(push: true, cloud: false, preferPush: false, expected: .push)
-        try await exerciseUnreachableServer(push: false, cloud: true, preferPush: true, expected: .cloud)
-        try await exerciseUnreachableServer(push: true, cloud: true, preferPush: true, expected: .cloud, staleToken: true)
+    func testUnreachablePrivateServerPrefersICloudAndOnlyUsesPushWhenNeeded() async throws {
+        try await exerciseUnreachableServer(push: true, cloud: true, expected: .cloud)
+        try await exerciseUnreachableServer(push: true, cloud: false, expected: .push)
+        try await exerciseUnreachableServer(push: false, cloud: true, expected: .cloud)
+        try await exerciseUnreachableServer(push: true, cloud: true, expected: .cloud, staleToken: true)
+        try await exerciseUnreachableServer(push: true, cloud: true, expected: .push, sameAccount: false)
     }
 
     func testUnreachableServerStaysOnSelectedRouteWithoutEligibleAppleServices() async throws {
-        try await exerciseUnreachableServer(push: false, cloud: false, preferPush: false, expected: nil)
-        try await exerciseUnreachableServer(push: true, cloud: true, preferPush: true, expected: nil,
+        try await exerciseUnreachableServer(push: false, cloud: false, expected: nil)
+        try await exerciseUnreachableServer(push: true, cloud: true, expected: nil,
                                             staleToken: true, sameAccount: false)
     }
 
-    private func exerciseUnreachableServer(push: Bool, cloud useCloud: Bool, preferPush: Bool,
+    private func exerciseUnreachableServer(push: Bool, cloud useCloud: Bool,
                                            expected: SessionModel.OutgoingSignalingMethod?,
                                            staleToken: Bool = false, sameAccount: Bool = true) async throws {
         let (client, preferences) = try device(), (host, _) = try device()
@@ -542,13 +542,13 @@ final class CloudExchangeTests: XCTestCase {
         ConnectionRoute.signaling.setEnabled(true, in: preferences)
         ConnectionRoute.icloud.setEnabled(useCloud, in: preferences)
         ConnectionRoute.apns.setEnabled(push, in: preferences)
+        preferences.set(true, forKey: "connection.preferPush") // Saved by an older version.
         var pushes = 0
         let phone = SessionModel(role: .phone, identityProvider: { client }, cloudStore: cloud,
                                  cloudPreferences: preferences, pushRouteStore: routes,
                                  sendPush: { _, _, _, _ in pushes += 1 })
         if push { phone.updatePushDeviceToken(Data(repeating: staleToken ? 9 : 1, count: 32)) }
         if sameAccount { phone.personalDevices = [PersonalDevice(id: host.fingerprint, name: "Host", kind: .mac)] }
-        phone.prefersAPNsOverICloud = preferPush
         let endpoint = try SignalingServer.endpoint("ws://127.0.0.1:1/v1/signal")
         let card = try SignalingCard(identity: host, endpoint: endpoint, key: .init())
         try phone.saveCustomExchangeServer(endpoint)
@@ -629,8 +629,7 @@ final class CloudExchangeTests: XCTestCase {
         XCTAssertNil(receiver.signalBook.host)
         ConnectionRoute.signaling.setEnabled(true, in: preferences)
         XCTAssertEqual(receiver.signalStatus, .noPeers)
-        try receiver.setExchangeListening(false)
-        XCTAssertEqual(receiver.signalStatus, .off)
+        XCTAssertEqual(receiver.signalBook.receiver?.endpoint, endpoint)
     }
 
     func testPrivateHandshakeBeforePairingWithoutAppleServices() async throws {
@@ -672,7 +671,7 @@ final class CloudExchangeTests: XCTestCase {
             throw URLError(.cannotConnectToHost)
         }
         return (endpoint, {
-            for receiver in receivers { try? receiver.setExchangeListening(false) }
+            for receiver in receivers { receiver.stopSignalReception() }
             try? input.fileHandleForWriting.close()
             if process.isRunning { process.waitUntilExit() }
         })
@@ -1257,7 +1256,9 @@ final class CloudExchangeTests: XCTestCase {
         guard both else { return }
         XCTAssertEqual(incoming?.matchesLocal(token: APNSGateway.hexToken(macToken), environment: "sandbox"), true)
         XCTAssertEqual(outgoing?.matchesLocal(token: APNSGateway.hexToken(clientToken), environment: "sandbox"), true)
-        try host.setExchangeListening(false)
+        ConnectionRoute.signaling.setEnabled(false, in: host.cloudPreferences)
+        host.connectionRoutesDidChange()
+        XCTAssertEqual(host.signalStatus, .off)
         try await withLoopbackDevices([client, host]) {
             let container = try XCTUnwrap(host.transport.webView.superview)
             let observe = host.$incomingRegisteredSessions.sink { list in
@@ -1300,7 +1301,7 @@ final class CloudExchangeTests: XCTestCase {
         }
         try client.saveSignalDestination(code: host.signalHostCard(for: url).code)
         client.personalDevices = [PersonalDevice(id: host.ownFingerprint, name: "Host", kind: .mac)]
-        if !lostAfterAccept { try host.setExchangeListening(false) }
+        if !lostAfterAccept { ConnectionRoute.signaling.setEnabled(false, in: host.cloudPreferences) }
         host.enableConcurrentRegisteredReception()
         host.enableAutomaticCloudListening()
         if lostAfterAccept { try await waitUntil { host.signalStatus == .listening } }
@@ -1635,7 +1636,7 @@ final class CloudExchangeTests: XCTestCase {
         defer { sheet?.close() }
         let invitation: HandshakeRegistration
         if backend == "cloudflare" {
-            let view = HandshakeSheet(model: host, hosting: true, autoIssue: true).defaultAppStorage(hostPrefs)
+            let view = MacDeviceRegistrationSheet(model: host, initialMethod: .qr).defaultAppStorage(hostPrefs)
             let window = NSWindow(contentViewController: NSHostingController(rootView: view))
             window.isReleasedWhenClosed = false
             sheet = window
@@ -1760,6 +1761,20 @@ final class CloudExchangeTests: XCTestCase {
         try await exerciseSignalingServer(role: .phone, fixture: .lostAnswer)
     }
 
+    func testLoopbackSignalingTriesFullDirectBeforeCoturn() async throws {
+        guard let port = ProcessInfo.processInfo.environment["JIKA_TEST_COTURN_PORT"].flatMap(UInt16.init) else {
+            throw XCTSkip("Requires a local coturn fixture with TURN REST authentication")
+        }
+        try await exerciseSignalingServer(role: .phone, fixture: .lostAnswer, turnPort: port)
+    }
+
+    func testMacLoopbackSignalingTriesFullDirectBeforeCoturn() async throws {
+        guard let port = ProcessInfo.processInfo.environment["JIKA_TEST_COTURN_PORT"].flatMap(UInt16.init) else {
+            throw XCTSkip("Requires a local coturn fixture with TURN REST authentication")
+        }
+        try await exerciseSignalingServer(role: .mac, fixture: .lostAnswer, turnPort: port)
+    }
+
     func testAppSwitchWhileWaitingForLastICEBatchStillReconnects() async throws {
         try await exerciseSignalingServer(role: .phone, fixture: .lostICE)
     }
@@ -1778,9 +1793,14 @@ final class CloudExchangeTests: XCTestCase {
         }
     }
 
-    private func exerciseSignalingServer(role: SessionModel.Role, fixture: SignalFixture = .normal) async throws {
+    private func exerciseSignalingServer(role: SessionModel.Role, fixture: SignalFixture = .normal,
+                                         turnPort: UInt16? = nil) async throws {
         let mailbox = TestCloudMailbox()
         let (client, host) = try devices(using: mailbox, initiatorRole: role)
+        if let turnPort {
+            try MacTURNStore(defaults: host.cloudPreferences).save(
+                .sharedSecret(urls: ["turn:127.0.0.1:\(turnPort)?transport=tcp"], secret: "jika-loopback-fixture"), enabled: true)
+        }
         let home = OutgoingConnections(setup: client, localDiscovery: nil)
         let reception = OutgoingConnections(setup: host, localDiscovery: nil)
         defer { withExtendedLifetime(reception) {} }
@@ -1796,7 +1816,7 @@ final class CloudExchangeTests: XCTestCase {
         }
         let endpoint: URL
         let process = Process(), input = Pipe()
-        let live = fixture == .normal &&
+        let live = fixture == .normal && turnPort == nil &&
             ProcessInfo.processInfo.environment["JIKA_TEST_SIGNALING_SERVICE"] == "development"
         if live {
             endpoint = SignalingServer.official
@@ -1878,9 +1898,33 @@ final class CloudExchangeTests: XCTestCase {
                 }
             }
             defer { mount.cancel() }
-            let viewer = try XCTUnwrap(home.connect(to: host.ownFingerprint)?.model)
+            let link = try XCTUnwrap(home.connect(to: host.ownFingerprint))
+            let viewer = link.model
+            var progressFinished = false
+            var relaySteps: [ConnectionProgress.RelayStep] = []
+            var lastStep = 0
+            // Observe every main-actor invalidation, including the old transport's
+            // .ended -> .resetting -> .idle sequence between signed exchanges.
+            let presentation = home.objectWillChange.sink { _ in
+                guard turnPort != nil, !progressFinished else { return }
+                if viewer.phase == .connected {
+                    progressFinished = true
+                    return
+                }
+                XCTAssertTrue(home.showsConnectionDetail(for: link))
+                guard let progress = home.displayedProgress(for: link) else {
+                    return XCTFail("Transient disconnect or spinner during TURN handoff")
+                }
+                // A lost incremental answer restarts full ICE before the relay handoff.
+                guard progress.tryingTURN || !relaySteps.isEmpty else { return }
+                if let step = progress.relayStep, relaySteps.last != step { relaySteps.append(step) }
+                XCTAssertGreaterThanOrEqual(progress.displayStep, lastStep)
+                lastStep = progress.displayStep
+            }
+            defer { presentation.cancel() }
             viewer.transport.webView.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
             container.addSubview(viewer.transport.webView)
+            var retryStages = [Bool]()
             let observe = viewer.$connectionProgress.sink { if let value = $0 { stages.insert(value.stage.rawValue) } }
             var interrupted: UUID?
             var ids = Set<UUID>()
@@ -1890,6 +1934,7 @@ final class CloudExchangeTests: XCTestCase {
                 if next == .awaitingAnswer, let id = viewer.offerID {
                     attempts.append(viewer.usingIncrementalICE)
                     offers.insert(id)
+                    retryStages.append(viewer.connectionProgress?.tryingTURN == true)
                 }
                 guard next == .connecting, let current = viewer.offerID else { return }
                 ids.insert(current)
@@ -1903,11 +1948,23 @@ final class CloudExchangeTests: XCTestCase {
             }
             defer { observe.cancel(); changes.cancel() }
             let retry = fixture == .interrupt || fixture == .lostAnswer
-            let expected = fixture == .oldListener || retry ? [true, false] : [fixture != .oldServer]
-            try await waitUntil({ viewer.phase == .connected || (!retry && viewer.phase == .ended) }, timeout: .seconds(30))
+            if turnPort != nil {
+                try await waitUntil { viewer.phase == .awaitingAnswer && viewer.usingIncrementalICE }
+                try await interruptDirectICE(viewer, withRelay: true)
+            }
+            let expected = turnPort != nil ? [true, false, false, false] :
+                fixture == .oldListener || retry ? [true, false] : [fixture != .oldServer]
+            try await waitUntil({ viewer.phase == .connected || (viewer.phase == .ended && (!retry || viewer.error != nil)) },
+                                timeout: .seconds(30))
+            guard viewer.phase == .connected else { return XCTFail(viewer.error ?? "Connection ended") }
+            progressFinished = true
+            if turnPort != nil {
+                XCTAssertEqual(relaySteps, [.request, .connect])
+                XCTAssertEqual(retryStages, [false, false, true, true])
+            }
             XCTAssertEqual(attempts, expected)
             XCTAssertEqual(offers.count, expected.count)
-            XCTAssertEqual(ids.count, fixture == .interrupt ? 2 : 1)
+            XCTAssertEqual(ids.count, turnPort != nil ? 3 : fixture == .interrupt ? 2 : 1)
             XCTAssertEqual(interrupted != nil, fixture == .interrupt)
             XCTAssertEqual(viewer.forceFullExchange, retry)
             XCTAssertEqual(viewer.phase, .connected, viewer.error ?? "")
@@ -1936,9 +1993,17 @@ final class CloudExchangeTests: XCTestCase {
             XCTAssertTrue(stages.contains(ConnectionProgress.Stage.acknowledged.rawValue))
             XCTAssertTrue(stages.contains(ConnectionProgress.Stage.receivedAnswer.rawValue))
             let path = try await viewer.transport.connectionStatistics()
-            XCTAssertTrue(path.hasDirectUDPCandidatePair)
+            if turnPort != nil {
+                XCTAssertEqual(path.localCandidate?.candidateType, "relay")
+                XCTAssertFalse(path.hasDirectUDPCandidatePair)
+                XCTAssertTrue(path.usesTURN)
+                XCTAssertTrue(viewer.usingTURN && incoming.usingTURN)
+            } else {
+                XCTAssertTrue(path.hasDirectUDPCandidatePair)
+            }
             XCTAssertEqual(reconnects, 0)
-            try host.setExchangeListening(false)
+            // Losing the listener socket alone must not end the established WebRTC channel.
+            host.stopSignalReception()
             XCTAssertEqual(host.signalStatus, .off)
             if process.isRunning {
                 try input.fileHandleForWriting.close()
@@ -2018,8 +2083,14 @@ final class CloudExchangeTests: XCTestCase {
         XCTAssertEqual(SignalingServer.official.host, "jika-signal-dev.hideden.dev")
         let pairing = env["JIKA_HANDSHAKE_TEST"] ?? "prepaired"
         let useWorker = pairing == "local-worker"
+        let turnPort = useWorker ? env["JIKA_TEST_COTURN_PORT"].flatMap(UInt16.init) : nil
         var expectedEndpoint = SignalingServer.official
         #if os(macOS)
+        if let turnPort {
+            try MacTURNStore(defaults: prefs).save(
+                .sharedSecret(urls: ["turn:127.0.0.1:\(turnPort)?transport=udp"],
+                              secret: XCTUnwrap(env["JIKA_TEST_COTURN_SECRET"])), enabled: true)
+        }
         var stopWorker: (() -> Void)?
         defer { stopWorker?() }
         #endif
@@ -2176,14 +2247,14 @@ final class CloudExchangeTests: XCTestCase {
                 incoming.draft = "reply-\(trial)"
                 await incoming.send()
                 let report = try await incoming.transport.connectionStatistics(includeLANAddresses: false)
-                XCTAssertTrue(report.hasDirectUDPCandidatePair)
+                XCTAssertTrue(turnPort == nil ? report.hasDirectUDPCandidatePair : report.usesTURN && incoming.usingTURN)
                 print("JIKA_SIGNAL_PEER", trial, incoming.usingIncrementalICE, incoming.recentRouteHint != nil)
             }
             let peer = try XCTUnwrap(model.incomingRegisteredSession(for: phone))
             XCTAssertTrue(peer.usesServerSignaling)
             let path = try await peer.transport.connectionStatistics()
-            XCTAssertTrue(path.hasDirectUDPCandidatePair)
-            try model.setExchangeListening(false)
+            XCTAssertTrue(turnPort == nil ? path.hasDirectUDPCandidatePair : path.usesTURN)
+            model.stopSignalReception()
             XCTAssertEqual(model.signalStatus, .off)
             try write("stopped", "ok")
             try await waitUntil({ peer.messages.contains { $0.text == "from-ios" && !$0.outgoing } })
@@ -2206,6 +2277,10 @@ final class CloudExchangeTests: XCTestCase {
             let viewer = try XCTUnwrap(home.connect(to: mac)?.model)
             viewer.transport.webView.frame = CGRect(x: 0, y: 0, width: 100, height: 80)
             container.addSubview(viewer.transport.webView)
+            if turnPort != nil {
+                try await waitForProbe { viewer.phase == .awaitingAnswer }
+                try await interruptDirectICE(viewer, withRelay: true, realTimeout: true)
+            }
             for trial in 0...reconnects {
                 var started = firstStart
                 if trial > 0 {
@@ -2232,7 +2307,7 @@ final class CloudExchangeTests: XCTestCase {
                 let end = ProcessInfo.processInfo.systemUptime
                 XCTAssertTrue(viewer.usesServerSignaling)
                 let report = try await viewer.transport.connectionStatistics(includeLANAddresses: false)
-                XCTAssertTrue(report.hasDirectUDPCandidatePair)
+                XCTAssertTrue(turnPort == nil ? report.hasDirectUDPCandidatePair : report.usesTURN && viewer.usingTURN)
                 print("JIKA_SIGNAL_MS", trial, viewer.usingIncrementalICE, viewer.recentRouteHint != nil,
                       (connected - started) * 1000, (end - started) * 1000)
             }
@@ -3092,6 +3167,196 @@ final class CloudExchangeTests: XCTestCase {
             host.forgetPeer()
             XCTAssertNil(host.rememberedDisplayName(for: phone.ownFingerprint))
             XCTAssertFalse(host.cloudListening)
+        }
+    }
+
+    #endif
+
+    // Withhold direct Answers at the browser's ICE boundary. Keep the full
+    // deadline for cross-platform tests and advance it in the local tests.
+    private func interruptDirectICE(_ viewer: SessionModel, withRelay: Bool, realTimeout: Bool = false) async throws {
+        _ = try await viewer.transport.webView.callAsyncJavaScript("""
+            const accept = window.jika.acceptAnswer;
+            window.jika.acceptAnswer = async (token, options) => {
+                if (!options.turnFallback && options.sdp.includes("a=x-jika-trickle:")) return;
+                window.jika.acceptAnswer = accept;
+                if (!options.turnFallback) throw Error("Missing negotiated TURN fallback");
+                const remote = Peer.prototype.setRemoteDescription, timer = window.setTimeout;
+                Peer.prototype.setRemoteDescription = async () => {};
+                if (!realTimeout) window.setTimeout = (fn, ms, ...args) => timer(fn, ms === 12000 ? 100 : ms, ...args);
+                try { await accept(token, options); }
+                finally {
+                    Peer.prototype.setRemoteDescription = remote;
+                    window.setTimeout = timer;
+                }
+            };
+            const offer = window.jika.createOffer;
+            window.jika.createOffer = async (token, options) => {
+                if (options.signalOffer) return await offer(token, options);
+                if (!options.turn) throw Error("Unexpected additional direct attempt");
+                if (!withRelay) {
+                    window.hostOnly = !options.turnServer;
+                    throw Error("Stop before contacting the fixture");
+                }
+                return await offer(token, options);
+            };
+            const Peer = window.RTCPeerConnection;
+            window.RTCPeerConnection = class extends Peer {
+                constructor(options) {
+                    super(options?.iceServers?.some(server => server.credential) ?
+                          {...options, iceTransportPolicy: "relay"} : options);
+                }
+            };
+            """, arguments: ["withRelay": withRelay, "realTimeout": realTimeout], in: nil, contentWorld: .page)
+    }
+
+    #if os(macOS)
+    func testFixedTURNHandshakeNeverSendsLongTermCredentialsOrBlocksNextCall() async throws {
+        try await exerciseCloudTURN(port: nil)
+    }
+
+    func testAvailableTURNDoesNotReplaceWorkingDirectICE() async throws {
+        try await exerciseCloudTURN(port: nil, interrupt: false)
+    }
+
+    func testRegisteredLoopbackCoturnFallback() async throws {
+        guard let port = ProcessInfo.processInfo.environment["JIKA_TEST_COTURN_PORT"].flatMap(UInt16.init) else {
+            throw XCTSkip("Requires a local coturn fixture with TURN REST authentication")
+        }
+        try await exerciseCloudTURN(port: port)
+    }
+
+    func testLoopbackBilateralPushCoturnFallback() async throws {
+        guard let port = ProcessInfo.processInfo.environment["JIKA_TEST_COTURN_PORT"].flatMap(UInt16.init) else {
+            throw XCTSkip("Requires a local coturn fixture with TURN REST authentication")
+        }
+        let (client, clientPrefs) = try device(), (server, hostPrefs) = try device()
+        let clientRoutes = TestPushRoutes(), hostRoutes = TestPushRoutes()
+        try registerBilateral(client, with: server, clientRoutes: clientRoutes, hostRoutes: hostRoutes)
+        for prefs in [clientPrefs, hostPrefs] {
+            ConnectionRoute.signaling.setEnabled(false, in: prefs)
+            ConnectionRoute.icloud.setEnabled(false, in: prefs)
+        }
+        try MacTURNStore(defaults: hostPrefs).save(
+            .sharedSecret(urls: ["turn:127.0.0.1:\(port)"], secret: "jika-loopback-fixture"), enabled: true)
+        weak var viewer: SessionModel?
+        var pendingPush: String?
+        var offers = 0, answers = 0
+        let host = SessionModel(role: .mac, identityProvider: { server }, cloudPreferences: hostPrefs,
+                                pushRouteStore: hostRoutes, sendAnswer: { token, id, _, _, _ in
+            answers += 1
+            XCTAssertLessThan(token.utf8.count, 4096)
+            let accepted = await viewer?.receivePushAnswer(token, session: id)
+            XCTAssertTrue(accepted == true)
+        })
+        let phone = SessionModel(role: .phone, identityProvider: { client }, cloudPreferences: clientPrefs,
+                                 pushRouteStore: clientRoutes, sendPush: { [weak self] signal, _, _, _ in
+            offers += 1
+            if offers == 1 {
+                try await self?.interruptDirectICE(XCTUnwrap(viewer), withRelay: true)
+                // The gateway has accepted this request but the Mac has not received it.
+                pendingPush = signal
+                return
+            }
+            _ = await host.receivePushSignal(signal)
+        })
+        phone.updatePushDeviceToken(Data(repeating: 1, count: 32))
+        host.updatePushDeviceToken(Data(repeating: 2, count: 32))
+        host.enableConcurrentRegisteredReception()
+        let manager = OutgoingConnections(setup: phone, localDiscovery: nil)
+        try await withLoopbackDevices([phone, host]) {
+            let container = try XCTUnwrap(host.transport.webView.superview)
+            let mount = host.$incomingRegisteredSessions.sink { sessions in
+                for session in sessions where session.transport.webView.superview == nil {
+                    container.addSubview(session.transport.webView)
+                }
+            }
+            defer { mount.cancel() }
+            viewer = try XCTUnwrap(manager.connectUsingPush(to: host.ownFingerprint)?.model)
+            let link = try XCTUnwrap(viewer)
+            container.addSubview(link.transport.webView)
+            try await waitUntil { link.connectionProgress?.stage == .waitingForAnswer }
+            XCTAssertEqual(link.connectionProgress?.caption, L("connection.progress.push.accepted.hint"))
+            XCTAssertEqual(link.connectionProgress?.tryingTURN, false)
+            XCTAssertFalse(link.usingTURN)
+            XCTAssertEqual(offers, 1)
+            XCTAssertEqual(answers, 0)
+            XCTAssertTrue(host.incomingRegisteredSessions.isEmpty)
+            _ = await host.receivePushSignal(try XCTUnwrap(pendingPush))
+            try await waitUntil({
+                link.usingTURN && host.incomingRegisteredSession(for: client.fingerprint)?.usingTURN == true
+            }, timeout: .seconds(20))
+            XCTAssertEqual(offers, 3)
+            XCTAssertEqual(answers, offers)
+            XCTAssertTrue(link.usesPushSignaling)
+            await manager.disconnect(host.ownFingerprint)
+        }
+    }
+
+    private func exerciseCloudTURN(port: UInt16?, interrupt: Bool = true) async throws {
+        let cloud = TestCloudMailbox()
+        let (phone, host) = try devices(using: cloud)
+        let turn = MacTURNStore(defaults: host.cloudPreferences)
+        let secret = "jika-loopback-fixture"
+        let urls = ["turn:127.0.0.1:\(port ?? 9)?transport=udp"]
+        try turn.save(port == nil ? .fixed(TURNServer(urls: urls, username: "fixed", credential: secret)) :
+                        .sharedSecret(urls: urls, secret: secret), enabled: true)
+        host.enableConcurrentRegisteredReception()
+        phone.useSTUN = false
+        host.useSTUN = false
+        phone.personalDevices = [PersonalDevice(id: host.ownFingerprint, name: "Mac", kind: .mac)]
+        let manager = OutgoingConnections(setup: phone)
+        try await withLoopbackDevices([phone, host]) {
+            let container = try XCTUnwrap(host.transport.webView.superview)
+            let mount = host.$incomingRegisteredSessions.sink { sessions in
+                for session in sessions where session.transport.webView.superview == nil {
+                    container.addSubview(session.transport.webView)
+                }
+            }
+            defer { mount.cancel(); host.stopCloudListening() }
+            let viewer = try XCTUnwrap(manager.connectUsingCloud(to: host.ownFingerprint)?.model)
+            container.addSubview(viewer.transport.webView)
+            try await waitUntil { cloud.offers.count == 1 }
+            if interrupt { try await interruptDirectICE(viewer, withRelay: port != nil) }
+            host.enableAutomaticCloudListening()
+            if !interrupt {
+                try await waitUntil { viewer.phase == .connected && host.incomingRegisteredSessions.first?.phase == .connected }
+                XCTAssertEqual(cloud.offers.count, 1)
+                XCTAssertEqual(cloud.answers.count, 1)
+                XCTAssertFalse(viewer.usingTURN)
+                let stats = try await viewer.transport.connectionStatistics()
+                XCTAssertTrue(stats.hasDirectUDPCandidatePair)
+                await manager.disconnect(host.ownFingerprint)
+                return
+            }
+            try await waitUntil({
+                if port == nil { return viewer.phase == .ended && viewer.error != nil && host.incomingRegisteredSessions.isEmpty }
+                return viewer.phase == .connected && host.incomingRegisteredSessions.first?.phase == .connected
+            }, timeout: .seconds(19))
+            XCTAssertEqual(cloud.offers.count, port == nil ? 2 : 3)
+            XCTAssertEqual(cloud.answers.count, cloud.offers.count)
+            XCTAssertEqual(Set(cloud.offers.map(\.id)).count, cloud.offers.count)
+            XCTAssertTrue(cloud.answers.allSatisfy { !$0.contains(secret) && !$0.contains("JIKA-TURN") })
+            XCTAssertNil(viewer.turnFallback)
+            if port == nil {
+                let hostOnly = try await viewer.transport.webView.evaluateJavaScript("window.hostOnly")
+                XCTAssertEqual(hostOnly as? Bool, true)
+                XCTAssertEqual(viewer.error, TURNError.allocation.localizedDescription)
+            } else {
+                XCTAssertTrue(viewer.usingTURN, viewer.route)
+                let receiver = try XCTUnwrap(host.incomingRegisteredSessions.first)
+                XCTAssertTrue(receiver.usingTURN, receiver.route)
+                try await viewer.transport.send("turn relay")
+                try await waitUntil { receiver.messages.last?.text == "turn relay" }
+            }
+            await manager.disconnect(host.ownFingerprint)
+            if port == nil {
+                let next = try XCTUnwrap(manager.connectUsingCloud(to: host.ownFingerprint)?.model)
+                container.addSubview(next.transport.webView)
+                try await waitUntil { next.phase == .connected && host.incomingRegisteredSessions.first?.phase == .connected }
+                XCTAssertFalse(next.usingTURN)
+                await manager.disconnect(host.ownFingerprint)
+            }
         }
     }
 
@@ -4219,10 +4484,11 @@ extension CloudExchangeTests {
         await home.disconnect(link.id)
     }
 
-    func testHotspotFailureStartsOnlyThePreferredFallback() async throws {
-        for preferPush in [false, true] {
+    func testHotspotFailureUsesICloudUnlessDisabled() async throws {
+        for useCloud in [true, false] {
             let (phoneKey, preferences) = try device()
             ConnectionRoute.lan.setEnabled(true, in: preferences)
+            ConnectionRoute.icloud.setEnabled(useCloud, in: preferences)
             let (host, _) = try device()
             let routes = TestPushRoutes()
             try registerBilateral(phoneKey, with: host, clientRoutes: routes, hostRoutes: TestPushRoutes())
@@ -4232,12 +4498,11 @@ extension CloudExchangeTests {
                                      cloudPreferences: preferences, pushRouteStore: routes,
                                      sendPush: { _, _, _, _ in pushes += 1 })
             phone.updatePushDeviceToken(Data(repeating: 1, count: 32))
-            phone.prefersAPNsOverICloud = preferPush
             phone.personalDevices = [PersonalDevice(id: host.fingerprint, name: "Host", kind: .mac)]
             var attempts = [LocalDirectRoute]()
             let home = OutgoingConnections(setup: phone, localDiscovery: .init(availableRoutes: { [.hotspot, .sameNetwork] }, connect: { link, route in
                 attempts.append(route)
-                if preferPush {
+                if !useCloud {
                     link.model.reportLocalSignalingFailure(URLError(.networkConnectionLost))
                     return false
                 }
@@ -4250,8 +4515,8 @@ extension CloudExchangeTests {
                 try await waitUntil { !cloud.offers.isEmpty || pushes > 0 }
                 XCTAssertEqual(attempts, [.hotspot, .sameNetwork])
                 XCTAssertEqual(link.model.connectionProgress?.fallbackFrom, .sameNetwork)
-                XCTAssertEqual(cloud.offers.count, preferPush ? 0 : 1)
-                XCTAssertEqual(pushes, preferPush ? 1 : 0)
+                XCTAssertEqual(cloud.offers.count, useCloud ? 1 : 0)
+                XCTAssertEqual(pushes, useCloud ? 0 : 1)
                 await home.disconnect(host.fingerprint)
             }
         }
@@ -4513,7 +4778,6 @@ extension CloudExchangeTests {
         })
         phone.updatePushDeviceToken(Data(repeating: 1, count: 32))
         phone.personalDevices = [PersonalDevice(id: host.fingerprint, name: "Host", kind: .mac)]
-        phone.prefersAPNsOverICloud = true
         XCTAssertEqual(phone.preferredOutgoingSignaling(for: host.fingerprint), .cloud)
         phone.personalDevices = []
         // A stale notification route cannot preempt a LAN check or replace its failure message.
@@ -4724,6 +4988,9 @@ extension CloudExchangeTests {
 
     private func exerciseBilateralPush(afterUnreachableServer: Bool) async throws {
         let (phoneKey, phonePrefs) = try device()
+        // Neither the former preference nor the older diagnostic override changes automatic selection.
+        phonePrefs.set(true, forKey: "connection.preferPush")
+        phonePrefs.set(true, forKey: "JIKAPreferAPNs")
         let (macKey, macPrefs) = try device()
         let phoneRoutes = TestPushRoutes()
         let macRoutes = TestPushRoutes()
@@ -4778,14 +5045,10 @@ extension CloudExchangeTests {
         mac.updatePushDeviceToken(macToken)
         let connections = OutgoingConnections(setup: phone, localDiscovery: nil)
         home = connections
-        // An old diagnostic override must not replace the user's initial preference.
-        phonePrefs.set(true, forKey: "JIKAPreferAPNs")
         phone.personalDevices = [PersonalDevice(id: macKey.fingerprint, name: "Mac", kind: .mac)]
         XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
-        phone.prefersAPNsOverICloud = true
-        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
         phone.updatePushDeviceToken(phoneToken)
-        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .push)
+        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
         XCTAssertEqual(connections.targets.first?.canConnectUsingCloud, true)
         let savedRoute = try XCTUnwrap(phoneRoutes.route(for: macKey.fingerprint, direction: .outgoing))
         try phoneRoutes.remove(for: macKey.fingerprint, direction: .outgoing)
@@ -4795,7 +5058,10 @@ extension CloudExchangeTests {
         try phoneRoutes.save(savedRoute)
         XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .push)
         phone.personalDevices = [PersonalDevice(id: macKey.fingerprint, name: "Mac", kind: .mac)]
+        XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
         if afterUnreachableServer {
+            ConnectionRoute.icloud.setEnabled(false, in: phonePrefs)
+            XCTAssertEqual(phone.preferredAppleRoute(for: macKey.fingerprint), .push)
             ConnectionRoute.signaling.setEnabled(true, in: phonePrefs)
             let url = try SignalingServer.endpoint("ws://127.0.0.1:1")
             try phone.saveCustomExchangeServer(url)
@@ -4804,8 +5070,9 @@ extension CloudExchangeTests {
             XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .signaling)
         }
         try await withLoopbackDevices([phone, mac]) {
-            let link = try XCTUnwrap(connections.connect(to: macKey.fingerprint))
-            XCTAssertTrue(link.model.prefersAPNsOverICloud)
+            let link = try XCTUnwrap(afterUnreachableServer
+                ? connections.connect(to: macKey.fingerprint)
+                : connections.connectUsingPush(to: macKey.fingerprint))
             let container = try XCTUnwrap(phone.transport.webView.superview)
             container.addSubview(link.model.transport.webView)
             try await waitUntil({ link.model.phase == .connected && mac.phase == .connected }, timeout: .seconds(25))
@@ -4822,16 +5089,13 @@ extension CloudExchangeTests {
                 await mac.reset()
                 return
             }
-            phone.prefersAPNsOverICloud = false
             XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
             XCTAssertTrue(connections.connect(to: macKey.fingerprint)?.model === link.model)
             XCTAssertTrue(link.model.usesPushSignaling)
             await connections.disconnect(macKey.fingerprint)
             await mac.reset()
             phone.updatePushDeviceToken(Data(repeating: 3, count: 32))
-            phone.prefersAPNsOverICloud = true
             XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .cloud)
-            phone.prefersAPNsOverICloud = false
             phone.personalDevices = []
             XCTAssertEqual(phone.preferredOutgoingSignaling(for: macKey.fingerprint), .push)
             let stale = try XCTUnwrap(connections.connect(to: macKey.fingerprint))

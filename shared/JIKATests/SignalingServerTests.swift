@@ -207,7 +207,7 @@ final class SignalingServerTests: XCTestCase {
     }
 
     #if os(macOS)
-    func testOneMacChoiceAppliesToPairingAndListeningAndHonorsAnExplicitStop() throws {
+    func testOneMacChoiceAppliesToPairingAndListening() throws {
         let (identity, prefs) = try device()
         let model = SessionModel(role: .mac, identityProvider: { identity }, cloudStore: TestCloudMailbox(),
                                  cloudPreferences: prefs, pushRouteStore: TestPushRoutes())
@@ -216,7 +216,7 @@ final class SignalingServerTests: XCTestCase {
         let token = "3000000000." + String(repeating: "B", count: 86)
         try model.selectExchangeServer(.custom)
         XCTAssertNil(model.signalBook.receiver)
-        XCTAssertThrowsError(try model.setExchangeListening(true))
+        XCTAssertNil(model.signalBook.enrollmentEndpoint)
         try model.saveCustomExchangeServer(first, pass: token)
         XCTAssertEqual(model.signalBook.enrollmentEndpoint, first)
         XCTAssertEqual(model.signalBook.receiver, SignalingHost(endpoint: first, pass: token))
@@ -225,18 +225,15 @@ final class SignalingServerTests: XCTestCase {
         try model.selectExchangeServer(.jika)
         XCTAssertEqual(model.signalBook.receiver, SignalingHost(endpoint: SignalingServer.official, pass: nil))
         XCTAssertEqual(model.signalBook.enrollmentEndpoint, SignalingServer.official)
-        try model.setExchangeListening(false)
         try model.selectExchangeServer(.custom)
         XCTAssertEqual(model.signalBook.enrollmentEndpoint, first)
-        XCTAssertNil(model.signalBook.receiver)
-        try model.setExchangeListening(true)
         XCTAssertEqual(model.signalBook.receiver?.pass, token)
         try model.saveCustomExchangeServer(second)
         XCTAssertEqual(model.signalBook.receiver, SignalingHost(endpoint: second, pass: nil))
         XCTAssertEqual(try SignalingBook.load(identity).enrollmentEndpoint, second)
     }
 
-    func testNoPeersAndExplicitStopPreservedAcrossRestart() throws {
+    func testMacReceptionFollowsTheExchangeSwitchAcrossRestart() throws {
         let (identity, defaults) = try device()
         func setup() -> SessionModel {
             let value = SessionModel(role: .mac, identityProvider: { identity }, cloudStore: TestCloudMailbox(),
@@ -245,15 +242,68 @@ final class SignalingServerTests: XCTestCase {
             return value
         }
         let model = setup()
+        let connections = OutgoingConnections(setup: model, localDiscovery: nil)
+        defer { withExtendedLifetime(connections) {} }
         XCTAssertEqual(model.signalStatus, .noPeers)
         XCTAssertEqual(model.signalBook.receiver?.endpoint, SignalingServer.official)
-        try model.setExchangeListening(false)
+        ConnectionRoute.signaling.setEnabled(false, in: defaults)
+        XCTAssertEqual(model.signalStatus, .off)
+        XCTAssertFalse(model.canRegisterByHandshake)
         XCTAssertEqual(setup().signalStatus, .off)
-        XCTAssertNil(setup().signalBook.receiver)
-        try model.setExchangeListening(true)
+        ConnectionRoute.signaling.setEnabled(true, in: defaults)
+        XCTAssertEqual(model.signalStatus, .noPeers)
+        XCTAssertTrue(model.canRegisterByHandshake)
         XCTAssertEqual(setup().signalStatus, .noPeers)
         try model.selectExchangeServer(.custom)
         XCTAssertEqual(setup().signalStatus, .off)
+    }
+
+    func testLegacyListenerStopMigratesOnceWithoutLosingThePrivateServer() throws {
+        for initiallyEnabled in [true, false] {
+            let (identity, defaults) = try device()
+            let endpoint = try SignalingServer.endpoint("exchange.example.org")
+            let host = SignalingHost(endpoint: endpoint, pass: "3000000000." + String(repeating: "B", count: 86))
+            try SignalingBook.update(identity) {
+                $0.selection = .custom
+                $0.host = host
+                $0.registrationServer = endpoint
+                $0.stoppedListening = true
+            }
+            ConnectionRoute.signaling.setEnabled(initiallyEnabled, in: defaults)
+            func setup() -> SessionModel {
+                let model = SessionModel(role: .mac, identityProvider: { identity }, cloudStore: TestCloudMailbox(),
+                                         cloudPreferences: defaults, pushRouteStore: TestPushRoutes())
+                model.enableConcurrentRegisteredReception()
+                return model
+            }
+            let model = setup()
+            let connections = OutgoingConnections(setup: model, localDiscovery: nil)
+            defer { withExtendedLifetime(connections) {} }
+            XCTAssertFalse(model.isConnectionRouteEnabled(.signaling))
+            XCTAssertEqual(model.signalStatus, .off)
+            XCTAssertFalse(model.canRegisterByHandshake)
+            XCTAssertTrue(model.isConnectionRouteEnabled(.icloud))
+            XCTAssertTrue(model.isConnectionRouteEnabled(.apns))
+            XCTAssertEqual(setup().signalStatus, .off)
+
+            ConnectionRoute.signaling.setEnabled(true, in: defaults)
+            XCTAssertEqual(model.signalBook.receiver, host)
+            XCTAssertEqual(model.signalBook.enrollmentEndpoint, endpoint)
+            XCTAssertEqual(model.signalStatus, .noPeers)
+            XCTAssertNil(try SignalingBook.load(identity).stoppedListening)
+            XCTAssertEqual(setup().signalBook.receiver, host)
+        }
+    }
+
+    func testLegacyEnabledListenerKeepsTheExchangeServerOn() throws {
+        let (identity, defaults) = try device()
+        try SignalingBook.update(identity) { $0.stoppedListening = false }
+        let model = SessionModel(role: .mac, identityProvider: { identity }, cloudStore: TestCloudMailbox(),
+                                 cloudPreferences: defaults, pushRouteStore: TestPushRoutes())
+        model.enableConcurrentRegisteredReception()
+        XCTAssertTrue(model.isConnectionRouteEnabled(.signaling))
+        XCTAssertEqual(model.signalStatus, .noPeers)
+        XCTAssertNil(try SignalingBook.load(identity).stoppedListening)
     }
     #endif
 
